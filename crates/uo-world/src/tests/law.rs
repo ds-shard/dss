@@ -760,6 +760,55 @@ async fn forged_revoked_unsealed_self_sealed_unrelated_or_unheld_evidence_is_rej
     Ok(())
 }
 
+/// Someone charged hears of it as it walks into town and as the charge fades, and guards come
+/// for it only there.
+#[tokio::test]
+async fn the_charged_are_called_on_in_town_alone_and_told_so() -> Result<(), String> {
+    let (mut state, mut rx) = law_shard(None, false)?;
+    let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
+    let bob = spawn_player(&mut state, 2, "Bob", SessionId(2))?;
+    let town = &state.config.guarded[0];
+    let gate = Point3D::new(town.x1, town.y1, PLAZA.z);
+    let outside = Point3D::new(town.x1 - 1, town.y1, PLAZA.z);
+    let floor1 = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let (can, cannot) = (
+        "Guards can now be called on you!",
+        "Guards can no longer be called on you.",
+    );
+    state.law.charge(bob, CrimeClaimKind::Criminal, state.tick);
+    for (facet, at, comes) in [
+        (Facet::Felucca, outside, false),
+        (floor1, FLOOR1_POS, false),
+        (Facet::Felucca, gate, true),
+    ] {
+        let stands = state.world.set_mobile_position(bob, facet, at);
+        stands.map_err(|e| e.to_string())?;
+        assert_eq!(state.guard_candidate(ann, bob), comes, "{at:?}");
+    }
+    let now = state.world.mobile_snapshot(bob);
+    let now = now.map_err(|e| e.to_string())?;
+    let before = (Facet::Felucca, outside);
+    state.warn_murderer_entering(bob, before, &now).await;
+    assert!(said(&drain_packets(&mut rx, SessionId(2)), can));
+
+    state.tick += CRIMINAL_TICKS;
+    state.run_law().await;
+    assert!(!state.guard_candidate(ann, bob));
+    assert!(said(&drain_packets(&mut rx, SessionId(2)), cannot));
+
+    // Whoever saw a murderer kill can still call guards on it, so it is not told otherwise.
+    let count = GameCommand::CountMurder {
+        murderer: bob,
+        victim: ann,
+    };
+    state.apply_command(count).map_err(|e| format!("{e:?}"))?;
+    state.law.charge(bob, CrimeClaimKind::Criminal, state.tick);
+    state.tick += CRIMINAL_TICKS;
+    state.run_law().await;
+    assert!(!said(&drain_packets(&mut rx, SessionId(2)), cannot));
+    Ok(())
+}
+
 /// Guards come for a murderer on the plaza and for nobody on a floor of the Labyrinth, even one
 /// that the configuration calls guarded.
 #[tokio::test]

@@ -46,7 +46,7 @@ Everything someone knows is a pair on the knower (pillar B2), stored `DontFragme
 | :--- | :--- | :--- |
 | `(Knows, profile)` | `Acquaintance { familiarity, names, same_as, source, since_tick }` | I have met this profile; maybe I know names for it, maybe I know it is the same person as another profile |
 | `(AwareOf, deed)` | `Awareness { source, doer_seen, victim_seen, perceived_kind, since_tick }` | I saw this deed, or found its trace, and what I saw of who did it to whom |
-| `(Holds, account)` | `Holding { roots, denied_by, hops, since_tick }` | I was told this (§7), and by which first tellers it reached me |
+| `(Holds, tale)` | `Holding { roots, denied_by, hops, since_tick }` | I was told this (§7), and by which first tellers it reached me |
 
 - `Knows` gains data and targets profiles. Before the change, the snapshot and fact code is checked against a data-carrying `DontFragment` pair, as RFC-0018 §6 requires.
 - `names` holds **every apelido this profile ever presented to me**, newest last. Nothing is forgotten.
@@ -108,11 +108,11 @@ Also:
 - **A deed with no witness is still a deed.** It exists in the world and the op-log, but nobody knows it until someone sees its trace: the first mobile to see the victim's corpse becomes aware with `source: Found` and no doer.
 - **Witnesses react through existing paths.** Townsfolk in a guarded area call the guards on a doer they recognize, which builds RFC-0027's follow-up. Witnesses flee or fight by their temper. A witness with a mind (RFC-0018) gets a wake reason `WitnessedDeed`.
 
-### 7. Accounts: what people say, and what becomes true
+### 7. Tales: what people say, and what becomes true
 
 The owner set the principle: truth is structure. The mechanism below is this RFC's proposal, and every number in it is provisional.
 
-**What is said is not what happened.** A deed is an event, and only eyes reach it (§6). What travels by mouth is an **account**, an entity of its own: `Account { kind, place, since_tick }`, with `(About, whom)` and `(Against, victim)`. "The Crow murdered the smith by the well" is an account. A witness starts one by telling what it saw, and so does anyone who lies or got it wrong. An account names **no deed**, and nothing in the game can look up whether there was one. Whoever says the same thing (same kind, same person, same victim) adds to the same account.
+**What is said is not what happened.** A deed is an event, and only eyes reach it (§6). What travels by mouth is a **tale**, an entity of its own: `Tale { kind, place, since_tick }`, with `(About, whom)` and `(Against, victim)`. "The Crow murdered the smith by the well" is a tale. A witness starts one by telling what it saw, and so does anyone who lies or got it wrong. A tale names **no deed**, and nothing in the game can look up whether there was one. Whoever says the same thing (same kind, same person, same victim) adds to the same tale.
 
 **Conviction comes from the shape of the telling.** A holding keeps its **roots**: the first tellers whose word reached this knower, four at most. A story heard from ten people who all had it from one is one root. Each root weighs once, by its tie to the knower:
 
@@ -122,29 +122,29 @@ The owner set the principle: truth is structure. The mechanism below is this RFC
 | someone the knower knows, or of a collective they share | 2 |
 | an institution of the knower's community that vouches for it: a guard, a guild officer, a priest, a town crier, or whoever sealed a document that says it | 3 |
 
-An institution that repeats an account vouches for it, and becomes a root of its own. A denial is a telling too: its roots go to `denied_by` and weigh against. The sum decides what the knower makes of it:
+An institution **vouches** only for what it saw, sealed or holds for true, and then becomes a root of its own: a priest who heard one stranger still says "they say". A denial is a telling too: its roots go to `denied_by` and weigh against. The sum decides what the knower makes of it:
 
-- **below 3, a rumour:** retold as "they say", and nobody acts on it;
+- **1 or 2, a rumour:** retold as "they say", and nobody acts on it;
 - **3 or more, a conviction:** the knower holds it for true, says it without "they say", and acts on it;
 - **0 or less, a disbelief:** the knower stops retelling it, and thinks less of the roots it came from.
 
 So three strangers who agree on a lie make a truth, a sealed paper makes one at once, and a real murder told by one stranger stays a rumour. One well-placed denial can undo either.
 
-**Truth is local.** A collective (village, guild, garrison) holds accounts as its members do, with a `spread` share, so one telling does not add a pair to every villager. What most of a collective holds with conviction is **the truth there**, and its people act on it. The next village may hold the denial, and both are right at home. No view from above settles it: the op-log ties an account to its first `Tell` for the shard's staff alone.
+**Truth is local.** A collective (village, guild, garrison) holds tales as its members do, with a `spread` share, so one telling does not add a pair to every villager. What most of a collective holds with conviction is **the truth there**, and its people act on it. The next village may hold the denial, and both are right at home. No view from above settles it: the op-log ties a tale to its first `Tell` for the shard's staff alone.
 
 **Who tells whom.** A **gossip planner** in `uo-world` runs on a cadence (`GOSSIP_TICKS`, 10 seconds of game time to start). It looks only at pairs of mobiles that are within talk range, idle, and related, meaning `(Knows, …)` either way or a shared collective. Inside social places (a region tag: tavern, market, well, temple) it looks at all pairs. For each pair:
 
-- the teller picks its most **salient** item the listener lacks: an account, or a profile link ("o cavaleiro de placas negras é o Corvo"). Salience = kind weight × freshness × closeness to the listener. A witness's own deed counts as an account it has not told yet;
+- the teller picks its most **salient** item the listener lacks: a tale, or a profile link ("o cavaleiro de placas negras é o Corvo"). Salience = kind weight × freshness × closeness to the listener. A witness's own deed counts as a tale it has not told yet;
 - the item passes with a chance that rises with salience and with the teller's opinion of the listener;
 - a passed item is a logged `GameCommand::Tell { teller, listener, item }`. It carries the teller's roots, or the teller as the root when it saw the deed or made it up.
 
-**Details blur with each hop.** Hearsay cannot carry a face. A teller who knew the doer's apelido passes the **name** ("foi o Corvo!"). A teller who did not know it passes the **descriptor**, and that descriptor loses its item words first: `um elfo de manto azul` → `um elfo`. A listener takes someone for the person of an account when its own label for them matches the name, or when their current descriptor matches. So the wrong elf in a blue cloak can pay for it.
+**Details blur with each hop.** Hearsay cannot carry a face. A teller who knew the doer's apelido passes the **name** ("foi o Corvo!"). A teller who did not know it passes the **descriptor**, and that descriptor loses its item words first: `um elfo de manto azul` → `um elfo`. A listener takes someone for the person of a tale when its own label for them matches the name, or when their current descriptor matches. So the wrong elf in a blue cloak can pay for it.
 
-**Accounts cross between collectives** with travelling merchants and shared members. Town criers and chroniclers (RFC-0018 §7) raise a town's share at once for the most salient ones.
+**Tales cross between collectives** with travelling merchants and shared members. Town criers and chroniclers (RFC-0018 §7) raise a town's share at once for the most salient ones they hold for true.
 
-**Gossip stops; knowledge stays.** Salience decays with time and hops, and below a floor an account stops being *retold*. Nobody forgets it. The pairs are bounded because only players and `Notable`-and-above minds hold individual ones: a `Common` or `Inert` member counts as a holder when a hash of (member, account) falls under its collective's share, which is deterministic and needs no storage. The op-log keeps every telling forever (pillar B3).
+**Gossip stops; knowledge stays.** Salience decays with time and hops, and below a floor a tale stops being *retold*. Nobody forgets it. The pairs are bounded because only players and `Notable`-and-above minds hold individual ones: a `Common` or `Inert` member counts as a holder when a hash of (member, tale) falls under its collective's share, which is deterministic and needs no storage. The op-log keeps every telling forever (pillar B3).
 
-**Players are part of it.** Saying the keyword `novidades` / `news` to an NPC makes it tell its most salient item aloud, as a sentence from templates ("Dizem que um elfo mascarado matou o ferreiro perto do poço"). Players who hear it hold the account. A player can **accuse** or **deny** through the context menu, about any profile and with or without having seen anything: the NPC then holds the account with that player as a root. Lying is possible and pays or costs by the same rule: whoever comes to disbelieve an account thinks less of its roots.
+**Players are part of it.** Saying the keyword `novidades` / `news` to an NPC makes it tell its most salient item aloud, as a sentence from templates ("Dizem que um elfo mascarado matou o ferreiro perto do poço"). Players who hear it hold the tale. A player can **accuse** or **deny** through the context menu, about any profile and with or without having seen anything: the NPC then holds the tale with that player as a root. Lying is possible and pays or costs by the same rule: whoever comes to disbelieve a tale thinks less of its roots.
 
 ### 8. Colour is what you saw; what you heard is words
 
@@ -156,14 +156,14 @@ This replaces the order of RFC-0027 §1. `Law::notoriety(world, viewer, target, 
 4. **Attackable (gray), to this viewer only:** the target attacked the viewer, or the viewer attacked the target, and that attack has not run out. This is unchanged from RFC-0027.
 5. **Innocent (blue):** everyone else, however bad their name is.
 
-**No account ever changes a colour.** The owner decided it for red (2026-12-25); gray follows it provisionally. Somebody a whole town calls a murderer is still blue to a player who saw nothing, who must weigh the word of the town.
+**No tale ever changes a colour.** The owner decided it for red (2026-12-25); gray follows it provisionally. Somebody a whole town calls a murderer is still blue to a player who saw nothing, who must weigh the word of the town.
 
 Also:
 
 - **A crime is judged by each witness** through `perceived_kind`. An attack on someone who is blue *to that witness* is a crime in its eyes. Killing a murderer in front of people who did not know what the victim had done looks like murder to them.
 - The doer reads `You've committed a criminal act!!` when the victim was blue **to the doer**.
 - **Guards** can be called on a profile by a caller who saw a fresh crime by it, or saw it murder. The guard-call window of RFC-0027 §5 becomes per caller.
-- **A charge.** Evidence an authority accepts convinces the law, not whoever carried it. The accused is **charged**: anyone in a guarded area can call the guards on them, a crime for `CRIMINAL_TICKS` and a murder until a guard is sent for it. It changes no colour and no murder count, since a paper proves what its seal says and not what happened. The charge is an account the law's own collective holds, once there are accounts.
+- **A charge.** Evidence an authority accepts convinces the law, not whoever carried it. The accused is **charged**: anyone in a guarded area can call the guards on them, a crime for `CRIMINAL_TICKS` and a murder until a guard is sent for it. It changes no colour and no murder count, since a paper proves what its seal says and not what happened. The charge is a tale the law's own collective holds, once there are tales.
 - RFC-0027's `Murders` component stays as world truth, counting kills of victims who were blue to the killer. Staff and chroniclers read it; colours no longer do, except one's own.
 - **Consequences** read convictions as well as sight: vendors refuse to trade with a profile they hold for a murderer (`Não vendo para assassinos`), guards keep an eye on it, and opinions of it drop. The victim's collective and close relations get a wake reason, so their minds can plan revenge, on the right person or not.
 - When a viewer sees something that changes a colour, the shard redraws that mobile for that viewer alone with `0x77`.
@@ -180,7 +180,7 @@ At the target (100 players, 1,100 mobiles): about 100 players × about 200 known
 4. **Knowledge holds perceptions.** A knower never holds a true doer, name or profile link unless it perceived it or was told it.
 5. **Nothing known is removed by time.** No command forgets knowledge; recognition fails only through profiles.
 6. **The witness pass and the gossip planner are bounded:** the first by deeds, the second by related pairs in talk range.
-7. **Nothing checks an account against what happened.** No rule of the game reads a `Deed`'s pairs, `Murders` or the op-log to weigh what somebody said; conviction is a function of roots, ties and denials alone.
+7. **Nothing checks a tale against what happened.** No rule of the game reads a `Deed`'s pairs, `Murders` or the op-log to weigh what somebody said; conviction is a function of roots, ties and denials alone.
 8. **No model runs on these paths.** Minds may *read* knowledge in their digests (RFC-0018 §3) and may tell or accuse through the same commands.
 
 ## Alternatives rejected
@@ -189,7 +189,7 @@ At the target (100 players, 1,100 mobiles): about 100 players × about 200 known
 - **Global notoriety (RFC-0027 as written):** a crime nobody saw would be known everywhere, and masks and witnesses would mean nothing. Rejected by the owner.
 - **Free lying by speech ("me chamo" anything):** a slip of the keyboard would become a new identity, and lying would cost no thought. The apelido makes lying a deliberate act.
 - **Red by hearsay:** a rumour would paint a person for everyone it reached, and colour would stop meaning "I saw it". Rejected by the owner.
-- **A truth value on accounts** (or a lie detector, or an oracle spell that asks the op-log): it would settle every dispute from above, against the owner's decision that truth is structure, and convincing people would win nothing.
+- **A truth value on tales** (or a lie detector, or an oracle spell that asks the op-log): it would settle every dispute from above, against the owner's decision that truth is structure, and convincing people would win nothing.
 - **Counting tellers instead of roots:** one loud liar with ten friends would weigh as ten witnesses, and nobody could ever trace a story to its start.
 - **One identity per character:** full plate and masks could not hide anyone, and secret identities would be impossible.
 - **Forgetting names and deeds over time:** rejected by the owner. Profiles give anonymity without amnesia.
@@ -203,8 +203,8 @@ At the target (100 players, 1,100 mobiles): about 100 players × about 200 known
 1. **Phase 1 — names.** Face profiles, apelidos, descriptors and `Identity::label`. Per-viewer names in `0xAE`, `0x1C`, `0x11`, `0x88` and `0x98`. Introduction by speech and by party. `Knows` gains data and targets profiles. Amend RFC-0016.
 2. **Phase 2 — profiles.** `CoversFace`, covered looks, involuntary profiles, signature shares, linking by seeing the change, `Apresentar-se` and `Mudar apelido`, familiarity, and NPCs who greet regulars by apelido (with RFC-0026's vendors).
 3. **Phase 3 — deeds, witnesses and notoriety.** Deed entities for RFC-0027's acts, the witness pass with LOS, per-viewer notoriety and guard calls, and witnesses who call the guards. Amend RFC-0027.
-4. **Phase 4 — accounts.** Account entities and holdings, roots and conviction, the planner, collective shares and local truth, blurring, and `news`.
-5. **Phase 5 — what follows.** Accusing and denying, vendors who refuse, guards who watch, charges as accounts, private notes, and a window (RFC-0010) of the people, names and accounts one knows.
+4. **Phase 4 — tales.** Tale entities and holdings, roots and conviction, the planner, collective shares and local truth, blurring, and `news`.
+5. **Phase 5 — what follows.** Accusing and denying, vendors who refuse, guards who watch, charges as tales, private notes, and a window (RFC-0010) of the people, names and tales one knows.
 
 ### Built so far
 
@@ -212,7 +212,7 @@ A first slice of phase 3 stands on characters, before there are profiles (phase 
 
 - **The witness pass** (`ShardState::witnesses`) follows §6, but it needs line of sight to the doer: a doer nobody sees leaves nobody aware. Witnesses are people, players or not, who are awake, and the victim, at any distance and even knocked out. The bite of a poison tells nobody who gave it; the act of poisoning does.
 - **A fresh crime** is known to its doer and its witnesses for `CRIMINAL_TICKS`. Who knows is planner state, as RFC-0027's criminal flag was, and a restart forgives it.
-- **A murder** is remembered for good: `(KnownMurders(n), murderer)`, `DontFragment`, set by the logged `SetSocialRelation`. When the victim dies, it and the people within `WITNESS_RANGE` who see it fall add one to `n` if they knew of the murderer's crime, or if they saw the murderer strike the last blow outside the Labyrinth. A crime done in Rafdonia whose victim dies on a labyrinth floor is counted by the same rule.
+- **A murder** is remembered for good: `(KnownMurders(n), murderer)`, `DontFragment`, set by the logged `SetSocialRelation`. When the victim dies, it and the people within `WITNESS_RANGE` who see it fall add one to `n` if they saw the murderer's crime against it, or saw the murderer strike the last blow outside the Labyrinth. Having seen another crime by the same person is not enough. A crime done in Rafdonia whose victim dies on a labyrinth floor is counted by the same rule.
 - **Colors, guard calls and looting** read what the viewer saw (§8). One murder seen is enough.
 - **A charge** (§8) is planner state in `Law`, so a restart drops it, though the seal it came from stays broken. No play path issues a crime document yet (#261).
 - **World truth** decides nothing about crimes. Only Britannia's moongates asked for it, and they are gone (RFC-0024 §6); `Murders` keeps the count, and only its own mobile knows it.

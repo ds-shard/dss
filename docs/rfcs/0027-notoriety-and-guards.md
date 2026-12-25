@@ -38,7 +38,7 @@ Everything else in this RFC is planner state, like RFC-0023's swing clocks: neve
 
 > Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) invariant 5: a crime on a labyrinth floor makes nobody criminal in Rafdonia without physical proof (a claim record, a witness or a Fragment Stone's reading).
 >
-> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) §8: the planner keeps who knows of each crime, and a corpse is free to loot for whoever saw a crime or a murder by its owner.
+> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) §8: a claim record charges its subject, and makes nobody a criminal in anyone's eyes. The planner keeps who saw each crime, and a corpse is free to loot for whoever saw a crime or a murder by its owner.
 
 `law::Law` keeps, by serial:
 

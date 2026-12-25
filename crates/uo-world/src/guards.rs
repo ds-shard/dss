@@ -183,14 +183,7 @@ impl ShardState {
         for target in candidates {
             self.law.called(target);
             self.dispatch_guard(target).await;
-            let always = self
-                .world
-                .mobile_snapshot(target)
-                .is_ok_and(|snapshot| self.always_callable(caller, &snapshot));
-            if !always {
-                self.tell_mobile(target, "Guards can no longer be called on you.")
-                    .await;
-            }
+            self.tell_guards_cannot_be_called(target).await;
         }
     }
 

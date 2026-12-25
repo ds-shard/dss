@@ -209,6 +209,9 @@ pub(crate) struct Expired {
 pub(crate) struct Law {
     /// Who knows of whose fresh crime, by (knower, doer), and until when. A doer knows its own.
     crimes: BTreeMap<(Serial, Serial), u64>,
+    /// Who saw a criminal attack, by (attacker, victim, witness), and until when it is fresh: a
+    /// murder is known to whoever saw this victim attacked, not to whoever saw another crime.
+    seen_attacks: BTreeMap<(Serial, Serial, Serial), u64>,
     aggressions: BTreeMap<(Serial, Serial), Aggression>,
     corpses: BTreeMap<Serial, CorpseRights>,
     callable_until: BTreeMap<Serial, u64>,
@@ -266,6 +269,34 @@ impl Law {
             self.crimes.insert((witness, doer), tick + CRIMINAL_TICKS);
         }
         news
+    }
+
+    /// `witnesses` saw `attacker`'s criminal attack on `victim` at `tick`.
+    fn saw_attack(
+        &mut self,
+        attacker: Serial,
+        victim: Serial,
+        witnesses: &BTreeSet<Serial>,
+        tick: u64,
+    ) {
+        for &witness in witnesses {
+            let seen = (attacker, victim, witness);
+            self.seen_attacks.insert(seen, tick + CRIMINAL_TICKS);
+        }
+    }
+
+    /// Whether `witness` saw at `tick`, or not long before, a criminal attack by `attacker` on
+    /// `victim`.
+    fn has_seen_attack(
+        &self,
+        witness: Serial,
+        attacker: Serial,
+        victim: Serial,
+        tick: u64,
+    ) -> bool {
+        self.seen_attacks
+            .get(&(attacker, victim, witness))
+            .is_some_and(|&until| until > tick)
     }
 
     /// How `target` looks to `viewer` at `tick` (ModernUO `MobileNotoriety`, without guilds
@@ -531,6 +562,7 @@ impl Law {
             keep
         });
         expired.criminals.extend(criminals);
+        self.seen_attacks.retain(|_, &mut until| until > tick);
         self.aggressions.retain(|&pair, a| {
             let keep = a.expires > tick;
             if !keep {
@@ -632,6 +664,9 @@ impl ShardState {
     pub(crate) async fn after_act(&mut self, doer: Serial, act: Act, other: Option<Serial>) {
         let news = act.criminal && {
             let witnesses = self.witnesses(doer, other);
+            if let Some(victim) = other {
+                self.law.saw_attack(doer, victim, &witnesses, self.tick);
+            }
             self.law.witnessed(doer, &witnesses, self.tick)
         };
         self.after_unseen_act(doer, act, other, news).await;
@@ -701,9 +736,9 @@ impl ShardState {
         self.refresh_notoriety(&changed).await;
     }
 
-    /// Who knows that `murderer` murdered `fallen`, just dead (RFC-0038 §6): the victim and the
-    /// people who see it fall, those of them who knew of a crime by `murderer` or saw it strike
-    /// the last blow. A blow struck inside the Labyrinth shows no crime (RFC-0033 invariant 5).
+    /// Who saw `murderer` murder `fallen`, just dead (RFC-0038 §6): the victim and the people who
+    /// see it fall, those of them who saw `murderer`'s crime against it or the last blow struck.
+    /// A blow struck inside the Labyrinth shows no crime (RFC-0033 invariant 5).
     fn witnesses_of_murder(
         &self,
         fallen: &MobileSnapshot,
@@ -728,7 +763,9 @@ impl ShardState {
             .chain([fallen.serial])
             .filter(|&witness| {
                 witness != murderer
-                    && (self.law.knows_criminal(witness, murderer, self.tick)
+                    && (self
+                        .law
+                        .has_seen_attack(witness, murderer, fallen.serial, self.tick)
                         || saw_the_blow.contains(&witness))
             })
             .collect()
@@ -758,8 +795,7 @@ impl ShardState {
         }
         self.refresh_notoriety(&changed).await;
         for mobile in expired.calls {
-            self.tell_mobile(mobile, "Guards can no longer be called on you.")
-                .await;
+            self.tell_guards_cannot_be_called(mobile).await;
         }
         for guard in self.guards.dismissed(&self.world, self.tick) {
             self.remove_from_others_view(guard).await;
@@ -785,6 +821,15 @@ impl ShardState {
             && guarded(&self.config.guarded, now.facet, now.pos)
         {
             self.tell_mobile(mobile, "Guards can now be called on you!")
+                .await;
+        }
+    }
+
+    /// Tells `mobile` that guards can no longer be called on it, unless it is a murderer: whoever
+    /// saw it kill can still call them.
+    pub(crate) async fn tell_guards_cannot_be_called(&self, mobile: Serial) {
+        if !knows_murderer(&self.world, mobile, mobile) {
+            self.tell_mobile(mobile, "Guards can no longer be called on you.")
                 .await;
         }
     }
