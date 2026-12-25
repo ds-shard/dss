@@ -112,11 +112,12 @@ pub(crate) fn orders(text: &str, word: Word, of: &[&str]) -> bool {
 
 /// Whether `text` says `word` and nothing else than who wants it, how politely, and `of` what.
 pub(crate) fn only_says(text: &str, word: Word, of: &[&str]) -> bool {
+    // Not "me": "vou me trocar" is about clothes.
     const AROUND: &[&str] = &[
         "eu", "quero", "queria", "vou", "vim", "gostaria", "preciso", "de", "por", "favor", "o",
-        "a", "os", "as", "me", "meu", "minha", "meus", "minhas", "todo", "toda", "todos", "todas",
+        "a", "os", "as", "meu", "minha", "meus", "minhas", "todo", "toda", "todos", "todas",
         "tudo", "agora", "i", "want", "need", "to", "would", "like", "please", "the", "my", "all",
-        "ll", "now",
+        "ll", "now", "will", "senhor", "senhora", "padre",
     ];
     let said = split(text);
     let mut asked = false;
@@ -307,6 +308,8 @@ mod tests {
             "vou trocar de arma",
             "preciso trocar de roupa",
             "boa troca",
+            "vou me trocar",
+            "Preciso me trocar!",
             "trocar?",
             "nunca trocar",
             "pedras",
