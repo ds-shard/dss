@@ -532,6 +532,38 @@ mod tests {
             wire,
             [0xBF, 0, 15, 0x4E, 0x58, 2, 0, 0, 0, 7, 0, 1, 3, 0, 2]
         );
+
+        let kinds = vec![
+            node(2, UiWidget::Column(Vec::new())),
+            node(3, UiWidget::Text("é".to_string())),
+            node(4, UiWidget::Bar { value: 1, max: 258 }),
+            node(5, UiWidget::Button("x".to_string())),
+        ];
+        let change = UiUpdate::Change {
+            window: 7,
+            changes: vec![
+                UiChange::Replace(node(1, UiWidget::Row(kinds))),
+                UiChange::Insert {
+                    parent: 2,
+                    at: 3,
+                    node: node(6, UiWidget::Countdown { seconds: 1 }),
+                },
+            ],
+        };
+        let wire = encode(&change).expect("encode");
+        #[rustfmt::skip]
+        let expected = [
+            0xBF, 0, 59, 0x4E, 0x58, 2, 0, 0, 0, 7, 0, 2,
+            1, 0, 1, 2, 0, 4,
+            0, 2, 1, 0, 0,
+            0, 3, 3, 0, 2, 0xC3, 0xA9,
+            0, 4, 4, 0, 0, 0, 1, 0, 0, 1, 2,
+            0, 5, 6, 0, 1, b'x',
+            2, 0, 2, 0, 3, 0, 6, 5, 0, 0, 0, 1,
+        ];
+        assert_eq!(wire, expected);
+        let close = encode(&UiUpdate::Close { window: 7 }).expect("encode");
+        assert_eq!(close, [0xBF, 0, 10, 0x4E, 0x58, 3, 0, 0, 0, 7]);
     }
 
     #[test]
@@ -539,6 +571,9 @@ mod tests {
         let press = UiEvent::Pressed { window: 7, node: 6 };
         let wire = encode_client_packet(&ClientPacket::Ui(press)).expect("encode");
         assert_eq!(wire, [0xBF, 0, 12, 0x4E, 0x59, 2, 0, 0, 0, 7, 0, 6]);
+        let closed = UiEvent::Closed { window: 7 };
+        let wire = encode_client_packet(&ClientPacket::Ui(closed)).expect("encode");
+        assert_eq!(wire, [0xBF, 0, 10, 0x4E, 0x59, 1, 0, 0, 0, 7]);
         for event in [press, UiEvent::Closed { window: u32::MAX }] {
             let wire = encode_client_packet(&ClientPacket::Ui(event)).expect("encode");
             assert_eq!(decode_client_packet(&wire), Ok(ClientPacket::Ui(event)));

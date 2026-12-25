@@ -89,6 +89,7 @@ mod replay;
 mod rift;
 mod rubble;
 mod session;
+mod sheets;
 pub mod skills_catalog;
 mod sky;
 mod smelting;

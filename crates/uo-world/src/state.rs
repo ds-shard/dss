@@ -201,6 +201,9 @@ pub(crate) struct ShardState {
     /// Simulation clock: ticks completed since the world was created (RFC-0008 §1). Facts
     /// are logged with the number of the tick they happened in.
     pub(crate) tick: u64,
+    /// The time that went by since the shard started, in ticks: those that ran and those skipped
+    /// after a stall. What a client counts by itself is counted by this, not by [`Self::tick`].
+    pub(crate) elapsed: u64,
     /// Player mobiles spawned for a session, whose facts are not logged.
     pub(crate) session_mobiles: SessionMobiles,
     /// The first tick whose batch could be neither appended nor covered by a checkpoint. While
@@ -390,6 +393,7 @@ impl ShardState {
             serial_to_session: BTreeMap::new(),
             commands_tx,
             tick,
+            elapsed: 0,
             session_mobiles: SessionMobiles::default(),
             lost_since: None,
             pending: Vec::new(),
