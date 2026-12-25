@@ -487,7 +487,7 @@ async fn duel(
 /// Ann says "essence 0" and the wind-up runs out. Only the casts run, so nothing else that a
 /// whole tick does touches the two.
 async fn cast_essence(state: &mut ShardState, ann: Serial) {
-    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    state.hear(ann, "essence 0").await;
     state.tick += crate::essences::ESSENCE_CAST_WINDUP_TICKS;
     state.run_essence_casts().await;
 }
@@ -785,7 +785,7 @@ async fn an_essence_cast_ends_with_its_caster_gone() -> Result<(), String> {
     let (mut state, ann, bob) = ann_casting_at_bob().await?;
     let full = hits(&state, bob);
     let soul = state.world.explorer_progress(ann).map(|p| p.soul_power);
-    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    state.hear(ann, "essence 0").await;
     state.handle_disconnect(SessionId(42)).await;
     state.tick += crate::essences::ESSENCE_CAST_WINDUP_TICKS;
     state.run_essence_casts().await;
@@ -1420,7 +1420,7 @@ async fn the_dead_for_good_earn_nothing_from_their_poison() -> Result<(), String
 async fn a_cast_at_someone_knocked_out_changes_nothing() -> Result<(), String> {
     let (mut state, _rx, ann, bob) = duel(uo_ecsr::EssenceColor::Red).await?;
     state.enlist_explorer(bob);
-    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    state.hear(ann, "essence 0").await;
     let fall = GameCommand::KnockoutMobile {
         mobile: bob,
         attacker: None,
@@ -1450,7 +1450,7 @@ async fn a_cast_under_way_ends_with_the_fall_of_its_caster() -> Result<(), Strin
     let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Red).await?;
     state.enlist_explorer(ann);
     let full = hits(&state, bob);
-    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    state.hear(ann, "essence 0").await;
     assert!(state.has_pending_essence_cast(ann));
     let poison = GameCommand::Poison {
         actor: bob,
@@ -1487,7 +1487,7 @@ async fn a_cast_under_way_ends_with_the_fall_of_its_caster() -> Result<(), Strin
 async fn an_essence_taken_out_during_its_cast_is_no_attack() -> Result<(), String> {
     let (mut state, ann, bob) = ann_casting_at_bob().await?;
     let full = hits(&state, bob);
-    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    state.hear(ann, "essence 0").await;
     let (essence, _) = state.world.held_essences(ann).map_err(|e| e.to_string())?[0];
     state
         .world
@@ -1527,12 +1527,12 @@ async fn an_essence_does_not_reach_whoever_is_out_of_sight() -> Result<(), Strin
     // The ridge runs along x = 12.
     stand(&mut state, ann, 9)?;
     stand(&mut state, bob, 15)?;
-    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    state.hear(ann, "essence 0").await;
     assert!(!state.has_pending_essence_cast(ann));
     assert_eq!(refusals(&mut rx), 1);
 
     stand(&mut state, bob, 7)?;
-    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    state.hear(ann, "essence 0").await;
     assert!(state.has_pending_essence_cast(ann), "in the open");
     stand(&mut state, bob, 15)?;
     state.tick += crate::essences::ESSENCE_CAST_WINDUP_TICKS;
@@ -1572,7 +1572,7 @@ async fn a_poison_bite_breaks_a_cast() -> Result<(), String> {
         level: 0,
     };
     state.apply_command(poison).map_err(|e| format!("{e:?}"))?;
-    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    state.hear(ann, "essence 0").await;
     assert!(state.has_pending_essence_cast(ann));
     state.poison_pulse(ann, 1, Some(bob), false).await;
     assert!(!state.has_pending_essence_cast(ann));
@@ -1586,11 +1586,11 @@ async fn a_poison_bite_breaks_a_cast() -> Result<(), String> {
 async fn an_essence_said_again_does_not_start_over() -> Result<(), String> {
     let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Red).await?;
     let full = hits(&state, bob);
-    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    state.hear(ann, "essence 0").await;
     state.tick += crate::essences::ESSENCE_CAST_WINDUP_TICKS - 1;
     state.run_essence_casts().await;
     assert_eq!(hits(&state, bob), full, "not yet");
-    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    state.hear(ann, "essence 0").await;
     assert_eq!(told_ann(&mut rx), ["You are already invoking an essence."]);
     state.tick += 1;
     state.run_essence_casts().await;
@@ -1608,7 +1608,7 @@ async fn an_essence_strikes_only_in_war_mode() -> Result<(), String> {
     };
     state.apply_command(peace).map_err(|e| format!("{e:?}"))?;
     assert_eq!(state.world.combatant(ann), Some(bob), "still her foe");
-    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    state.hear(ann, "essence 0").await;
     assert!(!state.has_pending_essence_cast(ann));
     let refused = ["You must be in war mode to invoke that essence."];
     assert_eq!(told_ann(&mut rx), refused);
@@ -1616,7 +1616,7 @@ async fn an_essence_strikes_only_in_war_mode() -> Result<(), String> {
     // Nor when she makes peace while it winds up, and that is no attack.
     let full = hits(&state, bob);
     state.handle_war_mode(SessionId(42), true).await;
-    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    state.hear(ann, "essence 0").await;
     assert!(state.has_pending_essence_cast(ann));
     state.handle_war_mode(SessionId(42), false).await;
     state.tick += crate::essences::ESSENCE_CAST_WINDUP_TICKS;

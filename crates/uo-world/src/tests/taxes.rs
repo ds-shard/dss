@@ -49,6 +49,7 @@ async fn a_residence_year_owes_the_crown_and_the_collector_takes_stones() -> Res
         .ok_or("a character")?;
     state.ensure_backpack(ann);
     state.enlist_explorer(ann);
+    super::exchange::attach_session(&mut state, SessionId(7), ann);
     state.run_tick(0.05).await;
     let set_entered = |state: &mut ShardState, cycles: u32| -> Result<(), String> {
         let mut progress = state
@@ -79,7 +80,7 @@ async fn a_residence_year_owes_the_crown_and_the_collector_takes_stones() -> Res
     state.count_residence(ann).await;
     assert_eq!(owed(&mut state)?, Some(2 * ANNUAL_TAX), "two years unpaid");
 
-    state.hear_collector(ann, "pay tax").await;
+    state.hear(ann, "pay tax").await;
     assert_eq!(owed(&mut state)?, Some(2 * ANNUAL_TAX), "no stones carried");
     assert!(state.ensure_builtin_type(crate::floor1::MAGIC_STONE));
     let (pack, _) = state.backpack_of(ann).ok_or("a pack")?;
@@ -88,18 +89,24 @@ async fn a_residence_year_owes_the_crown_and_the_collector_takes_stones() -> Res
         .world
         .gather(ann, crate::floor1::MAGIC_STONE, 300, pack, None, spot)
         .map_err(|e| e.to_string())?;
-    for asked in ["Do I have to pay the tax", "pay tax?", "tax"] {
-        state.hear_collector(ann, asked).await;
+    for asked in [
+        "Do I have to pay the tax",
+        "pay tax?",
+        "tax",
+        "o imposto está pago",
+        "vou pagar o imposto do Beto",
+    ] {
+        state.hear(ann, asked).await;
         assert_eq!(owed(&mut state)?, Some(2 * ANNUAL_TAX), "{asked}");
     }
-    state.hear_collector(ann, "I'll pay my tax").await;
+    state.hear(ann, "Vou pagar meu imposto").await;
     assert_eq!(owed(&mut state)?, Some(200), "300 of 500 paid");
     assert!(state.world.item_stack(stones).is_err(), "the pile is gone");
     let stones = state
         .world
         .gather(ann, crate::floor1::MAGIC_STONE, 250, pack, None, spot)
         .map_err(|e| e.to_string())?;
-    state.hear_collector(ann, "pay tax").await;
+    state.hear(ann, "pay tax").await;
     assert_eq!(owed(&mut state)?, None, "paid off");
     assert_eq!(state.world.item_stack(stones).map(|s| s.amount), Ok(50));
     Ok(())
@@ -163,10 +170,10 @@ async fn a_tax_half_paid_outlives_a_restart() -> Result<(), String> {
         to: Point3D::new(post.x, post.y + dy, post.z),
     };
     run(&mut state, stand(ann, 5))?;
-    state.hear_collector(ann, "pay tax").await;
+    state.hear(ann, "pay tax").await;
     assert_eq!(state.world.owes(ann, polity), Ok(Some(250)), "too far off");
     run(&mut state, stand(ann, 4))?;
-    state.hear_collector(ann, "pay tax").await;
+    state.hear(ann, "pay tax").await;
     assert_eq!(state.world.owes(ann, polity), Ok(Some(150)));
     state.run_tick(0.05).await;
 

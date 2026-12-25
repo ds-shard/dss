@@ -114,8 +114,8 @@ A change is a `u8` and: `1` replace, a widget that takes the place of the one wi
 
 What a player can do with what it points at (`crates/uo-world/src/context_menu.rs`, codec in `crates/uo-protocol/src/context_menu.rs`). It is there so that nothing depends on knowing a word or on guessing what a double click does.
 
-- **A menu gives no new power.** Each entry goes to the system that already does the thing for a double click, a word said aloud, a drag or a target, with its refusals, its commands and its messages. The word is not said aloud: nobody around hears it, and it costs no breath.
-- **A menu is worked out twice**, when it is asked for and when an entry is picked, and nothing of it is kept. A pick of what is no longer on offer, or is grey, does nothing and says so.
+- **A menu gives no new power.** What a player also asks aloud is a request of the one it points at, and whether it is answered is decided as for the word (RFC-0052); nobody around hears it, and it costs no breath. Every other entry goes to the system that already does the thing for a double click, a drag or a target, with its refusals, its commands and its messages.
+- **A menu is worked out twice**, when it is asked for and when an entry is picked, and nothing of it is kept. A pick of what is no longer on offer, or is grey, does nothing.
 - **Grey** is what only waits for the player to come nearer, get off a mount or free a layer. What its character could not tell is not on the menu: a shape in the dark offers what any shape does. Nor is a crime: an innocent cannot be attacked from a menu, only in war mode. It lists only what this player could do, so an animal beyond its skill has no "Tame".
 - **`0x08` in the flags of `0xA9`** turns menus on in the client.
 - **Client to server:** `0xBF` `0x13` asks for a menu (serial); `0xBF` `0x15` picks an entry (serial, index `u16`).

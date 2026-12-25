@@ -183,6 +183,10 @@ async fn a_classic_client_gets_what_it_has_words_for() -> Result<(), String> {
         return Err(format!("a menu, not {packets:?}"));
     };
     assert_eq!(*serial, vendor);
+    assert!(
+        entries.len() < in_words.len(),
+        "it has no text for the rest"
+    );
     let first: Vec<_> = entries.iter().take(2).map(|e| (e.label, e.index)).collect();
     let sells = [(3_006_103, number("Buy")), (3_006_104, number("Sell"))];
     assert_eq!(first, sells);
@@ -233,9 +237,8 @@ async fn trade_needs_no_word() -> Result<(), String> {
     stands(&mut state, ann, 15)?;
     let far = reads(&mut state, &mut rx, vendor).await?;
     assert_eq!(far[..2], ["(Buy)", "(Sell)"]);
-    let refused = picks(&mut state, &mut rx, vendor, "Buy").await?;
-    assert_eq!(texts(&refused), ["You cannot do that now."]);
-    assert_eq!(refused.len(), 1);
+    let unheard = picks(&mut state, &mut rx, vendor, "Buy").await?;
+    assert_eq!(unheard, []);
     Ok(())
 }
 
@@ -434,5 +437,31 @@ async fn the_fallen_do_nothing_from_a_menu_either() -> Result<(), String> {
     let opened = picks(&mut state, &mut rx, ann, "Open backpack").await?;
     let opens = |packet: &ServerPacket| matches!(packet, ServerPacket::OpenContainer { .. });
     assert!(opened.iter().any(opens), "{opened:?}");
+    Ok(())
+}
+
+/// An explorer finds what the shard keeps for it on its own menu, and the officer what it is for.
+#[tokio::test]
+async fn nothing_asks_for_a_command_one_has_to_know() -> Result<(), String> {
+    let (mut state, mut rx, ann) = plaza().await?;
+    let own = reads(&mut state, &mut rx, ann).await?;
+    let says = [
+        "Open backpack",
+        "Open paperdoll",
+        "How you stand",
+        "The Labyrinth's hours",
+        "Your bestiary",
+        "What you were told",
+        "Your dead",
+    ];
+    assert_eq!(own, says);
+    let stands = picks(&mut state, &mut rx, ann, "How you stand").await?;
+    assert!(!texts(&stands).is_empty(), "{stands:?}");
+    let officer = named(&state, "Gwen the guild officer")?;
+    let says = reads(&mut state, &mut rx, officer).await?;
+    let asked = ["Hand in evidence", "Ask for news", "Ask what they do"];
+    assert_eq!(says, [&asked[..], &["Open paperdoll", "Examine"]].concat());
+    let help = picks(&mut state, &mut rx, officer, "Ask what they do").await?;
+    assert!(!texts(&help).is_empty(), "{help:?}");
     Ok(())
 }

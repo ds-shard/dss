@@ -52,6 +52,7 @@ mod planned;
 mod plaza;
 mod portals;
 mod repairs;
+mod requests;
 mod rescue;
 mod rift;
 mod rubble;

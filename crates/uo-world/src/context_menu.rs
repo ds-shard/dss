@@ -2,30 +2,30 @@
 //! at, and doing it.
 //!
 //! A menu is a list of [`Act`]s, worked out from the world when it is asked for and again when one
-//! is picked, so a pick does nothing that was not on offer at that moment. An act is no new power:
-//! each goes to the system that already does it for a double click, a word said aloud or a target,
-//! with the same refusals, commands and messages. The menu only says that it can be done, to who
-//! did not know the word.
+//! is picked, so a pick does nothing that was not on offer at that moment. An act is no new power.
+//! What one asks of somebody, of a pet or of the shard is a [`Request`] of the one pointed at
+//! (RFC-0052); the rest goes to the system that does it for a double click, a drag or a target. The
+//! menu only says that it can be done, to who did not know the word.
 //!
 //! An act that waits only for the player to come nearer, or to have a hand free, is on the menu in
 //! grey. What its character could not tell is not on it: a shape in the dark (`senses.rs`) offers
 //! what any shape does.
 
-use uo_ecsr::{
-    GameCommand, ItemRoot, MobileSnapshot, PetOrder, SCRUTINIZE_MAX_RANGE, TAUNT_RANGE, mount_item,
-};
+use uo_ecsr::{ItemRoot, MobileSnapshot, SCRUTINIZE_MAX_RANGE, TAUNT_RANGE, mount_item};
 use uo_net::SessionId;
-use uo_protocol::{LiftRejectReason, Menu, MenuEntry, PartyRequest, ServerPacket, TargetFlags};
+use uo_protocol::{LiftRejectReason, Menu, MenuEntry, PartyRequest, ServerPacket};
 use uo_types::{Capabilities, Layer, Notoriety, Point3D, Serial};
 
 use crate::food::Potion;
-use crate::npcs::{self, NpcRole};
+use crate::npcs::NpcRole;
+use crate::pets::Spoken;
+use crate::requests::{Request, Want};
 use crate::state::ShardState;
 use crate::status::has_paperdoll;
-use crate::targeting::{Picked, Purpose};
+use crate::targeting::Picked;
 use crate::uses::{self, ItemUse};
-use crate::{containers, exchange, gains, inn_temple, law, packs, repairs, stables};
-use crate::{mounts, taming, taxes, vendors};
+use crate::windows::Window;
+use crate::{containers, gains, mounts, npcs, packs, taming};
 
 /// What a player reads when it picks what is there no more, or in grey.
 const NOT_NOW: &str = "You cannot do that now.";
@@ -44,7 +44,7 @@ macro_rules! acts {
 
         /// Every act: what it is called, and the client's own text for it where it has one, for
         /// menus in the classic form.
-        const ACTS: &[(Act, &str, Option<u32>)] = &[
+        pub(crate) const ACTS: &[(Act, &str, Option<u32>)] = &[
             $((Act::$act, $text, acts!(@cliloc $($cliloc)?)),)+
         ];
     };
@@ -122,7 +122,9 @@ acts! {
     /// Rests with an innkeeper.
     Rest: "Rest here";
     /// Has a priest mend a knockout.
-    Recover: "Recover from a knockout";
+    Recover: "Pay to recover from a knockout";
+    /// Hears what a priest takes to mend a knockout.
+    PriceToRecover: "Ask what recovering costs";
     /// Hears what a priest takes to remove an essence.
     LoseEssence: "Ask about removing an essence";
     /// Hears what one owes the Crown.
@@ -130,22 +132,42 @@ acts! {
     /// Pays the Crown.
     PayTax: "Pay your tax";
     /// Changes magic stones into gold.
-    Exchange: "Exchange magic stones";
+    Exchange: "Exchange magic stones for gold";
+    /// Hears what magic stones are worth.
+    PriceOfStones: "Ask what magic stones are worth";
     /// Hands in evidence of a crime.
     Evidence: "Hand in evidence";
     /// Has a blacksmith mend metal gear.
     Repair: "Have something mended";
     /// Leaves a pet with a stablemaster.
     Stable: "Stable a pet", 3_006_126;
+    /// Hears what a stablemaster takes to keep a pet.
+    PriceToStable: "Ask what stabling costs";
     /// Takes one's pets back from a stablemaster.
     Claim: "Claim your pets", 3_006_127;
     /// Hears a townsperson's news (RFC-0038 §8).
     News: "Ask for news", 3_006_146;
+    /// Hears what somebody the shard plays does for people.
+    Help: "Ask what they do";
+    /// Offers magic stones to the monument that opens a rift.
+    Offer: "Offer magic stones";
+    /// Hears what the monument takes.
+    PriceToOffer: "Ask what it asks for";
+    /// Sees the hours of the Labyrinth.
+    Hours: "The Labyrinth's hours";
+    /// Sees how one stands as an explorer.
+    Progress: "How you stand";
+    /// Reads one's bestiary.
+    Bestiary: "Your bestiary";
+    /// Reads of the dead of one's account.
+    Epitaphs: "Your dead";
+    /// Reads the tales one was told.
+    Tales: "What you were told";
 }
 
 impl Act {
     /// Its number on the wire: from 1, by its place in [`ACTS`].
-    fn index(self) -> u16 {
+    pub(crate) fn index(self) -> u16 {
         let place = ACTS.iter().position(|&(act, ..)| act == self);
         place
             .and_then(|place| u16::try_from(place + 1).ok())
@@ -166,29 +188,90 @@ impl Act {
         )
     }
 
-    /// For what is asked of somebody the shard plays: what to say to have it, and how near.
-    const fn asked_of(self) -> Option<(NpcRole, &'static str, u16)> {
+    /// What it asks for, when it is one of the things a player also says aloud (RFC-0052).
+    pub(crate) const fn request(self) -> Option<Request> {
         Some(match self {
-            Self::Bank => (NpcRole::Banker, "bank", npcs::BANKER_RANGE),
-            Self::Balance => (NpcRole::Banker, "balance", npcs::BANKER_RANGE),
-            Self::Rest => (NpcRole::Innkeeper, "rest", inn_temple::INN_TEMPLE_RANGE),
-            Self::Recover => (NpcRole::Priest, "recover", inn_temple::INN_TEMPLE_RANGE),
-            Self::LoseEssence => (NpcRole::Priest, "remove", inn_temple::INN_TEMPLE_RANGE),
-            Self::HearTax => (NpcRole::TaxCollector, "tax", taxes::COLLECTOR_RANGE),
-            Self::PayTax => (NpcRole::TaxCollector, "pay tax", taxes::COLLECTOR_RANGE),
-            Self::Exchange => (
-                NpcRole::ExchangeBroker,
-                "exchange",
-                exchange::EXCHANGE_RANGE,
-            ),
-            Self::Evidence => (NpcRole::GuildOfficer, "evidence", law::EVIDENCE_RANGE),
-            Self::Repair => (NpcRole::Blacksmith, "repair", repairs::BLACKSMITH_RANGE),
-            Self::Stable => (NpcRole::Stablemaster, "stable", stables::STABLEMASTER_RANGE),
-            Self::Claim => (NpcRole::Stablemaster, "claim", stables::STABLEMASTER_RANGE),
+            Self::Follow => told(Spoken::FollowMe),
+            Self::Guard => told(Spoken::Guard),
+            Self::Kill => told(Spoken::Attack),
+            Self::Stay => told(Spoken::Stay),
+            Self::Stop => told(Spoken::Stop),
+            Self::Release => told(Spoken::Release),
+            Self::Buy => Request::Buy,
+            Self::Sell => Request::Sell,
+            Self::Bank => Request::OpenBank,
+            Self::Balance => Request::TellBalance,
+            Self::Rest => Request::Rest,
+            Self::Recover => Request::Recover(Want::Deal),
+            Self::PriceToRecover => Request::Recover(Want::Price),
+            Self::LoseEssence => Request::Remove(None),
+            Self::HearTax => Request::Tax(Want::Price),
+            Self::PayTax => Request::Tax(Want::Deal),
+            Self::Exchange => Request::Exchange(Want::Deal),
+            Self::PriceOfStones => Request::Exchange(Want::Price),
+            Self::Evidence => Request::Accuse,
+            Self::Repair => Request::Repair,
+            Self::Stable => Request::Stable(Want::Deal),
+            Self::PriceToStable => Request::Stable(Want::Price),
+            Self::Claim => Request::Claim { named: None },
+            Self::News => Request::News,
+            Self::Help => Request::Help,
+            Self::Offer => Request::Offer(Want::Deal),
+            Self::PriceToOffer => Request::Offer(Want::Price),
+            Self::Hours => Request::Show(Window::Labyrinth),
+            Self::Progress => Request::Show(Window::Progress),
+            Self::Bestiary => Request::Show(Window::Bestiary),
+            Self::Epitaphs => Request::Show(Window::Epitaphs),
+            Self::Tales => Request::Show(Window::Tales),
             _ => return None,
         })
     }
 }
+
+/// An order to the pet pointed at.
+const fn told(order: Spoken) -> Request {
+    Request::Order { named: None, order }
+}
+
+/// What may be asked of somebody the shard plays, in the order a menu lists it.
+const SERVICES: [Act; 19] = [
+    Act::Buy,
+    Act::Sell,
+    Act::Bank,
+    Act::Balance,
+    Act::Rest,
+    Act::Recover,
+    Act::PriceToRecover,
+    Act::LoseEssence,
+    Act::HearTax,
+    Act::PayTax,
+    Act::Exchange,
+    Act::PriceOfStones,
+    Act::Evidence,
+    Act::Repair,
+    Act::Stable,
+    Act::PriceToStable,
+    Act::Claim,
+    Act::News,
+    Act::Help,
+];
+/// What may be asked of a pet.
+const ORDERS: [Act; 6] = [
+    Act::Follow,
+    Act::Guard,
+    Act::Kill,
+    Act::Stay,
+    Act::Stop,
+    Act::Release,
+];
+/// What the shard keeps for an explorer to read.
+const RECORDS: [Act; 5] = [
+    Act::Progress,
+    Act::Hours,
+    Act::Bestiary,
+    Act::Tales,
+    Act::Epitaphs,
+];
 
 /// The acts on a menu, in order, each with whether it can be done now.
 type Offers = Vec<(Act, bool)>;
@@ -240,6 +323,14 @@ impl ShardState {
         let Some(&own) = self.session_to_serial.get(&session) else {
             return;
         };
+        let place = usize::from(index).checked_sub(1);
+        if let Some(&(act, ..)) = place.and_then(|place| ACTS.get(place))
+            && let Some(request) = act.request()
+        {
+            // Whether anybody answers is not for a menu to say.
+            self.ask(own, request, Some(serial)).await;
+            return;
+        }
         let offers = self.offers(session, serial);
         let picked = offers.iter().find(|(act, _)| act.index() == index);
         let Some(&(act, true)) = picked else {
@@ -273,7 +364,9 @@ impl ShardState {
             }
         };
         if self.world.dead(own).is_some() {
-            offers.retain(|&(act, _)| act == Act::Paperdoll);
+            offers.retain(|&(act, _)| {
+                act == Act::Paperdoll || matches!(act.request(), Some(Request::Show(_)))
+            });
         }
         offers
     }
@@ -305,6 +398,11 @@ impl ShardState {
             });
             if let Some(act) = act {
                 offers.push((act, self.usable_graphic(own, item).is_some()));
+            }
+        }
+        if self.world.is_explorer(own) && self.is_the_monument(item) {
+            for act in [Act::Offer, Act::PriceToOffer] {
+                offers.push((act, self.by_the_monument(own, Some(item))));
             }
         }
         let worn = self.world.worn_items(own).unwrap_or_default();
@@ -356,6 +454,9 @@ impl ShardState {
         if self.parties.of(me.serial).is_some() {
             offers.push((Act::LeaveParty, true));
         }
+        if self.world.is_explorer(me.serial) {
+            offers.extend(RECORDS.map(|act| (act, true)));
+        }
         offers
     }
 
@@ -368,7 +469,7 @@ impl ShardState {
         let mut fair_game = !made_out;
         if made_out {
             if let Some(npc) = npcs::rule_of(&self.world, &self.config.npcs, serial) {
-                offers.extend(self.npc_offers(me, serial, npc, away));
+                offers.extend(self.npc_offers(own, serial, npc));
             } else if self.world.controlled_by(serial) == Some(own) {
                 offers.extend(self.pet_offers(me, it, away));
             } else if self.world.creature(serial).is_some() {
@@ -409,55 +510,21 @@ impl ShardState {
         offers
     }
 
-    /// What a player can ask of somebody the shard plays.
-    fn npc_offers(
-        &self,
-        me: &MobileSnapshot,
-        serial: Serial,
-        npc: &npcs::NpcSpawn,
-        away: u16,
-    ) -> Offers {
-        let explorer = self.world.is_explorer(me.serial);
-        let acts: &[Act] = match npc.role {
-            Some(NpcRole::Banker) => &[Act::Bank, Act::Balance],
-            Some(NpcRole::Innkeeper) if explorer => &[Act::Rest],
-            Some(NpcRole::Priest) if explorer => &[Act::Recover, Act::LoseEssence],
-            Some(NpcRole::TaxCollector) if explorer => &[Act::HearTax, Act::PayTax],
-            Some(NpcRole::ExchangeBroker) => &[Act::Exchange],
-            Some(NpcRole::GuildOfficer) => &[Act::Evidence],
-            Some(NpcRole::Blacksmith) => &[Act::Repair],
-            Some(NpcRole::Stablemaster) => &[Act::Stable, Act::Claim],
-            _ => &[],
-        };
+    /// What `own` can ask of somebody the shard plays.
+    fn npc_offers(&self, own: Serial, serial: Serial, npc: &npcs::NpcSpawn) -> Offers {
         let mut offers = Offers::new();
-        for &act in acts {
-            // Asked aloud, the nearest of them answers, so only that one is asked from a menu.
-            let answers = act.asked_of().is_some_and(|(role, _, range)| {
-                npcs::near(
-                    &self.world,
-                    &self.config.npcs,
-                    role,
-                    me.facet,
-                    me.pos,
-                    range,
-                )
-                .first()
-                    == Some(&serial)
-            });
-            offers.push((act, answers));
-        }
-        if npc.role == Some(NpcRole::Vendor) {
-            let near = away <= vendors::VENDOR_RANGE;
-            if !npc.sells.is_empty() {
-                offers.push((Act::Buy, near));
+        for act in SERVICES {
+            let Some(request) = act.request() else {
+                continue;
+            };
+            // Who sells nothing says so when asked aloud; a menu need not list it.
+            let has_wares = npc.role != Some(NpcRole::Vendor) || !npc.sells.is_empty();
+            if self.does(serial, &request)
+                && (!request.is_for_explorers() || self.world.is_explorer(own))
+                && (act != Act::Buy || has_wares)
+            {
+                offers.push((act, self.answers(own, &request, serial)));
             }
-            if !npc.buys.is_empty() {
-                offers.push((Act::Sell, near));
-            }
-        }
-        let teller = self.nearest_townsperson(me.serial);
-        if teller.is_some_and(|(teller, _)| teller == serial) {
-            offers.push((Act::News, true));
         }
         offers
     }
@@ -473,14 +540,7 @@ impl ShardState {
         if packs::is_pack_animal(it.body) {
             offers.push((Act::AnimalPack, self.carries_for(me.serial, it.serial)));
         }
-        for act in [
-            Act::Follow,
-            Act::Guard,
-            Act::Kill,
-            Act::Stay,
-            Act::Stop,
-            Act::Release,
-        ] {
+        for act in ORDERS {
             offers.push((act, hears));
         }
         offers
@@ -535,19 +595,6 @@ impl ShardState {
             Act::Grapple => self.grapple_target_pick(session, picked).await,
             Act::Shove => self.shove_target_pick(session, None, picked).await,
             Act::Tame => self.tame_target(session, picked).await,
-            Act::Follow => self.order_pet(own, serial, PetOrder::Follow(own)),
-            Act::Guard => self.order_pet(own, serial, PetOrder::Guard),
-            Act::Stay => self.order_pet(own, serial, PetOrder::Stay),
-            Act::Stop => self.order_pet(own, serial, PetOrder::Stop),
-            Act::Kill => {
-                let purpose = Purpose::PetOrder {
-                    attack: true,
-                    pet: Some(serial),
-                };
-                self.ask_target(session, purpose, TargetFlags::Harmful, false)
-                    .await;
-            }
-            Act::Release => self.release_pets(own, vec![serial]).await,
             Act::Invite => self.party_invite_target(session, picked).await,
             Act::Expel => {
                 self.handle_party_request(session, PartyRequest::Remove(serial))
@@ -557,45 +604,9 @@ impl ShardState {
                 self.handle_party_request(session, PartyRequest::Remove(own))
                     .await;
             }
-            Act::Buy => self.offer_wares(session, own, serial).await,
-            Act::Sell => self.offer_to_buy(session, own, serial).await,
-            Act::News => self.hear_news(own, "news").await,
-            Act::Bank
-            | Act::Balance
-            | Act::Rest
-            | Act::Recover
-            | Act::LoseEssence
-            | Act::HearTax
-            | Act::PayTax
-            | Act::Exchange
-            | Act::Evidence
-            | Act::Repair
-            | Act::Stable
-            | Act::Claim => {
-                if let Some((role, word, _)) = act.asked_of() {
-                    self.ask_of(session, own, role, word).await;
-                }
-            }
+            // What is asked for goes by `ask`, and never comes here.
+            _ => debug_assert!(act.request().is_some(), "{act:?} does nothing"),
         }
-    }
-
-    /// Has whoever of `role` is nearest hear `word` from `own`, which is not said aloud.
-    async fn ask_of(&mut self, session: SessionId, own: Serial, role: NpcRole, word: &str) {
-        match role {
-            NpcRole::Banker => self.hear(session, own, word).await,
-            NpcRole::Innkeeper => self.hear_innkeeper(own, word).await,
-            NpcRole::Priest => self.hear_priest(own, word).await,
-            NpcRole::TaxCollector => self.hear_collector(own, word).await,
-            NpcRole::ExchangeBroker => self.hear_exchange(own, word).await,
-            NpcRole::GuildOfficer => self.hear_evidence(session, own, word).await,
-            NpcRole::Blacksmith => self.hear_blacksmith(session, own, word).await,
-            NpcRole::Stablemaster => self.hear_stablemaster(session, own, word).await,
-            NpcRole::Vendor | NpcRole::Healer => {}
-        }
-    }
-
-    fn order_pet(&mut self, master: Serial, pet: Serial, order: PetOrder) {
-        let _ = self.apply_command(GameCommand::OrderPet { master, pet, order });
     }
 
     /// Lifts `item` and at once puts it where `act` says, as a drag does in two steps.

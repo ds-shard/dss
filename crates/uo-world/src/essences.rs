@@ -22,6 +22,7 @@ use crate::combat::retaliation;
 use crate::death::Cause;
 use crate::physical_verbs::in_sight;
 use crate::state::ShardState;
+use crate::words;
 
 /// Brief wind-up ticks before an essence active lands: 0.2 s at 20 Hz, interruptible by
 /// `Shove`, `Throw`, or damage (poison's too) via [`ShardState::interrupt_execution`].
@@ -124,7 +125,7 @@ pub(crate) fn parse_essence_speech(text: &str) -> Option<(usize, u8)> {
     let stripped = trimmed.strip_prefix('[').unwrap_or(trimmed);
     let mut parts = stripped.split_whitespace();
     let keyword = parts.next()?;
-    if !keyword.eq_ignore_ascii_case("essence") {
+    if !["essencia", "essence"].contains(&words::plain(keyword).as_str()) {
         return None;
     }
     let idx: usize = parts.next()?.parse().ok()?;
@@ -293,18 +294,8 @@ impl ShardState {
         }
     }
 
-    /// Speech entry point for essence active casting (`[essence <idx> [slot]` or
-    /// `essence <idx> [slot]`).
-    pub(crate) async fn hear_essence(&mut self, session: SessionId, explorer: Serial, text: &str) {
-        let Some((idx, active_slot)) = parse_essence_speech(text) else {
-            return;
-        };
-        if self.world.dead(explorer).is_some()
-            || self.world.downed(explorer).is_some()
-            || self.world.permadead(explorer).is_some()
-        {
-            return;
-        }
+    /// `explorer` begins to cast the essence it holds in `idx` by its power `active_slot`.
+    pub(crate) async fn cast_held(&mut self, explorer: Serial, idx: usize, active_slot: u8) {
         // Said again, it neither starts the wind-up over nor aims it at somebody else.
         if self.essence_casts.pending.contains_key(&explorer) {
             self.tell_mobile(explorer, "You are already invoking an essence.")
@@ -387,7 +378,6 @@ impl ShardState {
                 due_tick: self.tick.saturating_add(ESSENCE_CAST_WINDUP_TICKS),
             },
         );
-        let _ = session;
     }
 
     /// Why no essence of `caster` strikes `target` now, asked as the cast begins and as it
@@ -761,6 +751,8 @@ mod tests {
     fn parses_essence_speech_commands() {
         assert_eq!(parse_essence_speech("essence 0"), Some((0, 0)));
         assert_eq!(parse_essence_speech("[essence 1"), Some((1, 0)));
+        assert_eq!(parse_essence_speech("Essência 1 2"), Some((1, 2)));
+        assert_eq!(parse_essence_speech("[essencia 0"), Some((0, 0)));
         assert_eq!(parse_essence_speech("[ESSENCE 0 2"), Some((0, 2)));
         assert_eq!(parse_essence_speech("  essence  3  1  "), Some((3, 1)));
         assert_eq!(parse_essence_speech("essence"), None);
