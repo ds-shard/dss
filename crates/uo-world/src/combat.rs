@@ -150,12 +150,13 @@ impl Combat {
     /// combatant is gone, offline, knocked out, elsewhere or past [`CHASE_RANGE`], or no way leads
     /// to it. One that loses its nerve runs ([`Footwork::runs`]), and one that shares its tile
     /// steps off it between swings. A creature that swings first turns to face its combatant when
-    /// it does not.
+    /// it does not. One that winds up a cast, as `casts` tells, stands and does nothing else.
     pub(crate) fn due(
         &mut self,
         world: &EcsrWorld,
         terrain: Option<&ClientData>,
         tick: u64,
+        casts: impl Fn(Serial) -> bool,
     ) -> Vec<Action> {
         let fighters = world.combatants();
         let fighting = |serial: &Serial| {
@@ -172,6 +173,9 @@ impl Combat {
                 continue;
             };
             if !me.standing || !me.online || (!me.creature && !me.war_mode) {
+                continue;
+            }
+            if me.creature && casts(attacker) {
                 continue;
             }
             let target = Fighter::read(world, defender).filter(|target| {
@@ -282,6 +286,11 @@ impl Combat {
     fn stands(&self, world: &EcsrWorld, creature: Serial, tick: u64) -> Option<MobileSnapshot> {
         let due = self.footwork.is_due(creature, tick);
         due.then(|| world.mobile_snapshot(creature).ok()).flatten()
+    }
+
+    /// Whether `creature` is running from its foe at `tick`.
+    pub(crate) fn is_running(&self, creature: Serial, tick: u64) -> bool {
+        self.footwork.is_running(creature, tick)
     }
 
     /// `creature`, that fought nobody, noticed somebody at `tick`: it needs a moment before it
@@ -559,7 +568,7 @@ impl ShardState {
 
     /// Plays the fights for one tick (RFC-0023): the attacks of aggressive creatures provoked
     /// since the last tick (RFC-0020 §5), the creatures that turn on another foe (RFC-0051),
-    /// then the swings, chases and give-ups the combat planner has due. Blows, chase steps and changes of combatant go through
+    /// those that begin a cast, then the swings, chases and give-ups the combat planner has due. Blows, chase steps and changes of combatant go through
     /// [`Self::apply_command`], so they are logged and replayed; a miss changes nothing and is
     /// only shown.
     pub(crate) async fn run_combat(&mut self) {
@@ -582,7 +591,11 @@ impl ShardState {
         }
         self.run_threats().await;
         let terrain = self.config.terrain.clone();
-        let actions = self.combat.due(&self.world, terrain.as_deref(), tick);
+        self.begin_creature_casts().await;
+        let casts = |mobile| self.essence_casts.is_casting(mobile);
+        let actions = self
+            .combat
+            .due(&self.world, terrain.as_deref(), tick, casts);
         for action in actions {
             match action {
                 // An earlier blow of this tick ended the fight: one of the two fell. A swing
@@ -787,7 +800,7 @@ impl ShardState {
         self.announce_hits(&struck).await;
         if damage > 0 {
             self.slip_bandage(defender).await;
-            let _ = self.interrupt_execution(defender).await;
+            self.flinch(defender).await;
         }
         if let Some(level) = self.venom_of(&swinger)
             && poison::venom_lands(attacker, self.tick)
@@ -1030,19 +1043,19 @@ mod tests {
         world.set_combatant(a, Some(b)).expect("attack");
         let mut combat = Combat::default();
         assert!(
-            combat.due(&world, None, 10).is_empty(),
+            combat.due(&world, None, 10, |_| false).is_empty(),
             "peace mode never swings"
         );
 
         world.set_war_mode(a, true).expect("war");
-        let actions = combat.due(&world, None, 10);
+        let actions = combat.due(&world, None, 10, |_| false);
         assert!(matches!(
             actions.as_slice(),
             [Action::Swing { attacker, defender, .. }] if *attacker == a && *defender == b
         ));
         assert_eq!(combat.next_swing(a), Some(10 + swing_ticks(100, 50)));
         assert!(
-            combat.due(&world, None, 11).is_empty(),
+            combat.due(&world, None, 11, |_| false).is_empty(),
             "the next swing waits"
         );
 
@@ -1051,7 +1064,7 @@ mod tests {
         world.set_war_mode(a, true).expect("war");
         let mut combat = Combat::default();
         assert!(
-            combat.due(&world, None, 10).is_empty(),
+            combat.due(&world, None, 10, |_| false).is_empty(),
             "a player never chases"
         );
     }
@@ -1072,15 +1085,20 @@ mod tests {
             world.set_combatant(fighter, Some(fallen)).expect("aims");
         }
         assert_eq!(
-            combat.due(&world, None, 10),
+            combat.due(&world, None, 10, |_| false),
             vec![Action::GiveUp(creature)],
             "the player waits to execute"
         );
         world.revive_downed(fallen, player, 20).expect("up");
-        assert!(combat.due(&world, None, 20).iter().any(|action| matches!(
-            action,
-            Action::Swing { attacker, .. } if *attacker == player
-        )));
+        assert!(
+            combat
+                .due(&world, None, 20, |_| false)
+                .iter()
+                .any(|action| matches!(
+                    action,
+                    Action::Swing { attacker, .. } if *attacker == player
+                ))
+        );
     }
 
     #[test]
@@ -1121,23 +1139,23 @@ mod tests {
             .set_combatant(creature, Some(player))
             .expect("fight back");
         let mut combat = Combat::default();
-        let actions = combat.due(&world, None, 0);
+        let actions = combat.due(&world, None, 0, |_| false);
         assert!(matches!(
             actions.as_slice(),
             [Action::Chase(Step { mobile, direction: uo_types::Direction::West, running: true })]
                 if *mobile == creature
         ));
         assert!(
-            combat.due(&world, None, 1).is_empty(),
+            combat.due(&world, None, 1, |_| false).is_empty(),
             "one step every CHASE_PERIOD"
         );
-        assert_eq!(combat.due(&world, None, CHASE_PERIOD).len(), 1);
+        assert_eq!(combat.due(&world, None, CHASE_PERIOD, |_| false).len(), 1);
 
         world
             .set_mobile_position(creature, Facet::Felucca, Point3D::new(120, 100, 0))
             .expect("far away");
         assert_eq!(
-            combat.due(&world, None, 100),
+            combat.due(&world, None, 100, |_| false),
             vec![Action::GiveUp(creature)],
             "past CHASE_RANGE"
         );
@@ -1151,7 +1169,7 @@ mod tests {
             .set_combatant(creature, Some(player))
             .expect("fight back");
         let mut combat = Combat::default();
-        let actions = combat.due(&world, None, 0);
+        let actions = combat.due(&world, None, 0, |_| false);
         assert!(
             matches!(
                 actions.as_slice(),
@@ -1167,7 +1185,7 @@ mod tests {
             .move_mobile(creature, uo_types::Direction::Up, false)
             .expect("turn in place");
         let next = combat.next_swing(creature).expect("fighting");
-        let actions = combat.due(&world, None, next);
+        let actions = combat.due(&world, None, next, |_| false);
         assert!(
             matches!(actions.as_slice(), [Action::Swing { .. }]),
             "already facing: {actions:?}"
@@ -1233,7 +1251,7 @@ mod tests {
         world.set_combatant(a, Some(b)).expect("attack");
         world.set_war_mode(a, true).expect("war");
         let mut combat = Combat::default();
-        let actions = combat.due(&world, None, 10);
+        let actions = combat.due(&world, None, 10, |_| false);
         let [Action::Swing { action, .. }] = actions.as_slice() else {
             panic!("one swing: {actions:?}");
         };

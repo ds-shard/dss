@@ -182,6 +182,13 @@ impl Catalog {
         self.essences.iter().find(|kind| kind.id == id)
     }
 
+    /// The essence the creature of `floor` called `name` leaves, if it leaves one.
+    pub(crate) fn essence_of(&self, floor: u8, name: &str) -> Option<&EssenceKind> {
+        let mut creatures = self.creatures.iter();
+        let creature = creatures.find(|c| c.floor == floor && c.name() == name)?;
+        self.essence(creature.essence.as_deref()?)
+    }
+
     /// The monster part named `item_type`.
     pub(crate) fn item_type(&self, item_type: &str) -> Option<&ItemType> {
         self.item_types.iter().find(|t| t.item_type == item_type)

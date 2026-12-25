@@ -465,7 +465,7 @@ async fn a_long_arm_does_not_go_through_a_wall() {
     for (foe, reached) in [(behind, false), (beside, true)] {
         shard.world.set_combatant(titan, Some(foe)).expect("a foe");
         let mut combat = crate::combat::Combat::default();
-        let actions = combat.due(&shard.world, Some(&terrain), 10);
+        let actions = combat.due(&shard.world, Some(&terrain), 10, |_| false);
         assert_eq!(!actions.is_empty(), reached, "{foe}");
     }
 }

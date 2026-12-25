@@ -205,6 +205,9 @@ impl Past {
             GameCommand::CastEssenceActive {
                 explorer, target, ..
             } => self.act(tick, Verb::Cast, *explorer, *target),
+            GameCommand::CastInnateActive {
+                creature, target, ..
+            } => self.act(tick, Verb::Cast, *creature, Some(*target)),
             GameCommand::PerformAction {
                 actor,
                 action: PhysicalAction::Shove { target, .. },
