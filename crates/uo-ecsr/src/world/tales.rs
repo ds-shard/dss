@@ -216,13 +216,17 @@ impl EcsrWorld {
         self.weigh(who, holding.words.iter())
     }
 
-    /// [`Self::conviction`] without the word `who` gave itself: what the others make it believe.
+    /// [`Self::conviction`] without the word of any institution, `who` itself included: what the
+    /// people make it believe. Two officers who heard the same three strangers would hold up each
+    /// other's word for good, long after the three took theirs back.
     #[must_use]
-    pub fn conviction_by_others(&self, who: Serial, tale: Serial) -> i32 {
+    pub fn conviction_by_the_people(&self, who: Serial, tale: Serial) -> i32 {
         let Some(holding) = self.holding(who, tale) else {
             return 0;
         };
-        self.weigh(who, holding.words.iter().filter(|word| word.voice != who))
+        let people = holding.words.iter();
+        let people = people.filter(|word| self.word_of(word.voice, who) < INSTITUTION_WEIGHT);
+        self.weigh(who, people)
     }
 
     /// What `words` amount to for `who`: those for a tale, less those against it.

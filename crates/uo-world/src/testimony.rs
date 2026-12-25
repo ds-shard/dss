@@ -7,12 +7,13 @@ use uo_ecsr::{CONVICTION, Said, Stance, TaleKind};
 use uo_net::SessionId;
 use uo_types::Serial;
 
-use crate::npcs;
 use crate::state::ShardState;
 
 /// For how long somebody who says the same again only passes it on, and gives no new word: 5
 /// min.
 const SAME_WORD_TICKS: u64 = 5 * 60 * 20;
+/// How long somebody's word stands before it may give the opposite one: 10 s.
+const CHANGE_OF_MIND_TICKS: u64 = 10 * 20;
 
 /// Somebody named in a sentence.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,15 +36,13 @@ struct Sentence {
 /// What `text` says somebody did, if it says so: "I saw Ann murder Bob", "Ann attacked me",
 /// "They say Ann murdered Bob", "Ann did not murder Bob", "Ann never attacked Bob".
 fn parse(text: &str) -> Option<Sentence> {
-    if npcs::asks(text) {
+    let lower = text.trim().to_lowercase();
+    if lower.ends_with('?') {
         return None;
     }
-    let lower = text.to_lowercase();
-    let words: Vec<&str> = lower
-        .split_whitespace()
-        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
-        .filter(|word| !word.is_empty())
-        .collect();
+    // Only what ends the sentence is dropped: "Ann attacked, Bob!" warns Bob.
+    let lower = lower.trim_end_matches(|c: char| !c.is_alphanumeric());
+    let words: Vec<&str> = lower.split_whitespace().collect();
     let (at, kind, past) = words
         .iter()
         .enumerate()
@@ -72,13 +71,6 @@ fn parse(text: &str) -> Option<Sentence> {
     if about == against {
         return None;
     }
-    // Whoever did it or had it done to it was there.
-    let was_there = [&about, &against].contains(&&Named::Speaker);
-    let stance = if was_there && stance == Stance::Vouches {
-        Stance::Swears
-    } else {
-        stance
-    };
     Some(Sentence {
         stance,
         kind,
@@ -119,21 +111,34 @@ impl ShardState {
             about,
             against,
         };
+        let listener = self.nearest_townsperson(speaker);
         let held = self.world.tale_that(said);
         let held = held.and_then(|tale| self.world.holding(speaker, tale));
-        let stance = match (sentence.stance, held) {
+        let mut stance = sentence.stance;
+        if stance == Stance::Repeats && held.is_none() {
             // A rumour nobody told it is its own.
-            (Stance::Repeats, None) => Stance::Vouches,
-            (stance, Some(held)) => {
-                let own = held.words.of(speaker);
-                let same = own.is_some_and(|own| {
-                    own.denies == (stance == Stance::Denies)
-                        && self.tick.saturating_sub(own.tick) < SAME_WORD_TICKS
-                });
-                if same { Stance::Repeats } else { stance }
+            stance = Stance::Vouches;
+        }
+        if sentence.stance == Stance::Vouches && [about, against].contains(&speaker) {
+            // Whoever did it or had it done to it was there.
+            stance = Stance::Swears;
+        }
+        if stance != Stance::Repeats
+            && let Some(held) = held
+            && let Some(own) = held.words.of(speaker)
+        {
+            let since = self.tick.saturating_sub(own.tick);
+            if own.denies != (stance == Stance::Denies) {
+                if since < CHANGE_OF_MIND_TICKS {
+                    if let Some((listener, _)) = listener {
+                        self.say_aloud(listener, "Make up thy mind.").await;
+                    }
+                    return;
+                }
+            } else if since < SAME_WORD_TICKS && (stance != Stance::Swears || held.hops == 0) {
+                stance = Stance::Repeats;
             }
-            (stance, None) => stance,
-        };
+        }
         let mut hearers = self.earshot(speaker);
         if stance == Stance::Repeats
             && let Some(tale) = self.world.tale_that(said)
@@ -143,7 +148,7 @@ impl ShardState {
         if stance != Stance::Repeats || !hearers.is_empty() {
             self.give_word(speaker, hearers, said, stance);
         }
-        if let Some((listener, _)) = self.nearest_townsperson(speaker)
+        if let Some((listener, _)) = listener
             && let Some(tale) = self.world.tale_that(said)
         {
             let denies = sentence.stance == Stance::Denies;
@@ -168,11 +173,12 @@ impl ShardState {
             let called = self.world.entity_name(who);
             called.is_some_and(|called| called.to_lowercase() == *name)
         };
-        let characters = self.world.characters().into_iter().map(|(who, _)| who);
+        // Asked for only when nobody in earshot is called that.
+        let characters = std::iter::once_with(|| self.world.characters()).flatten();
         std::iter::once(speaker)
             .chain(self.earshot(speaker))
             .filter(|&who| crate::law::is_person(&self.world, who))
-            .chain(characters)
+            .chain(characters.map(|(who, _)| who))
             .find(is_called)
     }
 
@@ -242,8 +248,8 @@ mod tests {
                 called("ann the red"),
                 called("old bob"),
             ),
-            ("Ann attacked me", Swears, Assault, called("ann"), Speaker),
-            ("I murdered Bob", Swears, Murder, Speaker, called("bob")),
+            ("Ann attacked me", Vouches, Assault, called("ann"), Speaker),
+            ("I murdered Bob", Vouches, Murder, Speaker, called("bob")),
             (
                 "I did not murder Bob",
                 Denies,
@@ -281,6 +287,7 @@ mod tests {
         for text in [
             "Did Ann murder Bob",
             "Ann murdered Bob?",
+            "Ann attacked, Bob!",
             "all attack",
             "Rex attack Bob",
             "murdered",

@@ -1,12 +1,15 @@
 //! What players say of each other, and what comes of it (RFC-0038 §7, §8).
 
-use uo_ecsr::{CONVICTION, Stance};
+use uo_db::WorldDb;
+use uo_ecsr::{CONVICTION, Said, Stance, TaleKind};
 use uo_net::SessionId;
 use uo_types::{Notoriety, Point3D, Serial};
 
 use super::gossip::{gossip_once, heard, murder, named, town_of};
 use super::law::{PLAZA, spawn_player};
+use crate::command::CommandRules;
 use crate::npcs::NpcRole;
+use crate::replay::replay;
 use crate::state::ShardState;
 use crate::vendors::Purchase;
 
@@ -161,6 +164,7 @@ async fn whoever_did_it_or_suffered_it_was_there() -> Result<(), String> {
     state.apply_command(swears).map_err(|e| format!("{e:?}"))?;
     heard(&mut rx, SessionId(2));
     say(&mut state, SessionId(2), "Ann murdered me").await;
+    state.tick += 200;
     say(&mut state, SessionId(2), "Ann never murdered me").await;
     let lines = heard(&mut rx, SessionId(2)).into_iter();
     let answers: Vec<String> = lines
@@ -200,5 +204,106 @@ async fn a_priest_takes_its_word_back_when_the_tale_falls_apart() -> Result<(), 
         gossip_once(&mut state).await;
         assert_eq!(state.world.holding(priest, tale), Some(held), "it rests");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_officers_do_not_hold_a_dead_tale_up_between_them() -> Result<(), String> {
+    let next = Point3D::new(PLAZA.x + 2, PLAZA.y, PLAZA.z);
+    let posts = [
+        ("Ilda the priest", Some(NpcRole::Priest), PLAZA),
+        ("Odo the collector", Some(NpcRole::TaxCollector), next),
+        (
+            "Bea the baker",
+            None,
+            Point3D::new(PLAZA.x + 1, PLAZA.y + 1, PLAZA.z),
+        ),
+    ];
+    let (mut state, _rx) = town_of(None, &posts)?;
+    state.run_tick(0.05).await;
+    let names = ["Ann", "Bob", "Liar", "Rogue", "Knave", "Cutpurse"];
+    let who = people(&mut state, &names)?;
+    let accusers = [3, 4, 5, 6].map(SessionId);
+    for session in accusers {
+        say(&mut state, session, "Ann murdered Bob").await;
+    }
+    let tale = state.world.tale_that(murder(who[0], who[1]));
+    let tale = tale.ok_or("no tale")?;
+    for _ in 0..6 {
+        gossip_once(&mut state).await;
+    }
+    let officers = [
+        named(&state, "Ilda the priest")?,
+        named(&state, "Odo the collector")?,
+    ];
+    let baker = named(&state, "Bea the baker")?;
+    for officer in officers {
+        let held = state.world.holding(officer, tale).ok_or("not told")?;
+        assert!(officers.iter().all(|&voice| held.vouched_by(voice)));
+    }
+    for session in &accusers[..3] {
+        say(&mut state, *session, "Ann did not murder Bob").await;
+    }
+    for _ in 0..6 {
+        gossip_once(&mut state).await;
+    }
+    for officer in officers {
+        let held = state.world.holding(officer, tale).ok_or("not told")?;
+        assert!(held.denied_by(officer), "{held:?}");
+    }
+    assert!(state.world.conviction(baker, tale) <= 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_word_may_grow_firmer_at_once_but_turns_only_after_a_while() -> Result<(), String> {
+    let posts = [("Bea the baker", None, PLAZA)];
+    let (mut state, mut rx) = town_of(
+        Some(WorldDb::open_in_memory().map_err(|e| e.to_string())?),
+        &posts,
+    )?;
+    state.run_tick(0.05).await;
+    let who = people(&mut state, &["Ann", "Bob", "Cid"])?;
+    let cid = who[2];
+    let baker = named(&state, "Bea the baker")?;
+    say(&mut state, SessionId(3), "Ann murdered Bob").await;
+    let tale = state.world.tale_that(murder(who[0], who[1]));
+    let tale = tale.ok_or("no tale")?;
+    let hops = |state: &ShardState| state.world.holding(cid, tale).map(|held| held.hops);
+    assert_eq!(hops(&state), Some(1));
+    say(&mut state, SessionId(3), "I saw Ann murder Bob!").await;
+    assert_eq!(hops(&state), Some(0), "it was there after all");
+
+    heard(&mut rx, SessionId(3));
+    let before = state.world.holding(baker, tale);
+    say(&mut state, SessionId(3), "Ann did not murder Bob").await;
+    let answer = (baker, "Make up thy mind.".to_string());
+    assert!(heard(&mut rx, SessionId(3)).contains(&answer));
+    assert_eq!(state.world.holding(baker, tale), before);
+    gossip_once(&mut state).await;
+    gossip_once(&mut state).await;
+    say(&mut state, SessionId(3), "Ann did not murder Bob").await;
+    let held = state.world.holding(baker, tale).ok_or("not told")?;
+    assert!(held.denied_by(cid));
+    say(&mut state, SessionId(1), "Ann attacked Cid").await;
+    let own = murder(who[0], cid);
+    let own = Said {
+        kind: TaleKind::Assault,
+        ..own
+    };
+    let own = state.world.tale_that(own).ok_or("no tale")?;
+    let own = state.world.holding(who[0], own).ok_or("no word")?;
+    assert_eq!(own.hops, 0, "she names herself, and was there");
+
+    state.run_tick(0.05).await;
+    let source = state.db.as_ref().ok_or("db")?.load_replay();
+    let source = source.map_err(|e| e.to_string())?.ok_or("checkpoint")?;
+    let rules = CommandRules {
+        terrain: None,
+        spawn: state.config.spawn,
+        tick: 0,
+    };
+    let (report, _) = replay(&source, rules)?;
+    assert_eq!(report.divergence, None, "{report}");
     Ok(())
 }

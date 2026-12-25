@@ -48,6 +48,8 @@ enum Tone {
     Sure,
     /// It only heard so.
     Rumour,
+    /// It took its word back.
+    Denies,
 }
 
 /// How a teller says that `about` did `kind` to `against`.
@@ -60,6 +62,7 @@ fn line(kind: TaleKind, tone: Tone, about: &str, against: &str) -> String {
         Tone::Saw => format!("I saw {about} {saw_do} {against}!"),
         Tone::Sure => format!("{about} {did} {against}."),
         Tone::Rumour => format!("They say {about} {did} {against}."),
+        Tone::Denies => format!("{about} did not {saw_do} {against}."),
     }
 }
 
@@ -282,19 +285,19 @@ impl ShardState {
         .flatten()
     }
 
-    /// `officer` speaks for its town: it vouches for each tale that the words of others make it
-    /// hold for true, and takes that back, denying it, once they no longer do (RFC-0038 §7). What
-    /// it saw it stands by.
+    /// `officer` speaks for its town: it vouches for each tale that the word of the people makes it
+    /// hold for true, and takes that back, denying it, once it no longer does (RFC-0038 §7). What
+    /// it saw it stands by. The word of another officer reaches the town without its help.
     fn make_up_its_mind(&mut self, officer: Serial) {
         for (tale, holding) in self.world.tales_held_by(officer) {
             let own = holding.words.of(officer);
             if holding.hops == 0 && own.is_some() {
                 continue;
             }
-            let others = self.world.conviction_by_others(officer, tale);
+            let people = self.world.conviction_by_the_people(officer, tale);
             let stance = match own.map(|own| own.denies) {
-                None | Some(true) if others >= CONVICTION => Stance::Vouches,
-                Some(false) if others <= 0 => Stance::Denies,
+                None | Some(true) if people >= CONVICTION => Stance::Vouches,
+                Some(false) if people <= 0 => Stance::Denies,
                 _ => continue,
             };
             if let Some(said) = self.world.said(tale) {
@@ -324,8 +327,8 @@ impl ShardState {
         tellings
     }
 
-    /// Whether `teller` tells `telling`, one of its `tellings`: it does not disbelieve it, and an
-    /// attack did not end in a murder it tells of. One struck since then is told.
+    /// Whether `teller` tells `telling`, one of its `tellings`: it believes it or stands against
+    /// it, and an attack did not end in a murder it tells of. One struck since then is told.
     fn would_tell(&self, teller: Serial, telling: &Telling, tellings: &[Telling]) -> bool {
         let believes = |tale| self.world.conviction(teller, tale) > 0;
         let said = telling.said;
@@ -339,7 +342,7 @@ impl ShardState {
                     && other.holding.since_tick >= telling.holding.since_tick
                     && believes(other.tale)
             });
-        !ended_in_murder && believes(telling.tale)
+        !ended_in_murder && (believes(telling.tale) || telling.holding.denied_by(teller))
     }
 
     /// Whoever hears `teller` speak, by serial.
@@ -363,7 +366,9 @@ impl ShardState {
             return;
         };
         let first_hand = telling.holding.hops == 0 && telling.holding.vouched_by(teller);
-        let tone = if first_hand {
+        let tone = if telling.holding.denied_by(teller) {
+            Tone::Denies
+        } else if first_hand {
             Tone::Saw
         } else if self.world.conviction(teller, telling.tale) >= CONVICTION {
             Tone::Sure
@@ -386,6 +391,9 @@ impl ShardState {
             .into_iter()
             .filter_map(|other| {
                 let rule = npcs::rule_of(&self.world, &self.config.npcs, other)?;
+                if !self.is_awake_somebody(other) {
+                    return None;
+                }
                 let at = self.world.mobile_snapshot(other).ok()?.pos;
                 let distance = at.chebyshev_distance(me.pos);
                 Some((distance, other, speaks_for_the_town(rule.role)))

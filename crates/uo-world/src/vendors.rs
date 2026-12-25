@@ -604,13 +604,14 @@ impl ShardState {
             }
             _ => false,
         };
-        if !near
-            || self.world.dead(seller).is_some()
-            || self.refuses_to_trade(session, vendor, seller).await
-        {
+        if !near || self.world.dead(seller).is_some() {
             return;
         }
         let offers = self.sell_offers(seller, vendor);
+        // Whoever keeps no shop has nothing to refuse, and says nothing of what it holds.
+        if offers.is_empty() || self.refuses_to_trade(session, vendor, seller).await {
+            return;
+        }
         let mut sold: Vec<UnitsTaken> = Vec::new();
         let mut gold: u32 = 0;
         for (item, amount) in sale {

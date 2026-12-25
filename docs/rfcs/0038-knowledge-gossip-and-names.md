@@ -244,8 +244,8 @@ A first slice of phase 5 lets players speak for themselves (`testimony.rs`, #423
 - **A sentence said aloud is that player's word,** true or not: "I saw Ann murder Bob", "Ann attacked me", "Ann murdered Bob", "Ann did not murder Bob", "Ann never attacked Bob". They are the townsfolk's own sentences, so one learns them by ear. Everyone in earshot holds the tale from then on. This stands in for the context menu of §7, and it works for people who are not there.
 - **"They say Ann murdered Bob"** passes on what the player heard and adds no voice to it. From somebody who heard nothing it is that player's own word.
 - **The nearest of the townsfolk within four tiles answers** by how sure it is now: "So thou sayest.", "Then it is true!", "I do not believe thee.", "Then it was a lie!", or "I saw it too!".
-- **Vendors refuse** whoever they hold for a murderer, deserved or not: "I do not trade with murderers." Each goes by its own conviction, so talking three of them round is enough to buy again.
-- **Whoever speaks for a town changes its mind** when the words of others no longer hold the tale up: it denies what it vouched for. What it saw it stands by.
+- **Vendors refuse** whoever they hold for a murderer, deserved or not: "I do not trade with murderers." Each goes by its own conviction, so it trades again as soon as enough people deny the tale to it.
+- **Whoever speaks for a town changes its mind** when the word of the people no longer holds the tale up: it denies what it vouched for, and tells the town so ("Ann did not murder Bob."). Officers do not count each other's word for this, or two of them would hold a dead tale up between them. What one saw it stands by.
 
 Not built of phase 5: guards who watch, opinions that drop with a lie, charges as tales, forgeries that pass (#423), private notes, and the window.
 
