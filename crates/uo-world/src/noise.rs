@@ -6,6 +6,8 @@
 //! other (RFC-0020 §5). Like the other reflexes this only marks the wander planner, whose steps
 //! are logged commands. Every number here is provisional.
 
+use std::cell::LazyCell;
+
 use uo_data::ClientData;
 use uo_ecsr::{BodyScale, Creature, EcsrWorld, Temper};
 use uo_types::{Facet, Point3D, Serial};
@@ -18,8 +20,8 @@ use crate::weight;
 const LOUDEST: u16 = 16;
 /// The tiles a full load adds to a step; a lighter one adds its share.
 const LOAD_TILES: u32 = 4;
-/// What something in the way leaves of a sound, per mille: a heap of rock, or whatever it is where
-/// no plan tells ([`EcsrWorld::sound_round`]).
+/// What something in the way leaves of a sound, per mille: a heap that shuts an opening, or
+/// whatever it is where no plan tells ([`EcsrWorld::sound_round`]).
 const MUFFLED: u32 = 500;
 /// How far past its home range a creature goes after a sound, in tiles.
 const LEASH: u16 = 16;
@@ -77,6 +79,7 @@ pub(crate) fn hearers(
     if reach == 0 {
         return Vec::new();
     }
+    let heaps = LazyCell::new(|| world.barriers(facet));
     // How far it is heard towards `ear`, unless nothing stands between them.
     let muffled = |ear: Point3D| {
         let barred = world.barred_between(facet, ear, at);
@@ -84,12 +87,8 @@ pub(crate) fn hearers(
         if !barred && terrain.is_none_or(seen) {
             return None;
         }
-        let left = match world.sound_round(facet, at, ear).map(u32::from) {
-            Some(round) if barred => round * MUFFLED / 1_000,
-            Some(round) => round,
-            None => MUFFLED,
-        };
-        Some(u32::from(reach) * left / 1_000)
+        let left = world.sound_round(facet, (at, ear), &heaps, MUFFLED);
+        Some(u32::from(reach) * left.unwrap_or(MUFFLED) / 1_000)
     };
     let hears = |serial: Serial| {
         let Some(creature) = world.creature(serial) else {

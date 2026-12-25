@@ -1,6 +1,10 @@
 //! The plan of a floor, alive in the world (RFC-0040 §1): its chambers, its openings and
 //! `(Space, ConnectedVia, Opening)`, and how a sound finds its way through them (RFC-0041 §2).
 
+use std::collections::BTreeSet;
+
+use uo_types::TileRect;
+
 use super::*;
 use crate::components::{ConnectedVia, FloorPlan, Opening};
 
@@ -11,6 +15,8 @@ struct Place {
     sound: u32,
     is_space: bool,
     flooded: bool,
+    /// Its floor, as far as one walks from that tile past no heap.
+    floor: Vec<TileRect>,
 }
 
 impl EcsrWorld {
@@ -115,29 +121,36 @@ impl EcsrWorld {
     }
 
     /// What is left at `to` of a sound made at `from` that has to go round, per mille: what the
-    /// chamber they share leaves of it, or the openings between them. Nothing, when there is rock
-    /// between, or more than that. `None` when either lies on no part of the facet's plan.
+    /// chamber they share leaves of it, or the openings between them. Where the `heaps` that lie
+    /// on the facet ([`Self::barriers`]) shut an opening, `past_heap` per mille of that. Nothing,
+    /// when there is rock between, or more than that. `None` when either lies on no part of the
+    /// facet's plan.
     #[must_use]
-    pub fn sound_round(&self, facet: Facet, from: Point3D, to: Point3D) -> Option<u16> {
-        let (here, there) = (self.places(facet, from), self.places(facet, to));
-        let pairs = here
-            .iter()
-            .flat_map(|a| there.iter().map(move |b| self.sound_between(a, b)));
+    pub fn sound_round(
+        &self,
+        facet: Facet,
+        (from, to): (Point3D, Point3D),
+        heaps: &BTreeSet<(u16, u16)>,
+        past_heap: u32,
+    ) -> Option<u32> {
+        let here = self.places(facet, from, heaps);
+        let there = self.places(facet, to, heaps);
+        let pairs = here.iter().flat_map(|a| there.iter().map(move |b| (a, b)));
         pairs
+            .map(|(a, b)| self.sound_between(a, b, heaps, past_heap))
             .max()
-            .map(|sound| u16::try_from(sound).unwrap_or(1_000))
     }
 
     /// Whether `at` lies in a flooded opening of the facet's plan. The miasma stays out of the
     /// chambers, and of the other openings where they cross it.
     #[must_use]
     pub fn is_flooded(&self, facet: Facet, at: Point3D) -> bool {
-        let places = self.places(facet, at);
+        let places = self.places(facet, at, &BTreeSet::new());
         !places.is_empty() && places.iter().all(|place| place.flooded)
     }
 
     /// The chamber `at` lies in, or else every opening it lies in.
-    fn places(&self, facet: Facet, at: Point3D) -> Vec<Place> {
+    fn places(&self, facet: Facet, at: Point3D, heaps: &BTreeSet<(u16, u16)>) -> Vec<Place> {
         let mut places = Vec::new();
         self.queries.spaces.each_entity(|entity, (_, space)| {
             if space.area.contains(at.x, at.y) && self.facet_of_entity(entity.id()) == Some(facet) {
@@ -146,22 +159,26 @@ impl EcsrWorld {
                     sound: space.sound_permille.into(),
                     is_space: true,
                     flooded: false,
+                    floor: vec![space.area],
                 });
             }
         });
         if !places.is_empty() {
             return places;
         }
+        let here = |floor: &[TileRect]| floor.iter().any(|piece| piece.contains(at.x, at.y));
         self.queries.openings.each_entity(|entity, (_, opening)| {
-            let mut corridor = opening.corridor.iter();
-            if corridor.any(|piece| piece.contains(at.x, at.y))
-                && self.facet_of_entity(entity.id()) == Some(facet)
-            {
+            if here(&opening.corridor) && self.facet_of_entity(entity.id()) == Some(facet) {
+                let part = parts(&opening.corridor, heaps)
+                    .into_iter()
+                    .find(|it| here(it));
                 places.push(Place {
                     id: entity.id(),
                     sound: opening.sound_permille.into(),
                     is_space: false,
                     flooded: opening.flooded,
+                    // On a heap itself one hears both sides.
+                    floor: part.unwrap_or_else(|| opening.corridor.clone()),
                 });
             }
         });
@@ -169,54 +186,107 @@ impl EcsrWorld {
     }
 
     /// What is left in one of two places of a sound made in the other, per mille.
-    fn sound_between(&self, a: &Place, b: &Place) -> u32 {
-        if a.id == b.id {
-            return a.sound;
-        }
-        let joined = |space: Entity, opening: Entity| {
-            let space = self.world.entity_from_id(space);
-            space.has((ConnectedVia::id(), opening))
+    fn sound_between(
+        &self,
+        a: &Place,
+        b: &Place,
+        heaps: &BTreeSet<(u16, u16)>,
+        past_heap: u32,
+    ) -> u32 {
+        let left = |sound: u32, clear: bool| {
+            if clear {
+                sound
+            } else {
+                sound * past_heap / 1_000
+            }
         };
+        if a.id == b.id {
+            return left(a.sound, a.floor == b.floor);
+        }
         match (a.is_space, b.is_space) {
             (true, true) => {
                 let mut best = 0;
                 self.queries.openings.each_entity(|it, (_, opening)| {
-                    if joined(a.id, it.id()) && joined(b.id, it.id()) {
-                        best = best.max(opening.sound_permille.into());
+                    if self.joined(a.id, it.id()) && self.joined(b.id, it.id()) {
+                        let parts = parts(&opening.corridor, heaps);
+                        let through = |part: &Vec<_>| meet(part, &a.floor) && meet(part, &b.floor);
+                        let clear = parts.iter().any(through);
+                        best = best.max(left(opening.sound_permille.into(), clear));
                     }
                 });
                 best
             }
-            (true, false) if joined(a.id, b.id) => b.sound,
-            (false, true) if joined(b.id, a.id) => a.sound,
-            (false, false) if self.cross(a.id, b.id) => a.sound * b.sound / 1_000,
+            (true, false) if self.joined(a.id, b.id) => left(b.sound, meet(&a.floor, &b.floor)),
+            (false, true) if self.joined(b.id, a.id) => left(a.sound, meet(&a.floor, &b.floor)),
+            (false, false) => self
+                .cross(a, b)
+                .map_or(0, |clear| left(a.sound * b.sound / 1_000, clear)),
             _ => 0,
         }
     }
 
-    /// Whether one steps from one opening into the other, or into a chamber both lead to.
-    fn cross(&self, a: Entity, b: Entity) -> bool {
-        let mut meet = false;
-        self.queries.spaces.each_entity(|space, _| {
-            meet |= space.has((ConnectedVia::id(), a)) && space.has((ConnectedVia::id(), b));
-        });
-        let corridor = |id: Entity| {
-            let opening = self.world.entity_from_id(id);
+    /// Whether one steps from the chamber `space` into `opening`.
+    fn joined(&self, space: Entity, opening: Entity) -> bool {
+        let space = self.world.entity_from_id(space);
+        space.has((ConnectedVia::id(), opening))
+    }
+
+    /// Whether one steps from the opening `a` into the opening `b`, or into a chamber both lead to,
+    /// with no heap in the way. `None` when one does neither, heap or no heap.
+    fn cross(&self, a: &Place, b: &Place) -> Option<bool> {
+        let corridor = |place: &Place| {
+            let opening = self.world.entity_from_id(place.id);
             let corridor = opening.try_get::<&Opening>(|it| it.corridor.clone());
             corridor.unwrap_or_default()
         };
-        meet || {
-            let (a, b) = (corridor(a), corridor(b));
-            a.iter().any(|a| b.iter().any(|b| a.touches(*b)))
-        }
+        let mut crosses = meet(&corridor(a), &corridor(b));
+        let mut clear = meet(&a.floor, &b.floor);
+        self.queries.spaces.each_entity(|space, (_, chamber)| {
+            if self.joined(space.id(), a.id) && self.joined(space.id(), b.id) {
+                crosses = true;
+                clear |= meet(&[chamber.area], &a.floor) && meet(&[chamber.area], &b.floor);
+            }
+        });
+        crosses.then_some(clear)
     }
+}
+
+/// Whether one steps from one floor onto the other.
+fn meet(a: &[TileRect], b: &[TileRect]) -> bool {
+    a.iter().any(|a| b.iter().any(|b| a.touches(*b)))
+}
+
+/// What the `heaps` in `corridor` leave of its floor, in parts one cannot step between: all of it
+/// in one while there is none.
+fn parts(corridor: &[TileRect], heaps: &BTreeSet<(u16, u16)>) -> Vec<Vec<TileRect>> {
+    let mut floor = corridor.to_vec();
+    let inside = |&&(x, y): &&(u16, u16)| corridor.iter().any(|piece| piece.contains(x, y));
+    let mut heaps = heaps.iter().filter(inside).peekable();
+    if heaps.peek().is_none() {
+        return vec![floor];
+    }
+    for &(x, y) in heaps {
+        let heap = TileRect::new(x, y, x, y);
+        floor = floor.iter().flat_map(|it| it.without(heap)).collect();
+    }
+    let mut parts = Vec::new();
+    while let Some(first) = floor.pop() {
+        let mut part = vec![first];
+        let mut nth = 0;
+        while let Some(&here) = part.get(nth) {
+            let (beside, rest): (Vec<_>, _) = floor.iter().partition(|it| here.touches(**it));
+            part.extend(beside);
+            floor = rest;
+            nth += 1;
+        }
+        parts.push(part);
+    }
+    parts
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
-    use uo_types::TileRect;
-
     use super::*;
     use crate::components::Space;
 
@@ -269,8 +339,9 @@ mod tests {
         let mut world = EcsrWorld::new();
         world.set_floor_plan(FLOOR, &plan()).expect("a plan");
         let left = |from, to| {
-            let left = world.sound_round(FLOOR, from, to);
-            assert_eq!(left, world.sound_round(FLOOR, to, from), "both ways");
+            let left = world.sound_round(FLOOR, (from, to), &BTreeSet::new(), 0);
+            let back = world.sound_round(FLOOR, (to, from), &BTreeSet::new(), 0);
+            assert_eq!(left, back, "both ways");
             left
         };
         let (hall, gallery, crypt) = (at(12, 12), at(30, 12), at(30, 45));
@@ -285,7 +356,44 @@ mod tests {
         assert_eq!(left(at(28, 25), at(38, 25)), Some(500), "at the crossing");
         assert_eq!(left(at(21, 14), at(38, 25)), Some(0), "rock between them");
         assert_eq!(left(hall, at(50, 50)), None, "off the plan");
-        assert_eq!(world.sound_round(Facet::Malas, hall, gallery), None);
+        let elsewhere = world.sound_round(Facet::Malas, (hall, gallery), &BTreeSet::new(), 0);
+        assert_eq!(elsewhere, None);
+    }
+
+    /// A heap across an opening counts wherever the sound goes round by it, and no longer once a
+    /// lane through it is clear. What lies on one side of it is heard there as before.
+    #[test]
+    fn a_heap_across_an_opening_leaves_less_of_a_sound_until_a_lane_is_clear() {
+        let mut world = EcsrWorld::new();
+        world.set_floor_plan(FLOOR, &plan()).expect("a plan");
+        let row = |y| [(28, y), (29, y)];
+        let left = |from, to, heaps: &[(u16, u16)]| {
+            let heaps = heaps.iter().copied().collect();
+            let left = world.sound_round(FLOOR, (from, to), &heaps, 500);
+            let back = world.sound_round(FLOOR, (to, from), &heaps, 500);
+            assert_eq!(left, back, "both ways");
+            left
+        };
+        let (gallery, crypt) = (at(30, 12), at(30, 45));
+        let (above, below, burrow) = (at(28, 21), at(28, 38), at(38, 25));
+        let shut = [row(33), row(34)].concat();
+        assert_eq!(left(gallery, crypt, &shut), Some(150), "chamber to chamber");
+        assert_eq!(left(gallery, below, &shut), Some(150));
+        assert_eq!(left(gallery, above, &shut), Some(300), "this side of it");
+        assert_eq!(left(crypt, below, &shut), Some(300), "and that one");
+        assert_eq!(left(above, below, &shut), Some(150), "along the shaft");
+        assert_eq!(left(above, at(29, 30), &shut), Some(300));
+        assert_eq!(left(above, burrow, &shut), Some(150), "before the heap");
+        assert_eq!(left(below, burrow, &shut), Some(75), "where two cross");
+        assert_eq!(left(at(28, 33), crypt, &shut), Some(300), "on the heap");
+
+        assert_eq!(left(gallery, crypt, &row(33)), Some(150), "one row left");
+        let lane = [(28, 33), (28, 34)];
+        assert_eq!(left(gallery, crypt, &lane), Some(300), "a lane");
+        let askew = [(28, 33), (29, 34)];
+        assert_eq!(left(gallery, crypt, &askew), Some(150), "no lane");
+        let grate = [(21, 14), (21, 15)];
+        assert_eq!(left(gallery, crypt, &grate), Some(300), "another way's");
     }
 
     #[test]
@@ -327,11 +435,13 @@ mod tests {
         world.set_floor_plan(FLOOR, &walled_up).expect("a plan");
         assert_eq!(world.floor_plan(FLOOR), walled_up);
         assert_eq!(world.floor_plan(Facet::Malas), plan());
-        assert_eq!(world.sound_round(FLOOR, at(12, 12), at(30, 12)), Some(0));
+        let ends = (at(12, 12), at(30, 12));
+        let left = |world: &EcsrWorld, on| world.sound_round(on, ends, &BTreeSet::new(), 0);
+        assert_eq!(left(&world, FLOOR), Some(0));
 
         let restored = EcsrWorld::from_snapshot(&world.snapshot()).expect("restored");
         assert_eq!(restored.floor_plan(Facet::Malas), plan());
-        let heard = restored.sound_round(Facet::Malas, at(12, 12), at(30, 12));
+        let heard = left(&restored, Facet::Malas);
         assert_eq!(heard, Some(900), "the graph comes back with it");
     }
 }
