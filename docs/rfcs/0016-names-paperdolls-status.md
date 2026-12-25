@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-12)
 - **Amends:** [RFC-0005](0005-pol-lessons-for-rhizomatic-ecsr.md) §2.3 (another mobile's hits are sent out of 25, not out of 1000), [RFC-0015](0015-skills.md) §3 (`0x34` type `4` is answered with a status bar)
-- **Amended by:** [RFC-0023](0023-combat-and-death.md) §5 and §9 (damage range and armor on the player's own bar), [RFC-0025](0025-gold-stacks-weight-bank.md) §2 (carried weight and gold), [RFC-0027](0027-notoriety-and-guards.md) §1 (a clicked mobile's name color is computed for its viewer), [RFC-0030](0030-secure-trade-and-parties.md) §3 (party members see each other's real hits)
+- **Amended by:** [RFC-0023](0023-combat-and-death.md) §5 and §9 (damage range and armor on the player's own bar), [RFC-0025](0025-gold-stacks-weight-bank.md) §2 (carried weight and gold), [RFC-0027](0027-notoriety-and-guards.md) §1 (a clicked mobile's name color is computed for its viewer), [RFC-0030](0030-secure-trade-and-parties.md) §3 (party members see each other's real hits), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §2 (§2 and §3: a shape far off in the dark has no name and no paperdoll)
 - **Owner:** `uo-world` (who may look at what), `uo-protocol` (`0x06`, `0x09`, `0x88`, `0x11`)
 - **Depends on:** RFC-0014 (mobiles in view), RFC-0015 (`0x34`)
 
@@ -17,6 +17,8 @@ Since RFC-0014 players see each other, but clicking another player showed no nam
 The player's own mobile, or a mobile on the same facet within `DEFAULT_AOI_RANGE` of it, the same range that decides who appears (RFC-0014). Requests about anything else are ignored, not answered with an error.
 
 ### 2. Names (`0x09` → `0xAE`)
+
+> Amended by [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §2: whoever is too far off to be made out in the dark is "a shape", here and in the bar of §4, and its paperdoll (§3) does not open.
 
 A single click on a mobile is answered with a `0xAE` from that mobile: type `0x06` (label), font `3`, its name, in its notoriety color (ModernUO `Notoriety.Hues`: innocent `0x59`, ally `0x3F`, attackable and criminal `0x3B2`, enemy `0x90`, murderer `0x22`, invulnerable `0x35`). Titles and guild tags come later.
 

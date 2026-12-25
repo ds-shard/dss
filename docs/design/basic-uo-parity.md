@@ -23,7 +23,7 @@ Every front but magic has landed on `main`; paralysis, half of front 12, waits f
 | 7 | Human NPCs and vendors | On `main` (#129, #130, #131). RFC-0026. |
 | 8 | Targeting and using things | On `main` (#113, #118, #128). RFC-0004 §1.8 (the cursor), RFC-0033 §7. |
 | 9 | Magic | **On hold by the owner's word** (2026-12-18). RFC-0033 §7 replaces the OSI circles with essence actives on the same cast machinery. |
-| 10 | Doors, travel, light and weather | On `main` (#111, #125, #126, #127, #135). RFC-0024. |
+| 10 | Doors, travel, light and weather | On `main` (#111, #125, #126, #127, #135); since 2026-12-25 Britannia's doors, teleporters, moongates and music are gone. RFC-0024. |
 | 11 | Notoriety and guards | On `main` (#114). RFC-0027. |
 | 12 | Poison and paralysis | Poison on `main` (#134, #137, #141); paralysis waits for front 9. RFC-0029. |
 | 13 | Mounts and taming | On `main` (#138, #142, #146). RFC-0032. |

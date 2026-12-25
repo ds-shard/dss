@@ -87,15 +87,11 @@ pura, descartável e reconstruível:
 == Infraestrutura Ambiental já na `main`
 
 O estudo proposto `0024-a-world-to-walk.md` (presente em `main@2168c1f` — ver nota de
-colisão de numeração no Capítulo XI) entregou a base técnica reutilizável de atmosfera,
-viagem e portas no cliente ClassicUO:
+colisão de numeração no Capítulo XI) entregou a base técnica reutilizável de atmosfera no
+cliente:
 
 - *Luz global e pessoal (`0x4F` · `0x4E`)* e *estação configurável (`0xBC`)*, fixada em
   verão por padrão até que `project_block` preserve a leitura de terreno em outras estações.
-- *Música regional (`0x6D`)* disparada ao cruzar fronteiras e *clima (`0x65`)* calculado
-  como função determinística do tick (3 frentes fixas e 15 tempestades móveis nas facetas
-  clássicas de teste).
-- *Portas, teleporters e moongates:* leitura compilada e somente-leitura para portas que
-  fecham em `20 s` (`#126`), teleporters de escadas/entradas (`#127`) e moongates com gump
-  `0xB1` (`#135`), prontos para serem reaproveitados na migração para Rafdonia e para os
-  Portais Azul e Vermelho.
+- *Clima (`0x65`)* calculado como função determinística do tick: 15 tempestades móveis.
+- *Música regional, frentes fixas de clima, portas, teleporters e moongates* eram da
+  Britannia e saíram do código em 2026-12-25 (`RFC-0024`): os mapas clássicos não são usados.

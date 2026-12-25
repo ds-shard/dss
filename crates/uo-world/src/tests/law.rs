@@ -845,6 +845,48 @@ async fn guards_do_not_answer_in_the_labyrinth() -> Result<(), String> {
     Ok(())
 }
 
+/// Shouting on brings no second guard onto somebody who has one, and brings one onto somebody who
+/// got away from it, and onto somebody beside them, but none onto somebody hidden.
+#[tokio::test]
+async fn one_guard_is_enough_until_its_prey_gets_away() -> Result<(), String> {
+    let (mut state, _rx) = law_shard(None, false)?;
+    let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
+    let tile = |tiles| Point3D::new(PLAZA.x + tiles, PLAZA.y, PLAZA.z);
+    let wolf = |at| GameCommand::SpawnCreature {
+        name: "a wolf".to_string(),
+        body: 0x00E1,
+        hue: 0,
+        facet: Facet::Felucca,
+        at,
+        home: at,
+        range: 0,
+        temper: Temper::Aggressive,
+        stats: None,
+    };
+    let first = super::portals::run(&mut state, wolf(tile(1)))?.ok_or("a wolf")?;
+    for (tiles, guards) in [(1, 1), (1, 1), (2, 1), (3, 2), (3, 2)] {
+        let moved = (state.world).set_mobile_position(first, Facet::Felucca, tile(tiles));
+        moved.map_err(|e| e.to_string())?;
+        state.call_guards(ann).await;
+        assert_eq!(guard_count(&state), guards, "the wolf {tiles} tiles off");
+    }
+    let second = super::portals::run(&mut state, wolf(tile(3)))?.ok_or("a second wolf")?;
+    let hide = GameCommand::Hide {
+        mobile: second,
+        stealth_steps: 0,
+    };
+    super::portals::run(&mut state, hide)?;
+    state.call_guards(ann).await;
+    assert_eq!(guard_count(&state), 2, "no guard finds the hidden wolf");
+    let reveal = GameCommand::Reveal { mobile: second };
+    super::portals::run(&mut state, reveal)?;
+    for _ in 0..2 {
+        state.call_guards(ann).await;
+        assert_eq!(guard_count(&state), 3, "one for the second wolf");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn evidence_presented_inside_labyrinth_is_rejected_and_silent_when_accused_is_below()
 -> Result<(), String> {
