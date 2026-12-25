@@ -11,8 +11,8 @@ use std::collections::BTreeSet;
 use uo_ecsr::{
     Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, EcsrWorld,
     EssenceColor, Fact, FloorPlan, Hue, MindTier, Name, NarrowPassage, Opening, PetOrder,
-    RelationKind, SkillValue, Skills, SnapshotComponent, SocialRelation, Space, Stats, Temper,
-    Weight,
+    RelationKind, Said, SkillValue, Skills, SnapshotComponent, SocialRelation, Space, Stance,
+    Stats, TaleKind, Temper, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat, TileRect};
 
@@ -2469,6 +2469,16 @@ fn social_minds_mirror_and_documents_replay() {
 
     w.set_trades_with(ann, bob).expect("set trades with");
     check_step(&mut w, &start, &mut facts, "set_trades_with");
+
+    let said = Said {
+        kind: TaleKind::Assault,
+        about: ann,
+        against: bob,
+    };
+    for (teller, hearer, stance) in [(bob, ann, Stance::Swears), (ann, bob, Stance::Denies)] {
+        w.tell(teller, &[hearer], said, stance, 9).expect("tell");
+        check_step(&mut w, &start, &mut facts, "tell");
+    }
 
     w.set_mind(
         ann,
