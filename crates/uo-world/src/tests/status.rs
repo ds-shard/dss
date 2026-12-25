@@ -469,7 +469,7 @@ async fn a_hider_vanishes_and_shows_itself_again() -> Result<(), String> {
     state.handle_use_skill(hider_session, skill).await;
     assert!(state.world.hidden(hider).is_some());
     let sent = drain(&mut rx);
-    assert!(said(&sent, "You have hidden yourself well."));
+    assert!(said(&sent, "Você se escondeu bem."));
     assert!(
         sent.iter()
             .any(|(session, packet)| *session == hider_session
@@ -496,7 +496,7 @@ async fn a_hider_vanishes_and_shows_itself_again() -> Result<(), String> {
     ));
     state.tick += crate::hiding::SKILL_DELAY_TICKS;
     state.handle_use_skill(hider_session, 1).await;
-    assert!(said(&drain(&mut rx), "That skill cannot be used directly."));
+    assert!(said(&drain(&mut rx), "Essa skill não se usa por si só."));
 
     // A step shows the hider again, to the watcher too.
     state
@@ -517,7 +517,7 @@ async fn a_hider_vanishes_and_shows_itself_again() -> Result<(), String> {
         .map_err(|e| format!("{e:?}"))?;
     state.handle_use_skill(hider_session, skill).await;
     assert!(state.world.hidden(hider).is_none());
-    assert!(said(&drain(&mut rx), "You can't seem to hide right now."));
+    assert!(said(&drain(&mut rx), "Agora não dá para se esconder."));
 
     // Out of the fight it hides again, and war mode shows it.
     state

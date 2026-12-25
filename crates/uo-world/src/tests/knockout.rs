@@ -1019,6 +1019,8 @@ async fn the_fallen_hear_why_they_do_nothing() -> Result<(), String> {
         kind: uo_protocol::TEXT_COMMAND_USE_SKILL,
         text: format!("{skill} 0"),
     };
+    let by_catalog =
+        |skill| ClientPacket::SkillsExt(uo_protocol::SkillsExtClient::UseSkill { skill });
     let pick = |state: &ShardState| ClientPacket::TargetResponse {
         cursor_type: uo_protocol::TARGET_OBJECT,
         cursor: state.next_cursor,
@@ -1057,6 +1059,8 @@ async fn the_fallen_hear_why_they_do_nothing() -> Result<(), String> {
         raw(0x9F, &[&[0, 15], &bob_id, &[0, 1], &bread_id, &[0, 1]]),
         skill(classic(crate::hiding::HIDING)),
         skill(classic(crate::taming::ANIMAL_TAMING)),
+        by_catalog(crate::hiding::HIDING),
+        by_catalog(crate::taming::ANIMAL_TAMING),
         click(bread),
         click(horse),
         ClientPacket::AttackRequest { serial: bob },

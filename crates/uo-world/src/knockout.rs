@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use uo_ecsr::{GameCommand, MobileSnapshot};
 use uo_net::SessionId;
-use uo_protocol::{ClientPacket, LiftRejectReason, PacketReader, ServerPacket};
+use uo_protocol::{ClientPacket, LiftRejectReason, PacketReader, ServerPacket, SkillsExtClient};
 use uo_types::Serial;
 
 use crate::bodies;
@@ -37,6 +37,7 @@ fn is_a_deed(packet: &ClientPacket) -> bool {
             raw,
         } => raw.len() > 8,
         ClientPacket::Unknown { packet_id, .. } => matches!(packet_id, 0x07 | 0x08 | 0x13 | 0x9F),
+        ClientPacket::SkillsExt(asked) => matches!(asked, SkillsExtClient::UseSkill { .. }),
         packet => packet.used_skill().is_some(),
     }
 }
