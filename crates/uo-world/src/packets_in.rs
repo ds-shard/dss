@@ -268,6 +268,7 @@ impl ShardState {
                     || text.to_ascii_lowercase().contains("guards");
                 self.handle_unicode_speech(session, speech_type, hue, font, lang, text)
                     .await;
+                // Whoever has no breath left to speak is still helped.
                 if shouts_guards && let Some(&caller) = self.session_to_serial.get(&session) {
                     self.call_guards(caller).await;
                 }

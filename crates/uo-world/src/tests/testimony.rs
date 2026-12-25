@@ -377,6 +377,7 @@ async fn a_priest_weighs_a_flood_of_tales_a_few_at_a_time() -> Result<(), String
     for about in &names[..4] {
         for against in names[..4].iter().filter(|name| *name != about) {
             for session in [5, 6, 7].map(SessionId) {
+                super::speech::rests_its_voice(&mut state, session);
                 say(&mut state, session, &format!("{about} murdered {against}")).await;
             }
             tales += 1;

@@ -242,6 +242,7 @@ Not built of phase 4: opinions and chance in who tells whom, `(Knows, …)` pair
 A first slice of phase 5 lets players speak for themselves (`testimony.rs`, #423):
 
 - **A sentence said aloud is that player's word,** true or not: "I saw Ann murder Bob", "Ann attacked me", "Ann murdered Bob", "Ann did not murder Bob", "Ann never attacked Bob". They are the townsfolk's own sentences, so one learns them by ear. Everyone in earshot holds the tale from then on. This stands in for the context menu of §7, and it works for people who are not there.
+- **A player has breath for ten lines, and for two more each second** (`speech.rs`, #427; provisional). A line said without breath is heard by nobody, though a cry for the guards still brings them, and the player is told once. Each line is weighed against every tale those near hold, so one player who never stopped would slow the shard.
 - **"They say Ann murdered Bob"** passes on what the player heard and adds no voice to it. From somebody who heard nothing it is that player's own word.
 - **The nearest of the townsfolk within four tiles answers** by how sure it is now: "So thou sayest.", "Then it is true!", "I do not believe thee.", "Then it was a lie!", or "I saw it too!".
 - **Vendors refuse** whoever they hold for a murderer, deserved or not: "I do not trade with murderers." Each goes by its own conviction, so it trades again as soon as enough people deny the tale to it.
