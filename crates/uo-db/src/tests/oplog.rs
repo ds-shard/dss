@@ -758,6 +758,16 @@ fn malformed_command_rows_are_errors_that_name_the_row() -> Result<(), DbError> 
             ),
             "unknown temper \"angry\"",
         ),
+        (
+            "352",
+            r#"{"facet":9,"passages":[],"result":"ok"}"#,
+            "unknown facet 9",
+        ),
+        (
+            "352",
+            r#"{"facet":1,"passages":[[11,20,10,30]],"result":"ok"}"#,
+            "edges the wrong way round",
+        ),
     ];
     for (kind, json, expected) in planted {
         let db = WorldDb::open_in_memory()?;
