@@ -5,7 +5,7 @@ use uo_types::Serial;
 use crate::codec::{PacketReader, PacketWriter, ProtocolError};
 use crate::packets::ServerPacket;
 
-/// `0xBF` subcommand of everything about parties (`0x06`).
+/// `0xBF` subcommand of everything about parties (`0x06`), both ways.
 pub const PARTY_SUBCOMMAND: u16 = 0x0006;
 /// Party command: add a member (from a client), or the member list (from the server).
 const PARTY_ADD: u8 = 0x01;

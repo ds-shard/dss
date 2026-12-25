@@ -3,9 +3,10 @@
 //! [`Capabilities::UI_TREE`](uo_types::Capabilities::UI_TREE).
 //!
 //! Numbers are big-endian; a text is its length in bytes (`u16`) and UTF-8. The byte layout is in
-//! RFC-0010 §2. Both ends hold a window to the same limits ([`UI_MAX_NODES`] and the rest), so
-//! what one encodes the other takes, and reading stops at the first that is broken, before
-//! anything of that size is stored.
+//! RFC-0010 §2, with what a change does to an open window. Encoder and decoder hold each widget
+//! tree they see to the same limits ([`UI_MAX_NODES`] and the rest), so what one writes the other
+//! takes, and reading stops at the first that is broken, before anything of that size is stored.
+//! They see one packet: that a change fits the open window is for whoever opened it to keep.
 
 use std::collections::BTreeSet;
 
@@ -13,7 +14,7 @@ use uo_types::packet_table::{UI_EVENT_SUBCOMMAND, UI_UPDATE_SUBCOMMAND};
 
 use crate::codec::{PacketReader, PacketWriter, ProtocolError};
 
-/// Most widgets a window, or a part put into one, may have.
+/// Most widgets a window may have, and so any part put into one.
 pub const UI_MAX_NODES: usize = 512;
 /// Most widgets one inside the other, the outermost included.
 pub const UI_MAX_DEPTH: usize = 8;

@@ -58,7 +58,7 @@ Each raised limit is a capability bit. Without the bit, the server clamps to the
 | Character slots | 5 (`CHARACTER_SLOTS`); vanilla clients show up to 7 | Server-declared | Up to 7 needs no bit: `0xA9` already carries the count. More than 7 needs the selection screen relaid, behind `slots_ext` |
 | Names and labels | 30-byte name fields, Latin-1 in `0x11` and `0x88` | Unicode names | New packets inside the capability family; old packets keep the 30-byte form |
 | Graphic, body and hue ids | `u16` on the wire | Unchanged for now | Raising them touches every item and mobile packet; deferred until art needs it (open question) |
-| Packet size | 64 KiB | Unchanged | UI trees and patches are split into chunks instead |
+| Packet size | 64 KiB | Unchanged | A window too big for one packet goes in several (RFC-0010 §2) |
 
 **Mixed view ranges.** RFC-0014 keeps seeing mutual: the shard never shows A to B without showing B to A. That rule stays. When two sessions have different ranges, the pair uses the smaller one, so a player at 32 and a player at 18 see each other at 18 tiles or less. A wider range then never shows one player something the other cannot see back; the extra tiles show terrain, items and mobiles that are not sessions with a shorter range. The arrival and departure code keeps one range check per pair, now with `min(range_a, range_b)` in place of `DEFAULT_AOI_RANGE`.
 
