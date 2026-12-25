@@ -93,6 +93,18 @@ impl WalkObject {
         }
     }
 
+    /// The land of a tile that has none ([`crate::LandCell::is_void`]): nothing to stand on, and
+    /// nothing in the way.
+    pub(crate) const fn void() -> Self {
+        Self {
+            flags: 0,
+            base_z: 0,
+            walk_z: 0,
+            height: 0,
+            corners: [0; 4],
+        }
+    }
+
     /// A static resting at `base_z` with the given tile flags and height.
     pub(crate) fn static_tile(base_z: i32, height: i32, flags: TileFlags) -> Self {
         let mut object_flags = 0;

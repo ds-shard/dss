@@ -1085,22 +1085,19 @@ async fn sell(
         .map_err(|e| e.to_string())
 }
 
-/// Tile data where only void, walls, rubble and whatever grows stand in the way and everything past
+/// Tile data where only walls, rubble and whatever grows stand in the way and everything past
 /// them stacks, as ore does. `worn` lists the graphics that are worn instead, each with its layer,
 /// and `piles` those that stack among the walls.
 fn bare_land(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, String> {
     const IMPASSABLE: u64 = 0x40;
     const STACKABLE: u64 = 0x800;
     const WEARABLE: u64 = 0x40_0000;
-    const VOID: u16 = 2;
     let mut tiledata = Vec::new();
     for id in 0..0x4000_u16 {
         if id % 32 == 0 {
             tiledata.extend_from_slice(&[0; 4]);
         }
-        let flags = if id == VOID { IMPASSABLE } else { 0 };
-        tiledata.extend_from_slice(&flags.to_le_bytes());
-        tiledata.extend_from_slice(&[0; 22]);
+        tiledata.extend_from_slice(&[0; 30]);
     }
     for id in 0..0x2000_u16 {
         if id % 32 == 0 {
