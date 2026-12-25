@@ -29,8 +29,9 @@ pub(crate) const SUPPORTED_FEATURES_FLAGS: u32 = 0x0003_801F;
 /// Capability bits this shard uses (RFC-0017 §3). A session gets the bits it announced and
 /// this set holds; each capability-gated feature adds its bit here when it lands, and until then
 /// its bit goes unanswered and the client keeps the vanilla behaviour.
-pub(crate) const SHARD_CAPABILITIES: Capabilities =
-    Capabilities::BODY_SCALE.union(Capabilities::MIASMA_GREY);
+pub(crate) const SHARD_CAPABILITIES: Capabilities = Capabilities::BODY_SCALE
+    .union(Capabilities::MIASMA_GREY)
+    .union(Capabilities::UI_TREE);
 
 /// Standard character list flags sent in `0xA9`.
 pub(crate) const CHARACTER_LIST_FLAGS: u32 = 0x0000_0010;

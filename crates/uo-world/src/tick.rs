@@ -252,6 +252,7 @@ impl ShardState {
         self.run_sky().await;
         self.run_weather().await;
         self.run_doors().await;
+        self.run_windows().await;
         self.metrics.lap("sky", &mut lap);
         self.run_chemistry().await;
         self.run_marks().await;

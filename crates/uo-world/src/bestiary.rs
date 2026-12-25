@@ -1,12 +1,14 @@
 //! What a player asks the shard about its explorer (RFC-0033 §3.1, §6.3), by typing a word after a
-//! `[`: `[progress`, `[bestiary`, `[epitaphs` and `[labyrinth` (`guide.rs`). Only the one who asks sees the question and the
-//! answer, in system messages, until the client has a page for them (dss-client#22).
+//! `[`: `[progress`, `[bestiary`, `[epitaphs` and `[labyrinth` (`guide.rs`). Only the one who asks sees
+//! the question and the answer: in system messages, but for `[labyrinth`, which opens a window on
+//! a client that draws them (`windows.rs`). The others get theirs with dss-client#22.
 
 use uo_ecsr::{EssenceColor, ExplorerProgress, xp_for_level};
 use uo_types::{Facet, Serial};
 
 use crate::catalog::catalog;
 use crate::state::ShardState;
+use crate::windows::Window;
 
 /// What the bestiary says of a species.
 pub(crate) struct Page {
@@ -74,7 +76,11 @@ impl ShardState {
         let Some(word) = text.trim().strip_prefix('[') else {
             return false;
         };
-        let lines = match word.to_ascii_lowercase().as_str() {
+        let word = word.to_ascii_lowercase();
+        if word == "labyrinth" && self.open_window(explorer, Window::Labyrinth).await {
+            return true;
+        }
+        let lines = match word.as_str() {
             "progress" => self.progress_lines(explorer),
             "bestiary" => self.bestiary_lines(explorer),
             "epitaphs" => self.epitaph_lines(explorer),

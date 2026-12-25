@@ -285,8 +285,7 @@ impl ShardState {
             ClientPacket::Party(request) => {
                 self.handle_party_request(session, request).await;
             }
-            // The shard opens no such window yet, so none is there to act on.
-            ClientPacket::Ui(event) => debug!(?session, ?event, "a window that is not open"),
+            ClientPacket::Ui(event) => self.handle_ui_event(session, event).await,
             ClientPacket::GeneralInfo {
                 subcommand,
                 payload,

@@ -25,6 +25,7 @@ use crate::minds::{
     CalibratedChoiceProvider, MindBudgetConfig, MindDecision, MindProvider, MindScheduler,
     ObservationDigest, RulesProvider,
 };
+use crate::windows::{Shown, Window};
 use crate::{
     combat, crafting, doors, essences, filling, food, gains, guards, harvest, healing, inn_temple,
     knockout, law, live_map, moongates, party, pets, poison, regen, taming, targeting, threat,
@@ -123,6 +124,8 @@ pub(crate) struct SessionState {
     pub(crate) told_too_big: bool,
     /// The moongate whose list this client was last sent and has not answered (RFC-0024 §6).
     pub(crate) moongate: Option<moongates::Gate>,
+    /// The windows of the shard's this client has open, as it was last told (RFC-0010 §2).
+    pub(crate) windows: BTreeMap<Window, Shown>,
 }
 
 impl Default for SessionState {
@@ -148,6 +151,7 @@ impl Default for SessionState {
             weather: None,
             told_too_big: false,
             moongate: None,
+            windows: BTreeMap::new(),
         }
     }
 }

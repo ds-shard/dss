@@ -50,6 +50,8 @@ Every UI is authored once, as a UI tree. A lowering step turns the tree into a l
 - **Authoring:** UI trees come from data files (RON first; Flecs Script templates are an option once the `flecs_ecs` 4.2 upgrade lands), hot-reloaded in dev. The client fork shows a **designer overlay** in dev builds: node outlines, ids and bindings, plus live reload, so a window is designed against the running shard.
 
 > Amended 2026-12-25 (#407): the first wire version, below, is what a client is written from. It has six kinds of widget, no `(serial, property)` bindings, no separate value updates, and two events, neither with a payload. Where the bullets above, §3, or a rollout list here or in RFC-0017 §7 promise more, that comes with the first window that needs it.
+>
+> Also amended 2026-12-25 (#407): an open window is not an entity. It is kept with the session, like the containers a client has open (`crates/uo-world/src/windows.rs`), as the tree its client was last sent: it follows from the world alone (invariant 1), so there is nothing of it to save or replay. An event is checked against that tree. What it does to the world it does through a command, which is logged; the event itself is not. Pages are built in Rust until there are enough of them for data files to pay off.
 
 #### The wire, first version
 
