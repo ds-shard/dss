@@ -1,9 +1,9 @@
 //! What a player asks the shard about its explorer (RFC-0033 §3.1, §6.3), by typing a word after a
 //! `[`: `[progress`, `[bestiary`, `[epitaphs` and `[labyrinth` (`guide.rs`). Only the one who asks sees
-//! the question and the answer: in system messages, but for `[labyrinth`, which opens a window on
-//! a client that draws them (`windows.rs`). The others get theirs with dss-client#22.
+//! the question and the answer: a window on a client that draws them (`windows.rs`, `sheets.rs`),
+//! system messages on any other, or when there is nothing to show.
 
-use uo_ecsr::{EssenceColor, ExplorerProgress, xp_for_level};
+use uo_ecsr::{Epitaph, EssenceColor, ExplorerProgress, xp_for_level};
 use uo_types::{Facet, Serial};
 
 use crate::catalog::catalog;
@@ -23,7 +23,7 @@ pub(crate) struct Page {
     pub(crate) stones: [u16; 2],
 }
 
-const fn color_name(color: EssenceColor) -> &'static str {
+pub(crate) const fn color_name(color: EssenceColor) -> &'static str {
     match color {
         EssenceColor::White => "white",
         EssenceColor::Yellow => "yellow",
@@ -60,7 +60,7 @@ impl Page {
 }
 
 /// Where `facet` is, as an epitaph tells it.
-fn place(facet: Facet) -> String {
+pub(crate) fn place(facet: Facet) -> String {
     (1..=u8::MAX)
         .map_while(|floor| uo_ecsr::floor_facet(floor).map(|there| (floor, there)))
         .find(|(_, there)| *there == facet)
@@ -77,15 +77,21 @@ impl ShardState {
             return false;
         };
         let word = word.to_ascii_lowercase();
-        if word == "labyrinth" && self.open_window(explorer, Window::Labyrinth).await {
+        let window = match word.as_str() {
+            "progress" => Window::Progress,
+            "bestiary" => Window::Bestiary,
+            "epitaphs" => Window::Epitaphs,
+            "labyrinth" => Window::Labyrinth,
+            _ => return false,
+        };
+        if self.open_window(explorer, window).await {
             return true;
         }
-        let lines = match word.as_str() {
-            "progress" => self.progress_lines(explorer),
-            "bestiary" => self.bestiary_lines(explorer),
-            "epitaphs" => self.epitaph_lines(explorer),
-            "labyrinth" => self.hour_lines(explorer),
-            _ => return false,
+        let lines = match window {
+            Window::Progress => self.progress_lines(explorer),
+            Window::Bestiary => self.bestiary_lines(explorer),
+            Window::Epitaphs => self.epitaph_lines(explorer),
+            Window::Labyrinth => self.hour_lines(explorer),
         };
         for line in lines {
             self.tell_mobile(explorer, &line).await;
@@ -134,28 +140,38 @@ impl ShardState {
     }
 
     pub(crate) fn bestiary_lines(&self, explorer: Serial) -> Vec<String> {
-        let known = self.world.species_known_to(explorer);
-        let pages: Vec<String> = known
-            .iter()
-            .filter_map(|species| {
-                let page = catalog().page(species)?;
-                let kills = self.world.species_kills(explorer, species).unwrap_or(0);
-                Some(page.text(kills))
-            })
-            .collect();
+        let known = self.known_species(explorer).into_iter();
+        let pages: Vec<String> = known.map(|(page, kills)| page.text(kills)).collect();
         if pages.is_empty() {
             return vec!["Your bestiary is empty: kill a creature of the Labyrinth.".to_string()];
         }
         pages
     }
 
-    fn epitaph_lines(&self, explorer: Serial) -> Vec<String> {
+    /// The species `explorer` knows that the bestiary has a page of, with its own kills of each.
+    pub(crate) fn known_species(&self, explorer: Serial) -> Vec<(Page, u32)> {
+        let known = self.world.species_known_to(explorer).into_iter();
+        let pages = known.filter_map(|species| {
+            let page = catalog().page(&species)?;
+            let kills = self.world.species_kills(explorer, &species).unwrap_or(0);
+            Some((page, kills))
+        });
+        pages.collect()
+    }
+
+    /// The epitaphs of the account that plays `explorer`, the first to die first.
+    pub(crate) fn epitaphs_known_to(&self, explorer: Serial) -> Vec<Epitaph> {
         let account = self.world.player_character(explorer).map(|c| c.account);
         let epitaphs = account.map_or_else(Vec::new, |account| self.world.epitaphs_of(account));
+        epitaphs.into_iter().map(|(_, epitaph)| epitaph).collect()
+    }
+
+    fn epitaph_lines(&self, explorer: Serial) -> Vec<String> {
+        let epitaphs = self.epitaphs_known_to(explorer);
         if epitaphs.is_empty() {
             return vec!["No explorer of your account has died for good.".to_string()];
         }
-        let lines = epitaphs.into_iter().map(|(_, epitaph)| {
+        let lines = epitaphs.into_iter().map(|epitaph| {
             let cycles = match epitaph.cycles_entered {
                 1 => "1 cycle".to_string(),
                 n => format!("{n} cycles"),

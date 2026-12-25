@@ -57,7 +57,7 @@ async fn slays(state: &mut ShardState, killer: Serial, name: &str) -> Result<(),
 }
 
 /// Fells `mobile` until it is dead for good, by the hand of a creature called `name`.
-fn fells(state: &mut ShardState, mobile: Serial, name: &str) -> Result<(), String> {
+pub(super) fn fells(state: &mut ShardState, mobile: Serial, name: &str) -> Result<(), String> {
     let (facet, at) = state.world.entity_placement(mobile).ok_or("a place")?;
     let spawn = GameCommand::SpawnCreature {
         name: name.to_string(),

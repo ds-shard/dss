@@ -15,6 +15,7 @@ use uo_types::{Capabilities, Serial};
 
 use crate::food::TICKS_PER_SECOND;
 use crate::guide;
+use crate::sheets;
 use crate::state::ShardState;
 
 /// The windows there are. A client has at most one of each open.
@@ -22,6 +23,18 @@ use crate::state::ShardState;
 pub(crate) enum Window {
     /// The hours of the portals and floors (`guide.rs`).
     Labyrinth,
+    /// How the explorer stands (`sheets.rs`).
+    Progress,
+    /// The species the account knows (`sheets.rs`).
+    Bestiary,
+    /// The explorers of the account that are dead for good (`sheets.rs`).
+    Epitaphs,
+}
+
+/// What a window shows: its outermost widget, and how many pages its player can turn.
+pub(crate) struct Page {
+    pub(crate) root: UiNode,
+    pub(crate) pages: u16,
 }
 
 impl Window {
@@ -29,11 +42,15 @@ impl Window {
     pub(crate) const fn number(self) -> u32 {
         match self {
             Self::Labyrinth => 1,
+            Self::Progress => 2,
+            Self::Bestiary => 3,
+            Self::Epitaphs => 4,
         }
     }
 
     fn numbered(number: u32) -> Option<Self> {
-        [Self::Labyrinth]
+        use Window::{Bestiary, Epitaphs, Labyrinth, Progress};
+        [Labyrinth, Progress, Bestiary, Epitaphs]
             .into_iter()
             .find(|window| window.number() == number)
     }
@@ -41,6 +58,9 @@ impl Window {
     const fn title(self) -> &'static str {
         match self {
             Self::Labyrinth => "The Labyrinth",
+            Self::Progress => "How you stand",
+            Self::Bestiary => "Bestiary",
+            Self::Epitaphs => "Epitaphs",
         }
     }
 }
@@ -49,8 +69,26 @@ impl Window {
 #[derive(Debug, Clone)]
 pub(crate) struct Shown {
     root: UiNode,
-    /// The tick its countdowns are of.
-    tick: u64,
+    /// When its countdowns were true, by [`ShardState::elapsed`].
+    at: u64,
+    /// The page its player turned to, from 0, and how many there were.
+    nth: u16,
+    pages: u16,
+}
+
+/// The widget numbered `id`.
+pub(crate) const fn node(id: u16, widget: UiWidget) -> UiNode {
+    UiNode { id, widget }
+}
+
+/// A text, numbered `id`.
+pub(crate) fn text(id: u16, text: impl Into<String>) -> UiNode {
+    node(id, UiWidget::Text(text.into()))
+}
+
+/// A button, numbered `id`.
+pub(crate) fn button(id: u16, caption: &str) -> UiNode {
+    node(id, UiWidget::Button(caption.to_string()))
 }
 
 impl Shown {
@@ -68,17 +106,17 @@ impl Shown {
         within(&self.root, id)
     }
 
-    /// What makes the window it is into `page`, made on `tick`: as few widgets as differ.
+    /// What makes the window it is into `page`, made at `now`: as few widgets as differ.
     ///
     /// A widget keeps its number and the row or column it is in from one page to the next, or the
     /// client would be told of two with one number.
-    fn changes(&self, page: &UiNode, tick: u64) -> Vec<UiChange> {
+    fn changes(&self, page: &UiNode, now: u64) -> Vec<UiChange> {
         let mut changes = Vec::new();
-        self.differ(&self.root, page, tick, &mut changes);
+        self.differ(&self.root, page, now, &mut changes);
         changes
     }
 
-    fn differ(&self, old: &UiNode, new: &UiNode, tick: u64, changes: &mut Vec<UiChange>) {
+    fn differ(&self, old: &UiNode, new: &UiNode, now: u64, changes: &mut Vec<UiChange>) {
         use UiWidget::{Column, Countdown, Row};
         match (&old.widget, &new.widget) {
             (Column(before), Column(after)) | (Row(before), Row(after))
@@ -88,7 +126,7 @@ impl Shown {
                 changes.extend(gone.map(|it| UiChange::Remove(it.id)));
                 for (at, node) in (0..).zip(after) {
                     match find(before, node.id) {
-                        Some(old) => self.differ(old, node, tick, changes),
+                        Some(old) => self.differ(old, node, now, changes),
                         None => changes.push(UiChange::Insert {
                             parent: new.id,
                             at,
@@ -99,7 +137,7 @@ impl Shown {
             }
             // The client counted down from what it was sent. Both are rounded up to a second.
             (&Countdown { seconds: sent }, &Countdown { seconds: left }) => {
-                let gone_by = tick.saturating_sub(self.tick);
+                let gone_by = now.saturating_sub(self.at);
                 let shown = (u64::from(sent) * TICKS_PER_SECOND).saturating_sub(gone_by);
                 if shown.abs_diff(u64::from(left) * TICKS_PER_SECOND) >= TICKS_PER_SECOND {
                     changes.push(UiChange::Replace(new.clone()));
@@ -140,6 +178,18 @@ impl ShardState {
         state.is_some_and(|state| state.windows.contains_key(&window))
     }
 
+    /// Turns `window` a page on, or back; the last is followed by the first.
+    async fn turn_page(&mut self, session: SessionId, window: Window, back: bool) {
+        let state = self.sessions.get_mut(&session);
+        let Some(shown) = state.and_then(|state| state.windows.get_mut(&window)) else {
+            return;
+        };
+        let pages = shown.pages.max(1);
+        let on = if back { pages - 1 } else { 1 };
+        shown.nth = (shown.nth + on) % pages;
+        self.show_window(session, window, false).await;
+    }
+
     /// Once a second, tells every client what changed in the windows it has open.
     pub(crate) async fn run_windows(&mut self) {
         if !self.tick.is_multiple_of(TICKS_PER_SECOND) {
@@ -157,8 +207,11 @@ impl ShardState {
     /// Brings `window` on the client of `session` up to date: opens it if it is not open or is to be
     /// shown `afresh`, changes what differs, or closes it once there is nothing to show.
     async fn show_window(&mut self, session: SessionId, window: Window, afresh: bool) {
-        let page = self.page(session, window);
-        let tick = self.tick;
+        let shown = self.sessions.get(&session);
+        let shown = shown.and_then(|state| state.windows.get(&window));
+        let nth = shown.filter(|_| !afresh).map_or(0, |shown| shown.nth);
+        let page = self.page(session, window, nth);
+        let now = self.elapsed;
         let Some(state) = self.sessions.get_mut(&session) else {
             return;
         };
@@ -167,16 +220,18 @@ impl ShardState {
         let update = match (page, shown) {
             (None, None) => return,
             (None, Some(_)) => UiUpdate::Close { window: number },
-            (Some(root), shown) => {
+            (Some(Page { root, pages }), shown) => {
                 let shown = shown.filter(|_| !afresh);
-                let changes = shown.as_ref().map(|shown| shown.changes(&root, tick));
+                let changes = shown.as_ref().map(|shown| shown.changes(&root, now));
                 if let (Some([]), Some(shown)) = (changes.as_deref(), shown) {
                     state.windows.insert(window, shown);
                     return;
                 }
                 let page = Shown {
                     root: root.clone(),
-                    tick,
+                    at: now,
+                    nth: nth.min(pages.saturating_sub(1)),
+                    pages,
                 };
                 state.windows.insert(window, page);
                 match changes.filter(|changes| changes.len() <= UI_MAX_CHANGES) {
@@ -195,12 +250,18 @@ impl ShardState {
         self.send_packet(session, ServerPacket::Ui(update)).await;
     }
 
-    /// What `window` shows the player of `session` now, if anything.
-    fn page(&self, session: SessionId, window: Window) -> Option<UiNode> {
+    /// What `window`, turned to its page `nth`, shows the player of `session` now, if anything.
+    fn page(&self, session: SessionId, window: Window, nth: u16) -> Option<Page> {
         let mobile = *self.session_to_serial.get(&session)?;
         let place = self.world.mobile_snapshot(mobile).ok()?;
         match window {
-            Window::Labyrinth => self.labyrinth_page(place.facet),
+            Window::Labyrinth => {
+                let root = self.labyrinth_page(place.facet)?;
+                Some(Page { root, pages: 1 })
+            }
+            Window::Progress => self.progress_page(mobile, nth),
+            Window::Bestiary => self.bestiary_page(mobile, nth),
+            Window::Epitaphs => self.epitaphs_page(mobile, nth),
         }
     }
 
@@ -214,17 +275,29 @@ impl ShardState {
             return;
         };
         let UiEvent::Pressed { node, .. } = event else {
-            windows.remove(&window);
+            // It may have been opened again while the player's word was on its way. Closing that
+            // one too leaves both ends with none (RFC-0010 §2).
+            if windows.remove(&window).is_some() {
+                let close = UiUpdate::Close { window: number };
+                self.send_packet(session, ServerPacket::Ui(close)).await;
+            }
             return;
         };
         let there = windows.get(&window).is_some_and(|it| it.has_button(node));
         let mobile = self.session_to_serial.get(&session).copied();
-        match (window, node, mobile.filter(|_| there)) {
-            (Window::Labyrinth, guide::HOW_I_STAND, Some(mobile)) => {
-                self.answer_explorer(mobile, "[progress").await;
-            }
-            _ => debug!(?session, ?event, "no such button"),
-        }
+        let Some(mobile) = mobile.filter(|_| there) else {
+            debug!(?session, ?event, "no such button");
+            return;
+        };
+        let word = match (window, node) {
+            (_, sheets::BACK) => return self.turn_page(session, window, true).await,
+            (_, sheets::ON) => return self.turn_page(session, window, false).await,
+            (Window::Labyrinth, guide::HOW_I_STAND) => "[progress",
+            (Window::Progress, sheets::BESTIARY) => "[bestiary",
+            (Window::Progress, sheets::EPITAPHS) => "[epitaphs",
+            _ => return,
+        };
+        self.answer_explorer(mobile, word).await;
     }
 }
 
@@ -317,7 +390,9 @@ pub(crate) mod tests {
             let (old, new) = (page(seed), page(seed + 1));
             let shown = Shown {
                 root: old.clone(),
-                tick: 0,
+                at: 0,
+                nth: 0,
+                pages: 1,
             };
             assert_eq!(shown.changes(&old, 0), []);
             let changes = shown.changes(&new, 0);
@@ -343,7 +418,9 @@ pub(crate) mod tests {
             for sent in [0, 7, 19] {
                 let shown = Shown {
                     root: countdown(ends, sent),
-                    tick: sent,
+                    at: sent,
+                    nth: 0,
+                    pages: 1,
                 };
                 for now in sent..ends {
                     assert_eq!(shown.changes(&countdown(ends, now), now), []);

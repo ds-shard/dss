@@ -73,7 +73,7 @@ Everything rides in `0xBF`, numbers big-endian. A *text* is its length in bytes 
 | Op | Meaning | Holds |
 | :--- | :--- | :--- |
 | 1 | opens a window, in place of an open one with that number | title (a text), then the outermost widget |
-| 2 | changes it | count `u16`, then that many changes, applied in order |
+| 2 | changes it | count `u16` (at least 1), then that many changes, applied in order |
 | 3 | closes it | nothing |
 
 A change is a `u8` and: `1` replace, a widget that takes the place of the one with its number; `2` insert, parent `u16`, how many come before it `u16`, a widget; `3` remove, number `u16`.
@@ -85,14 +85,15 @@ A change is a `u8` and: `1` replace, a widget that takes the place of the one wi
 - A widget that is replaced or removed takes all it holds with it, and their numbers are free again at once: what takes its place may use them, as a row put in another order does.
 - The shard sends only changes that fit the window as the changes before them left it: every number they name is in it, `insert` names a row or column that holds at least as many widgets as are to come before the new one, and the outermost widget is never removed.
 - A value that changes is a `replace` of the one widget that shows it. It costs the bytes a value update would, so the client needs no table of bindings.
-- A client that gets a change that does not fit closes that window and answers `closed`, so both ends forget it. One for a window it does not have it ignores: it said `closed` already, and a second one could reach the shard after that window opened again.
+- A client that gets a change that does not fit, or a packet about a window that it cannot read, closes that window and answers `closed`, so both ends forget it. A change or a close for a window it does not have it ignores: it said `closed` already, and a second one could reach the shard after that window opened again.
 
 **What a client answers.**
 
-- `closed` when the player closes a window; not after op 3, nor when another takes its place.
+- `closed` when the player closes a window; not after op 3, nor when another takes its place. The shard answers a `closed` for a window it has with op 3: it may have opened that window again while the player's word was on its way, and then both ends are left with none.
 - `pressed` leaves the window as it is: what follows is the shard's to say.
 - The shard ignores an event about a window or a button that is not there: it may have gone while the event was on its way.
 - Windows end with the connection.
+- A countdown runs by the client's own clock. The shard sends it again when that clock would be a second off, as after a stall in which the shard skipped ticks.
 
 **Limits.** 512 widgets in a window, 8 deep with the outermost, 512 bytes a text, 256 changes a packet, and the 65,535 bytes of any packet: a window too big for one goes as an `open` and the rest as inserts. A number is not 0 and comes once in a window. The shard keeps the window that results from a change to these. The codec, on either end, sees only one packet: it refuses an outermost or inserted widget that breaks them by itself, and any packet with bytes left over.
 

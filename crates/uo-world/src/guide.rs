@@ -16,6 +16,7 @@ use uo_types::{Facet, Serial};
 use crate::food::TICKS_PER_SECOND;
 use crate::npcs::{self, NpcRole};
 use crate::state::ShardState;
+use crate::windows::{button, node, text};
 
 /// The button on the Labyrinth's page that answers as `[progress` does.
 pub(crate) const HOW_I_STAND: u16 = 40;
@@ -128,25 +129,15 @@ impl ShardState {
     pub(crate) fn labyrinth_page(&self, facet: Facet) -> Option<UiNode> {
         let (_, cycle) = self.world.active_cycle()?;
         let now = self.tick;
-        let text = |id, text: String| UiNode {
-            id,
-            widget: UiWidget::Text(text),
-        };
         // A line and, if something comes, how long until then.
         let line = |id: u16, what: String, comes: Option<u64>| {
             let mut held = vec![text(id + 1, what)];
             if let Some(tick) = comes {
                 let seconds = tick.saturating_sub(now).div_ceil(TICKS_PER_SECOND);
                 let seconds = u32::try_from(seconds).unwrap_or(u32::MAX);
-                held.push(UiNode {
-                    id: id + 2,
-                    widget: UiWidget::Countdown { seconds },
-                });
+                held.push(node(id + 2, UiWidget::Countdown { seconds }));
             }
-            UiNode {
-                id,
-                widget: UiWidget::Row(held),
-            }
+            node(id, UiWidget::Row(held))
         };
         let mut held = Vec::new();
         for (kind, id, name) in [(PortalKind::Blue, 10, "Blue"), (PortalKind::Red, 20, "Red")] {
@@ -177,14 +168,8 @@ impl ShardState {
             let what = format!("Floor {} casts everyone out in", rule.floor_number);
             held.push(line(30, what, Some(rule.expulsion_tick)));
         }
-        held.push(UiNode {
-            id: HOW_I_STAND,
-            widget: UiWidget::Button("How I stand".to_string()),
-        });
-        Some(UiNode {
-            id: 1,
-            widget: UiWidget::Column(held),
-        })
+        held.push(button(HOW_I_STAND, "How I stand"));
+        Some(node(1, UiWidget::Column(held)))
     }
 
     /// What whoever comes into the world hears of the Labyrinth.

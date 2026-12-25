@@ -269,6 +269,7 @@ impl ShardState {
         self.run_live_map().await;
         self.metrics.lap("live_map", &mut lap);
         self.tick += 1;
+        self.elapsed += 1;
         self.flush_tick();
         self.start_readings();
         self.metrics.lap("oplog", &mut lap);
@@ -375,6 +376,7 @@ pub(crate) async fn run_shard_loop(
                 if skipped > 0 {
                     warn!(tick = state.tick, skipped, "shard loop fell behind; skipped ticks");
                     state.metrics.ticks_skipped += skipped;
+                    state.elapsed += skipped;
                 }
                 deadline = next;
                 if state.tick.is_multiple_of(metrics::PUBLISH_EVERY_TICKS) {
