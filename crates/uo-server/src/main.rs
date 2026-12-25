@@ -106,6 +106,9 @@ struct FileConfig {
     /// A test aid: plays the Labyrinth's plaza at the birth tile, on any land, and cuts each
     /// stretch of its timetable to this many ticks ([`ShardConfig::labyrinth_hurry`]).
     labyrinth_hurry: Option<u16>,
+    /// A test aid: the `[x, y]` of the Labyrinth's first floor everyone arrives around, in every
+    /// cycle ([`ShardConfig::labyrinth_landing`]).
+    labyrinth_landing: Option<(u16, u16)>,
 }
 
 /// The `[test]` table: a test shard for automated testers. It binds only to loopback, starts
@@ -635,6 +638,8 @@ struct CliOptions {
     live_map: bool,
     /// Most ticks each stretch of the Labyrinth's timetable lasts, a test aid.
     labyrinth_hurry: Option<u16>,
+    /// Where everyone arrives on the Labyrinth's first floor, a test aid.
+    labyrinth_landing: Option<(u16, u16)>,
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -814,6 +819,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         // A test shard lays no box unless it asks, so testers find only what is theirs.
         tester_box: file.tester_box.unwrap_or(file.test.is_none()),
         labyrinth_hurry: file.labyrinth_hurry,
+        labyrinth_landing: file.labyrinth_landing,
         test_accounts: file.test.map(|test| {
             test.accounts
                 .into_iter()
@@ -1065,6 +1071,13 @@ async fn main() -> ExitCode {
         warn!(
             ticks,
             "labyrinth_hurry: a test aid that makes the shard's clock leap"
+        );
+    }
+    if let Some((x, y)) = opts.labyrinth_landing {
+        config.labyrinth_landing = Some((x, y));
+        warn!(
+            x,
+            y, "labyrinth_landing: a test aid that takes everyone to one tile"
         );
     }
     if let Some(dir) = &opts.map_edits {

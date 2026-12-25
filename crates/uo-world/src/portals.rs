@@ -201,13 +201,17 @@ impl ShardState {
     }
 
     /// The tile of the first floor the party `leader` stands for arrives around, or `leader`
-    /// alone, in the cycle that started at `start_tick` ([`cavern::landing`]).
+    /// alone, in the cycle that started at `start_tick` ([`cavern::landing`]), or the one the
+    /// config asks for ([`crate::ShardConfig::labyrinth_landing`]).
     pub(crate) fn landing(&self, start_tick: u64, leader: Serial) -> Point3D {
         let floor = uo_ecsr::floor_facet(1);
-        cavern::landing(start_tick, leader, |x, y| match floor {
+        let ground = |x, y| match floor {
             Some(floor) => self.free_ground(floor, Point3D::new(x, y, FLOOR1_HOME.z)),
             None => Some(FLOOR1_HOME.z),
-        })
+        };
+        let asked = self.config.labyrinth_landing;
+        let asked = asked.and_then(|(x, y)| Some(Point3D::new(x, y, ground(x, y)?)));
+        asked.unwrap_or_else(|| cavern::landing(start_tick, leader, ground))
     }
 
     /// The height somebody put near `at` stands at on its tile: `None` where the land has no
