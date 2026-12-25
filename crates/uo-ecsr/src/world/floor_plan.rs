@@ -201,7 +201,7 @@ impl EcsrWorld {
             }
         };
         if a.id == b.id {
-            return left(a.sound, a.floor == b.floor);
+            return left(a.sound, meet(&a.floor, &b.floor));
         }
         match (a.is_space, b.is_space) {
             (true, true) => {
@@ -386,6 +386,8 @@ mod tests {
         assert_eq!(left(above, burrow, &shut), Some(150), "before the heap");
         assert_eq!(left(below, burrow, &shut), Some(75), "where two cross");
         assert_eq!(left(at(28, 33), crypt, &shut), Some(300), "on the heap");
+        assert_eq!(left(at(28, 33), above, &shut), Some(300), "either side");
+        assert_eq!(left(at(28, 33), below, &shut), Some(300));
 
         assert_eq!(left(gallery, crypt, &row(33)), Some(150), "one row left");
         let lane = [(28, 33), (28, 34)];

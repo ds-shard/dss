@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use uo_types::TileRect;
+
 use super::heights::Tile;
 
 /// Semantic kind of a carved axis-aligned rectangle.
@@ -61,8 +63,8 @@ pub(super) struct CarvedRect {
 }
 
 impl CarvedRect {
-    pub(super) const fn bounds(&self) -> (u16, u16, u16, u16) {
-        (self.x0, self.y0, self.x1, self.y1)
+    pub(super) const fn bounds(&self) -> TileRect {
+        TileRect::new(self.x0, self.y0, self.x1, self.y1)
     }
 
     pub(super) const fn overlaps(&self, min_x: u16, min_y: u16, max_x: u16, max_y: u16) -> bool {
@@ -190,33 +192,11 @@ pub(super) fn narrow_floor(rects: &[CarvedRect]) -> Vec<Bounds> {
         for rect in &wide {
             pieces = pieces
                 .into_iter()
-                .flat_map(|piece| without(piece, rect.bounds()))
+                .flat_map(|piece| piece.without(rect.bounds()))
                 .collect();
         }
         floor.extend(pieces);
     }
-    floor.into_iter().collect()
-}
-
-/// `piece` without the tiles of `hole`: what is north of it, south, west and east.
-fn without(piece: Bounds, hole: Bounds) -> Vec<Bounds> {
-    let ((west, north, east, south), (x0, y0, x1, y1)) = (piece, hole);
-    if x0 > east || x1 < west || y0 > south || y1 < north {
-        return vec![piece];
-    }
-    let (top, bottom) = (north.max(y0), south.min(y1));
-    let mut left = Vec::new();
-    if north < y0 {
-        left.push((west, north, east, y0 - 1));
-    }
-    if south > y1 {
-        left.push((west, y1 + 1, east, south));
-    }
-    if west < x0 {
-        left.push((west, top, x0 - 1, bottom));
-    }
-    if east > x1 {
-        left.push((x1 + 1, top, east, bottom));
-    }
-    left
+    let floor = floor.into_iter().map(TileRect::edges);
+    floor.map(|[x0, y0, x1, y1]| (x0, y0, x1, y1)).collect()
 }

@@ -358,8 +358,7 @@ impl SynthesizedDungeon {
     pub fn corridors(&self) -> impl Iterator<Item = Corridor> {
         let floor = |rects: &Range<usize>| {
             let rects = self.rects[rects.clone()].iter();
-            let rect = |(x0, y0, x1, y1)| TileRect::new(x0, y0, x1, y1);
-            rects.map(|carved| rect(carved.bounds())).collect()
+            rects.map(CarvedRect::bounds).collect()
         };
         let declared = self.resolved_openings.iter().map(move |opening| Corridor {
             name: opening.id.clone(),
