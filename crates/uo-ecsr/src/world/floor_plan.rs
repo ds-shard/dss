@@ -10,6 +10,7 @@ struct Place {
     /// What is left of a sound there, per mille.
     sound: u32,
     is_space: bool,
+    flooded: bool,
 }
 
 impl EcsrWorld {
@@ -127,6 +128,14 @@ impl EcsrWorld {
             .map(|sound| u16::try_from(sound).unwrap_or(1_000))
     }
 
+    /// Whether `at` lies in a flooded opening of the facet's plan. The miasma stays out of the
+    /// chambers, and of the other openings where they cross it.
+    #[must_use]
+    pub fn is_flooded(&self, facet: Facet, at: Point3D) -> bool {
+        let places = self.places(facet, at);
+        !places.is_empty() && places.iter().all(|place| place.flooded)
+    }
+
     /// The chamber `at` lies in, or else every opening it lies in.
     fn places(&self, facet: Facet, at: Point3D) -> Vec<Place> {
         let mut places = Vec::new();
@@ -136,6 +145,7 @@ impl EcsrWorld {
                     id: entity.id(),
                     sound: space.sound_permille.into(),
                     is_space: true,
+                    flooded: false,
                 });
             }
         });
@@ -151,6 +161,7 @@ impl EcsrWorld {
                     id: entity.id(),
                     sound: opening.sound_permille.into(),
                     is_space: false,
+                    flooded: opening.flooded,
                 });
             }
         });
@@ -223,6 +234,7 @@ mod tests {
         let opening = Opening {
             corridor: corridor.to_vec(),
             sound_permille,
+            flooded: name == "shaft",
         };
         (name.to_string(), opening)
     }
@@ -274,6 +286,18 @@ mod tests {
         assert_eq!(left(at(21, 14), at(38, 25)), Some(0), "rock between them");
         assert_eq!(left(hall, at(50, 50)), None, "off the plan");
         assert_eq!(world.sound_round(Facet::Malas, hall, gallery), None);
+    }
+
+    #[test]
+    fn miasma_fills_an_opening_but_not_what_it_leads_to_or_crosses() {
+        let mut world = EcsrWorld::new();
+        world.set_floor_plan(FLOOR, &plan()).expect("a plan");
+        let flooded = |x, y| world.is_flooded(FLOOR, at(x, y));
+        assert!(flooded(28, 20) && flooded(29, 39), "the shaft, end to end");
+        assert!(!flooded(28, 19) && !flooded(29, 40), "not the chambers");
+        assert!(!flooded(28, 25), "nor where the burrow crosses it");
+        assert!(!flooded(38, 25) && !flooded(27, 22), "nor what is no shaft");
+        assert!(!world.is_flooded(Facet::Malas, at(28, 20)));
     }
 
     #[test]

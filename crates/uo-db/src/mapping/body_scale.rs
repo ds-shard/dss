@@ -110,13 +110,15 @@ impl ComponentJson for SpaceJson {
     }
 }
 
-/// `{"corridor": [[20, 14, 23, 15]], "sound_permille": 900}`: the edges of each piece, as in
-/// [`SpaceJson`].
+/// `{"corridor": [[20, 14, 23, 15]], "sound_permille": 900, "flooded": true}`: the edges of each
+/// piece, as in [`SpaceJson`]. `flooded` is there only when it is true.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct OpeningJson {
     corridor: Vec<[u16; 4]>,
     sound_permille: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    flooded: bool,
 }
 
 impl ComponentJson for OpeningJson {
@@ -126,6 +128,7 @@ impl ComponentJson for OpeningJson {
         Self {
             corridor: value.corridor.iter().map(|piece| piece.edges()).collect(),
             sound_permille: value.sound_permille,
+            flooded: value.flooded,
         }
     }
 
@@ -134,6 +137,7 @@ impl ComponentJson for OpeningJson {
         Ok(Opening {
             corridor: corridor.collect::<Result<_, _>>()?,
             sound_permille: sound(self.sound_permille, context)?,
+            flooded: self.flooded,
         })
     }
 }
@@ -160,8 +164,17 @@ pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
             uo_ecsr::SnapshotComponent::Opening(Opening {
                 corridor: vec![TileRect::new(20, 14, 23, 15)],
                 sound_permille: 900,
+                flooded: false,
             }),
             r#"{"corridor":[[20,14,23,15]],"sound_permille":900}"#,
+        ),
+        (
+            uo_ecsr::SnapshotComponent::Opening(Opening {
+                corridor: vec![TileRect::new(20, 14, 23, 15)],
+                sound_permille: 300,
+                flooded: true,
+            }),
+            r#"{"corridor":[[20,14,23,15]],"sound_permille":300,"flooded":true}"#,
         ),
     ]
 }

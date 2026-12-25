@@ -140,6 +140,8 @@ pub struct Corridor {
     pub floor: Vec<TileRect>,
     /// Sound transmission ratio in permille (`0..=1000`).
     pub sound_transmission_permille: u16,
+    /// Whether miasma fills it this cycle, except where it crosses something else.
+    pub flooded: bool,
 }
 
 /// Where a collapsed opening fell in (RFC-0040 §1). The map has only the tunnel's floor there:
@@ -363,6 +365,7 @@ impl SynthesizedDungeon {
             name: opening.id.clone(),
             floor: floor(&opening.rects),
             sound_transmission_permille: opening.sound_transmission_permille,
+            flooded: opening.state == TunnelState::FloodedMiasma,
         });
         let extras = self
             .extras
@@ -372,6 +375,7 @@ impl SynthesizedDungeon {
                 name: format!("tunnel_{nth}"),
                 floor: floor(rects),
                 sound_transmission_permille: DEFAULT_SOUND_TRANSMISSION_PERMILLE,
+                flooded: false,
             });
         declared.chain(extras)
     }

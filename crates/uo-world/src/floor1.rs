@@ -112,6 +112,7 @@ fn plan_of(dungeon: &SynthesizedDungeon, (west, north): (u16, u16)) -> FloorPlan
         let opening = Opening {
             corridor: it.floor.into_iter().map(rect).collect(),
             sound_permille: it.sound_transmission_permille,
+            flooded: it.flooded,
         };
         (it.name, opening)
     });

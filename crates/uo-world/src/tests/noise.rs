@@ -286,6 +286,7 @@ async fn an_opening_tells_how_much_of_a_sound_goes_through() -> Result<(), Strin
             let gap = Opening {
                 corridor: vec![TileRect::new(12, 14, 12, 20)],
                 sound_permille,
+                flooded: false,
             };
             ("gap".to_string(), gap)
         };
