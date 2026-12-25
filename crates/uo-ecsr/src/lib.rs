@@ -30,14 +30,13 @@ pub use components::{
     FirstKill, FloorPlan, FloorRule, FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, GrappledBy,
     HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag,
     KNOCKOUT_CHARGES_DEFAULT, KnownMurders, Knows, LabyrinthCycle, LiftOrigin, MATERIAL_SCALE_MAX,
-    MURDERER_COUNT, MagicStone, MarkKind, MaterialProps, MaterialState, MemberOf, MiasmaProtection,
-    Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, NarrowPassage,
-    OPINION_MAX, OPINION_MIN, Opening, Opinion, Owes, POISON_LEVEL_MAX, Permadead, PetOrder,
-    PlayerCharacter, Poisoned, PortalGate, PortalKind, Position, RED_CLOSES_TICKS, RED_OPENS_TICKS,
-    REPAIR_PER_STONE, RiddenBy, SerialComponent, SkillValue, Skills, Space, SpeciesKills,
-    StabledBy, StatLocks, Stats, StimulusKind, Targeting, Temper, TerrainMark, TradesWith, Vitals,
-    WarMode, Weight, WildName, grade_rank, mount_item, repair_fee, soul_power_for_level,
-    temple_fee, xp_for_level,
+    MagicStone, MarkKind, MaterialProps, MaterialState, MemberOf, MiasmaProtection, Mind, MindTier,
+    MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, NarrowPassage, OPINION_MAX, OPINION_MIN,
+    Opening, Opinion, Owes, POISON_LEVEL_MAX, Permadead, PetOrder, PlayerCharacter, Poisoned,
+    PortalGate, PortalKind, Position, RED_CLOSES_TICKS, RED_OPENS_TICKS, REPAIR_PER_STONE,
+    RiddenBy, SerialComponent, SkillValue, Skills, Space, SpeciesKills, StabledBy, StatLocks,
+    Stats, StimulusKind, Targeting, Temper, TerrainMark, TradesWith, Vitals, WarMode, Weight,
+    WildName, grade_rank, mount_item, repair_fee, soul_power_for_level, temple_fee, xp_for_level,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{

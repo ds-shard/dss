@@ -26,8 +26,8 @@ use uo_types::{Capabilities, Facet, Point3D};
 use crate::config::ShardConfig;
 use crate::state::ShardState;
 
-/// The darkest the global light gets kept in the grey: a dusk at noon, still short of a
-/// dungeon's [`crate::sky::DUNGEON_LIGHT`].
+/// The darkest the global light gets kept in the grey: a dusk at noon, darker than
+/// any night ([`crate::sky::NIGHT_LIGHT`]).
 pub(crate) const MIASMA_LIGHT: u8 = 20;
 
 /// Whether `pos` of `facet` lies in a grey cell of the island the shard runs, if any, or in a
@@ -103,7 +103,7 @@ mod tests {
         assert_eq!(dim(0, false), 0);
         assert_eq!(dim(0, true), MIASMA_LIGHT);
         assert_eq!(dim(26, true), 26, "a darker light stays");
-        const { assert!(MIASMA_LIGHT < crate::sky::DUNGEON_LIGHT) };
+        const { assert!(MIASMA_LIGHT > crate::sky::NIGHT_LIGHT) };
     }
 
     #[test]

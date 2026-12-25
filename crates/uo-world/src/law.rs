@@ -17,8 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use uo_ecsr::{
-    EcsrWorld, GameCommand, MAX_SEAL_QUALITY, MURDERER_COUNT, MobileSnapshot, SealVerdict,
-    SocialRelation, Temper,
+    EcsrWorld, GameCommand, MAX_SEAL_QUALITY, MobileSnapshot, SealVerdict, SocialRelation, Temper,
 };
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
@@ -46,9 +45,6 @@ pub(crate) const KNOWN_MURDERS: u16 = 1;
 /// Ticks an attack lets the two sides fight without crime: 2 minutes, renewed by each blow
 /// (ModernUO `Mobile.ExpireAggressorsDelay`).
 pub(crate) const AGGRESSION_TICKS: u64 = 2_400;
-/// Ticks after a blow between two people in which neither can flee through a moongate: 30
-/// seconds (ModernUO `SpellHelper.CombatHeatDelay`).
-pub(crate) const COMBAT_HEAT_TICKS: u64 = 600;
 /// Ticks guards can be called on someone after a crime in a guarded area: 15 seconds
 /// (ModernUO `GuardedRegion.GuardTimer`).
 pub(crate) const GUARD_CALL_TICKS: u64 = 300;
@@ -229,12 +225,6 @@ fn can_witness(world: &EcsrWorld, mobile: Serial) -> bool {
     is_person(world, mobile) && world.dead(mobile).is_none() && world.downed(mobile).is_none()
 }
 
-/// Whether `mobile` is a murderer in truth, whoever knows: [`MURDERER_COUNT`] murders or more.
-/// Only a moongate asks.
-pub(crate) fn is_murderer(world: &EcsrWorld, mobile: Serial) -> bool {
-    world.murders(mobile) >= MURDERER_COUNT
-}
-
 /// Whether `knower` knows `mobile` as a murderer: [`KNOWN_MURDERS`] murders or more that it saw.
 /// Everyone knows their own.
 pub(crate) fn knows_murderer(world: &EcsrWorld, knower: Serial, mobile: Serial) -> bool {
@@ -247,7 +237,9 @@ pub(crate) fn knows_murderer(world: &EcsrWorld, knower: Serial, mobile: Serial) 
 }
 
 impl Law {
-    /// Whether `mobile` is a criminal at `tick`, whoever knows.
+    /// Whether `mobile` is a criminal at `tick`, whoever knows. Nothing in the game asks: it goes
+    /// by what each one saw.
+    #[cfg(test)]
     pub(crate) fn is_criminal(&self, mobile: Serial, tick: u64) -> bool {
         self.knows_criminal(mobile, mobile, tick)
     }
@@ -272,25 +264,6 @@ impl Law {
             self.crimes.insert((witness, doer), tick + CRIMINAL_TICKS);
         }
         news
-    }
-
-    /// Whether `mobile` struck a person, or was struck by one, less than [`COMBAT_HEAT_TICKS`]
-    /// before `tick` (ModernUO `SpellHelper.CheckCombat`). Each blow renews an aggression, so
-    /// the last one fell [`AGGRESSION_TICKS`] before it expires.
-    pub(crate) fn in_combat_heat(&self, world: &EcsrWorld, mobile: Serial, tick: u64) -> bool {
-        self.aggressions
-            .iter()
-            .any(|(&(attacker, defender), aggression)| {
-                let other = if attacker == mobile {
-                    defender
-                } else if defender == mobile {
-                    attacker
-                } else {
-                    return false;
-                };
-                let last_blow = aggression.expires.saturating_sub(AGGRESSION_TICKS);
-                last_blow + COMBAT_HEAT_TICKS > tick && is_person(world, other)
-            })
     }
 
     /// How `target` looks to `viewer` at `tick` (ModernUO `MobileNotoriety`, without guilds
@@ -1501,26 +1474,5 @@ mod tests {
         assert!(inside(Facet::Felucca, 100, 200) && inside(Facet::Felucca, 109, 219));
         assert!(!inside(Facet::Felucca, 110, 219) && !inside(Facet::Felucca, 109, 220));
         assert!(!inside(Facet::Trammel, 100, 200));
-    }
-
-    #[test]
-    fn a_blow_between_people_keeps_both_in_the_heat_of_battle_for_thirty_seconds() {
-        let mut world = EcsrWorld::new();
-        let ann = person(&mut world, "Ann", 1495);
-        let bob = person(&mut world, "Bob", 1496);
-        let carl = person(&mut world, "Carl", 1497);
-        let orc = creature(&mut world, 0x11, Temper::Aggressive);
-        let mut law = Law::default();
-
-        law.attack(&world, ann, bob, 100);
-        law.attack(&world, ann, orc, 100);
-        assert!(law.in_combat_heat(&world, ann, 100));
-        assert!(law.in_combat_heat(&world, bob, 100 + COMBAT_HEAT_TICKS - 1));
-        assert!(!law.in_combat_heat(&world, bob, 100 + COMBAT_HEAT_TICKS));
-        assert!(!law.in_combat_heat(&world, carl, 100));
-        // A fight with a creature is not one a gate refuses.
-        let mut law = Law::default();
-        law.attack(&world, ann, orc, 100);
-        assert!(!law.in_combat_heat(&world, ann, 100));
     }
 }

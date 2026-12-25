@@ -1059,8 +1059,6 @@ async fn the_fallen_hear_why_they_do_nothing() -> Result<(), String> {
         skill(classic(crate::taming::ANIMAL_TAMING)),
         click(bread),
         click(horse),
-        click(crate::doors::serial_of(0)),
-        click(Serial::new(crate::moongates::FIRST_SERIAL)),
         ClientPacket::AttackRequest { serial: bob },
         ClientPacket::GumpResponse {
             serial: ann,

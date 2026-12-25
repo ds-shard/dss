@@ -433,8 +433,7 @@ pub enum GameCommand {
         /// The ghost.
         mobile: Serial,
     },
-    /// A mobile is moved at once to `to` on `facet`, as a teleporter in the world does
-    /// (RFC-0024 §5).
+    /// A mobile is moved at once to `to` on `facet`, as a portal does (RFC-0024 §5).
     Teleport {
         /// The mobile that is moved.
         mobile: Serial,

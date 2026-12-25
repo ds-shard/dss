@@ -27,9 +27,9 @@ use crate::minds::{
 };
 use crate::windows::{Shown, Window};
 use crate::{
-    combat, crafting, doors, essences, filling, food, gains, guards, harvest, healing, inn_temple,
-    knockout, law, live_map, moongates, party, pets, poison, regen, taming, targeting, threat,
-    trade, vendors, weather,
+    combat, crafting, essences, filling, food, gains, guards, harvest, healing, inn_temple,
+    knockout, law, live_map, party, pets, poison, regen, taming, targeting, threat, trade, vendors,
+    weather,
 };
 
 /// How long a relay `auth_id` handed out by `0xA0` may be used for the `0x91` game login.
@@ -114,16 +114,11 @@ pub(crate) struct SessionState {
     pub(crate) light: Option<u8>,
     /// Whether this client's player stood in the miasma's grey at its last light (RFC-0033 §1).
     pub(crate) grey: bool,
-    /// The region music this client was last sent (`0x6D`); `None` outside a region that has
-    /// music.
-    pub(crate) music: Option<u16>,
-    /// The weather this client was last sent (`0x65`), `None` when it stands under no front.
+    /// The weather this client was last sent (`0x65`), `None` when it stands under no storm.
     pub(crate) weather: Option<weather::Weather>,
     /// Whether this client's player was told it is too big for the narrow passage before it, and
     /// has not stepped or turned since.
     pub(crate) told_too_big: bool,
-    /// The moongate whose list this client was last sent and has not answered (RFC-0024 §6).
-    pub(crate) moongate: Option<moongates::Gate>,
     /// The windows of the shard's this client has open, as it was last told (RFC-0010 §2).
     pub(crate) windows: BTreeMap<Window, Shown>,
 }
@@ -147,10 +142,8 @@ impl Default for SessionState {
             capabilities_answered: false,
             light: None,
             grey: false,
-            music: None,
             weather: None,
             told_too_big: false,
-            moongate: None,
             windows: BTreeMap::new(),
         }
     }
@@ -293,8 +286,6 @@ pub(crate) struct ShardState {
     pub(crate) next_light_check: u64,
     /// The tick at which the shard next looks at every player's weather (RFC-0024 §3).
     pub(crate) next_weather_check: u64,
-    /// Which doors stand open (RFC-0024 §4); never saved.
-    pub(crate) doors: doors::OpenDoors,
     /// What the shard measures about itself (RFC-0022). Write-only: the simulation never
     /// reads it.
     pub(crate) metrics: ShardMetrics,
@@ -437,7 +428,6 @@ impl ShardState {
             next_tester_box_check: 0,
             next_light_check: 0,
             next_weather_check: 0,
-            doors: doors::OpenDoors::default(),
             metrics,
             mind_scheduler: MindScheduler::new(),
             mind_provider: ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(

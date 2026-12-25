@@ -688,17 +688,14 @@ pub struct Dead {
     pub hue: u16,
 }
 
-/// How many murders a mobile was reported for (RFC-0027 §4). Five or more make it a murderer,
-/// whose name shows red. Saved, logged and rewound with the mobile; a mobile with none has no
+/// How many murders a mobile did (RFC-0027 §4). It alone knows: anyone else sees its name red for
+/// the murders they know of (RFC-0038 §8). Saved, logged and rewound with the mobile; a mobile with none has no
 /// such component.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Murders {
     /// Murders reported.
     pub count: u16,
 }
-
-/// Murders that make a mobile a murderer (red), as ModernUO's `Mobile.Murderer` (`Kills >= 5`).
-pub const MURDERER_COUNT: u16 = 5;
 
 /// The most a mobile can eat: it is full (ModernUO `Mobile.Hunger`).
 pub const HUNGER_MAX: u8 = 20;

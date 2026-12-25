@@ -130,14 +130,12 @@ fn folder(name: &str) -> String {
 }
 
 /// Every map a player can be on, all of which a client must be told of: it has no land on any
-/// other. In `britannia`, whose gates lead to every facet, those the shard has no land of are
-/// as the client has them.
-pub(crate) fn maps(terrain: &ClientData, britannia: bool) -> Vec<LiveMapSize> {
+/// other.
+pub(crate) fn maps(terrain: &ClientData) -> Vec<LiveMapSize> {
     (0..=u8::MAX)
         .map_while(Facet::from_id)
         .filter_map(|facet| {
-            let stock = britannia.then(|| facet.dimensions());
-            let size = terrain.dimensions(facet).or(stock)?;
+            let size = terrain.dimensions(facet)?;
             Some(LiveMapSize {
                 facet,
                 size,
@@ -191,7 +189,7 @@ impl ShardState {
             return;
         }
         let shard = LiveMap::Shard(folder(&self.config.shard_name));
-        let maps = LiveMap::Maps(maps(terrain, self.is_britannia()));
+        let maps = LiveMap::Maps(maps(terrain));
         self.live_land.clients.insert(session, Client::default());
         for packet in [shard, maps] {
             self.send_packet(session, ServerPacket::LiveMap(packet))

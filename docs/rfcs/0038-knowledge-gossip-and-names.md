@@ -183,7 +183,7 @@ A first slice of phase 3 stands on characters, before there are profiles (phase 
 - **A fresh crime** is known to its doer and its witnesses for `CRIMINAL_TICKS`. Who knows is planner state, as RFC-0027's criminal flag was, and a restart forgives it.
 - **A murder** is remembered for good: `(KnownMurders(n), murderer)`, `DontFragment`, set by the logged `SetSocialRelation`. When the victim dies, it and the people within `WITNESS_RANGE` who see it fall add one to `n` if they knew of the murderer's crime, or if they saw the murderer strike the last blow outside the Labyrinth. A crime done in Rafdonia whose victim dies on a labyrinth floor is counted by the same rule.
 - **Colors, guard calls and looting** read what the viewer knows (§8), with `KNOWN_MURDERS` at 1. Evidence accepted by an authority tells whoever presented it.
-- **World truth** still decides two things: whether a person is judged a criminal by a moongate, and `Murders` past `MURDERER_COUNT` for the lands a moongate offers.
+- **World truth** decides nothing about crimes. Only Britannia's moongates asked for it, and they are gone (RFC-0024 §6); `Murders` keeps the count, and only its own mobile knows it.
 
 Not built: `perceived_kind` (a crime is judged by what its doer knows), finding a corpse, witnesses who call the guards, and vendors who refuse. A murderer saved before this slice is blue to everyone until seen again.
 

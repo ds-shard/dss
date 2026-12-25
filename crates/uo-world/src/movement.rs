@@ -11,7 +11,7 @@ use uo_types::{Direction, Facet, MoveSequence, Point3D, Serial};
 
 use crate::physical_verbs::in_sight;
 use crate::state::ShardState;
-use crate::{creatures, moongates, teleporters, weight};
+use crate::{creatures, weight};
 
 /// What a player who carries too much and has no stamina left reads (ModernUO cliloc 500109).
 pub(crate) const TOO_HEAVY_TO_MOVE: &str =
@@ -127,19 +127,6 @@ impl ShardState {
                 {
                     return;
                 }
-                if self.is_britannia()
-                    && let Some(teleporter) = teleporters::at(snapshot.facet, snapshot.pos)
-                {
-                    self.take_teleporter(
-                        session,
-                        serial,
-                        teleporter,
-                        &in_view_before,
-                        &items_before,
-                    )
-                    .await;
-                    return;
-                }
                 self.announce_move(serial, &in_view_before).await;
                 if pos_before.map(|(_, pos)| pos) != Some(snapshot.pos) {
                     self.step_is_heard(serial, running);
@@ -156,11 +143,7 @@ impl ShardState {
                     self.warn_murderer_entering(serial, before, &snapshot).await;
                 }
                 self.send_light(session, &snapshot).await;
-                self.send_music(session, &snapshot).await;
                 self.resurrect_near_ankh(serial).await;
-                if let Some(gate) = moongates::at(snapshot.facet, snapshot.pos) {
-                    self.open_moongate(session, gate).await;
-                }
             }
             Err(err) => {
                 warn!(?session, %serial, %err, "mobile_snapshot failed after move");
@@ -168,41 +151,8 @@ impl ShardState {
         }
     }
 
-    /// Moves a player at once to `to` on `facet`, as a teleporter or a moongate does (RFC-0024
-    /// §5, §6): the move is logged as a [`GameCommand::Teleport`], the client is told where it
-    /// now stands (`0x20`, after `0xBF` 8 when the facet changed), and the world around it, its
-    /// light, music and weather are brought up to date as for any move: an open bank box far behind
-    /// closes, and a murderer arriving in a guarded town is warned. `in_view_before` and
-    /// `items_before` are what it saw before. Whether it moved.
-    pub(crate) async fn move_player(
-        &mut self,
-        session: SessionId,
-        serial: Serial,
-        facet: Facet,
-        to: Point3D,
-        in_view_before: &BTreeSet<Serial>,
-        items_before: &BTreeSet<Serial>,
-    ) -> bool {
-        let from = self
-            .world
-            .mobile_snapshot(serial)
-            .map(|s| (s.facet, s.pos))
-            .ok();
-        if let Err(err) = self.apply_command(GameCommand::Teleport {
-            mobile: serial,
-            facet,
-            to,
-        }) {
-            warn!(?session, %serial, ?err, "teleport refused");
-            return false;
-        }
-        self.show_arrival(session, serial, from, in_view_before, items_before)
-            .await
-    }
-
     /// Shows `serial`'s player and everyone around where a command just moved it from `from`:
-    /// the map change, the player redrawn, the mobiles and items in view, light, music and
-    /// weather. `in_view_before` and `items_before` are from before the move. A client forgets
+    /// the map change, the player redrawn, the mobiles and items in view, light and weather. `in_view_before` and `items_before` are from before the move. A client forgets
     /// every mobile and every item on the ground when its map changes: whoever came along from
     /// the same view is new to it, and it needs no word of the items left behind.
     pub(crate) async fn show_arrival(
@@ -251,7 +201,6 @@ impl ShardState {
             self.warn_murderer_entering(serial, before, &snapshot).await;
         }
         self.send_light(session, &snapshot).await;
-        self.send_music(session, &snapshot).await;
         self.send_weather(session, &snapshot).await;
         self.resurrect_near_ankh(serial).await;
         true

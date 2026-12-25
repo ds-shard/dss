@@ -20,7 +20,7 @@ The rules follow ModernUO's pre-AOS ones (`NotorietyHandlers.MobileNotoriety`, `
 
 How a mobile looks depends on who looks: someone who attacked you is gray to you alone. So the shard no longer reads `WarMode.notoriety` for those bytes (it still holds the `Invulnerable` base of a person the shard plays, RFC-0026 §1); every packet with a notoriety byte or a name color is built for its viewer by `Law::notoriety(world, viewer, target, tick)`, in this order:
 
-1. **Murderer (red):** a person with 5 murders or more (`MURDERER_COUNT`), or an aggressive creature (RFC-0020), as OSI shows evil monsters.
+1. **Murderer (red):** a person with 5 murders or more, or an aggressive creature (RFC-0020), as OSI shows evil monsters.
 2. **Criminal (gray):** a mobile whose crime is fresh (§3).
 3. **Attackable (gray):** a creature whose body is not human (animals, monsters).
 4. **Attackable (gray), to this viewer only:** the target attacked the viewer, or the viewer attacked the target without crime, and that attack has not run out (§3).
@@ -66,7 +66,7 @@ When a person dies, every person whose criminal attack on the victim had not run
 
 > Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (front 11): guards and notoriety work only in Rafdonia; no guard answers on the labyrinth floors. The areas are those the config lists: with no key a shard guards nowhere, for Britain is not played (RFC-0033 §1).
 
-`ShardConfig::guarded` lists rectangles of a facet (`GuardedArea`, `x2` and `y2` excluded, as ModernUO's regions). `uo-server` reads them from `[[guarded]]` tables; with no key it guards Britain on Felucca as ModernUO's `regions.json` draws it (`GuardedArea::britain`, six rectangles, the graveyard outside), `guarded = []` guards nowhere, and a `[test]` shard guards nowhere unless it asks.
+`ShardConfig::guarded` lists rectangles of a facet (`GuardedArea`, `x2` and `y2` excluded, as ModernUO's regions). `uo-server` reads them from `[[guarded]]` tables; with none it guards nowhere.
 
 A crime committed while the doer or the victim stands in a guarded area opens the doer's guard window (`Guards can now be called on you!`, renewed by each crime) and its end says `Guards can no longer be called on you.`. A murderer who walks into a guarded area reads `Guards can now be called on you!` too.
 

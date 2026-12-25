@@ -43,10 +43,10 @@ port = 2593
 # auto_create_accounts = true
 
 # The sky (RFC-0024 §2). The world keeps its own clock: a UO day lasts two real hours, and a
-# new world starts at 8 AM. Light follows the hour (night from 10 PM to 6 AM) and dungeons are
-# always dark. `season` is what every facet shows: "spring", "summer" (the default), "fall",
+# new world starts at 8 AM. Light follows the hour (night from 10 PM to 6 AM), and it is
+# dimmer in the miasma. `season` is what every facet shows: "spring", "summer" (the default), "fall",
 # "winter" or "desolation". `light` keeps one level everywhere at every hour, from 0 (full day)
-# to 31 (darkest); 12 is a deep night and 26 a dungeon. Leave it out to follow the clock.
+# to 31 (darkest); 12 is a deep night. Leave it out to follow the clock.
 # season = "summer"
 # light = 12
 #

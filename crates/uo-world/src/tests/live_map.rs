@@ -326,20 +326,14 @@ fn about_land(packets: &[(SessionId, ServerPacket)], session: SessionId) -> Vec<
     .collect()
 }
 
-/// A world with gates to every facet tells a client of all of them, and one with land of its
-/// own only of that: a map left out has no land on the client.
+/// A client is told of the maps the shard has land of and of no other: a map left out has no land
+/// on the client.
 #[test]
 fn a_client_is_told_of_every_map_its_player_can_be_on() -> Result<(), String> {
-    let land = lands()?;
-    let told = |britannia| -> Vec<(Facet, (u16, u16))> {
-        let maps = crate::live_map::maps(&land, britannia);
-        maps.iter().map(|map| (map.facet, map.size)).collect()
-    };
+    let maps = crate::live_map::maps(&lands()?);
+    let told: Vec<_> = maps.iter().map(|map| (map.facet, map.size)).collect();
     let own = [Facet::Felucca, Facet::Trammel].map(|facet| (facet, (SIDE * 8, SIDE * 8)));
-    assert_eq!(told(false), own);
-    let all = told(true);
-    assert_eq!((all.len(), &all[..2]), (6, &own[..]));
-    assert_eq!(all[3], (Facet::Malas, Facet::Malas.dimensions()));
+    assert_eq!(told, own);
     Ok(())
 }
 

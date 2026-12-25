@@ -37,8 +37,6 @@ pub(crate) const SHARD_CAPABILITIES: Capabilities = Capabilities::BODY_SCALE
 /// Standard character list flags sent in `0xA9`.
 pub(crate) const CHARACTER_LIST_FLAGS: u32 = 0x0000_0010;
 
-/// The client's own text about New Haven, for the creation screen.
-const NEW_HAVEN_CLILOC: u32 = 1_150_168;
 /// A text the client has and that says nothing. For a number it does not have it shows an error.
 const EMPTY_CLILOC: u32 = 1_005_008;
 
@@ -461,22 +459,15 @@ impl ShardState {
         }
     }
 
-    /// The one place the creation screen offers, which is where every character is born: the
-    /// plaza on a shard that plays the Labyrinth, and New Haven by name on one that plays
-    /// Britannia.
+    /// The one place the creation screen offers, which is where every character is born.
     fn birthplace(&self) -> CityEntry {
-        let (city, building, description_cliloc) = if self.is_britannia() {
-            ("New Haven", "Britannia", NEW_HAVEN_CLILOC)
-        } else {
-            ("Dimensional Plaza", "Rafdonia", EMPTY_CLILOC)
-        };
         let (facet, location) = self.config.spawn;
         CityEntry {
-            city: city.to_string(),
-            building: building.to_string(),
+            city: "Dimensional Plaza".to_string(),
+            building: "Rafdonia".to_string(),
             location,
             facet,
-            description_cliloc,
+            description_cliloc: EMPTY_CLILOC,
         }
     }
 
@@ -973,16 +964,13 @@ impl ShardState {
         // Nothing a player carries lights it yet; Night Sight will (RFC-0024 §2).
         self.send_packet(session, ServerPacket::PersonalLight { serial, level: 0 })
             .await;
-        // A client entering the world (again) has no light, music or weather yet. `grey` stays:
+        // A client entering the world (again) has no light or weather yet. `grey` stays:
         // it is what the client was last told of the miasma (RFC-0033 §1).
         if let Some(state) = self.sessions.get_mut(&session) {
             state.light = None;
-            state.music = None;
-            state.moongate = None;
             state.weather = None;
         }
         self.send_light(session, &snapshot).await;
-        self.send_music(session, &snapshot).await;
         self.send_weather(session, &snapshot).await;
 
         // Everyone already in view appears to the newcomer, and the newcomer to them (RFC-0014).

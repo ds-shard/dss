@@ -613,20 +613,6 @@ async fn a_corpse_keeps_what_could_not_be_taken_from_it() -> Result<(), String> 
     Ok(())
 }
 
-/// A door is no item of the world, and stays where it stands.
-#[tokio::test]
-async fn a_door_that_is_dragged_stays() -> Result<(), String> {
-    let mut scene = Scene::new().await?;
-    let door = crate::doors::serial_of(0);
-    scene.state.handle_lift_request(ANN, &lift(door, 1)).await;
-    let packets = sent(&mut scene.rx);
-    assert!(
-        matches!(packets[..], [(ANN, ServerPacket::LiftReject { .. })]),
-        "{packets:?}"
-    );
-    Ok(())
-}
-
 /// What Ann was sent of `item` as it lies, in `packets`.
 fn times_drawn(packets: &[(SessionId, ServerPacket)], item: Serial) -> usize {
     let mine = packets.iter().filter(|(to, _)| *to == ANN);

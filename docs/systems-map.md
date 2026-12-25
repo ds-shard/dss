@@ -185,7 +185,7 @@ Each leaf uses the same fields:
 
 - **Now:** `physics.rs`, a port of UOnyx's resolvers. Each tile becomes `WalkObject`s (land with its four corner heights, statics with flags `IMPASSABLE`, `SURFACE`, `BRIDGE`, `WET`). `MAX_STEP_HEIGHT` (2) climb per step without stairs; `MOBILE_HEIGHT` (16) headroom. Slopes use corner heights; bridges and stairs count half their height. A diagonal blocked at a corner may slide to the open side; the shard refuses that slide for players because the client predicted the diagonal (`command.rs` `resolve_terrain_step`).
 - **Since the snapshot:** `resolve_leap` lands a leap of 2 or 3 tiles over what is no higher than `LEAP_CLEARANCE` (10) (RFC-0041 §3).
-- **Gaps:** only terrain (land + statics) blocks. Mobiles, ground items and doors never block a step; a closed door does stop a leap.
+- **Gaps:** only terrain (land + statics) blocks. Mobiles and ground items never block a step.
 - **To decide:** whether mobiles block each other (UO does, with exceptions for staff and ghosts); whether items like crates block; stamina cost of pushing through.
 
 ### 4.5 Line of sight
@@ -242,7 +242,7 @@ Each leaf uses the same fields:
 - **Now:** `ClientData::find_path` (`crates/uo-data/src/path.rs`): A* over tiles, 8 directions, every step costs 1 (UO diagonals take as long as straight steps), Chebyshev estimate. A node is `(x, y, z)`, so a bridge and the road beneath are different places. Neighbours come from the same step rules as a real step (`Walker::steps`), and corner slides are not taken. Ties break by estimate, then coordinates. The goal counts as reached on its tile within `MOBILE_HEIGHT` of its Z.
 - **Stores:** per search: `BTreeMap` cost and came-from maps and a binary heap; nothing kept between searches.
 - **Timing:** about 3 µs per expanded node (release build). `DEFAULT_PATH_NODES` (1024) ≈ 3 ms when the goal is unreachable.
-- **Gaps:** terrain only: mobiles, items and doors are invisible to it. No caching, no hierarchy, no reachability pre-check, so an unreachable goal costs the whole budget.
+- **Gaps:** terrain only: mobiles and items are invisible to it. No caching, no hierarchy, no reachability pre-check, so an unreachable goal costs the whole budget.
 - **To decide:** the RFC-0031 stack (dense closed set, reachability labels, HPA*, PIBT for mobile conflicts) or something else; whether paths should avoid other mobiles, doors or dangerous marks; whether minds may request long routes.
 
 ### 6.2 Who searches, with what budget

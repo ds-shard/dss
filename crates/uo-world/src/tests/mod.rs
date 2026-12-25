@@ -338,8 +338,7 @@ struct Entry {
     /// The season `0xBC` and the global light `0x4F` the client was sent.
     season: u8,
     light: Option<u8>,
-    /// The region music `0x6D` and the weather `0x65` the client was sent, if any.
-    music: Option<u16>,
+    /// The weather `0x65` the client was sent, if any.
     weather: Option<(u8, u8, u8)>,
 }
 
@@ -380,7 +379,6 @@ async fn read_entry(reader: &mut GameReader) -> Result<Entry, String> {
     let mut ground = Vec::new();
     let mut backpack = None;
     let mut light = None;
-    let mut music = None;
     let mut weather = None;
     loop {
         let packet = reader.read_packet().await?;
@@ -407,7 +405,6 @@ async fn read_entry(reader: &mut GameReader) -> Result<Entry, String> {
             ServerPacket::WorldItem { item, layout } => ground.push((item, layout)),
             ServerPacket::GlobalLight { level } if others.is_empty() => light = Some(level),
             ServerPacket::PersonalLight { serial: own, .. } if own == serial => {}
-            ServerPacket::PlayMusic { music: tune } if others.is_empty() => music = Some(tune),
             ServerPacket::SetWeather {
                 kind,
                 density,
@@ -429,7 +426,6 @@ async fn read_entry(reader: &mut GameReader) -> Result<Entry, String> {
         backpack,
         season,
         light,
-        music,
         weather,
     })
 }
@@ -1158,4 +1154,34 @@ fn floor_lands() -> Result<Vec<Arc<ClientData>>, String> {
         lands.push(opened.map_err(|e| text(&e))?.0);
     }
     Ok(lands)
+}
+
+impl ShardState {
+    /// Moves a player at once to `to` on `facet` and shows it there, as a portal does.
+    /// `in_view_before` and `items_before` are what it saw before. Whether it moved.
+    pub(crate) async fn move_player(
+        &mut self,
+        session: SessionId,
+        serial: Serial,
+        facet: Facet,
+        to: Point3D,
+        in_view_before: &BTreeSet<Serial>,
+        items_before: &BTreeSet<Serial>,
+    ) -> bool {
+        let from = self
+            .world
+            .mobile_snapshot(serial)
+            .map(|s| (s.facet, s.pos))
+            .ok();
+        let go = GameCommand::Teleport {
+            mobile: serial,
+            facet,
+            to,
+        };
+        if self.apply_command(go).is_err() {
+            return false;
+        }
+        self.show_arrival(session, serial, from, in_view_before, items_before)
+            .await
+    }
 }
