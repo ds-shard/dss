@@ -310,6 +310,12 @@ async fn a_helm_is_put_on_and_taken_off() -> Result<(), String> {
     assert!(inside.is_ok_and(|inside| inside.contains(&helm)));
     let says = reads(&mut state, &mut rx, helm).await?;
     assert_eq!(says, ["Put it on", "Examine"]);
+
+    // What another wears is not on offer.
+    let officer = named(&state, "Gwen the guild officer")?;
+    let shoes = state.world.worn_items(officer).unwrap_or_default();
+    let shoes = shoes.first().ok_or("she is dressed")?.serial;
+    assert_eq!(reads(&mut state, &mut rx, shoes).await?, ["Examine"]);
     Ok(())
 }
 

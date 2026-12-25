@@ -411,13 +411,13 @@ impl ShardState {
                 offers.push((Act::TakeOff, true));
             }
         } else if !self.world.stays_put(item) {
-            if let Some(layer) = self.dress_layer(item, graphic) {
-                let free = worn.iter().all(|worn| worn.layer != layer);
-                offers.push((Act::Wear, free && within_reach));
-            }
             let mine = matches!(root, Ok(ItemRoot::Worn { mobile, .. }) if mobile == own)
                 && self.in_bank(item).is_none();
             let someone_elses = matches!(self.reach(me, item), Err(LiftRejectReason::NotYours));
+            if let Some(layer) = self.dress_layer(item, graphic).filter(|_| !someone_elses) {
+                let free = worn.iter().all(|worn| worn.layer != layer);
+                offers.push((Act::Wear, free && within_reach));
+            }
             if !mine && !someone_elses {
                 offers.push((Act::Take, within_reach));
             }
