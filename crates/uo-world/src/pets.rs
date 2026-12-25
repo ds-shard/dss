@@ -257,6 +257,25 @@ impl ShardState {
         }
     }
 
+    /// Every living pet of `master` that has nothing to stand on comes to its side: no order
+    /// would reach it, and it could not take a step ([`Self::over_nothing`]).
+    pub(crate) async fn pull_out_pets(&mut self, master: Serial) {
+        let Ok(now) = self.world.mobile_snapshot(master) else {
+            return;
+        };
+        for pet in self.world.pets_of(master) {
+            if self.world.put_away(pet)
+                || self.world.dead(pet).is_some()
+                || self.over_nothing(pet).is_none()
+            {
+                continue;
+            }
+            if let Ok(before) = self.world.mobile_snapshot(pet) {
+                self.send_pet(&before, now.facet, now.pos).await;
+            }
+        }
+    }
+
     /// Puts the pet that stands as `before` at `to` on `facet` (a logged `Teleport`), and shows
     /// the change to whoever saw it go or sees it come. Its fight stays behind: a pet with a foe
     /// on another map follows nobody, and two pets cast out together would go on with theirs on

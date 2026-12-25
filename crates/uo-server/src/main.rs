@@ -947,8 +947,8 @@ fn print_usage() {
     println!("                              Replace an account's password, read from stdin, and");
     println!("                              exit. The shard must be stopped");
     println!("        --export-maps <dir>   Write the map files a client needs to play on the");
-    println!("                              land the shard grows (Rafdonia) or --map-edits");
-    println!("                              changes into <dir>, with the");
+    println!("                              land the shard grows, with --map-edits laid,");
+    println!("                              into <dir>, with the");
     println!(
         "                              {} that names them, and",
         export::OVERRIDE_FILE

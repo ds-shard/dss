@@ -2,6 +2,6 @@
 # Labyrinth's first floor with its creatures. Revisions before this key refuse the file.
 labyrinth_hurry = 290
 
-# Neither Britain's creatures nor its guards, as on Rafdonia.
+# Revisions before the island was the only land add Britain's creatures and guards without these.
 creatures = []
 guarded = []
