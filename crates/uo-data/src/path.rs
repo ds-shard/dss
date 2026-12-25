@@ -6,7 +6,7 @@
 //! over a road and the road under it are different places. Diagonal steps that would slide
 //! along a wall are not taken: the cardinal step they slide into is tried on its own.
 //!
-//! Terrain only: mobiles, items and doors are world state and are not seen here. The
+//! Terrain only: mobiles and items are world state and are not seen here. The
 //! search is deterministic: ties are broken by estimate, then by coordinates, never by
 //! insertion order or hashing.
 

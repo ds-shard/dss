@@ -114,7 +114,7 @@ pub(crate) struct SessionState {
     pub(crate) light: Option<u8>,
     /// Whether this client's player stood in the miasma's grey at its last light (RFC-0033 §1).
     pub(crate) grey: bool,
-    /// The weather this client was last sent (`0x65`), `None` when it stands under no front.
+    /// The weather this client was last sent (`0x65`), `None` when it stands under no storm.
     pub(crate) weather: Option<weather::Weather>,
     /// Whether this client's player was told it is too big for the narrow passage before it, and
     /// has not stepped or turned since.

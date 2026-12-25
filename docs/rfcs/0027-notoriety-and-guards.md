@@ -66,7 +66,7 @@ When a person dies, every person whose criminal attack on the victim had not run
 
 > Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (front 11): guards and notoriety work only in Rafdonia; no guard answers on the labyrinth floors. The areas are those the config lists: with no key a shard guards nowhere, for Britain is not played (RFC-0033 §1).
 
-`ShardConfig::guarded` lists rectangles of a facet (`GuardedArea`, `x2` and `y2` excluded, as ModernUO's regions). `uo-server` reads them from `[[guarded]]` tables; with no key it guards Britain on Felucca as ModernUO's `regions.json` draws it (`GuardedArea::britain`, six rectangles, the graveyard outside), `guarded = []` guards nowhere, and a `[test]` shard guards nowhere unless it asks.
+`ShardConfig::guarded` lists rectangles of a facet (`GuardedArea`, `x2` and `y2` excluded, as ModernUO's regions). `uo-server` reads them from `[[guarded]]` tables; with none it guards nowhere.
 
 A crime committed while the doer or the victim stands in a guarded area opens the doer's guard window (`Guards can now be called on you!`, renewed by each crime) and its end says `Guards can no longer be called on you.`. A murderer who walks into a guarded area reads `Guards can now be called on you!` too.
 
