@@ -18,6 +18,7 @@ use crate::npcs::{self, NpcRole};
 use crate::state::ShardState;
 use crate::taming::MAX_FOLLOWERS;
 use crate::targeting::{Picked, Purpose};
+use crate::words::{self, Word};
 use crate::{healing, pets, taming};
 
 /// How near a stablemaster a player must be, to ask and to hand the animal over.
@@ -43,21 +44,24 @@ fn stalls(taming: u16, lore: u16, veterinary: u16) -> usize {
 }
 
 impl ShardState {
-    /// "stable" or "claim" said near a stablemaster.
+    /// "guardar" or "buscar" said near a stablemaster.
     pub(crate) async fn hear_stablemaster(
         &mut self,
         session: SessionId,
         master: Serial,
         text: &str,
     ) {
-        let (stable, claim) = (npcs::says(text, "stable"), npcs::says(text, "claim"));
+        let (stable, claim) = (
+            words::says(text, Word::Stable),
+            words::says(text, Word::Claim),
+        );
         if !stable && !claim {
             return;
         }
         let Some(keeper) = self.stablemaster_by(master) else {
             return;
         };
-        if npcs::asks(text) {
+        if words::asks(text) {
             let price = format!(
                 "I keep an animal for {STABLE_FEE} magic stones, however long. Say \"stable\" to \
                  leave one and \"claim\" to take thine back."
@@ -69,11 +73,11 @@ impl ShardState {
             self.npc_say(keeper, "Which animal wouldst thou like to stable here?")
                 .await;
         } else {
-            let said = text.trim();
+            // "buscar Rex": a line that opens with the word names the pet.
+            let said = text.trim().split_once(char::is_whitespace);
             let named = said
-                .get(..6)
-                .filter(|word| word.eq_ignore_ascii_case("claim "))
-                .map(|_| said[6..].trim())
+                .filter(|(word, _)| words::says(word, Word::Claim))
+                .map(|(_, name)| name.trim())
                 .filter(|name| !name.is_empty());
             self.claim_pets(master, keeper, named).await;
         }
@@ -166,7 +170,7 @@ impl ShardState {
             .await;
             return;
         }
-        let named = named.map(str::to_ascii_lowercase);
+        let named = named.map(words::plain);
         let mut claimed = false;
         let mut found = false;
         let mut elsewhere = Vec::new();

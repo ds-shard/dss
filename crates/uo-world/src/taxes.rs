@@ -10,6 +10,7 @@ use uo_types::Serial;
 
 use crate::npcs::{self, NpcRole};
 use crate::state::ShardState;
+use crate::words::{self, Word};
 
 /// Magic stones the Crown asks each residence year.
 pub(crate) const ANNUAL_TAX: u32 = 250;
@@ -68,10 +69,10 @@ impl ShardState {
         }
     }
 
-    /// "tax" said by an explorer near the Crown's collector: it hears what it owes, and with
-    /// "pay", in anything but a question, it pays what it can in the magic stones it carries.
+    /// "imposto" said by an explorer near the Crown's collector: it hears what it owes, and with
+    /// "pagar", in anything but a question, it pays what it can in the magic stones it carries.
     pub(crate) async fn hear_collector(&mut self, explorer: Serial, text: &str) {
-        if !npcs::says(text, "tax") || !self.world.is_explorer(explorer) {
+        if !words::says(text, Word::Tax) || !self.world.is_explorer(explorer) {
             return;
         }
         let Ok(me) = self.world.mobile_snapshot(explorer) else {
@@ -98,7 +99,7 @@ impl ShardState {
                 .await;
             return;
         }
-        if !npcs::says(text, "pay") || npcs::asks(text) {
+        if !words::says(text, Word::Pay) || words::asks(text) {
             let owed = format!("You owe the Crown {owed} magic stones. Say \"pay tax\" to pay.");
             self.tell_mobile(explorer, &owed).await;
             return;

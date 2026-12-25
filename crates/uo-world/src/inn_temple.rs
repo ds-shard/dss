@@ -14,6 +14,7 @@ use uo_types::Serial;
 use crate::essences::color_name;
 use crate::npcs::{self, NpcRole};
 use crate::state::ShardState;
+use crate::words::{self, Word};
 
 /// How long an explorer rests by the innkeeper for one charge: one in-game day, 2 real hours
 /// at 20 Hz (RFC-0033 §6.2's example). Provisional.
@@ -26,10 +27,10 @@ pub(crate) const INN_TEMPLE_RANGE: u16 = 4;
 pub(crate) struct Rests(BTreeMap<Serial, (Serial, u64)>);
 
 impl ShardState {
-    /// "recover" or "remove" said by an explorer near a priest.
+    /// "recuperar" or "remover" said by an explorer near a priest.
     pub(crate) async fn hear_priest(&mut self, explorer: Serial, text: &str) {
-        let recover = npcs::says(text, "recover");
-        if !(recover || npcs::says(text, "remove")) || !self.world.is_explorer(explorer) {
+        let recover = words::says(text, Word::Recover);
+        if !(recover || words::says(text, Word::Remove)) || !self.world.is_explorer(explorer) {
             return;
         }
         let Ok(me) = self.world.mobile_snapshot(explorer) else {
@@ -47,7 +48,7 @@ impl ShardState {
         {
             return;
         }
-        let asks = npcs::asks(text);
+        let asks = words::asks(text);
         if recover {
             self.recover_at_temple(explorer, asks).await;
         } else {
@@ -174,7 +175,7 @@ impl ShardState {
 
     /// "rest" said by an explorer near an innkeeper, short of a charge: it begins to rest.
     pub(crate) async fn hear_innkeeper(&mut self, explorer: Serial, text: &str) {
-        if !npcs::says(text, "rest") || !self.world.is_explorer(explorer) {
+        if !words::says(text, Word::Rest) || !self.world.is_explorer(explorer) {
             return;
         }
         let Ok(me) = self.world.mobile_snapshot(explorer) else {
@@ -248,14 +249,10 @@ impl ShardState {
     }
 }
 
-/// The number said right after "remove", as in "please remove 0": any other number in the line
+/// The number said right after "remover", as in "quero remover 0": any other number in the line
 /// names no essence.
 fn slot_said(text: &str) -> Option<usize> {
-    let mut words = text
-        .split_whitespace()
-        .map(|word| word.trim_end_matches(|c: char| !c.is_alphanumeric()));
-    words.find(|word| word.eq_ignore_ascii_case("remove"))?;
-    words.next()?.parse().ok()
+    words::said_after(text, Word::Remove)?.parse().ok()
 }
 
 #[cfg(test)]
@@ -264,6 +261,8 @@ mod tests {
 
     #[test]
     fn only_the_number_right_after_remove_names_an_essence() {
+        assert_eq!(slot_said("remover 0"), Some(0));
+        assert_eq!(slot_said("Quero REMOVER 3, padre!"), Some(3));
         assert_eq!(slot_said("remove 0"), Some(0));
         assert_eq!(slot_said("Please REMOVE 12, father!"), Some(12));
         for said in [
