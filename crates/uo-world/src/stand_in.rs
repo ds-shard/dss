@@ -14,8 +14,8 @@ use crate::boot::{grow, invalid_data};
 /// What stacks though it lies among the walls: gold, magic stones and bandages.
 const PILES: [u16; 3] = [0x0EED, 0x0F10, 0x0E21];
 
-/// [`crate::open_rafdonia`] without a UO install: the same land, on tile data made up in memory
-/// ([`tiles`]). A test aid: what a tile weighs, is named or lets through is only roughly right.
+/// [`crate::open_rafdonia`] without a UO install: the same land, on tile data made up in memory.
+/// A test aid: what a tile weighs, is named or lets through is only roughly right.
 ///
 /// # Errors
 /// As [`crate::open_rafdonia`], for the seed.
