@@ -141,5 +141,14 @@ STUB_PR_VIEW_1=$(checks_json "$(check "$gate" FAILURE 1)") STUB_COMPARE_OUT=0 ST
 STUB_PR_VIEW_1=$(checks_json "$(check "$gate" SUCCESS 2),$(check "$gate" CANCELLED 1)") STUB_COMPARE_OUT=0 STUB_PR_VIEW_2_STATE=OPEN \
   run_case "a gate run again" --status 0 "1 waiting on: land.yml merge" 1 1
 
+# 13. The watcher knows every check land.yml asks for: it reads them as `statusOf('<name>')`
+land_yml="$(dirname "$script")/../../.github/workflows/land.yml"
+asked=$(grep -o "statusOf(" "$land_yml" | wc -l)
+known=$(grep -oE "statusOf\('[^']+'\)" "$land_yml" | wc -l)
+if [ "$asked" -eq 0 ] || [ "$asked" -ne "$known" ]; then
+  echo "FAIL [gates of land.yml]: it asks for $asked checks, scripts/agent/land reads $known"
+  fail=1
+fi
+
 [ "$fail" -eq 0 ] && echo "land: all cases pass"
 exit "$fail"
