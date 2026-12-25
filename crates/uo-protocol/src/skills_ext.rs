@@ -36,6 +36,7 @@ const S2C_CATALOG_UP_TO_DATE: u8 = 0x00;
 const S2C_CATALOG_CHUNK: u8 = 0x01;
 const S2C_STATE_SNAPSHOT: u8 = 0x02;
 const S2C_STATE_DELTA: u8 = 0x03;
+const S2C_USABLE: u8 = 0x04;
 
 /// Wire representation of a skill's hierarchy layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -275,6 +276,12 @@ pub enum SkillsExtServer {
         /// Changed entries ordered by ascending skill id.
         entries: Vec<WireSkillState>,
     },
+    /// The skills [`SkillsExtClient::UseSkill`] does something for; the rest work by themselves
+    /// or through what the player does.
+    Usable {
+        /// Zero-based catalog skill ids, ascending.
+        skills: Vec<u16>,
+    },
 }
 
 fn check_declared_len(declared_len: u16, r: &PacketReader<'_>) -> Result<(), ProtocolError> {
@@ -367,17 +374,32 @@ fn check_parent_id(parent_id: Option<u16>) -> Result<u16, ProtocolError> {
     }
 }
 
-fn write_state_list(w: &mut PacketWriter, entries: &[WireSkillState]) -> Result<(), ProtocolError> {
-    check_bound(
-        "0xBF skills_ext state count",
-        entries.len(),
-        SKILLS_EXT_MAX_STATE_ENTRIES,
-    )?;
-    let count = u16::try_from(entries.len()).map_err(|_| ProtocolError::FieldOutOfRange {
-        field: "0xBF skills_ext state count",
-        value: u32::try_from(entries.len()).unwrap_or(u32::MAX),
+/// Writes how many skills a list names.
+fn write_state_count(w: &mut PacketWriter, count: usize) -> Result<(), ProtocolError> {
+    let field = "0xBF skills_ext state count";
+    check_bound(field, count, SKILLS_EXT_MAX_STATE_ENTRIES)?;
+    let count = u16::try_from(count).map_err(|_| ProtocolError::FieldOutOfRange {
+        field,
+        value: u32::try_from(count).unwrap_or(u32::MAX),
     })?;
     w.write_u16_be(count);
+    Ok(())
+}
+
+/// Reads how many skills a list names, `each` bytes long, once that many are there.
+fn read_state_count(r: &mut PacketReader<'_>, each: usize) -> Result<usize, ProtocolError> {
+    let count = usize::from(r.read_u16_be()?);
+    check_bound(
+        "0xBF skills_ext state count",
+        count,
+        SKILLS_EXT_MAX_STATE_ENTRIES,
+    )?;
+    check_remaining_for(r, count, each)?;
+    Ok(count)
+}
+
+fn write_state_list(w: &mut PacketWriter, entries: &[WireSkillState]) -> Result<(), ProtocolError> {
+    write_state_count(w, entries.len())?;
     for entry in entries {
         w.write_u16_be(entry.id);
         w.write_u16_be(entry.base);
@@ -429,13 +451,7 @@ fn check_layer_parent(layer: WireSkillLayer, parent_id: Option<u16>) -> Result<(
 }
 
 fn read_state_list(r: &mut PacketReader<'_>) -> Result<Vec<WireSkillState>, ProtocolError> {
-    let count = usize::from(r.read_u16_be()?);
-    check_bound(
-        "0xBF skills_ext state count",
-        count,
-        SKILLS_EXT_MAX_STATE_ENTRIES,
-    )?;
-    check_remaining_for(r, count, WIRE_SKILL_STATE_BYTES)?;
+    let count = read_state_count(r, WIRE_SKILL_STATE_BYTES)?;
     let mut entries = Vec::with_capacity(count);
     for _ in 0..count {
         let id = r.read_u16_be()?;
@@ -612,6 +628,13 @@ pub(crate) fn encode_skills_ext_server(msg: &SkillsExtServer) -> Result<Vec<u8>,
             w.write_u8(S2C_STATE_DELTA);
             write_state_list(&mut w, entries)?;
         }
+        SkillsExtServer::Usable { skills } => {
+            w.write_u8(S2C_USABLE);
+            write_state_count(&mut w, skills.len())?;
+            for &skill in skills {
+                w.write_u16_be(skill);
+            }
+        }
     }
     let bytes = w.finish()?;
     if matches!(msg, SkillsExtServer::CatalogChunk { .. })
@@ -756,6 +779,13 @@ pub(crate) fn read_skills_ext_server(
         S2C_STATE_DELTA => SkillsExtServer::StateDelta {
             entries: read_state_list(r)?,
         },
+        S2C_USABLE => {
+            let count = read_state_count(r, size_of::<u16>())?;
+            let skills = (0..count)
+                .map(|_| r.read_u16_be())
+                .collect::<Result<_, _>>()?;
+            SkillsExtServer::Usable { skills }
+        }
         other => {
             return Err(ProtocolError::FieldOutOfRange {
                 field: "0xBF skills_ext server op",
@@ -931,6 +961,14 @@ mod tests {
                     0x52, 0x03, 0x52, 0x03, 0xE8, 0x02,
                 ],
             ),
+            (
+                SkillsExtServer::Usable {
+                    skills: vec![62, 261],
+                },
+                &[
+                    0xBF, 0x00, 0x0C, 0x4E, 0x57, 0x04, 0x00, 0x02, 0x00, 0x3E, 0x01, 0x05,
+                ],
+            ),
         ];
         for (msg, expected) in vectors_s {
             let wire = encode_server_packet(&ServerPacket::SkillsExt(msg.clone())).expect("encode");
@@ -974,6 +1012,10 @@ mod tests {
                 entries: state.clone(),
             },
             SkillsExtServer::StateDelta { entries: state },
+            SkillsExtServer::Usable { skills: Vec::new() },
+            SkillsExtServer::Usable {
+                skills: vec![62, 202],
+            },
         ];
         for msg in cases {
             let pkt = ServerPacket::SkillsExt(msg.clone());
