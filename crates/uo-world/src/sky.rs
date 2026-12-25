@@ -139,7 +139,7 @@ pub(crate) fn global_light(sky: SkyConfig, tick: u64, facet: Facet, pos: Point3D
 impl ShardState {
     /// Every [`LIGHT_CHECK_TICKS`], sends each player whose light changed (the hour
     /// turned, or it walked into or out of the miasma's grey) its new global
-    /// light (RFC-0024 §2).
+    /// light (RFC-0024 §2), and draws again whom it makes out otherwise ([`Self::refocus`]).
     pub(crate) async fn run_sky(&mut self) {
         if self.tick < self.next_light_check {
             return;
@@ -153,6 +153,8 @@ impl ShardState {
         for (session, serial) in players {
             if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
                 self.send_light(session, &snapshot).await;
+                let in_view = self.others_in_view(&snapshot);
+                self.refocus(session, &in_view).await;
             }
         }
     }

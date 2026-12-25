@@ -259,8 +259,9 @@ impl ShardState {
                 expires: self.tick.saturating_add(INVITE_TICKS),
             },
         );
-        let leader_name = self.name_of(leader);
         if let Some(&to) = self.serial_to_session.get(&target) {
+            let seen = self.world.mobile_snapshot(leader);
+            let leader_name = seen.map_or_else(|_| String::new(), |it| self.name_to(target, &it));
             self.send_packet(to, ServerPacket::PartyInvite { leader })
                 .await;
             let text = format!(

@@ -319,7 +319,7 @@ impl ShardState {
     /// Whether `session`'s player sees `item`, wherever it is: on the ground in view, worn by a
     /// mobile in view, carried by the player itself (its bank box only while that is open), or in
     /// a container or a trade window it has open. Nothing is seen on a mobile it does not see, and
-    /// on a shape (`senses.rs`) only what it rides.
+    /// on a shape (`senses.rs`) either.
     pub(crate) fn sees_item(&self, session: SessionId, item: Serial) -> bool {
         let (Some(&own), Some(state), Ok(root)) = (
             self.session_to_serial.get(&session),
@@ -335,7 +335,7 @@ impl ShardState {
             let Some((_, wearer)) = self.visible_to(session, mobile) else {
                 return false;
             };
-            if !self.makes_out(own, &wearer) && self.mount_item_of(mobile) != Some(item) {
+            if !self.makes_out(own, &wearer) {
                 return false;
             }
         }

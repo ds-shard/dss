@@ -8,7 +8,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::command::CommandRules;
-use crate::senses::sight_of;
+use crate::senses::sight_of_mind;
 use crate::state::ShardState;
 use uo_ecsr::{
     CausalRecord, ClaimControl, Collective, Crisis, CrisisStage, EcsrWorld, Fact, GameCommand,
@@ -2081,11 +2081,7 @@ impl ShardState {
             &mut self.mind_provider,
             self.mind_dispatch_per_tick,
             &|mind| {
-                let body = world.mobile_snapshot(mind);
-                // A mind with no body, such as a crisis, has no eyes the dark could dim.
-                let sight = body.map_or(u16::MAX, |me| {
-                    sight_of(&self.config, world, tick, mind, (me.facet, me.pos))
-                });
+                let sight = sight_of_mind(&self.config, world, tick, mind);
                 (rules.open_ways(world, mind), sight)
             },
         );

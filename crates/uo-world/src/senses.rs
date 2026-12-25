@@ -15,7 +15,7 @@ use uo_types::{Facet, Notoriety, Point3D, Serial};
 
 use crate::DEFAULT_AOI_RANGE;
 use crate::config::ShardConfig;
-use crate::miasma::{dim, grey_at};
+use crate::miasma::{dim, greys};
 use crate::minds::DigestMobile;
 use crate::sky::global_light;
 use crate::state::ShardState;
@@ -41,15 +41,26 @@ pub(crate) fn sight_of(
     viewer: Serial,
     (facet, pos): (Facet, Point3D),
 ) -> u16 {
-    let shielded = world.miasma_protection(viewer);
-    let grey = shielded.is_none_or(|shield| tick >= shield.until_tick)
-        && grey_at(config, world, facet, pos);
+    let grey = greys(config, world, tick, viewer, (facet, pos));
     sharp_range(dim(global_light(config.sky, tick, facet, pos), grey))
+}
+
+/// How far `mind` makes out who is there. One with no body, such as a crisis, has no eyes the dark
+/// could dim.
+pub(crate) fn sight_of_mind(
+    config: &ShardConfig,
+    world: &EcsrWorld,
+    tick: u64,
+    mind: Serial,
+) -> u16 {
+    world.mobile_snapshot(mind).map_or(u16::MAX, |body| {
+        sight_of(config, world, tick, mind, (body.facet, body.pos))
+    })
 }
 
 impl DigestMobile {
     /// What a mind whose sight is `sharp`, `away` tiles off, is told of the mobile of `seen`: of a
-    /// shape, where it is and no more.
+    /// shape, where it is and no more. A mind has neither pets nor a party to know in the dark.
     pub(crate) fn of(world: &EcsrWorld, seen: MobileSnapshot, away: u16, sharp: u16) -> Self {
         let made_out = away <= sharp;
         let mind = world.mind(seen.serial).ok().flatten();
@@ -145,6 +156,13 @@ impl ShardState {
         }
     }
 
+    /// Draws `mobile`, which the client of `session` had in view, anew: made out now, or a shape.
+    /// The client goes on calling it what it was last told, so the name follows (`0x11`).
+    async fn redraw(&mut self, session: SessionId, viewer: Serial, mobile: Serial) {
+        self.send_mobile_incoming(session, mobile).await;
+        self.send_status(session, viewer, mobile).await;
+    }
+
     /// Shows a step, a turn or a change of colour of `mobile` to `viewer`, who had it in view:
     /// `0x77`, or the whole of it (`0x78`) when it came near enough to be made out or went too far.
     pub(crate) async fn show_moving(
@@ -158,12 +176,13 @@ impl ShardState {
             let moving = self.moving_packet(mobile, viewer, shape);
             self.send_packet(session, moving).await;
         } else {
-            self.send_mobile_incoming(session, mobile.serial).await;
+            self.redraw(session, viewer, mobile.serial).await;
         }
     }
 
-    /// The player of `session` moved, or its light changed: draws again those in `in_view` that
-    /// it now makes out, or no longer does.
+    /// Draws again those in `in_view` that the player of `session` now makes out, or no longer
+    /// does: when it moved, when its light changed, and now and then ([`Self::run_sky`]), for one
+    /// who joined its party or became its pet.
     pub(crate) async fn refocus(&mut self, session: SessionId, in_view: &BTreeSet<Serial>) {
         let Some(&viewer) = self.session_to_serial.get(&session) else {
             return;
@@ -186,7 +205,7 @@ impl ShardState {
             };
             let shape = !self.makes_out_at(viewer, other, at);
             if shape != self.is_drawn_a_shape(session, other) {
-                self.send_mobile_incoming(session, other).await;
+                self.redraw(session, viewer, other).await;
             }
         }
     }

@@ -47,7 +47,7 @@ O servidor é a única fonte de verdade do que cada ator (jogador ou mente IA) p
   * De uma silhueta vê-se onde está, para onde anda, o corpo, o tamanho, o quanto está ferida e a montaria, tudo em preto. O nome (lê-se "a shape"), a roupa, as armas, a cor da lei e o paperdoll o servidor não manda, nem quem fala quando ela fala.
   * Cada um sempre reconhece a si mesmo, os do seu grupo e os seus bichos.
   * Quem só viu a silhueta de quem cometeu um crime não sabe quem foi (RFC-0038 §6). A vítima sabe.
-  * Limite conhecido: o `Serial` da silhueta é o mesmo de sempre, e um cliente modificado liga a silhueta a quem já viu de perto.
+  * Limite conhecido: o `Serial` da silhueta é o mesmo de sempre, e um cliente modificado liga a silhueta a quem já viu de perto. O corpo de quem morre longe, no escuro, ainda mostra o nome e a roupa.
 * **Audição (`NoiseImpulse`):** acopla marcha (`Sneak`/`Walk`/`Run`), peso carregado e `BodyScale` à propagação acústica.
   * Provisório (2026-12-24): quem anda é ouvido a 4 tiles e quem corre ou salta, a 10. Carga cheia soma até 4. O total é multiplicado por `BodyScale` e não passa de 16. Quem dá passos furtivos não faz barulho, nem um fantasma.
   * Sem linha reta até quem ouve, o som dá a volta pelo grafo da RFC-0040 §2, e a distância cai para a parte que a passagem deixa: a acústica da sala (`acoustics_permille`), quando os dois estão nela; a do túnel, da porta ou da grade (`sound_transmission_permille`), quando há uma só passagem entre eles; o produto das duas, entre dois túneis que se cruzam ou dão na mesma sala. Mais longe que isso, é rocha, e nada se ouve.
