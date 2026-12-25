@@ -112,6 +112,8 @@ pub(crate) struct SessionState {
     pub(crate) capabilities_answered: bool,
     /// The global light level this client was last sent (`0x4F`), once in the world.
     pub(crate) light: Option<u8>,
+    /// Those in view this client was last told to draw as shapes (`senses.rs`).
+    pub(crate) shapes: BTreeSet<Serial>,
     /// Whether this client's player stood in the miasma's grey at its last light (RFC-0033 §1).
     pub(crate) grey: bool,
     /// The weather this client was last sent (`0x65`), `None` when it stands under no storm.
@@ -141,6 +143,7 @@ impl Default for SessionState {
             capabilities: Capabilities::NONE,
             capabilities_answered: false,
             light: None,
+            shapes: BTreeSet::new(),
             grey: false,
             weather: None,
             told_too_big: false,

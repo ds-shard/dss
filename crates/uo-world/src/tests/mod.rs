@@ -54,6 +54,7 @@ mod repairs;
 mod rescue;
 mod rift;
 mod rubble;
+mod senses;
 mod session;
 mod sky;
 mod stables;

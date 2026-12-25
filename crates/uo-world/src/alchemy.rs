@@ -13,7 +13,7 @@
 //! `GameCommand::DrinkMiasmaAntidote`. The protection is a component of its drinker that says
 //! when it ends, so it outlives a restart and nothing here keeps time.
 
-use uo_ecsr::GameCommand;
+use uo_ecsr::{EcsrWorld, GameCommand};
 use uo_net::SessionId;
 use uo_types::Serial;
 
@@ -196,15 +196,13 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
     })
 }
 
-impl ShardState {
-    /// Returns whether an antidote keeps the miasma's dimming/corrosion off `mobile` at `tick`.
-    #[must_use]
-    pub(crate) fn has_miasma_protection(&self, mobile: Serial, tick: u64) -> bool {
-        self.world
-            .miasma_protection(mobile)
-            .is_some_and(|protection| tick < protection.until_tick)
-    }
+/// Whether an antidote keeps the miasma's dimming/corrosion off `mobile` at `tick`.
+pub(crate) fn is_shielded(world: &EcsrWorld, mobile: Serial, tick: u64) -> bool {
+    let protection = world.miasma_protection(mobile);
+    protection.is_some_and(|protection| tick < protection.until_tick)
+}
 
+impl ShardState {
     /// `own` drinks a Magic Water or Miasma Antidote bottle.
     pub(crate) async fn drink_alchemy(
         &mut self,
