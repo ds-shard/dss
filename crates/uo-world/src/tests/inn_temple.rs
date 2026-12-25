@@ -112,11 +112,17 @@ async fn the_priest_takes_the_fee_and_the_inn_rests_for_free() -> Result<(), Str
         .map_err(|e| e.to_string())?;
     state.hear_priest(ann, "Can I recover").await;
     assert_eq!(charges(&state), Some(1), "she only asks");
-    for talk in ["preciso recuperar a mana", "vou recuperar o fôlego"] {
+    for talk in [
+        "preciso recuperar a mana",
+        "vou recuperar o fôlego",
+        "preciso me recuperar",
+    ] {
         state.hear_priest(ann, talk).await;
         assert_eq!(charges(&state), Some(1), "{talk}");
     }
-    state.hear_priest(ann, "Quero recuperar minha alma").await;
+    state
+        .hear_priest(ann, "Quero recuperar minha alma, padre")
+        .await;
     assert_eq!(charges(&state), Some(2));
     assert_eq!(
         state.world.item_stack(stones).map(|s| s.amount),
