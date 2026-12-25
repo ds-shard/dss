@@ -835,9 +835,7 @@ impl MindScheduler {
                         "{name} earned renown {} through extraordinary events",
                         mind.renown
                     ),
-                    diegetic_signifier: format!(
-                        "Townsfolk speak of {name}'s deeds across Rafdonia"
-                    ),
+                    diegetic_signifier: format!("Townsfolk speak of {name}'s deeds in Rafdonia"),
                 });
             }
         }
