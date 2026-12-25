@@ -74,7 +74,8 @@ pub(crate) fn hearers(
         return Vec::new();
     }
     let clear = |ear: Point3D| {
-        terrain.is_none_or(|terrain| terrain.mobiles_see(facet, ear, at).unwrap_or(false))
+        !world.barred_between(facet, ear, at)
+            && terrain.is_none_or(|terrain| terrain.mobiles_see(facet, ear, at).unwrap_or(false))
     };
     let hears = |serial: Serial| {
         let Some(creature) = world.creature(serial) else {
@@ -132,7 +133,12 @@ impl ShardState {
             at: snapshot.pos,
             reach: step_reach(gait, carried, most, world.body_scale(player)),
         };
-        for creature in hearers(world, self.config.terrain.as_deref(), noise, player) {
+        self.is_heard(noise, player);
+    }
+
+    /// `maker` made `noise`: whoever hears it goes to see on the next tick.
+    pub(crate) fn is_heard(&mut self, noise: NoiseImpulse, maker: Serial) {
+        for creature in hearers(&self.world, self.config.terrain.as_deref(), noise, maker) {
             self.wander.hear(creature, noise.at);
         }
     }

@@ -766,9 +766,9 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::AssessAnnualTax { .. }
         | GameCommand::PayTax { .. }
         | GameCommand::RepairGear { .. }) => essences::encode(command, result),
-        command @ (GameCommand::SetBodyScale { .. } | GameCommand::SetNarrowPassages { .. }) => {
-            super::body_scale::encode(command, result)
-        }
+        command @ (GameCommand::SetBodyScale { .. }
+        | GameCommand::SetNarrowPassages { .. }
+        | GameCommand::RaiseBarrier { .. }) => super::body_scale::encode(command, result),
         command @ GameCommand::PerformAction { .. } => {
             super::physical_verbs::encode(command, result)
         }

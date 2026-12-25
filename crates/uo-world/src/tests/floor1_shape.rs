@@ -15,7 +15,11 @@ const FLOOR: Facet = Facet::Trammel;
 
 /// A shard on the database at `path`, with Rafdonia's plaza and the first floor as `opened`
 /// has it, that sends clients its land or not.
-fn boot(path: &Path, opened: &Arc<ClientData>, live_map: bool) -> Result<ShardState, String> {
+pub(super) fn boot(
+    path: &Path,
+    opened: &Arc<ClientData>,
+    live_map: bool,
+) -> Result<ShardState, String> {
     let (mut db, recovery) =
         open_db(Some(path), TimelineStart::default()).map_err(|e| e.to_string())?;
     let (world, tick) =

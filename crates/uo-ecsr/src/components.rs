@@ -115,6 +115,12 @@ impl NarrowPassage {
     }
 }
 
+/// Marks an item that stands in the way where it lies (RFC-0040 §1): fallen rock, a barricade.
+/// Nobody passes over it or sees past it, and nobody lifts it. It is gone once its
+/// [`MaterialState`] has no integrity left. Instance-only.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Barrier;
+
 /// Marker tag identifying a Mobile entity.
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct MobileTag;

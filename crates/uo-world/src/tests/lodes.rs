@@ -386,7 +386,7 @@ async fn slain(
     killer: Serial,
     rule: &CreatureSpawn,
 ) -> Result<Serial, String> {
-    let birth = creatures::birth(None, rule, rule.home, 1);
+    let birth = creatures::birth(&state.world, None, rule, rule.home, 1);
     let prey = run(state, birth)?.ok_or("a creature")?;
     let fallen = state.world.mobile_snapshot(prey);
     let fallen = fallen.map_err(|e| e.to_string())?;

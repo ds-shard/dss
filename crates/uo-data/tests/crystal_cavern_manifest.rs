@@ -369,7 +369,7 @@ fn hermetic_reproducibility_and_derivation_hash_invariants()
         .opening_states
         .insert("west_shortcut".into(), TunnelState::FloodedMiasma);
 
-    assert_eq!(SYNTH_SCHEMA_VERSION, 3);
+    assert_eq!(SYNTH_SCHEMA_VERSION, 4);
 
     let d1 = synthesize(&manifest, 42, &empty_echo)?;
     let d2 = synthesize(&manifest, 42, &empty_echo)?;
@@ -427,7 +427,7 @@ fn hermetic_reproducibility_and_derivation_hash_invariants()
     Ok(())
 }
 
-/// Tiles a mobile can stand on: carved floor with no wall or rubble on it, row by row.
+/// Tiles a mobile can stand on: carved floor with no wall on it that did not fall in, row by row.
 fn open_tiles(dungeon: &SynthesizedDungeon) -> Result<Vec<bool>, DataError> {
     const VOID_LAND: u16 = 0x0002;
     let side = usize::from(FLOOR_SIDE);
@@ -441,6 +441,9 @@ fn open_tiles(dungeon: &SynthesizedDungeon) -> Result<Vec<bool>, DataError> {
         for tile in dungeon.static_block(pos)? {
             open[at(usize::from(tile.x), usize::from(tile.y))] = false;
         }
+    }
+    for (x, y, _) in dungeon.falls().into_iter().flat_map(|fall| fall.tiles) {
+        open[usize::from(y) * side + usize::from(x)] = false;
     }
     Ok(open)
 }

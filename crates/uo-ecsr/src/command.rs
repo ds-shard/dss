@@ -1262,6 +1262,16 @@ pub enum GameCommand {
         /// Where they are.
         passages: Vec<crate::NarrowPassage>,
     },
+    /// Lays pieces of an item type on tiles, and nobody passes over them or sees past them until
+    /// they break (`CommandKind = 353`, RFC-0040 §1).
+    RaiseBarrier {
+        /// What the pieces are; a type made of something ([`Self::DefineMaterialPrefab`]).
+        item_type: String,
+        /// The facet they lie on.
+        facet: Facet,
+        /// Where each lies, and the graphic it shows.
+        tiles: Vec<(Point3D, u16)>,
+    },
     /// Performs a universal physical verb (`Throw`, `Shove`, `Scrutinize`)
     /// (`CommandKind = 351`, RFC-0041 §3).
     PerformAction {
@@ -1518,6 +1528,7 @@ impl GameCommand {
             | Self::ExpelFloor { .. }
             | Self::ClearFloor { .. }
             | Self::SetNarrowPassages { .. }
+            | Self::RaiseBarrier { .. }
             | Self::DefineEssence { .. }
             | Self::DefineMagicStone { .. }
             | Self::SpawnEssenceDrop { .. }

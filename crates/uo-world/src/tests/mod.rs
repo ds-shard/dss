@@ -52,6 +52,7 @@ mod portals;
 mod repairs;
 mod rescue;
 mod rift;
+mod rubble;
 mod session;
 mod sky;
 mod stables;
@@ -1119,13 +1120,16 @@ fn bare_land(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, String>
     ClientData::from_memory(&tiledata, Vec::new()).map_err(|e| e.to_string())
 }
 
+/// What the first floor of each of [`floor_lands`] was dug from.
+const FLOOR_SEEDS: [u64; 3] = [42, 7, 42];
+
 /// The Labyrinth's floors as two seeds make them (`floor1::map`, `wilds::map`), on [`bare_land`];
 /// and, with a real install (`UO_DATA_DIR`), as a shard on Rafdonia opens them.
 fn floor_lands() -> Result<Vec<Arc<ClientData>>, String> {
     let text = |err: &dyn std::fmt::Display| err.to_string();
     let bare = bare_land(&[], &[])?;
     let mut lands = Vec::new();
-    for seed in [42, 7] {
+    for seed in FLOOR_SEEDS.into_iter().take(2) {
         let mut land = bare.clone();
         for (facet, floor) in [
             (Facet::Trammel, crate::floor1::map(seed)),
@@ -1137,7 +1141,7 @@ fn floor_lands() -> Result<Vec<Arc<ClientData>>, String> {
         lands.push(Arc::new(land));
     }
     if let Some(dir) = std::env::var_os("UO_DATA_DIR") {
-        let opened = crate::open_rafdonia(std::path::Path::new(&dir), 42);
+        let opened = crate::open_rafdonia(std::path::Path::new(&dir), FLOOR_SEEDS[2]);
         lands.push(opened.map_err(|e| text(&e))?.0);
     }
     Ok(lands)

@@ -2,7 +2,9 @@
 //! keeps the miasma off it (RFC-0033 §7) and the name a master took from it (RFC-0032 §6).
 
 use serde::{Deserialize, Serialize};
-use uo_ecsr::{HUNGER_MAX, Hunger, MiasmaProtection, POISON_LEVEL_MAX, Poisoned, WildName};
+use uo_ecsr::{
+    Barrier, HUNGER_MAX, Hunger, MiasmaProtection, POISON_LEVEL_MAX, Poisoned, WildName,
+};
 
 use super::ComponentJson;
 use crate::error::DbError;
@@ -101,6 +103,23 @@ impl ComponentJson for MiasmaProtectionJson {
     }
 }
 
+/// `{}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BarrierJson {}
+
+impl ComponentJson for BarrierJson {
+    type Domain = Barrier;
+
+    fn from_domain(_: &Barrier) -> Self {
+        Self {}
+    }
+
+    fn into_domain(self, _context: &str) -> Result<Barrier, DbError> {
+        Ok(Barrier)
+    }
+}
+
 /// One pinned document per component here.
 #[cfg(test)]
 pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
@@ -115,6 +134,7 @@ pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
             SnapshotComponent::MiasmaProtection(MiasmaProtection { until_tick: 6_000 }),
             r#"{"until_tick":6000}"#,
         ),
+        (SnapshotComponent::Barrier(Barrier), "{}"),
         (
             SnapshotComponent::WildName(WildName("a pack horse".to_string())),
             r#"{"wild_name":"a pack horse"}"#,

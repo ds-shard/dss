@@ -1,4 +1,5 @@
 #![allow(clippy::expect_used)]
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use uo_types::{Direction, Facet};
@@ -251,12 +252,7 @@ pub(super) fn dungeon_tiledata() -> Vec<u8> {
     for &id in &palette::WALL_STATIC {
         statics.push(StaticDef::simple(id, wall_flags, 22));
     }
-    // Real 7.0.x tiledata.mul flags for 0x1363..=0x1366 (matches `BOULDERS` in rafdonia/palette.rs).
-    let boulder_flags = TileFlags::IMPASSABLE.bits();
-    for &id in &palette::RUBBLE_STATIC {
-        statics.push(StaticDef::simple(id, boulder_flags, 3));
-    }
-    let static_count = 0x1400; // Multiple of 32 covering 0x1366.
+    let static_count = 0x100; // Multiple of 32 covering 0x0082.
     tiledata_image(
         TileDataLayout::Modern,
         |id| {
@@ -380,8 +376,7 @@ fn seed_and_echo_reshape_corridors_while_preserving_anchor_spaces()
 
 /// Whether whoever stands on `(x, y)` is in a narrow passage: nothing wider leads over it.
 fn is_narrow(rects: &[CarvedRect], x: u16, y: u16) -> bool {
-    let over = |rect: &&CarvedRect| rect.kind.is_walkable() && rect.contains(x, y);
-    let mut over = rects.iter().filter(over).peekable();
+    let mut over = rects.iter().filter(|rect| rect.contains(x, y)).peekable();
     over.peek().is_some() && over.all(|rect| rect.is_narrow)
 }
 
@@ -422,10 +417,8 @@ fn narrow_passage_rects_emitted_for_width_at_most_two() -> Result<(), Box<dyn st
         };
         narrow_rects.iter().filter(over).count()
     };
-    for passage in [west, south] {
-        let fell_in = passage.state == TunnelState::Collapsed;
-        assert_eq!(leads_over(passage) == 0, fell_in, "{}", passage.id);
-    }
+    assert!(leads_over(west) > 0);
+    assert!(leads_over(south) > 0);
     assert_eq!(leads_over(east), 0);
 
     // Just the tiles where one stands in a narrow passage, and no tile of a room.
@@ -762,19 +755,11 @@ trap_density_permille = 0
     client.mount(Facet::Felucca, dungeon.clone())?;
 
     let mut saw_miasma = false;
-    let mut saw_rubble = false;
     for y in 16..48 {
         for x in 48..72 {
             let land = client.land(Facet::Felucca, x, y)?;
             if palette::MIASMA_FLOOR.contains(&land.id) {
                 saw_miasma = true;
-            }
-            if client
-                .statics(Facet::Felucca, x, y)?
-                .iter()
-                .any(|s| palette::RUBBLE_STATIC.contains(&s.id))
-            {
-                saw_rubble = true;
             }
         }
     }
@@ -782,7 +767,62 @@ trap_density_permille = 0
         saw_miasma,
         "FloodedMiasma corridor must emit miasma floor tiles"
     );
-    assert!(saw_rubble, "Collapsed corridor must emit rubble statics");
+    // Three tiles of the length of the other fell in, all across, and its floor lies under them.
+    let falls = dungeon.falls();
+    let [fall] = falls.as_slice() else {
+        return Err(format!("one fall: {falls:?}").into());
+    };
+    assert_eq!(
+        (fall.opening.as_str(), fall.material.as_str()),
+        ("north_collapsed", "stone")
+    );
+    let (columns, rows): (BTreeSet<u16>, BTreeSet<u16>) =
+        fall.tiles.iter().map(|&(x, y, _)| (x, y)).unzip();
+    assert_eq!(fall.tiles.len(), 9);
+    assert_eq!((columns.len(), rows.len()), (3, 3));
+    for &(x, y, z) in &fall.tiles {
+        assert!(palette::STONE_FLOOR.contains(&client.land(Facet::Felucca, x, y)?.id));
+        assert_eq!(client.top_z(Facet::Felucca, x, y)?, Some(z), "({x},{y})");
+    }
+    Ok(())
+}
+
+/// A collapsed tunnel of the first floor can be walked from both ends up to where it fell in, and
+/// not past it: no other room or tunnel touches the fall, so nothing leads around it on the spot.
+#[test]
+fn a_fallen_tunnel_is_blocked_all_across() -> Result<(), Box<dyn std::error::Error>> {
+    let plan = include_str!("../../../../data/floors/floor1_crystal_cavern.toml");
+    let plan = DungeonManifest::from_toml(plan)?;
+    let mut falls = 0;
+    for seed in 1..=12 {
+        let floor = synthesize(&plan, seed, &CycleEchoSummary::default())?;
+        for (nth, fall) in floor.falls().into_iter().enumerate() {
+            falls += 1;
+            let mut openings = floor.resolved_openings().iter();
+            let opening = openings.find(|opening| opening.id == fall.opening);
+            let opening = opening.ok_or("its opening")?;
+            assert_eq!(opening.state, TunnelState::Collapsed);
+            let across = usize::from(opening.width);
+            assert_eq!(fall.tiles.len(), 3 * across, "seed {seed}, fall {nth}");
+            // All around it lie its own tunnel, before and after it, and rock.
+            let fallen: BTreeSet<(u16, u16)> = fall.tiles.iter().map(|&(x, y, _)| (x, y)).collect();
+            let around = |&(x, y): &(u16, u16)| [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)];
+            let mut beside: BTreeSet<(u16, u16)> = fallen.iter().flat_map(around).collect();
+            beside.retain(|&(x, y)| {
+                !fallen.contains(&(x, y))
+                    && floor
+                        .sample_tile(x, y)
+                        .is_some_and(|cell| cell.kind.is_walkable())
+            });
+            assert_eq!(beside.len(), 2 * across, "seed {seed}: {}", fall.opening);
+            let own = |&(x, y): &(u16, u16)| {
+                let own = &floor.rects[opening.rects.clone()];
+                own.iter().any(|rect| rect.contains(x, y))
+            };
+            assert!(beside.iter().all(own));
+        }
+    }
+    assert!(falls > 20, "{falls}");
     Ok(())
 }
 
@@ -811,7 +851,7 @@ fn derivation_hash_tracks_manifest_seed_and_echo_deterministically()
     let d_echo_mortality = synthesize(&manifest_a, 777, &echo_mortality)?;
     let d_echo_override = synthesize(&manifest_a, 777, &echo_override)?;
 
-    assert_eq!(SYNTH_SCHEMA_VERSION, 3);
+    assert_eq!(SYNTH_SCHEMA_VERSION, 4);
     assert_eq!(d1.derivation_hash(), d2.derivation_hash());
     assert_ne!(d1.derivation_hash(), d_manifest.derivation_hash());
     assert_ne!(d1.derivation_hash(), d_seed.derivation_hash());

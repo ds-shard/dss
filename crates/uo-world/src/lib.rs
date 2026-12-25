@@ -87,6 +87,7 @@ mod regions;
 mod repairs;
 mod replay;
 mod rift;
+mod rubble;
 mod session;
 pub mod skills_catalog;
 mod sky;

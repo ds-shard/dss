@@ -15,6 +15,7 @@ use crate::cavern;
 use crate::creatures::mix;
 use crate::floor1::FLOOR1_HOME;
 use crate::rift::{CITADEL, CITADEL_SPREAD};
+use crate::rubble::way_round;
 use crate::state::ShardState;
 use crate::wilds;
 
@@ -87,8 +88,8 @@ impl ShardState {
             if let Some(land) = floor.land {
                 self.lay_floor1(land);
             }
-            self.mark_narrow1(floor.narrow);
             self.clear_floor1().await;
+            self.build_floor1(floor.built);
             // Before the veins, which keep off a tile with an item on it.
             self.ensure_monument();
             if let Some((_, cycle)) = self.world.active_cycle() {
@@ -210,11 +211,22 @@ impl ShardState {
     /// alone, in the cycle that started at `start_tick` ([`cavern::landing`]).
     pub(crate) fn landing(&self, start_tick: u64, leader: Serial) -> Point3D {
         let floor = uo_ecsr::floor_facet(1);
-        let terrain = self.config.terrain.as_deref().zip(floor);
-        cavern::landing(start_tick, leader, |x, y| match terrain {
-            Some((terrain, floor)) => terrain.walk_height(floor, x, y, FLOOR1_HOME.z).ok()?,
+        cavern::landing(start_tick, leader, |x, y| match floor {
+            Some(floor) => self.free_ground(floor, Point3D::new(x, y, FLOOR1_HOME.z)),
             None => Some(FLOOR1_HOME.z),
         })
+    }
+
+    /// The height somebody put near `at` stands at on its tile: `None` where the land has no
+    /// ground, or a barrier stands (RFC-0040 §1).
+    fn free_ground(&self, floor: Facet, at: Point3D) -> Option<i8> {
+        if self.world.barrier_at(floor, at.x, at.y).is_some() {
+            return None;
+        }
+        match self.config.terrain.as_deref() {
+            Some(terrain) => terrain.walk_height(floor, at.x, at.y, at.z).ok()?,
+            None => Some(at.z),
+        }
     }
 
     /// Where `mobile` arrives on the floor on `floor`: a tile it can stand on, and walk to `home`
@@ -235,13 +247,13 @@ impl ShardState {
             .find_map(|draw| {
                 let roll = mix(u64::from(mobile.raw()) ^ mix(self.tick ^ draw));
                 let (x, y) = (near(home.x, roll), near(home.y, roll >> 16));
-                let Some(terrain) = self.config.terrain.as_deref() else {
-                    return Some(Point3D::new(x, y, home.z));
-                };
-                let z = terrain.walk_height(floor, x, y, home.z).ok()??;
+                let z = self.free_ground(floor, Point3D::new(x, y, home.z))?;
                 let at = Point3D::new(x, y, z);
+                let Some(terrain) = self.config.terrain.as_deref() else {
+                    return Some(at);
+                };
                 // The next tunnel may be a few tiles away and a long walk.
-                let way = terrain.find_path(floor, at, home, ARRIVAL_NODES).ok()?;
+                let way = way_round(&self.world, terrain, floor, (at, home), ARRIVAL_NODES);
                 way.map(|_| at)
             })
             .unwrap_or(home)
