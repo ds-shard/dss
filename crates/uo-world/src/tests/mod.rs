@@ -6,6 +6,7 @@ mod alloys;
 mod body_scale;
 mod chemistry;
 mod combat;
+mod context_menu;
 mod crafting;
 mod creature_casts;
 mod creatures;

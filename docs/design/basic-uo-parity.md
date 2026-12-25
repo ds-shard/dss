@@ -84,7 +84,7 @@ Depends on: front 7 for the banker; stacks and weight can land first. Designed i
 
 No human NPCs exist. Delivers NPC mobiles with names, titles and clothes from a table, speech keywords ("vendor buy", "vendor sell", "bank", "balance"), buying (`0x74` price list, `0x24` gump `0x30` with `0x3C`, `0x3B` the player's order), selling (`0x9E`, `0x9F`), a banker, a healer who resurrects ghosts, and vendors restocking on a timer.
 
-Depends on: front 6. Designed in RFC-0026, which keeps what is left (reselling, buying by context menu, paid healing) as follow-ups.
+Depends on: front 6. Designed in RFC-0026, which keeps what is left (reselling, paid healing) as follow-ups.
 
 ### 8. Targeting and using things (M)
 
@@ -142,4 +142,4 @@ Depends on: fronts 3, 4 and 8. Designed in RFC-0028.
 
 ## Outside the minimum
 
-Houses and boats, guilds, Age of Shadows item properties (tooltips themselves are in, with the shard's own words: RFC-0010 §3), context menus, special moves, bulletin boards, and anything that only emulates an OSI system the shard replaces (RFC-0017 §4).
+Houses and boats, guilds, Age of Shadows item properties, special moves, bulletin boards, and anything that only emulates an OSI system the shard replaces (RFC-0017 §4). Tooltips and context menus are in, in the shard's own words (RFC-0010 §3).

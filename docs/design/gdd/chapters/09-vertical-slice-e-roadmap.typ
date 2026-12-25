@@ -66,9 +66,10 @@ do Vertical Slice. A coluna de estado reflete a `main` no snapshot deste documen
   pelos andares do Labirinto.
 - *Os 8 círculos de magia OSI* e a *ressurreição em Ankh*: substituídos por Ativas de
   Essência e pela Bolsa de Segurança.
-- Casas e barcos clássicos, guildas legadas, tooltips *Age of Shadows* (`0xD6`), menus de
-  contexto, *special moves* e murais de recados — tudo o que apenas emula um sistema OSI
-  já coberto pela ontologia ECSR ou pela UI rica.
+- Casas e barcos clássicos, guildas legadas, propriedades de item *Age of Shadows*,
+  *special moves* e murais de recados — tudo o que apenas emula um sistema OSI já coberto
+  pela ontologia ECSR ou pela UI rica. Tooltips e menus de contexto existem, com as
+  palavras do próprio shard (RFC-0010 §3).
 
 == Horizontes Além do Slice
 

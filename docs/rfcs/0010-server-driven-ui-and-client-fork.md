@@ -110,6 +110,20 @@ A change is a `u8` and: `1` replace, a widget that takes the place of the one wi
 - **Server to client, `0xD6`:** `u16` 1, serial, `u16` 0, revision `u32`, then for each line a cliloc number `u32`, its length in bytes `u16` and that many bytes of UTF-16 little-endian, then `u32` 0. The first line is the name. The number is always 1042971 (`~1_NOTHING~`), whose text is its argument, so the shard's own words need no client file.
 - **The revision** is a hash of the lines. The shard keeps, for each client, the last 32 things it asked about with the revision it was sent, looks at them once a second, and sends again what changed: a wound, a stack that shrank, a sword that wore. It forgets what the player no longer sees, as the client does.
 
+#### Context menus
+
+What a player can do with what it points at (`crates/uo-world/src/context_menu.rs`, codec in `crates/uo-protocol/src/context_menu.rs`). It is there so that nothing depends on knowing a word or on guessing what a double click does.
+
+- **A menu gives no new power.** Each entry goes to the system that already does the thing for a double click, a word said aloud, a drag or a target, with its refusals, its commands and its messages. The word is not said aloud: nobody around hears it, and it costs no breath.
+- **A menu is worked out twice**, when it is asked for and when an entry is picked, and nothing of it is kept. A pick of what is no longer on offer, or is grey, does nothing and says so.
+- **Grey** is what only waits for the player to come nearer, get off a mount or free a layer. What its character could not tell is not on the menu: a shape in the dark offers what any shape does. Nor is a crime: an innocent cannot be attacked from a menu, only in war mode. It lists only what this player could do, so an animal beyond its skill has no "Tame".
+- **`0x08` in the flags of `0xA9`** turns menus on in the client.
+- **Client to server:** `0xBF` `0x13` asks for a menu (serial); `0xBF` `0x15` picks an entry (serial, index `u16`).
+- **Server to client, classic:** `0xBF` `0x14`: `u16` 2, serial, count `u8`, then for each entry a cliloc number `u32`, its index `u16` and flags `u16` (`1` is grey). The client draws the text it has under that number and shows an error for one it has not, so this form carries only the entries a classic menu has a text for.
+- **Server to client, in words:** `0xBF` `0x4E5A` ("NZ"), to a client that announced `menu_text` (bit 10, RFC-0017 §3), in place of the classic form: serial, count `u8`, then for each entry its index `u16`, flags `u16` as above, its length in bytes `u16` and that many bytes of UTF-8. It carries every entry. Both forms number the entries alike, and both are answered with `0x15`.
+- **The index is the act's own** and stays with it, whatever else is on the menu: a client may bind a key to one. New acts take the next number.
+- With nothing on offer the shard sends no menu.
+
 ### 4. Map authoring with CentrED#
 
 - `uo-server` gains an optional **CentrED#-compatible authoring listener** (separate port, off by default, admin accounts only). It serves blocks of base + authored + projection, and turns CentrED# edits into **authored-layer commands**: logged, attributable, undoable through the op-log (RFC-0009 §1).

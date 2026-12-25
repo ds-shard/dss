@@ -19,6 +19,7 @@ use uo_types::{
     Stat,
 };
 
+use crate::context_menu::{self, ClassicMenu, TextMenu};
 use crate::effects::{
     VisualEffect, decode_graphical_effect, decode_hued_effect, encode_graphical_effect,
     encode_hued_effect,
@@ -814,6 +815,18 @@ pub enum ClientPacket {
         /// The new lock.
         lock: SkillLock,
     },
+    /// `0xBF` sub `0x13` (9 bytes): asks what may be done with something.
+    MenuRequest {
+        /// What the player points at.
+        serial: Serial,
+    },
+    /// `0xBF` sub `0x15` (11 bytes): what the player picked in a menu.
+    MenuPick {
+        /// What the menu was of.
+        serial: Serial,
+        /// The entry's own number.
+        index: u16,
+    },
     /// `0xBF` sub [`PARTY_SUBCOMMAND`] (dynamic): the player asks something of its party.
     Party(PartyRequest),
     /// `0xBF` sub [`UI_EVENT_SUBCOMMAND`] (dynamic): what the player did with a window of the
@@ -984,6 +997,11 @@ pub enum ServerPacket {
     Ui(UiUpdate),
     /// `0xBF` sub `0x4E57` (dynamic): extended skills catalog or state/delta (RFC-0046 Phase C).
     SkillsExt(SkillsExtServer),
+    /// `0xBF` sub `0x14` (dynamic): what may be done with something.
+    Menu(ClassicMenu),
+    /// `0xBF` sub `0x4E5A` (dynamic): the same in the shard's words. Sent only to sessions that
+    /// negotiated [`Capabilities::MENU_TEXT`].
+    TextMenu(TextMenu),
     /// `0x70` (28 bytes): unhued visual effect (bolt, lightning, fixed glow).
     GraphicalEffect(VisualEffect),
     /// `0x3F` (dynamic) and `0x40` (201 bytes): new land for the client's maps.
@@ -1666,6 +1684,9 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             if let Some(pkt) = shard_ext::decode_client_0xbf(len, subcommand, &mut r)? {
                 return Ok(pkt);
             }
+            if let Some(pkt) = context_menu::decode_client(subcommand, &mut r)? {
+                return Ok(pkt);
+            }
             if subcommand == PARTY_SUBCOMMAND {
                 return party::decode_request(&mut r).map(ClientPacket::Party);
             }
@@ -2112,6 +2133,8 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.finish()
         }
         ClientPacket::Capabilities { announced } => encode_capabilities(*announced),
+        ClientPacket::MenuRequest { serial } => context_menu::encode_request(*serial),
+        ClientPacket::MenuPick { serial, index } => context_menu::encode_pick(*serial, *index),
         ClientPacket::SkillsExt(req) => encode_skills_ext_client(req),
         ClientPacket::GeneralInfo {
             subcommand,
@@ -2264,6 +2287,8 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
         ServerPacket::BodyScale { serial, scale_pct } => encode_body_scale(*serial, *scale_pct),
         ServerPacket::MiasmaGrey { grey } => encode_miasma_grey(*grey),
         ServerPacket::Ui(update) => ui_tree::encode_update(update),
+        ServerPacket::Menu(menu) => context_menu::encode_classic(menu),
+        ServerPacket::TextMenu(menu) => context_menu::encode_text(menu),
         ServerPacket::SkillsExt(msg) => encode_skills_ext_server(msg),
         ServerPacket::GraphicalEffect(effect) => encode_graphical_effect(effect),
         ServerPacket::LiveMap(live) => live_map::encode_live_map(live),
@@ -3341,6 +3366,8 @@ pub fn decode_server_packet(
             } else if sub == UI_UPDATE_SUBCOMMAND {
                 ui_tree::decode_update(&mut r).map(ServerPacket::Ui)
             } else if let Some(pkt) = shard_ext::decode_server_0xbf(len, sub, &mut r)? {
+                Ok(pkt)
+            } else if let Some(pkt) = context_menu::decode_server(sub, &mut r)? {
                 Ok(pkt)
             } else if sub == PARTY_SUBCOMMAND {
                 party::decode_news(&mut r)

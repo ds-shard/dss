@@ -204,6 +204,11 @@ impl ShardState {
         .first() else {
             return;
         };
+        self.offer_wares(session, mobile, vendor).await;
+    }
+
+    /// `vendor` shows `mobile` what it sells, unless it will not deal with it.
+    pub(crate) async fn offer_wares(&mut self, session: SessionId, mobile: Serial, vendor: Serial) {
         if !self.refuses_to_trade(session, vendor, mobile).await {
             self.open_buy_gump(session, vendor).await;
         }
@@ -527,6 +532,16 @@ impl ShardState {
         }) else {
             return;
         };
+        self.offer_to_buy(session, mobile, vendor).await;
+    }
+
+    /// `vendor` offers to buy what `mobile` carries and it lists, unless it will not deal with it.
+    pub(crate) async fn offer_to_buy(
+        &mut self,
+        session: SessionId,
+        mobile: Serial,
+        vendor: Serial,
+    ) {
         if self.refuses_to_trade(session, vendor, mobile).await {
             return;
         }

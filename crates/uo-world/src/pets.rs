@@ -333,14 +333,7 @@ impl ShardState {
             Spoken::Stay => PetOrder::Stay,
             Spoken::Stop => PetOrder::Stop,
             Spoken::Release => {
-                let released: std::collections::BTreeSet<Serial> = pets
-                    .into_iter()
-                    .filter(|&pet| {
-                        self.apply_command(GameCommand::ReleasePet { master, pet })
-                            .is_ok()
-                    })
-                    .collect();
-                self.refresh_notoriety(&released).await;
+                self.release_pets(master, pets).await;
                 return;
             }
             Spoken::Follow | Spoken::Attack => {
@@ -359,6 +352,18 @@ impl ShardState {
         for pet in pets {
             let _ = self.apply_command(GameCommand::OrderPet { master, pet, order });
         }
+    }
+
+    /// `master` sets `pets` free.
+    pub(crate) async fn release_pets(&mut self, master: Serial, pets: Vec<Serial>) {
+        let released: BTreeSet<Serial> = pets
+            .into_iter()
+            .filter(|&pet| {
+                self.apply_command(GameCommand::ReleasePet { master, pet })
+                    .is_ok()
+            })
+            .collect();
+        self.refresh_notoriety(&released).await;
     }
 
     /// The master picked whom its pets follow or attack: `pet` alone, or every pet in earshot

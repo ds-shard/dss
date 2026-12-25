@@ -26,6 +26,7 @@ mod combat;
 mod command;
 mod config;
 mod containers;
+mod context_menu;
 mod crafting;
 mod creature_casts;
 mod creature_file;

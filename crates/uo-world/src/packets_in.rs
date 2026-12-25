@@ -285,6 +285,12 @@ impl ShardState {
             ClientPacket::SecureTrade { container, action } => {
                 self.handle_trade_action(session, container, action).await;
             }
+            ClientPacket::MenuRequest { serial } => {
+                self.handle_menu_request(session, serial).await;
+            }
+            ClientPacket::MenuPick { serial, index } => {
+                self.handle_menu_pick(session, serial, index).await;
+            }
             ClientPacket::Party(request) => {
                 self.handle_party_request(session, request).await;
             }

@@ -82,6 +82,6 @@ What a vendor buys is not resold (layer `0x1B` stays empty) and its stock does n
 ## Follow-ups
 
 - Vendors reselling what they bought (layer `0x1B`), and selling by dragging items onto a vendor.
-- Buying by double-click or context menu, and items that do not fit dropped at the player's feet.
+- Buying by double-click (~~or context menu~~: RFC-0010 §3), and items that do not fit dropped at the player's feet.
 - The resurrection gump, line of sight to the healer, and healers who heal the living for a fee.
 - Random names from a name list, as ModernUO picks them.

@@ -88,7 +88,7 @@ The pack of a tamed pack horse or llama (`packs.rs`, RFC-0033 §1) opens to its 
 ## Follow-ups
 
 - Bonding, pet friends, transfer, and a confirmation before release. Pack animals' packs came with RFC-0033 (`packs.rs`).
-- What a stay in the stable costs over time, and context menu entries for "stable" and "claim".
+- What a stay in the stable costs over time. ~~Context menu entries for "stable" and "claim".~~ RFC-0010 §3, with one for each order.
 - Pets that get angry while being tamed, loyalty and hunger, and pets that go wild when neglected.
 - Each blow of a pet counting against its master (today only the order to attack does).
 - Animal Lore gains during taming, and creatures that take several tamers to tame.

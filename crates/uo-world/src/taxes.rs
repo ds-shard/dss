@@ -18,7 +18,7 @@ pub(crate) const YEAR_CYCLES: u32 = 360;
 /// Name of the polity that taxes.
 pub(crate) const CROWN: &str = "the Crown of Rafdonia";
 /// How near the collector an explorer must be.
-const COLLECTOR_RANGE: u16 = 4;
+pub(crate) const COLLECTOR_RANGE: u16 = 4;
 
 impl ShardState {
     /// The Crown's collective, made the first time it is needed.

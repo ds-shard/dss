@@ -30,7 +30,7 @@ impl ShardState {
     }
 
     /// Whether `animal` is `who`'s pet, or one of somebody in `who`'s party.
-    fn is_led_by(&self, who: Serial, animal: Serial) -> bool {
+    pub(crate) fn is_led_by(&self, who: Serial, animal: Serial) -> bool {
         self.world
             .controlled_by(animal)
             .is_some_and(|master| master == who || self.parties.together(master, who))
