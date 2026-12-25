@@ -12,7 +12,7 @@ use uo_protocol::{
     CharacterCreation, CharacterSlot, CityEntry, DeleteCharacterRefusal, LoginPopup,
     LoginRejectReason, ServerPacket, ShardEntry,
 };
-use uo_types::{Capabilities, ClientVersion, Serial};
+use uo_types::{Capabilities, ClientVersion, Facet, Point3D, Serial};
 
 use crate::accounts::{
     AfterCheck, CheckOutcome, CheckRequest, PasswordCheck, credential_problem, digests_match,
@@ -852,23 +852,30 @@ impl ShardState {
         account.is_some_and(|id| self.online_accounts.get(&id) == Some(&session))
     }
 
-    /// Puts `mobile` where characters are born when it has nothing to stand on: its world was
-    /// saved on other land, as another seed makes it. It could not take a step from there.
-    fn find_ground(&mut self, mobile: Serial) {
-        let (Some(terrain), Ok(place)) = (&self.config.terrain, self.world.mobile_snapshot(mobile))
-        else {
-            return;
-        };
+    /// Where `mobile` stands, when nothing there holds it up.
+    pub(crate) fn over_nothing(&self, mobile: Serial) -> Option<(Facet, Point3D)> {
+        let terrain = self.config.terrain.as_deref()?;
+        let place = self.world.mobile_snapshot(mobile).ok()?;
         let (facet, at) = (place.facet, place.pos);
-        if matches!(terrain.walk_height(facet, at.x, at.y, at.z), Ok(Some(_))) {
-            return;
+        let ground = terrain.walk_height(facet, at.x, at.y, at.z);
+        (!matches!(ground, Ok(Some(_)))).then_some((facet, at))
+    }
+
+    /// Puts `mobile` where characters are born when it has nothing to stand on: its world was
+    /// saved on other land, as another seed makes it. It could not take a step from there. The
+    /// pets that follow it go along, and so does any other that has nothing to stand on.
+    async fn find_ground(&mut self, mobile: Serial) {
+        if let Some(from) = self.over_nothing(mobile) {
+            let (facet, to) = rules(&self.config, self.tick).spawn_point();
+            warn!(%mobile, ?from, ?to, "no ground under a character; it starts anew");
+            let go = GameCommand::Teleport { mobile, facet, to };
+            if let Err(err) = self.apply_command(go) {
+                warn!(%mobile, ?err, "could not move a character to where there is ground");
+                return;
+            }
+            self.bring_pets(mobile, from).await;
         }
-        let (facet, to) = rules(&self.config, self.tick).spawn_point();
-        warn!(%mobile, ?place.facet, ?at, ?to, "no ground under a character; it starts anew");
-        let moved = self.apply_command(GameCommand::Teleport { mobile, facet, to });
-        if let Err(err) = moved {
-            warn!(%mobile, ?err, "could not move a character to where there is ground");
-        }
+        self.pull_out_pets(mobile).await;
     }
 
     /// Sends the packets that put a mobile that just came into the world on the client's
@@ -894,7 +901,7 @@ impl ShardState {
         self.ensure_backpack(serial);
         self.enlist_explorer(serial);
         self.settle_size(serial);
-        self.find_ground(serial);
+        self.find_ground(serial).await;
 
         let snapshot = match self.world.mobile_snapshot(serial) {
             Ok(snap) => snap,

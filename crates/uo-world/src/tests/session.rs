@@ -1145,7 +1145,8 @@ async fn the_creation_screen_names_the_birthplace() -> Result<(), String> {
 }
 
 /// A world saved on other land has its people where this land may be sea. Whoever has no ground
-/// to stand on comes in where characters are born; whoever has some stays.
+/// to stand on comes in where characters are born; whoever has some stays. Pets come too, those
+/// that follow and those that have no ground of their own.
 #[tokio::test]
 async fn a_character_with_no_ground_under_it_comes_in_where_characters_are_born()
 -> Result<(), String> {
@@ -1159,6 +1160,7 @@ async fn a_character_with_no_ground_under_it_comes_in_where_characters_are_born(
         ((Facet::Felucca, Point3D::new(1495, 1629, 10)), Some(born)),
         ((Facet::Malas, Point3D::new(20, 20, 0)), Some(born)),
     ];
+    let meadow = (Facet::Felucca, Point3D::new(22, 20, 0));
     for (account, ((facet, at), moved)) in (1..).zip(places) {
         let session = SessionId(account);
         let made = GameCommand::CreateCharacter {
@@ -1168,20 +1170,56 @@ async fn a_character_with_no_ground_under_it_comes_in_where_characters_are_born(
             look: None,
         };
         let mobile = portals::run(&mut state, made)?.ok_or("a character")?;
-        let left = GameCommand::Teleport {
-            mobile,
-            facet,
-            to: at,
-        };
-        portals::run(&mut state, left)?;
+        let mut pets = Vec::new();
+        for order in [
+            uo_ecsr::PetOrder::Guard,
+            uo_ecsr::PetOrder::Stay,
+            uo_ecsr::PetOrder::Stay,
+        ] {
+            let horse = GameCommand::SpawnCreature {
+                name: "Dusk".to_string(),
+                body: 0x00C8,
+                hue: 0,
+                facet: Facet::Felucca,
+                at: born,
+                home: born,
+                range: 0,
+                temper: uo_ecsr::Temper::Calm,
+                stats: None,
+            };
+            let creature = portals::run(&mut state, horse)?.ok_or("a horse")?;
+            let tame = GameCommand::Tame {
+                tamer: mobile,
+                creature,
+            };
+            portals::run(&mut state, tame)?;
+            let told = GameCommand::OrderPet {
+                master: mobile,
+                pet: creature,
+                order,
+            };
+            portals::run(&mut state, told)?;
+            pets.push(creature);
+        }
+        let there = (facet, at);
+        let places = [there, there, there, meadow];
+        for (who, (facet, to)) in [mobile].iter().chain(&pets).zip(places) {
+            let left = GameCommand::Teleport {
+                mobile: *who,
+                facet,
+                to,
+            };
+            portals::run(&mut state, left)?;
+        }
         state.sessions.entry(session).or_default().account = Some(account);
         state
             .handle_login_character(session, String::new(), 0)
             .await;
         assert_eq!(state.session_to_serial.get(&session), Some(&mobile));
-        let stands = state.world.entity_placement(mobile);
-        let expected = moved.map_or((facet, at), |to| (Facet::Felucca, to));
-        assert_eq!(stands, Some(expected));
+        let came = moved.map_or(there, |to| (Facet::Felucca, to));
+        for (who, expected) in [mobile].iter().chain(&pets).zip([came, came, came, meadow]) {
+            assert_eq!(state.world.entity_placement(*who), Some(expected), "{at:?}");
+        }
     }
     Ok(())
 }
