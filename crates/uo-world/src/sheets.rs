@@ -19,7 +19,8 @@ pub(crate) const ON: u16 = 93;
 pub(crate) const BESTIARY: u16 = 41;
 pub(crate) const EPITAPHS: u16 = 42;
 
-/// Lines of a table on a page: a window of them fits on the smallest screen, 480 pixels tall.
+/// Lines of a table on a page: a window with no more than the table fits on the smallest screen,
+/// 480 pixels tall. The explorer's sheet has more above it, and scrolls there once it is full.
 const LINES: usize = 8;
 
 /// The page `nth` of a table, or its last: a column for each of `heads`, and under them buttons
@@ -113,6 +114,7 @@ impl ShardState {
         let cycles = format!("Cycles entered: {cycles}, the last {unfallen} without a fall");
         held.push(text(31, cycles));
 
+        let known = self.world.species_known_to(explorer);
         let essences = self.world.held_essences(explorer).unwrap_or_default();
         let count = essences.len();
         held.push(text(32, format!("Essences: {count} of {}", now.level)));
@@ -121,6 +123,8 @@ impl ShardState {
             .enumerate()
             .map(|(slot, (essence, taken))| {
                 let kind = self.world.essence_kind(essence);
+                // One bought or picked up tells nothing of a creature its account never killed.
+                let kind = kind.filter(|kind| known.contains(kind));
                 let page = kind.and_then(|kind| catalog().page(&kind));
                 let props = self.world.essence_props(essence);
                 let (grade, color, power) = props.map_or(("?".to_string(), "?", false), |props| {
@@ -137,7 +141,7 @@ impl ShardState {
                 } else {
                     "none".to_string()
                 };
-                let of = page.map_or_else(|| "an essence".to_string(), |page| page.name);
+                let of = page.map_or_else(|| "unknown".to_string(), |page| page.name);
                 [say(of), say(grade), say(color), tamed, say(call)]
             });
         let lines: Vec<_> = lines.collect();

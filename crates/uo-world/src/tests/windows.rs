@@ -323,10 +323,24 @@ async fn the_explorers_sheet_keeps_up_with_it() -> Result<(), String> {
     screen.look(&mut rx)?;
     sheet[4] = "Essences: 1 of 1";
     sheet.insert(5, "Of | Grade | Colour | Tamed | Its power");
-    sheet.insert(6, "a goblin | 9 | green | 250/1000 | \"essence 0\"");
+    sheet.insert(6, "unknown | 9 | green | 250/1000 | \"essence 0\"");
     let reads = screen.reads(PROGRESS);
     sheet[1] = reads.get(1).ok_or("soul power")?;
     assert_eq!(reads, sheet);
+
+    // Whose it is shows once the account has killed one.
+    let species_prefab = "Essence_Goblin_Green".to_string();
+    let kill = GameCommand::CountSpeciesKill {
+        explorer,
+        species_prefab,
+    };
+    run(&mut state, kill)?;
+    for _ in 0..TICKS_PER_SECOND {
+        state.run_tick(0.05).await;
+    }
+    screen.look(&mut rx)?;
+    let reads = screen.reads(PROGRESS);
+    assert_eq!(reads[6], "a goblin | 9 | green | 250/1000 | \"essence 0\"");
     assert_eq!(screen.lines, Vec::<String>::new());
     Ok(())
 }

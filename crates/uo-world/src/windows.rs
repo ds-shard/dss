@@ -1,12 +1,14 @@
 //! The windows the shard draws on a client that can (RFC-0010 §2, [`Capabilities::UI_TREE`]).
 //!
-//! What a window shows follows from the world alone. While one is open its page is made again
+//! What a window shows follows from the world and the page its player turned to. While one is open its page is made again
 //! once a second, and the client is sent what is no longer as it was last told ([`changes`]):
 //! nothing at all while only time went by, for the client counts down by itself. Which windows are
 //! open is the session's, like its open containers: never in the world, saved or logged.
 //!
 //! What a player does with one is checked against what its client was last sent, on the tick, like
 //! any other packet. A button does what a word the player could have typed does.
+
+use std::collections::BTreeMap;
 
 use tracing::debug;
 use uo_net::SessionId;
@@ -69,8 +71,8 @@ impl Window {
 #[derive(Debug, Clone)]
 pub(crate) struct Shown {
     root: UiNode,
-    /// When its countdowns were true, by [`ShardState::elapsed`].
-    at: u64,
+    /// When the client sees each countdown end, by [`ShardState::elapsed`].
+    ends: BTreeMap<u16, u64>,
     /// The page its player turned to, from 0, and how many there were.
     nth: u16,
     pages: u16,
@@ -91,7 +93,37 @@ pub(crate) fn button(id: u16, caption: &str) -> UiNode {
     node(id, UiWidget::Button(caption.to_string()))
 }
 
+/// When each countdown of `node`, sent at `now`, ends on the client.
+fn ends_of(node: &UiNode, now: u64) -> BTreeMap<u16, u64> {
+    match &node.widget {
+        UiWidget::Column(held) | UiWidget::Row(held) => {
+            held.iter().flat_map(|it| ends_of(it, now)).collect()
+        }
+        UiWidget::Countdown { seconds } => {
+            BTreeMap::from([(node.id, now + u64::from(*seconds) * TICKS_PER_SECOND)])
+        }
+        _ => BTreeMap::new(),
+    }
+}
+
 impl Shown {
+    /// When each countdown of `page` ends on the client, told of `changes` at `now`. One it is not
+    /// told of goes on from when it was, or what it is wrong by would be forgotten.
+    fn ends_after(&self, page: &UiNode, changes: &[UiChange], now: u64) -> BTreeMap<u16, u64> {
+        let told = changes.iter().filter_map(|change| match change {
+            UiChange::Replace(node) | UiChange::Insert { node, .. } => Some(ends_of(node, now)),
+            UiChange::Remove(_) => None,
+        });
+        let told: BTreeMap<u16, u64> = told.flatten().collect();
+        let mut ends = ends_of(page, now);
+        for (id, end) in &mut ends {
+            if let (None, Some(&before)) = (told.get(id), self.ends.get(id)) {
+                *end = before;
+            }
+        }
+        ends
+    }
+
     /// Whether the client sees a button numbered `id`.
     fn has_button(&self, id: u16) -> bool {
         fn within(node: &UiNode, id: u16) -> bool {
@@ -135,10 +167,10 @@ impl Shown {
                     }
                 }
             }
-            // The client counted down from what it was sent. Both are rounded up to a second.
-            (&Countdown { seconds: sent }, &Countdown { seconds: left }) => {
-                let gone_by = now.saturating_sub(self.at);
-                let shown = (u64::from(sent) * TICKS_PER_SECOND).saturating_sub(gone_by);
+            // The client counts down by itself. Both are rounded up to a second.
+            (Countdown { .. }, &Countdown { seconds: left }) => {
+                let ends = self.ends.get(&new.id).copied().unwrap_or(now);
+                let shown = ends.saturating_sub(now);
                 if shown.abs_diff(u64::from(left) * TICKS_PER_SECOND) >= TICKS_PER_SECOND {
                     changes.push(UiChange::Replace(new.clone()));
                 }
@@ -223,18 +255,25 @@ impl ShardState {
             (Some(Page { root, pages }), shown) => {
                 let shown = shown.filter(|_| !afresh);
                 let changes = shown.as_ref().map(|shown| shown.changes(&root, now));
-                if let (Some([]), Some(shown)) = (changes.as_deref(), shown) {
+                if changes.as_ref().is_some_and(Vec::is_empty)
+                    && let Some(shown) = shown
+                {
                     state.windows.insert(window, shown);
                     return;
                 }
+                let changes = changes.filter(|changes| changes.len() <= UI_MAX_CHANGES);
+                let ends = match (&shown, &changes) {
+                    (Some(shown), Some(changes)) => shown.ends_after(&root, changes, now),
+                    _ => ends_of(&root, now),
+                };
                 let page = Shown {
                     root: root.clone(),
-                    at: now,
+                    ends,
                     nth: nth.min(pages.saturating_sub(1)),
                     pages,
                 };
                 state.windows.insert(window, page);
-                match changes.filter(|changes| changes.len() <= UI_MAX_CHANGES) {
+                match changes {
                     Some(changes) => UiUpdate::Change {
                         window: number,
                         changes,
@@ -389,8 +428,8 @@ pub(crate) mod tests {
         for seed in 0..2_000 {
             let (old, new) = (page(seed), page(seed + 1));
             let shown = Shown {
+                ends: ends_of(&old, 0),
                 root: old.clone(),
-                at: 0,
                 nth: 0,
                 pages: 1,
             };
@@ -417,8 +456,8 @@ pub(crate) mod tests {
         for ends in 1_000..1_040 {
             for sent in [0, 7, 19] {
                 let shown = Shown {
+                    ends: ends_of(&countdown(ends, sent), sent),
                     root: countdown(ends, sent),
-                    at: sent,
                     nth: 0,
                     pages: 1,
                 };
@@ -437,5 +476,32 @@ pub(crate) mod tests {
                 assert_eq!(shown.changes(&countdown(ends, ends), ends + 500), []);
             }
         }
+    }
+
+    /// Two stalls of less than a second each are over one together, whatever else the client was
+    /// told between them.
+    #[test]
+    fn what_a_countdown_is_wrong_by_adds_up() {
+        let page = |seconds: u32, words: &str| {
+            let clock = node(2, UiWidget::Countdown { seconds });
+            node(1, UiWidget::Row(vec![clock, text(3, words)]))
+        };
+        let shown = Shown {
+            root: page(60, "shut"),
+            ends: BTreeMap::from([(2, 60 * TICKS_PER_SECOND)]),
+            nth: 0,
+            pages: 1,
+        };
+        let stall = TICKS_PER_SECOND - 1;
+        let open = page(60, "open");
+        let changes = shown.changes(&open, stall);
+        assert_eq!(changes, [UiChange::Replace(text(3, "open"))]);
+        let shown = Shown {
+            ends: shown.ends_after(&open, &changes, stall),
+            root: open.clone(),
+            ..shown
+        };
+        let clock = node(2, UiWidget::Countdown { seconds: 60 });
+        assert_eq!(shown.changes(&open, 2 * stall), [UiChange::Replace(clock)]);
     }
 }
