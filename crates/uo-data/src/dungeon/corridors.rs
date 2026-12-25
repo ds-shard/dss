@@ -2,6 +2,7 @@
 //! branches the grammar adds.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use super::carving::{CarvedRect, RampAxis, RectKind};
 use super::manifest::{DungeonManifest, MAX_NARROW_WIDTH, OpeningSpec, SpaceSpec, TunnelState};
@@ -474,7 +475,11 @@ const FALL_DEPTH: u16 = 3;
 /// Marks where each collapsed opening fell in: all across the longest stretch of its corridor, as
 /// near to the middle as no other room or tunnel touches it, so that nobody walks around it.
 /// Where one always does, in the middle.
-fn fall_in(rects: &mut Vec<CarvedRect>, openings: &mut [ResolvedOpening]) {
+fn fall_in(
+    rects: &mut Vec<CarvedRect>,
+    openings: &mut [ResolvedOpening],
+    extras: &mut [Range<usize>],
+) {
     let length = |rect: &CarvedRect| (rect.x1 - rect.x0).max(rect.y1 - rect.y0) + 1;
     for nth in 0..openings.len() {
         let own = openings[nth].rects.clone();
@@ -499,9 +504,10 @@ fn fall_in(rects: &mut Vec<CarvedRect>, openings: &mut [ResolvedOpening]) {
         let more = parts.len() - 1;
         rects.splice(at..=at, parts);
         openings[nth].rects.end += more;
-        for later in &mut openings[nth + 1..] {
-            later.rects.start += more;
-            later.rects.end += more;
+        let later = openings[nth + 1..].iter_mut().map(|it| &mut it.rects);
+        for later in later.chain(&mut *extras) {
+            later.start += more;
+            later.end += more;
         }
     }
 }
@@ -671,6 +677,8 @@ pub(super) fn build_anthill_branch(
 pub(super) struct BuiltGeometry {
     pub(super) rects: Vec<CarvedRect>,
     pub(super) resolved_openings: Vec<ResolvedOpening>,
+    /// Which of `rects` are each tunnel the manifest does not declare: the grammar's.
+    pub(super) extras: Vec<Range<usize>>,
 }
 
 /// Assembles all carved rects (anchor rooms, resolved openings, grammar shortcuts and branches).
@@ -758,6 +766,8 @@ pub(super) fn build_geometry(
         });
     }
 
+    let mut extras = Vec::new();
+
     // 3. Grammar shortcuts (skip any shortcut that would bisect a third room or create a Z cliff).
     for &(ia, ib, width, bend_roll, off_a, off_b) in shortcuts {
         let (key_a, space_a) = space_list[ia];
@@ -782,7 +792,9 @@ pub(super) fn build_geometry(
         {
             continue;
         }
+        let first_rect = rects.len();
         rects.extend(segments);
+        extras.push(first_rect..rects.len());
     }
 
     // 4. Grammar anthill side branches (skip any branch creating a steep Z clash).
@@ -790,12 +802,14 @@ pub(super) fn build_geometry(
         if clashes_existing_elevation(std::slice::from_ref(&branch), &rects) {
             continue;
         }
+        extras.push(rects.len()..rects.len() + 1);
         rects.push(branch);
     }
 
-    fall_in(&mut rects, &mut resolved);
+    fall_in(&mut rects, &mut resolved, &mut extras);
     BuiltGeometry {
         rects,
         resolved_openings: resolved,
+        extras,
     }
 }

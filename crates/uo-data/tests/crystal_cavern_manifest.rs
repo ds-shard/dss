@@ -10,9 +10,10 @@ use std::ops::Range;
 
 use uo_data::dungeon::{
     CycleEchoSummary, DungeonManifest, MAX_NARROW_WIDTH, ResetMode, SYNTH_SCHEMA_VERSION,
-    SynthesizedDungeon, TunnelState, synthesize,
+    SpaceSpec, SynthesizedDungeon, TunnelState, synthesize,
 };
 use uo_data::{BlockPos, DataError, TerrainSource};
+use uo_types::TileRect;
 
 const CRYSTAL_CAVERN_TOML: &str = include_str!("../../../data/floors/floor1_crystal_cavern.toml");
 
@@ -302,6 +303,46 @@ fn synthesizes_cleanly_with_seeds_15_to_19() -> Result<(), Box<dyn std::error::E
     synthesizes_cleanly(15..20)
 }
 
+fn area(chamber: &SpaceSpec) -> TileRect {
+    let SpaceSpec {
+        x,
+        y,
+        width,
+        height,
+        ..
+    } = *chamber;
+    TileRect::new(x, y, x + width - 1, y + height - 1)
+}
+
+/// Whoever stands anywhere on the floor stands in a chamber or a tunnel that has a name.
+#[test]
+fn the_chambers_and_the_corridors_are_the_whole_floor() -> Result<(), Box<dyn std::error::Error>> {
+    let manifest = DungeonManifest::from_toml(CRYSTAL_CAVERN_TOML)?;
+    let dungeon = synthesize(&manifest, 3, &CycleEchoSummary::default())?;
+    let mut named = vec![false; usize::from(FLOOR_SIDE) * usize::from(FLOOR_SIDE)];
+    let chambers = manifest.spaces.values().map(area);
+    for piece in chambers.chain(dungeon.corridors().flat_map(|it| it.floor)) {
+        for y in piece.min_y..=piece.max_y {
+            let row = usize::from(y) * usize::from(FLOOR_SIDE);
+            named[row + usize::from(piece.min_x)..=row + usize::from(piece.max_x)].fill(true);
+        }
+    }
+    // Nobody stands where a tunnel fell in, though its floor is there.
+    for (x, y, _) in dungeon.falls().into_iter().flat_map(|fall| fall.tiles) {
+        named[usize::from(y) * usize::from(FLOOR_SIDE) + usize::from(x)] = false;
+    }
+    let open = open_tiles(&dungeon)?;
+    let nameless = open
+        .iter()
+        .zip(&named)
+        .filter(|(open, named)| open != named);
+    assert_eq!(nameless.count(), 0);
+    let names: BTreeSet<String> = dungeon.corridors().map(|it| it.name).collect();
+    assert_eq!(names.len(), dungeon.corridors().count(), "each its own");
+    assert!(names.len() > manifest.openings.len());
+    Ok(())
+}
+
 fn synthesizes_cleanly(seeds: Range<u64>) -> Result<(), Box<dyn std::error::Error>> {
     let manifest = DungeonManifest::from_toml(CRYSTAL_CAVERN_TOML)?;
     let variants = echo_variants();
@@ -337,6 +378,19 @@ fn synthesizes_cleanly(seeds: Range<u64>) -> Result<(), Box<dyn std::error::Erro
                     assert_eq!(
                         opening.state, forced,
                         "echo override not honored for `{}` on seed={seed}, echo={label}",
+                        opening.id
+                    );
+                }
+            }
+
+            // Each opening's corridor leads from one of its chambers to the other.
+            for (opening, corridor) in dungeon.resolved_openings().iter().zip(dungeon.corridors()) {
+                assert_eq!(opening.id, corridor.name);
+                for end in [&opening.from, &opening.to] {
+                    let chamber = area(&manifest.spaces[end]);
+                    assert!(
+                        corridor.floor.iter().any(|&piece| chamber.touches(piece)),
+                        "`{}` does not reach `{end}` on seed={seed}, echo={label}",
                         opening.id
                     );
                 }
