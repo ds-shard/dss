@@ -1,7 +1,7 @@
 # Experiment 0002: The Labyrinth's First Floor Awake
 
 - **Question (issue #342):** does the shard keep its 50 ms tick (20 Hz) with a crowd fighting in the nests of the first floor, and where does the time go?
-- **Answer:** yes. With 100 players and the floor's own 229 creatures the p99 tick is 21 ms; with 997 creatures on the floor it is 20 ms. About 60 % of a tick is spent on players' steps, most of it in one lookup that can be made cheap (below).
+- **Answer:** yes. With 100 players and the floor's own 229 creatures the p99 tick is 21 ms (25 ms an hour later); with 997 creatures on the floor it is 20 ms. About 60 % of a tick is spent on players' steps, most of it in one lookup that can be made cheap (below).
 - **Scenario:** `floor1-nests` (RFC-0022 §3), revision of the PR that adds this file.
 - **Measured:** 2026-12-25 on a cloud VM: 4 vCPUs of an Intel Xeon at 2.10 GHz, 15 GiB of RAM, Linux 6.18, release build of Rust 1.99.1. The bots ran on the same four cores.
 
@@ -61,7 +61,7 @@ Awake (78) and fighting (50) were the same. It is proposed as a change of its ow
 
 ## Limits
 
-- One virtual machine, shared with the bots. The numbers compare revisions; they do not promise a figure for the machine a shard will run on.
+- One virtual machine, shared with the bots. The numbers compare revisions; they do not promise a figure for the machine a shard will run on. The same binary, run again an hour later on the same machine, had a p99 of 25 ms: compare only runs that alternate, as `cargo xtask perf` does.
 - Nobody has a mind (RFC-0018): the target of 200 minds among 1,000 mobiles is still unmeasured.
 - The bots fight with the sword they are born with. They do not heal, loot, cast essences or ride, and no bot was knocked out in a window of `floor1-nests`.
 - The land is the shard's own, walls included, on tile data made up in memory (`stand_in_land`), and the bots arrive in the nests instead of walking there (`labyrinth_landing = "nests"`). The Labyrinth's clock is the real one: `labyrinth_hurry` is off.
