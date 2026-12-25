@@ -314,6 +314,49 @@ async fn an_attack_is_told_until_it_ends_in_murder() -> Result<(), String> {
 }
 
 #[tokio::test]
+async fn a_murder_too_old_to_tell_still_hides_the_attack_before_it() -> Result<(), String> {
+    let (mut state, mut rx) = town_of(None, &[("Bea the baker", None, PLAZA)])?;
+    state.run_tick(0.05).await;
+    let mut people = Vec::new();
+    for (n, name) in (1..).zip(["Ann", "Bob", "Rogue", "Knave", "Cid"]) {
+        people.push(spawn_player(&mut state, n, name, SessionId(n))?);
+    }
+    let &[ann, bob, rogue, knave, cid] = people.as_slice() else {
+        return Err("five people".to_string());
+    };
+    let baker = named(&state, "Bea the baker")?;
+    let attack = Said {
+        kind: TaleKind::Assault,
+        ..murder(ann, bob)
+    };
+    // The baker saw the attack, and heard of the murder through three mouths: that one is told
+    // for less long.
+    for (teller, hearer, said, stance) in [
+        (baker, None, attack, Stance::Swears),
+        (rogue, Some(knave), murder(ann, bob), Stance::Swears),
+        (knave, Some(cid), murder(ann, bob), Stance::Repeats),
+        (cid, Some(baker), murder(ann, bob), Stance::Repeats),
+    ] {
+        let told = state.apply_command(GameCommand::Tell {
+            teller,
+            hearers: hearer.into_iter().collect(),
+            said,
+            stance,
+            tick: state.tick,
+        });
+        told.map_err(|e| format!("{e:?}"))?;
+    }
+    state.run_tick(0.05).await;
+    state.tick += 20_000;
+    let eve = spawn_player(&mut state, 6, "Eve", SessionId(6))?;
+    put(&mut state, eve, PLAZA)?;
+    heard(&mut rx, SessionId(6));
+    gossip_once(&mut state).await;
+    assert_eq!(heard(&mut rx, SessionId(6)), []);
+    Ok(())
+}
+
+#[tokio::test]
 async fn two_towns_are_told_apart_by_their_guarded_areas() -> Result<(), String> {
     let there = Point3D::new(PLAZA.x + 200, PLAZA.y, PLAZA.z);
     let nowhere = Point3D::new(PLAZA.x + 400, PLAZA.y, PLAZA.z);

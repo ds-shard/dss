@@ -201,13 +201,14 @@ impl ShardState {
             if spoken_over {
                 continue;
             }
-            let mut tellings = self.tellings(teller);
-            tellings.retain(|telling| telling.left > 0);
-            if tellings.is_empty() {
+            let tellings = self.tellings(teller);
+            // The most salient come first. The rest are not told, and still hide what they end.
+            let mut fresh = tellings.iter().take_while(|telling| telling.left > 0);
+            if fresh.clone().next().is_none() {
                 continue;
             }
             let earshot = self.earshot(teller);
-            let found = tellings.iter().find_map(|telling| {
+            let found = fresh.find_map(|telling| {
                 let hearers = memory.would_learn(&self.world, &earshot, telling);
                 (!hearers.is_empty() && self.would_tell(teller, telling, &tellings))
                     .then_some((*telling, hearers))
@@ -275,11 +276,10 @@ impl ShardState {
     }
 
     /// `officer` speaks for its town: it gives its own word for each tale it holds for true
-    /// (RFC-0038 §7). It weighs again only those it learned something of since the last round.
+    /// (RFC-0038 §7).
     fn make_up_its_mind(&mut self, officer: Serial) {
         for (tale, holding) in self.world.tales_held_by(officer) {
-            if self.tick.saturating_sub(holding.since_tick) <= GOSSIP_TICKS
-                && holding.words.of(officer).is_none()
+            if holding.words.of(officer).is_none()
                 && self.world.conviction(officer, tale) >= CONVICTION
                 && let Some(said) = self.world.said(tale)
             {
