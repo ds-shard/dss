@@ -56,6 +56,7 @@ mod rift;
 mod rubble;
 mod session;
 mod sky;
+mod speech;
 mod stables;
 mod status;
 mod taxes;
