@@ -113,11 +113,15 @@ pub enum ComponentKind {
     BodyScale,
     /// Narrow-passage region blocking giant mobiles (RFC-0040, RFC-0041 §1).
     NarrowPassage,
+    /// A chamber of a floor (RFC-0040 §1).
+    Space,
+    /// What joins a floor's chambers (RFC-0040 §1).
+    Opening,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 52] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -168,6 +172,8 @@ impl ComponentKind {
         Self::FragmentStone,
         Self::BodyScale,
         Self::NarrowPassage,
+        Self::Space,
+        Self::Opening,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -224,6 +230,8 @@ impl ComponentKind {
             Self::FragmentStone => "FragmentStone",
             Self::BodyScale => "BodyScale",
             Self::NarrowPassage => "NarrowPassage",
+            Self::Space => "Space",
+            Self::Opening => "Opening",
         }
     }
 
@@ -360,6 +368,8 @@ impl SnapshotComponent {
             Self::FragmentStone(_) => ComponentKind::FragmentStone,
             Self::BodyScale(_) => ComponentKind::BodyScale,
             Self::NarrowPassage(_) => ComponentKind::NarrowPassage,
+            Self::Space(_) => ComponentKind::Space,
+            Self::Opening(_) => ComponentKind::Opening,
         }
     }
 }

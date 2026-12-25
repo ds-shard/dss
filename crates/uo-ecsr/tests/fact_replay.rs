@@ -10,10 +10,11 @@ use std::collections::BTreeSet;
 
 use uo_ecsr::{
     Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, EcsrWorld,
-    EssenceColor, Fact, Hue, MindTier, Name, NarrowPassage, PetOrder, RelationKind, SkillValue,
-    Skills, SnapshotComponent, SocialRelation, Stats, Temper, Weight,
+    EssenceColor, Fact, FloorPlan, Hue, MindTier, Name, NarrowPassage, Opening, PetOrder,
+    RelationKind, SkillValue, Skills, SnapshotComponent, SocialRelation, Space, Stats, Temper,
+    Weight,
 };
-use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
+use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat, TileRect};
 
 /// Small deterministic generator (64-bit LCG); no `rand` dependency, same walk on every run.
 struct Lcg(u64);
@@ -82,7 +83,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(69) {
+    match rng.below(70) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -755,6 +756,27 @@ fn step(
                 }
                 Err(_) => false,
             }
+        }
+        69 => {
+            // A floor gets another plan (RFC-0040 §1): a hall and what leads out of it.
+            let facet = rng.pick(&FACETS);
+            let (hall, end) = (tile(rng), tile(rng));
+            let area = TileRect::new(hall.x, hall.y, 20, 20);
+            let sound_permille = rng.pick(&[0u16, 300, 1_000, 1_001]);
+            let corridor = vec![TileRect::new(hall.x, hall.y, end.x, end.y)];
+            let space = Space {
+                area,
+                sound_permille,
+            };
+            let opening = Opening {
+                corridor,
+                sound_permille,
+            };
+            let plan = FloorPlan {
+                spaces: vec![("hall".to_string(), space)],
+                openings: vec![("tunnel".to_string(), opening)],
+            };
+            w.set_floor_plan(facet, &plan).is_ok()
         }
         67 => {
             // An antidote is used up, and never shortens the last one (RFC-0033 §7).

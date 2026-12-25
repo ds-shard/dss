@@ -45,7 +45,8 @@ O servidor é a única fonte de verdade do que cada ator (jogador ou mente IA) p
 * **Visão dividida:** `Senses` separa Alcance ($R_{\max}$) de Nitidez ($R_{\text{sharp}}$). Entre $R_{\text{sharp}}$ e $R_{\max}$, o servidor projeta **silhuetas mascaradas** — nunca enviando detalhes reais para clientes modificados esconderem ou filtrarem depois.
 * **Audição (`NoiseImpulse`):** acopla marcha (`Sneak`/`Walk`/`Run`), peso carregado e `BodyScale` à propagação acústica.
   * Provisório (2026-12-24): quem anda é ouvido a 4 tiles e quem corre ou salta, a 10. Carga cheia soma até 4. O total é multiplicado por `BodyScale` e não passa de 16. Quem dá passos furtivos não faz barulho, nem um fantasma.
-  * Provisório: o que estiver no caminho (parede, pedra) corta a distância pela metade, até o grafo de aberturas da RFC-0040 dizer quanto cada passagem abafa.
+  * Sem linha reta até quem ouve, o som dá a volta pelo grafo da RFC-0040 §2, e a distância cai para a parte que a passagem deixa: a acústica da sala (`acoustics_permille`), quando os dois estão nela; a do túnel, da porta ou da grade (`sound_transmission_permille`), quando há uma só passagem entre eles; o produto das duas, entre dois túneis que se cruzam ou dão na mesma sala. Mais longe que isso, é rocha, e nada se ouve.
+  * Provisório: uma pilha de pedra na linha reta entre os dois corta o que sobrou pela metade; uma que só esteja na volta que o som dá não conta. Onde não há planta (cidades, campo), qualquer obstáculo corta a distância pela metade.
   * Provisório: uma criatura agressiva sem luta que ouve alguém que não vê anda até de onde veio o som, a até 16 tiles do seu território, e ataca quem encontrar (RFC-0020 §5). Ela atende a um som por segundo.
 * **Condições sensoriais anti-tédio (`SensoryCondition`):**
   * `Blinded`: bloqueia projeção visual, mas ativa *pings* acústicos diegéticos.

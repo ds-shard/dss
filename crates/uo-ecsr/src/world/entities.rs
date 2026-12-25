@@ -3,12 +3,13 @@
 
 use super::*;
 use crate::components::{
-    AbsorbedEssence, CycleEntry, Downed, Epitaph, EssenceDrop, EssenceProps, ExecuteCooldown,
-    ExplorerProgress, FirstKill, FloorRule, FragmentStone, LabyrinthCycle, MagicStone,
-    MiasmaProtection, NarrowPassage, Permadead, PortalGate, SpeciesKills,
+    AbsorbedEssence, ConnectedVia, CycleEntry, Downed, Epitaph, EssenceDrop, EssenceProps,
+    ExecuteCooldown, ExplorerProgress, FirstKill, FloorRule, FragmentStone, LabyrinthCycle,
+    MagicStone, MiasmaProtection, NarrowPassage, Opening, Permadead, PortalGate, Space,
+    SpeciesKills,
 };
 
-pub(super) const TAG_RELATIONS: [RelationKind; 18] = [
+pub(super) const TAG_RELATIONS: [RelationKind; 19] = [
     RelationKind::InFacet,
     RelationKind::ContainedIn,
     RelationKind::EquippedBy,
@@ -27,6 +28,7 @@ pub(super) const TAG_RELATIONS: [RelationKind; 18] = [
     RelationKind::StabledBy,
     RelationKind::GrappledBy,
     RelationKind::FirstKill,
+    RelationKind::ConnectedVia,
 ];
 
 impl EcsrWorld {
@@ -470,6 +472,7 @@ pub(super) fn relation_target(
         RelationKind::SpeciesKills => view.target(SpeciesKills::id(), index),
         RelationKind::AbsorbedEssence => view.target(AbsorbedEssence::id(), index),
         RelationKind::KnownMurders => view.target(KnownMurders::id(), index),
+        RelationKind::ConnectedVia => view.target(ConnectedVia::id(), index),
     }
 }
 
@@ -499,6 +502,7 @@ pub(super) fn has_relation(view: EntityView<'_>, kind: RelationKind, target: Ent
         RelationKind::SpeciesKills => view.has((SpeciesKills::id(), target)),
         RelationKind::AbsorbedEssence => view.has((AbsorbedEssence::id(), target)),
         RelationKind::KnownMurders => view.has((KnownMurders::id(), target)),
+        RelationKind::ConnectedVia => view.has((ConnectedVia::id(), target)),
     }
 }
 
@@ -528,6 +532,7 @@ pub(super) fn remove_relation(view: EntityView<'_>, kind: RelationKind, target: 
         RelationKind::SpeciesKills => view.remove((SpeciesKills::id(), target)),
         RelationKind::AbsorbedEssence => view.remove((AbsorbedEssence::id(), target)),
         RelationKind::KnownMurders => view.remove((KnownMurders::id(), target)),
+        RelationKind::ConnectedVia => view.remove((ConnectedVia::id(), target)),
     };
 }
 
@@ -605,6 +610,8 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
         ComponentKind::FragmentStone => remove_owned!(FragmentStone),
         ComponentKind::BodyScale => remove_owned!(BodyScale),
         ComponentKind::NarrowPassage => remove_owned!(NarrowPassage),
+        ComponentKind::Space => remove_owned!(Space),
+        ComponentKind::Opening => remove_owned!(Opening),
     }
 }
 
@@ -704,6 +711,9 @@ pub(super) fn add_relation_with_data(
         }
         (RelationKind::AbsorbedEssence, _) => {
             view.set_first(AbsorbedEssence::default(), target);
+        }
+        (RelationKind::ConnectedVia, _) => {
+            view.add((ConnectedVia::id(), target));
         }
     }
 }

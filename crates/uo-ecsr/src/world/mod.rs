@@ -13,6 +13,7 @@ mod entities;
 mod epitaphs;
 mod essences;
 mod explorers;
+mod floor_plan;
 mod grapple;
 mod items;
 mod labyrinth;
@@ -697,7 +698,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 30] = [
+const INSTANCE_ONLY: [ComponentKind; 32] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -728,6 +729,8 @@ const INSTANCE_ONLY: [ComponentKind; 30] = [
     ComponentKind::EssenceDrop,
     ComponentKind::FragmentStone,
     ComponentKind::NarrowPassage,
+    ComponentKind::Space,
+    ComponentKind::Opening,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021), and the grade of a magic

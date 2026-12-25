@@ -417,6 +417,10 @@ pub(crate) fn execute(
             .set_narrow_passages(*facet, passages)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::SetFloorPlan { facet, plan } => world
+            .set_floor_plan(*facet, plan)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::RaiseBarrier {
             item_type,
             facet,

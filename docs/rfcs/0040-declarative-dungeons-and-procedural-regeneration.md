@@ -88,6 +88,9 @@ synthesize(manifest, cycle_seed, echo_summary) -> TerrainSource
   * Conectividade por BFS sobre o grafo `ConnectedVia` entre ponto de spawn, `monument_hall` e todos os `portal_slots` ativos (nenhum `Space` isolado).
   * Consistência de luz base, `walk Z` (rampas, degraus, folga vertical) e `los.rs`.
 * Em runtime, o `uo-ecsr` mantém o grafo semântico (`Space`, `Opening`/`Boundary`, `ConnectedVia`) vivo para `uo-mind`, `NoiseImpulse` e destruição física/química.
+  * Quando o ciclo começa, o shard registra a planta do andar (`SetFloorPlan`, código 354): cada sala e cada túnel, com o nome, o chão e quanto deixa passar de um som. Os atalhos e tocas que a gramática abre entram também, com a transmissão padrão (500‰).
+  * `(Space, ConnectedVia, Opening)` sai do próprio chão: um túnel liga todas as salas em que se entra a partir dele, mesmo as que o manifesto não cita.
+  * O som já usa o grafo (RFC-0041 §2). A planta ainda não diz às mentes onde elas estão, nem que túnel desabou ou alagou.
 
 #### Reprodutibilidade Funcional (modelo Nix)
 

@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use uo_data::{RafdoniaTerrain, StepOutcome};
-use uo_ecsr::NarrowPassage;
+use uo_ecsr::{NarrowPassage, RelationKind, RelationTarget};
 
 use super::*;
 use crate::command::CommandRules;
@@ -217,7 +217,7 @@ fn mouth(state: &ShardState) -> Result<Point3D, String> {
     let narrow = |at: Point3D| state.world.is_narrow_passage(FLOOR, at);
     let passages = passages(state).into_iter();
     let tiles = passages.flat_map(|(_, passage)| {
-        (passage.min_y..=passage.max_y).map(move |y| Point3D::new(passage.min_x - 1, y, 0))
+        (passage.0.min_y..=passage.0.max_y).map(move |y| Point3D::new(passage.0.min_x - 1, y, 0))
     });
     let mut mouths = tiles.filter(|&at| {
         let (first, second) = (
@@ -257,7 +257,7 @@ async fn a_giant_stops_before_the_narrow_passages_of_each_floor() -> Result<(), 
         let now: Vec<_> = passages(&state).into_iter().map(|(_, at)| at).collect();
         assert!(!now.is_empty() && now != before, "the new floor's own");
         for passage in &now {
-            let at = Point3D::new(passage.min_x, passage.min_y, 0);
+            let at = Point3D::new(passage.0.min_x, passage.0.min_y, 0);
             let ground = land(&state)?.steps_from(FLOOR, at);
             assert!(ground.is_ok_and(|ways| ways.iter().any(Option::is_some)));
         }
@@ -273,6 +273,69 @@ async fn a_giant_stops_before_the_narrow_passages_of_each_floor() -> Result<(), 
         size(&mut state, 150)?;
         let on = walk(&mut state, ann, within)?;
         assert_eq!((on.x, on.y), (mouth.x + 2, mouth.y), "grown in there");
+
+        let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
+        state.tick = cycle.floor1_expulsion_tick - 1;
+        state.run_tick(0.05).await;
+    }
+    state.run_tick(0.05).await;
+    replays(&state, &opened, 10)?;
+    drop(state);
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+/// The world knows each floor's chambers and what joins them (RFC-0040 §1): the chambers stay, the
+/// tunnels are the new floor's, and one gets from the Monument Hall to every chamber by them. A
+/// replay of the log finds the same graph.
+#[tokio::test]
+async fn the_world_has_the_plan_of_each_floor() -> Result<(), String> {
+    let (dir, path) = temp_db("floor1-plan")?;
+    let opened = floor_lands()?.swap_remove(0);
+    let mut state = boot(&path, &opened, true)?;
+    let mut before = uo_ecsr::FloorPlan::default();
+    for _ in 0..2 {
+        state.run_tick(0.05).await;
+        let now = state.world.floor_plan(FLOOR);
+        assert_ne!(now.openings, before.openings, "tunnels of its own");
+        if !before.spaces.is_empty() {
+            assert_eq!(now.spaces, before.spaces, "the same chambers");
+        }
+        before = now;
+
+        let entities = state.world.snapshot().entities.into_iter();
+        let names: BTreeMap<Serial, String> = entities
+            .filter_map(|it| {
+                state
+                    .world
+                    .entity_name(it.serial)
+                    .map(|name| (it.serial, name))
+            })
+            .collect();
+        let mut ways: BTreeMap<Serial, BTreeSet<Serial>> = BTreeMap::new();
+        for relation in state.world.snapshot().relations {
+            if let (RelationKind::ConnectedVia, RelationTarget::Entity(opening)) =
+                (relation.kind, relation.target)
+            {
+                ways.entry(relation.subject).or_default().insert(opening);
+                ways.entry(opening).or_default().insert(relation.subject);
+            }
+        }
+        let hall = names.iter().find(|(_, name)| *name == "monument_hall");
+        let (&hall, _) = hall.ok_or("the Monument Hall")?;
+        let (mut reached, mut next) = (BTreeSet::from([hall]), vec![hall]);
+        while let Some(at) = next.pop() {
+            next.extend(ways[&at].iter().filter(|&&way| reached.insert(way)));
+        }
+        let chambers: Vec<String> = crate::cavern::plan()
+            .map_err(|e| e.to_string())?
+            .spaces
+            .into_keys()
+            .collect();
+        for chamber in chambers {
+            let there = reached.iter().any(|at| names.get(at) == Some(&chamber));
+            assert!(there, "no way to {chamber}");
+        }
 
         let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
         state.tick = cycle.floor1_expulsion_tick - 1;

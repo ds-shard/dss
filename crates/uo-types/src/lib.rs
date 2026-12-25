@@ -4,12 +4,14 @@ pub mod body_size;
 pub mod capabilities;
 pub mod packet_table;
 pub mod skill_ids;
+pub mod tile_rect;
 
 pub use body_size::{
     BODY_SCALE_DEFAULT, BODY_SCALE_GIANT_THRESHOLD, BODY_SCALE_MAX, BODY_SCALE_MIN,
     BODY_SCALE_TINY_THRESHOLD, SizeCategory,
 };
 pub use capabilities::Capabilities;
+pub use tile_rect::TileRect;
 
 use std::fmt;
 use std::str::FromStr;

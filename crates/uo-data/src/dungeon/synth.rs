@@ -22,7 +22,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use uo_types::Point3D;
+use uo_types::{Point3D, TileRect};
 
 use crate::dungeon::carving::{
     Bounds, CarvedRect, CellSample, RectKind, at_levelled_height, narrow_floor, sample_floor,
@@ -31,7 +31,8 @@ use crate::dungeon::carving::{
 use crate::dungeon::corridors::{BuiltGeometry, OpeningPlan, build_anthill_branch, build_geometry};
 use crate::dungeon::heights::{Tile, TooSteep, level_tunnels};
 use crate::dungeon::manifest::{
-    DungeonManifest, Fnv1a64, ManifestError, OpeningKind, OpeningSpec, SpaceSpec, TunnelState,
+    DEFAULT_SOUND_TRANSMISSION_PERMILLE, DungeonManifest, Fnv1a64, ManifestError, OpeningKind,
+    OpeningSpec, SpaceSpec, TunnelState,
 };
 use crate::dungeon::reach::{bfs_walkable, giants_floor, validate_anchor_los};
 use crate::error::DataError;
@@ -128,6 +129,17 @@ pub struct ResolvedOpening {
     pub corridor_rect: Option<(u16, u16, u16, u16)>,
     /// Which of the floor's carved rects are this opening's corridor.
     pub(super) rects: Range<usize>,
+}
+
+/// A tunnel of the floor, whether the manifest declares it or not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Corridor {
+    /// The opening's identifier in the manifest, or a name of its own.
+    pub name: String,
+    /// Its floor, where it fell in included. It lies over whatever else it crosses.
+    pub floor: Vec<TileRect>,
+    /// Sound transmission ratio in permille (`0..=1000`).
+    pub sound_transmission_permille: u16,
 }
 
 /// Where a collapsed opening fell in (RFC-0040 §1). The map has only the tunnel's floor there:
@@ -303,6 +315,8 @@ pub struct SynthesizedDungeon {
     /// Tunnel tiles that lie at another height than their rect draws them at.
     levelled: BTreeMap<Tile, i8>,
     dropped_extras: bool,
+    /// Which of `rects` are each tunnel the corridor grammar dug.
+    extras: Vec<Range<usize>>,
 }
 
 impl SynthesizedDungeon {
@@ -335,6 +349,31 @@ impl SynthesizedDungeon {
     #[must_use]
     pub fn resolved_openings(&self) -> &[ResolvedOpening] {
         &self.resolved_openings
+    }
+
+    /// Every tunnel of the floor: the openings in the order of the manifest, then those the
+    /// corridor grammar dug besides.
+    pub fn corridors(&self) -> impl Iterator<Item = Corridor> {
+        let floor = |rects: &Range<usize>| {
+            let rects = self.rects[rects.clone()].iter();
+            let rect = |(x0, y0, x1, y1)| TileRect::new(x0, y0, x1, y1);
+            rects.map(|carved| rect(carved.bounds())).collect()
+        };
+        let declared = self.resolved_openings.iter().map(move |opening| Corridor {
+            name: opening.id.clone(),
+            floor: floor(&opening.rects),
+            sound_transmission_permille: opening.sound_transmission_permille,
+        });
+        let extras = self
+            .extras
+            .iter()
+            .zip(1..)
+            .map(move |(rects, nth)| Corridor {
+                name: format!("tunnel_{nth}"),
+                floor: floor(rects),
+                sound_transmission_permille: DEFAULT_SOUND_TRANSMISSION_PERMILLE,
+            });
+        declared.chain(extras)
     }
 
     /// Inclusive tile rectangles `(min_x, min_y, max_x, max_y)` of the floor where one stands in
@@ -756,7 +795,7 @@ pub fn synthesize(
         end(&plan.spec.from) != end(&plan.spec.to)
     };
     let mut dropped_extras;
-    let (rects, levelled, resolved_openings, visited) = loop {
+    let (rects, levelled, resolved_openings, extras, visited) = loop {
         let mut built = build_geometry(manifest, &plans, &shortcuts, &branches);
         let mut levelled = level_tunnels(&built.rects);
         dropped_extras = levelled.is_err();
@@ -768,6 +807,7 @@ pub fn synthesize(
         let BuiltGeometry {
             rects,
             resolved_openings,
+            extras,
         } = built;
         let levelled = levelled.map_err(|steep| {
             too_steep_to_join(&steep, &manifest.spaces, &rects, &resolved_openings)
@@ -810,7 +850,7 @@ pub fn synthesize(
             });
         }
 
-        break (rects, levelled, resolved_openings, visited);
+        break (rects, levelled, resolved_openings, extras, visited);
     };
 
     // Verify every selected portal coordinate is reachable by BFS and rests at a walkable Z.
@@ -859,6 +899,7 @@ pub fn synthesize(
         rects,
         levelled,
         dropped_extras,
+        extras,
     })
 }
 

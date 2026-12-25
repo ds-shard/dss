@@ -85,7 +85,7 @@ impl EcsrWorld {
         passage: NarrowPassage,
     ) -> Result<Serial, EcsrError> {
         let facet_entity =
-            self.facet_entity(facet, Point3D::new(passage.max_x, passage.max_y, 0))?;
+            self.facet_entity(facet, Point3D::new(passage.0.max_x, passage.0.max_y, 0))?;
         let serial = self.serials.alloc_social()?;
         let id = self.spawn_social_entity(serial, None);
         self.set_component(serial, id, SnapshotComponent::NarrowPassage(passage));
@@ -107,7 +107,7 @@ impl EcsrWorld {
     ) -> Result<(), EcsrError> {
         let mut wanted: BTreeSet<NarrowPassage> = passages.iter().copied().collect();
         for passage in &wanted {
-            self.facet_entity(facet, Point3D::new(passage.max_x, passage.max_y, 0))?;
+            self.facet_entity(facet, Point3D::new(passage.0.max_x, passage.0.max_y, 0))?;
         }
         for (serial, on, passage) in self.narrow_passages() {
             if on == facet && !wanted.remove(&passage) {
