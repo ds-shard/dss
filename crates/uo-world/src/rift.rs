@@ -43,6 +43,7 @@ pub(crate) const OFFERED: &[&str] = &[
     "magic",
     "ao",
     "monumento",
+    "monument",
 ];
 /// Where the citadel lies on the first floor, and how far from it its visitors arrive (how far
 /// its creatures roam is their `range` in the catalog).
