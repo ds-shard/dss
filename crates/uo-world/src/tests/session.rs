@@ -165,11 +165,6 @@ async fn full_login_relay_movement_war_mode_and_speech_loopback() -> Result<(), 
         ServerPacket::GlobalLight { level: 0 },
         "a new world starts in the morning"
     );
-    assert_eq!(
-        reader.read_packet().await?,
-        ServerPacket::PlayMusic { music: 9 },
-        "Britain plays its tune (RFC-0024 §3); its sky is dry this early"
-    );
     assert_eq!(reader.read_packet().await?, ServerPacket::LoginComplete);
     assert!(matches!(
         reader.read_packet().await?,
@@ -1109,38 +1104,32 @@ fn auth_id_generator_avoids_reserved_sentinels() {
     }
 }
 
-/// The creation screen offers the place where characters are really born: the plaza on a shard
-/// that plays the Labyrinth, on the tile the shard was told, and New Haven elsewhere.
+/// The creation screen offers the place where characters are really born, on the tile the shard
+/// was told.
 #[tokio::test]
 async fn the_creation_screen_names_the_birthplace() -> Result<(), String> {
     let (mut state, mut rx, ..) = portals::plaza().await?;
     let version = ClientVersion::DEFAULT_CLASSIC_UO;
     let tile = Point3D::new(3595, 2069, 0);
     state.config.spawn = (Facet::Felucca, tile);
+    portals::sent(&mut rx);
+    state
+        .finish_game_login(SessionId(70), "Newcomer".to_string(), version, None)
+        .await;
     let mut offered = Vec::new();
-    for labyrinth in [state.config.labyrinth, None] {
-        state.config.labyrinth = labyrinth;
-        portals::sent(&mut rx);
-        state
-            .finish_game_login(SessionId(70), "Newcomer".to_string(), version, None)
-            .await;
-        for (_, packet) in portals::sent(&mut rx) {
-            if let ServerPacket::CharacterList { cities, .. } = packet {
-                assert!(
-                    cities
-                        .iter()
-                        .all(|c| (c.facet, c.location) == state.config.spawn)
-                );
-                offered.extend(cities.into_iter().map(|c| (c.city, c.building)));
-            }
+    for (_, packet) in portals::sent(&mut rx) {
+        if let ServerPacket::CharacterList { cities, .. } = packet {
+            offered.extend(cities);
         }
     }
-    let place = |city: &str, land: &str| (city.to_string(), land.to_string());
-    let expected = [
-        place("Dimensional Plaza", "Rafdonia"),
-        place("New Haven", "Britannia"),
-    ];
-    assert_eq!(offered, expected);
+    let [born] = &offered[..] else {
+        return Err(format!("one place, not {offered:?}"));
+    };
+    assert_eq!((born.facet, born.location), state.config.spawn);
+    assert_eq!(
+        (born.city.as_str(), born.building.as_str()),
+        ("Dimensional Plaza", "Rafdonia")
+    );
     Ok(())
 }
 

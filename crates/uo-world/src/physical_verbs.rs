@@ -11,7 +11,7 @@ use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
     CommandRejection, EcsrError, EcsrWorld, GRAPPLE_STAMINA, GameCommand, ItemRoot, LEAP_RANGE,
-    LEAP_STAMINA, MobileSnapshot, PhysicalAction, TAUNT_STAMINA,
+    LEAP_STAMINA, PhysicalAction, TAUNT_STAMINA,
 };
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
@@ -23,7 +23,7 @@ use crate::packets_out::can_see;
 use crate::state::ShardState;
 use crate::targeting::{Picked, Purpose};
 use crate::threat::threat_of;
-use crate::{doors, moongates, teleporters, weight};
+use crate::weight;
 
 const ASK_THROW_TARGET: &str = "What do you wish to throw?";
 const ASK_THROW_DEST: &str = "Where do you wish to throw it?";
@@ -463,8 +463,6 @@ impl ShardState {
             CANNOT_LEAP
         } else if self.too_tired(actor, away * LEAP_STAMINA) {
             TOO_TIRED
-        } else if self.door_in_the_way(&me, dest) {
-            PATH_BLOCKED
         } else {
             match self
                 .perform_action(actor, PhysicalAction::Leap { dest })
@@ -520,24 +518,13 @@ impl ShardState {
         }
     }
 
-    /// Whether a closed door stands where a leap of `me` to `dest` passes. A client stops its
-    /// player at one, but not at the end of a leap. Which doors stand open is not in the world
-    /// (`doors.rs`), so a replay could not tell: this is asked before the command, not by it.
-    pub(crate) fn door_in_the_way(&self, me: &MobileSnapshot, dest: Point3D) -> bool {
-        let way = me.pos.way_to(dest);
-        doors::in_range(me.facet, me.pos, LEAP_RANGE[1])
-            .filter(|&door| self.is_britannia() && !self.doors.is_open(door))
-            .map(|door| doors::DOORS[door].at)
-            .any(|at| way.contains(&(at.x, at.y)) && at.z.abs_diff(me.pos.z) < doors::HEIGHT)
-    }
-
     /// Whether `mobile` has less stamina than the `cost` of an effort.
     fn too_tired(&self, mobile: Serial, cost: u16) -> bool {
         self.world.vitals_of(mobile).map_or(0, |v| v.stam) < cost
     }
 
     /// Shows a leap that took `actor` off the tile `from`, and what its landing brings, as for a
-    /// step: a portal, a teleporter or a moongate there takes it on, and it is out of hiding.
+    /// step: a portal there takes it on, and it is out of hiding.
     async fn show_leap(
         &mut self,
         actor: Serial,
@@ -560,21 +547,10 @@ impl ShardState {
             self.reveal(actor).await;
             return;
         }
-        if self.is_britannia()
-            && let Some(teleporter) = teleporters::at(landed.facet, landed.pos)
-        {
-            self.take_teleporter(session, actor, teleporter, in_view_before, items_before)
-                .await;
-            self.reveal(actor).await;
-            return;
-        }
         self.show_arrival(session, actor, Some(from), in_view_before, items_before)
             .await;
         self.reveal(actor).await;
         self.step_is_heard(actor, true);
-        if let Some(gate) = moongates::at(landed.facet, landed.pos) {
-            self.open_moongate(session, gate).await;
-        }
     }
 
     /// Handles the `0x6C` pick for `Scrutinize`.

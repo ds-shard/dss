@@ -27,7 +27,6 @@ use crate::items::ItemType;
 use crate::status::has_paperdoll;
 use crate::targeting::{Picked, Purpose};
 use crate::{alchemy, crafting, gains, harvest, smelting, state::ShardState, weapons};
-use crate::{doors, moongates};
 
 /// How far, in tiles, an item on the ground may be from the player who uses it (ModernUO
 /// `Bandage.Range` before Age of Shadows).
@@ -800,18 +799,8 @@ impl ShardState {
         paperdoll: bool,
     ) {
         let own = self.session_to_serial.get(&session).copied();
-        let deed = doors::index_of(serial).is_some()
-            || moongates::gate_of(serial).is_some()
-            || own.is_some_and(|own| self.rides_or_gets_off(own, serial));
+        let deed = own.is_some_and(|own| self.rides_or_gets_off(own, serial));
         if !paperdoll && deed && self.refuse_the_fallen(session).await {
-            return;
-        }
-        if !paperdoll && let Some(door) = doors::index_of(serial) {
-            self.use_door(session, door).await;
-            return;
-        }
-        if !paperdoll && let Some(gate) = moongates::gate_of(serial) {
-            self.use_moongate(session, gate).await;
             return;
         }
         if !paperdoll && serial.is_item() {

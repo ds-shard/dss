@@ -45,13 +45,6 @@ impl Leaving {
 }
 
 impl ShardState {
-    /// Whether this world is Britannia, with its towns, doors, public moongates and teleporters
-    /// where ModernUO puts them. A shard that plays the Labyrinth has land of its own, where they
-    /// would stand in the open.
-    pub(crate) fn is_britannia(&self) -> bool {
-        self.config.labyrinth.is_none()
-    }
-
     /// Opens the next cycle when the shard has a plaza and no cycle runs, shows its portals to
     /// whoever is near, and tells the players in the world that the Blue portal stands open. What
     /// the last cycle left loose on the first floor goes, and the floor's creatures rise as the

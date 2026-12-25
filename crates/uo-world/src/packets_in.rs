@@ -9,7 +9,7 @@ use uo_types::ClientVersion;
 
 use crate::accounts::AfterCheck;
 use crate::state::{PendingAuth, SessionState, ShardState};
-use crate::{crafting, law, moongates};
+use crate::{crafting, law};
 
 impl ShardState {
     pub(crate) async fn handle_event(&mut self, event: NetEvent) {
@@ -248,13 +248,9 @@ impl ShardState {
                 serial,
                 gump_id,
                 button,
-                switches,
                 ..
             } => {
-                if gump_id == moongates::GUMP_ID {
-                    self.answer_moongate(session, serial, button, &switches)
-                        .await;
-                } else if gump_id == crafting::CRAFT_GUMP {
+                if gump_id == crafting::CRAFT_GUMP {
                     self.answer_craft_menu(session, serial, button).await;
                 } else {
                     debug!(?session, %serial, gump_id, "0xB1 to a gump this shard never sends");
