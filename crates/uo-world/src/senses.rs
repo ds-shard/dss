@@ -86,19 +86,33 @@ impl ShardState {
         self.makes_out_at(viewer, target.serial, target.pos)
     }
 
-    /// [`Self::makes_out`], for a `target` at `at`. It is asked for every viewer of every step, so
-    /// it looks for the grey only when the grey would tell.
+    /// How far `viewer` makes out who is there: by the light its client shows, or, when it has
+    /// none, by the light where it stands.
+    fn sharp_sight(&self, viewer: Serial) -> u16 {
+        let session = self.serial_to_session.get(&viewer);
+        let shown = session.and_then(|session| self.sessions.get(session)?.light);
+        shown.map_or_else(
+            || {
+                let place = self.world.entity_placement(viewer);
+                place.map_or(0, |place| {
+                    sight_of(&self.config, &self.world, self.tick, viewer, place)
+                })
+            },
+            sharp_range,
+        )
+    }
+
+    /// [`Self::makes_out`], for a `target` at `at`.
     fn makes_out_at(&self, viewer: Serial, target: Serial, at: Point3D) -> bool {
         if viewer == target {
             return true;
         }
-        let Some((facet, pos)) = self.world.entity_placement(viewer) else {
-            return false;
-        };
-        let away = pos.chebyshev_distance(at);
-        let light = global_light(self.config.sky, self.tick, facet, pos);
-        away <= sharp_range(dim(light, true))
-            || away <= sight_of(&self.config, &self.world, self.tick, viewer, (facet, pos))
+        let sharp = self.sharp_sight(viewer);
+        if sharp >= DEFAULT_AOI_RANGE {
+            return true;
+        }
+        let place = self.world.entity_placement(viewer);
+        place.is_some_and(|(_, pos)| pos.chebyshev_distance(at) <= sharp)
             || self.parties.together(viewer, target)
             || self.world.controlled_by(target) == Some(viewer)
     }
@@ -177,8 +191,13 @@ impl ShardState {
         viewer: Serial,
         mobile: &MobileSnapshot,
     ) {
-        let shape = !self.makes_out(viewer, mobile);
-        if shape == self.is_drawn_a_shape(session, mobile.serial) {
+        // By day nobody is a shape. This is asked for every viewer of every step.
+        let by_day = self.sessions.get(&session).is_some_and(|state| {
+            let clear = |light| sharp_range(light) >= DEFAULT_AOI_RANGE;
+            state.light.is_some_and(clear) && state.shapes.is_empty()
+        });
+        let shape = !by_day && !self.makes_out(viewer, mobile);
+        if by_day || shape == self.is_drawn_a_shape(session, mobile.serial) {
             let moving = self.moving_packet(mobile, viewer, shape);
             self.send_packet(session, moving).await;
         } else {
@@ -191,9 +210,7 @@ impl ShardState {
     pub(crate) fn sees_all_clear(&self, session: SessionId, viewer: Serial) -> bool {
         let state = self.sessions.get(&session);
         state.is_none_or(|state| state.shapes.is_empty())
-            && self.world.entity_placement(viewer).is_none_or(|place| {
-                sight_of(&self.config, &self.world, self.tick, viewer, place) >= DEFAULT_AOI_RANGE
-            })
+            && self.sharp_sight(viewer) >= DEFAULT_AOI_RANGE
     }
 
     /// Draws again those in `in_view` that the player of `session` now makes out, or no longer
