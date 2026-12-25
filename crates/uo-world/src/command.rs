@@ -421,6 +421,16 @@ pub(crate) fn execute(
             .set_floor_plan(*facet, plan)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::Tell {
+            teller,
+            hearers,
+            said,
+            stance,
+            tick,
+        } => world
+            .tell(*teller, hearers, *said, *stance, *tick)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
         GameCommand::RaiseBarrier {
             item_type,
             facet,

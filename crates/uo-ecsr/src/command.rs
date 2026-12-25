@@ -1279,6 +1279,21 @@ pub enum GameCommand {
         /// The plan.
         plan: crate::FloorPlan,
     },
+    /// `teller` says something of somebody to `hearers`, and stands by it as `stance`
+    /// (`CommandKind = 360`, RFC-0038 §7). With no hearers it gives its word and has told nobody
+    /// yet, as a witness does. Yields the tale.
+    Tell {
+        /// Who speaks.
+        teller: Serial,
+        /// Who hears it, by serial.
+        hearers: Vec<Serial>,
+        /// What it says.
+        said: crate::Said,
+        /// Whether it passes on what it heard, gives its own word, or denies it.
+        stance: crate::Stance,
+        /// The tick it is said at.
+        tick: u64,
+    },
     /// Performs a universal physical verb (`Throw`, `Shove`, `Scrutinize`)
     /// (`CommandKind = 351`, RFC-0041 §3).
     PerformAction {
@@ -1634,6 +1649,7 @@ impl GameCommand {
             | Self::Poison { actor, .. }
             | Self::CurePoison { actor, .. } => Some(*actor),
             Self::VerifyClaim { verifier, .. } => Some(*verifier),
+            Self::Tell { teller, .. } => Some(*teller),
             Self::ReviveDowned { rescuer, .. } => Some(*rescuer),
             Self::ExecuteDowned { attacker, .. } => Some(*attacker),
             Self::RecordFirstKill { explorer, .. }

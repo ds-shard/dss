@@ -35,6 +35,7 @@ mod explorers;
 mod labyrinth;
 mod mirror;
 mod relations;
+mod tales;
 
 use body_scale::{BodyScaleJson, NarrowPassageJson, OpeningJson, SpaceJson};
 use conditions::{BarrierJson, HungerJson, MiasmaProtectionJson, PoisonedJson, WildNameJson};
@@ -50,6 +51,7 @@ pub(crate) use relations::{
     decode_relation_data, decode_relation_payload_text, encode_relation_data,
     encode_relation_payload_text,
 };
+use tales::TaleJson;
 
 /// Defines both directions of a `uo-types` enum's storage names.
 ///
@@ -1362,6 +1364,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::NarrowPassage(v) => encode::<NarrowPassageJson>(v),
         SnapshotComponent::Space(v) => encode::<SpaceJson>(v),
         SnapshotComponent::Opening(v) => encode::<OpeningJson>(v),
+        SnapshotComponent::Tale(v) => encode::<TaleJson>(v),
     }
 }
 
@@ -1428,6 +1431,7 @@ pub(crate) fn decode_component(
         "Barrier" => decode::<BarrierJson>(json, context).map(SnapshotComponent::Barrier),
         "Space" => decode::<SpaceJson>(json, context).map(SnapshotComponent::Space),
         "Opening" => decode::<OpeningJson>(json, context).map(SnapshotComponent::Opening),
+        "Tale" => decode::<TaleJson>(json, context).map(SnapshotComponent::Tale),
         "MiasmaProtection" => {
             decode::<MiasmaProtectionJson>(json, context).map(SnapshotComponent::MiasmaProtection)
         }

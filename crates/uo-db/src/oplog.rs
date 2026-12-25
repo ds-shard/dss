@@ -62,6 +62,7 @@ mod poison;
 mod read;
 mod sql;
 mod stables;
+mod tales;
 
 use decode::decode_command;
 use encode::Row;

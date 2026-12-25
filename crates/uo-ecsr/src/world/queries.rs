@@ -15,12 +15,13 @@
 //! still sorts what it collects (RFC-0008 invariant 4).
 
 use crate::components::{
-    AbsorbedEssence, Barrier, Body, ChronicleEntry, ClaimRecord, Collective, ContainedIn,
-    ControlledBy, Creature, Crisis, Downed, Epitaph, EquipSlot, EquippedBy, EssenceDrop, FloorRule,
-    GrappledBy, HeldBy, ItemTag, LabyrinthCycle, MaterialState, Mind, MirrorSpirit, MobileTag,
-    NarrowPassage, Opening, PlayerCharacter, Poisoned, PortalGate, Position, SerialComponent,
-    Space, Targeting, TerrainMark, Vitals,
+    AbsorbedEssence, Barrier, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveMember,
+    ContainedIn, ControlledBy, Creature, Crisis, Downed, Epitaph, EquipSlot, EquippedBy,
+    EssenceDrop, FloorRule, GrappledBy, HeldBy, ItemTag, LabyrinthCycle, MaterialState, Mind,
+    MirrorSpirit, MobileTag, NarrowPassage, Opening, PlayerCharacter, Poisoned, PortalGate,
+    Position, SerialComponent, Space, Targeting, TerrainMark, Vitals,
 };
+use crate::tales::{Holding, Tale};
 use flecs_ecs::prelude::*;
 
 /// A query over `(serial, T)` for every entity carrying `T`.
@@ -106,6 +107,8 @@ pub(crate) struct CachedQueries {
     pub(crate) claim_records: Each<ClaimRecord>,
     /// What is left of explorers dead for good (RFC-0033 §6.3).
     pub(crate) epitaphs: Each<Epitaph>,
+    /// What people say (RFC-0038 §7).
+    pub(crate) tales: Each<Tale>,
     /// Chronicle entries (RFC-0018).
     pub(crate) chronicle_entries: Each<ChronicleEntry>,
     /// Entities with dynamic material state (RFC-0006 B1): the chemistry step.
@@ -126,6 +129,10 @@ pub(crate) struct CachedQueries {
     pub(crate) held_by: Related<&'static SerialComponent>,
     /// The pairs `(AbsorbedEssence, *)` of `$target` (RFC-0033 §3.1): every blow asks for them.
     pub(crate) essences_held_by: PairsOf,
+    /// The pairs `(Holding, *)` of `$target`: the tales it holds (RFC-0038 §7).
+    pub(crate) tales_held_by: PairsOf,
+    /// The pairs `(CollectiveMember, *)` of `$target`: what it belongs to.
+    pub(crate) collectives_of: PairsOf,
 }
 
 impl CachedQueries {
@@ -167,6 +174,7 @@ impl CachedQueries {
             mirror_spirits: world.query().set_cached().build(),
             claim_records: world.query().set_cached().build(),
             epitaphs: world.query().set_cached().build(),
+            tales: world.query().set_cached().build(),
             chronicle_entries: world.query().set_cached().build(),
             active_chemistry: world.query().set_cached().build(),
             terrain_marks: world.query().set_cached().build(),
@@ -175,6 +183,8 @@ impl CachedQueries {
             equipped_by: related::<(&SerialComponent, &EquipSlot)>(world, EquippedBy::id()),
             held_by: related::<&SerialComponent>(world, HeldBy::id()),
             essences_held_by: pairs_of(world, (AbsorbedEssence::id(), flecs::Wildcard::ID)),
+            tales_held_by: pairs_of(world, (Holding::id(), flecs::Wildcard::ID)),
+            collectives_of: pairs_of(world, (CollectiveMember::id(), flecs::Wildcard::ID)),
         }
     }
 }

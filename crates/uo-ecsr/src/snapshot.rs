@@ -18,6 +18,7 @@ use crate::components::{
     PetOrder, PlayerCharacter, Poisoned, PortalGate, Position, Skills, Space, StatLocks, Stats,
     TerrainMark, Vitals, WarMode, Weight, WildName,
 };
+use crate::tales::{Holding, Tale};
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
 pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
@@ -129,6 +130,8 @@ pub enum SnapshotComponent {
     Space(Space),
     /// What joins a floor's chambers (RFC-0040 §1).
     Opening(Opening),
+    /// Something people say (RFC-0038 §7).
+    Tale(Tale),
 }
 
 impl SnapshotComponent {
@@ -196,11 +199,17 @@ pub enum RelationKind {
     KnownMurders,
     /// `(Space, ConnectedVia, Opening)` a chamber and a way out of it (RFC-0040 §1).
     ConnectedVia,
+    /// `DontFragment` tag relation `(Tale, About, Whom)`: who is said to have done it (RFC-0038).
+    About,
+    /// `DontFragment` tag relation `(Tale, Against, Victim)`: to whom (RFC-0038).
+    Against,
+    /// `DontFragment` relation `(Listener, Holds, Tale)` with [`RelationData::Holds`] (RFC-0038).
+    Holds,
 }
 
 impl RelationKind {
     /// Every relationship kind, in canonical order.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 28] = [
         Self::InFacet,
         Self::ContainedIn,
         Self::EquippedBy,
@@ -226,6 +235,9 @@ impl RelationKind {
         Self::AbsorbedEssence,
         Self::KnownMurders,
         Self::ConnectedVia,
+        Self::About,
+        Self::Against,
+        Self::Holds,
     ];
 
     /// Whether this relation carries a [`RelationData`] payload.
@@ -239,6 +251,7 @@ impl RelationKind {
                 | Self::SpeciesKills
                 | Self::AbsorbedEssence
                 | Self::KnownMurders
+                | Self::Holds
         )
     }
 
@@ -256,6 +269,9 @@ impl RelationKind {
                 | Self::SpeciesKills
                 | Self::AbsorbedEssence
                 | Self::KnownMurders
+                | Self::About
+                | Self::Against
+                | Self::Holds
         )
     }
 
@@ -288,6 +304,9 @@ impl RelationKind {
             Self::AbsorbedEssence => "AbsorbedEssence",
             Self::KnownMurders => "KnownMurders",
             Self::ConnectedVia => "ConnectedVia",
+            Self::About => "About",
+            Self::Against => "Against",
+            Self::Holds => "Holds",
         }
     }
 
@@ -313,6 +332,8 @@ pub enum RelationData {
     AbsorbedEssence(AbsorbedEssence),
     /// How many of someone's murders the subject saw, for [`RelationKind::KnownMurders`].
     KnownMurders(u16),
+    /// What the subject was told of a tale, for [`RelationKind::Holds`].
+    Holds(Holding),
 }
 
 impl RelationData {
@@ -326,6 +347,7 @@ impl RelationData {
             Self::SpeciesKills(_) => RelationKind::SpeciesKills,
             Self::AbsorbedEssence(_) => RelationKind::AbsorbedEssence,
             Self::KnownMurders(_) => RelationKind::KnownMurders,
+            Self::Holds(_) => RelationKind::Holds,
         }
     }
 }

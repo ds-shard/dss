@@ -770,6 +770,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::SetNarrowPassages { .. }
         | GameCommand::RaiseBarrier { .. }
         | GameCommand::SetFloorPlan { .. }) => super::body_scale::encode(command, result),
+        command @ GameCommand::Tell { .. } => super::tales::encode(command, result),
         command @ GameCommand::PerformAction { .. } => {
             super::physical_verbs::encode(command, result)
         }

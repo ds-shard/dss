@@ -1002,6 +1002,7 @@ pub(super) fn decode_command(
         | CommandKind::SetNarrowPassages
         | CommandKind::RaiseBarrier
         | CommandKind::SetFloorPlan => body_scale::decode(kind, payload, context)?,
+        CommandKind::Tell => tales::decode(kind, payload, context)?,
         CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })
 }

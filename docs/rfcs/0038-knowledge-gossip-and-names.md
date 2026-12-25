@@ -217,6 +217,14 @@ A first slice of phase 3 stands on characters, before there are profiles (phase 
 - **A charge** (§8) is planner state in `Law`, so a restart drops it, though the seal it came from stays broken. No play path issues a crime document yet (#261).
 - **World truth** decides nothing about crimes. Only Britannia's moongates asked for it, and they are gone (RFC-0024 §6); `Murders` keeps the count, and only its own mobile knows it.
 
+A first slice of phase 4 is the ground the planner stands on, in `uo-ecsr` (#422):
+
+- **`Tell`** (code 360) is logged: a teller gives its word, repeats what it was told, or denies it, to hearers who take over its roots and denials. With no hearers it is a witness who has told nobody yet.
+- **A word is its giver's.** A denial wins over the word it takes back, in whatever order they arrive. Whoever changes its mind again is believed by those who hear it from its own mouth, and nobody can tell a listener what its own word was.
+- **Weights and conviction** are §7's table. An institution of the knower's community is a founder or an officer of a collective they share.
+- **`Tale`** has no `place` yet, and its kinds are `assault` and `murder`. It is about characters, as long as there are no profiles.
+- **Local truth** (`is_true_in`) counts the members who are convinced: more than half. There are no collective shares yet.
+
 Not built: `perceived_kind` (a crime is judged by what its doer knows), finding a corpse, witnesses who call the guards, and vendors who refuse. A murderer saved before this slice is blue to everyone until seen again.
 
 ## Open questions
