@@ -232,7 +232,7 @@ impl EcsrWorld {
         Ok(self.read_pair_data::<Owes>(d_id, c_id).map(Owes::amount))
     }
 
-    /// How many of `murderer`'s murders `knower` knows of (`(KnownMurders, murderer)`,
+    /// How many of `murderer`'s murders `knower` saw (`(KnownMurders, murderer)`,
     /// RFC-0038 §8); 0 for a serial of no one.
     #[must_use]
     pub fn known_murders(&self, knower: Serial, murderer: Serial) -> u16 {

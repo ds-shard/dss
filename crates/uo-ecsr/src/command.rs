@@ -1476,7 +1476,7 @@ pub enum SocialRelation {
     HostileTo,
     /// Symmetric alliance `(AlliedWith, target)`.
     AlliedWith,
-    /// How many of the target's murders the subject knows of, `(KnownMurders, target)`
+    /// How many of the target's murders the subject saw, `(KnownMurders, target)`
     /// (RFC-0038 §8): the new total, not what it grows by.
     KnownMurders(u16),
 }

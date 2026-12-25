@@ -187,6 +187,42 @@ async fn a_murder_is_remembered_by_those_who_saw_it_and_by_the_victim() -> Resul
     Ok(())
 }
 
+/// Who saw Ann attack somebody else, and then sees Bob fall, does not know that she murdered him.
+#[tokio::test]
+async fn another_crime_seen_makes_nobody_a_witness_of_a_murder() -> Result<(), String> {
+    let (mut state, _rx) = law_shard(None, false)?;
+    let who = people(&mut state, 5)?;
+    let &[ann, bob, carl, saw_another, saw_bob] = who.as_slice() else {
+        return Err("five people".to_string());
+    };
+    let elsewhere = Point3D::new(PLAZA.x + 40, PLAZA.y, PLAZA.z);
+    for mobile in [bob, saw_bob] {
+        stand(&mut state, mobile, Facet::Felucca, elsewhere)?;
+    }
+    state.harm(ann, carl).await;
+    stand(&mut state, ann, Facet::Felucca, elsewhere)?;
+    assert!(state.poison_mobile(ann, bob, 0).await, "poisoned");
+    for mobile in [bob, saw_bob] {
+        stand(&mut state, mobile, Facet::Felucca, PLAZA)?;
+    }
+    let struck = state.world.mobile_snapshot(bob);
+    let struck = struck.map_err(|e| e.to_string())?;
+    let corpse = state.world.kill(bob).map_err(|e| e.to_string())?;
+    let bite = Cause::Poison(Some(ann));
+    state.fall(&struck, None, corpse, None, bite).await;
+    assert_eq!(state.world.murders(ann), 1);
+    assert_eq!(
+        looks(&state, ann, &[bob, saw_bob, saw_another, carl]),
+        [
+            Notoriety::Murderer,
+            Notoriety::Murderer,
+            Notoriety::Criminal,
+            Notoriety::Criminal
+        ]
+    );
+    Ok(())
+}
+
 /// Ann strikes Bob on the plaza and both go down to the Labyrinth, where he dies: by her hand
 /// or by a creature's, the crime done above makes it a murder, known to who saw it done above
 /// and him fall below.

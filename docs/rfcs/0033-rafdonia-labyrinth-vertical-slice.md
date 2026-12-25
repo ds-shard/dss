@@ -365,4 +365,4 @@ O imposto é uma pressão leve, não um foco do jogo:
 
 4. **Permadeath determinístico:** a contagem de `knockout_charges`, a entrada em `Downed` e a transição para `Permadead` são fatos logados e reproduzíveis em `--replay-from 0`.
 
-5. **Isolamento epistêmico do Labirinto:** infrações dentro de facetas de labirinto não disparam notoriedade global em Rafdonia sem prova física (`ClaimRecord`, testemunha ou transcrição de `FragmentStone`). Um crime cometido em Rafdonia conta mesmo que a vítima morra no Labirinto, mas só sabe dele quem o viu (decisão do dono de 2026-12-24; RFC-0038 §8).
+5. **Isolamento epistêmico do Labirinto:** infrações dentro de facetas de labirinto não disparam notoriedade global em Rafdonia sem prova física (`ClaimRecord`, testemunha ou transcrição de `FragmentStone`). Um crime cometido em Rafdonia conta mesmo que a vítima morra no Labirinto, mas só sabe dele quem o viu (decisão do dono de 2026-12-24; RFC-0038 §8). A prova física também não muda a cor de ninguém: a lei passa a acusar quem ela aponta, e os guardas podem ser chamados.
