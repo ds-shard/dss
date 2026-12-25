@@ -27,11 +27,15 @@ use std::sync::{Arc, LazyLock};
 
 use tracing::warn;
 use uo_data::dungeon::{
-    CycleEchoSummary, DungeonFacet, DungeonManifest, ManifestError, synthesize,
+    CycleEchoSummary, DungeonFacet, DungeonManifest, ManifestError, SpaceSpec, SynthesizedDungeon,
+    synthesize,
 };
 use uo_data::{BlockPos, ClientData};
-use uo_ecsr::{EcsrWorld, GameCommand, LabyrinthCycle, MobileSnapshot, NarrowPassage};
-use uo_types::{Facet, Notoriety, Point3D, Serial};
+use uo_ecsr::{
+    EcsrWorld, FloorPlan, GameCommand, LabyrinthCycle, MobileSnapshot, NarrowPassage, Opening,
+    Space,
+};
+use uo_types::{Facet, Notoriety, Point3D, Serial, TileRect};
 
 use crate::catalog::{CatalogCreature, Place, catalog};
 use crate::cavern::{self, Chamber};
@@ -81,6 +85,40 @@ pub(crate) struct Built {
     narrow: Vec<NarrowPassage>,
     /// What lies where its tunnels fell in (RFC-0040 §1).
     heaps: Vec<Heap>,
+    /// Its chambers and what joins them (RFC-0040 §1).
+    plan: FloorPlan,
+}
+
+/// The plan of `dungeon`, whose north-west corner lies at `(west, north)`.
+fn plan_of(dungeon: &SynthesizedDungeon, (west, north): (u16, u16)) -> FloorPlan {
+    let rect = |at: TileRect| {
+        let TileRect {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+        } = at;
+        TileRect::new(west + min_x, north + min_y, west + max_x, north + max_y)
+    };
+    let space = |(name, it): (&String, &SpaceSpec)| {
+        let area = TileRect::new(it.x, it.y, it.x + it.width - 1, it.y + it.height - 1);
+        let space = Space {
+            area: rect(area),
+            sound_permille: it.acoustics_permille,
+        };
+        (name.clone(), space)
+    };
+    let openings = dungeon.corridors().map(|it| {
+        let opening = Opening {
+            corridor: it.floor.into_iter().map(rect).collect(),
+            sound_permille: it.sound_transmission_permille,
+        };
+        (it.name, opening)
+    });
+    FloorPlan {
+        spaces: dungeon.spaces().iter().map(space).collect(),
+        openings: openings.collect(),
+    }
 }
 
 /// Digs the first floor from `seed`.
@@ -113,6 +151,9 @@ fn dig(seed: u64) -> io::Result<Floor> {
             NarrowPassage::rect(west + x0, north + y0, west + x1, north + y1)
         }));
         built.heaps.extend(rubble::heaps(&dungeon, at.origin()));
+        let FloorPlan { spaces, openings } = plan_of(&dungeon, at.origin());
+        built.plan.spaces.extend(spaces);
+        built.plan.openings.extend(openings);
         land = land.place(at, dungeon).map_err(|err| invalid(&err))?;
     }
     Ok(Floor { land, built })
@@ -209,10 +250,15 @@ impl ShardState {
     }
 
     /// The first floor is `built` like this until the next cycle: no giant goes through its narrow
-    /// passages (a logged `SetNarrowPassages`), and nobody past where its tunnels fell in until
-    /// they are cleared. What the last cycle left on its ground is gone by now.
+    /// passages (a logged `SetNarrowPassages`), nobody past where its tunnels fell in until they
+    /// are cleared, and sounds go round by its openings (a logged `SetFloorPlan`). What the last
+    /// cycle left on its ground is gone by now.
     pub(crate) fn build_floor1(&mut self, built: Built) {
-        let Built { narrow, heaps } = built;
+        let Built {
+            narrow,
+            heaps,
+            plan,
+        } = built;
         self.raise_heaps(FLOOR1, heaps);
         let standing = self.world.narrow_passages().into_iter();
         let standing = standing.filter(|&(_, facet, _)| facet == FLOOR1);
@@ -222,6 +268,14 @@ impl ShardState {
             let _ = self.apply_command(GameCommand::SetNarrowPassages {
                 facet: FLOOR1,
                 passages: narrow,
+            });
+        }
+        if self.world.floor_plan(FLOOR1) != plan {
+            // Refused only if part of it lies off the facet, as above, or lets more sound through
+            // than there is, which no plan does.
+            let _ = self.apply_command(GameCommand::SetFloorPlan {
+                facet: FLOOR1,
+                plan,
             });
         }
     }
