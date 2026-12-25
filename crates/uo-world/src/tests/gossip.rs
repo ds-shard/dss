@@ -413,6 +413,74 @@ async fn two_towns_are_told_apart_by_their_guarded_areas() -> Result<(), String>
     Ok(())
 }
 
+/// How long the plaza takes over somebody who says ill of everyone, for hours, once nobody
+/// believes it and once everybody does.
+/// `cargo test -p uo-world --release -- --ignored a_plaza_full_of_slander --nocapture` prints it.
+#[tokio::test]
+#[ignore = "a measurement"]
+async fn a_plaza_full_of_slander_goes_on() -> Result<(), String> {
+    for (accusers, deniers) in [(1, 2), (3, 0)] {
+        let names: Vec<String> = (0..12).map(|n| format!("Neighbour {n}")).collect();
+        let posts: Vec<_> = (0u16..)
+            .zip(&names)
+            .map(|(dx, name)| {
+                let at = Point3D::new(PLAZA.x + dx, PLAZA.y, PLAZA.z);
+                (name.as_str(), (dx == 0).then_some(NpcRole::Priest), at)
+            })
+            .collect();
+        let (mut state, mut rx) = town_of(None, &posts)?;
+        state.run_tick(0.05).await;
+        let mut people = Vec::new();
+        for n in 1..=100 {
+            let name = format!("Player{n}");
+            people.push(spawn_player(&mut state, n, &name, SessionId(n))?);
+        }
+        let hearers: Vec<Serial> = names
+            .iter()
+            .map(|name| named(&state, name))
+            .collect::<Result<_, _>>()?;
+        // Every one of 45 people murdered every other: 1,980 tales, told to the townsfolk.
+        let pairs = (0..45).flat_map(|a| (0..45).map(move |b| (a, b)));
+        for (about, against) in pairs.filter(|(a, b)| a != b) {
+            for (nth, &teller) in people[50..50 + accusers + deniers].iter().enumerate() {
+                let stance = if nth < accusers {
+                    Stance::Vouches
+                } else {
+                    Stance::Denies
+                };
+                let tells = state.apply_command(GameCommand::Tell {
+                    teller,
+                    hearers: hearers.clone(),
+                    said: murder(people[about], people[against]),
+                    stance,
+                    tick: state.tick,
+                });
+                tells.map_err(|e| format!("{e:?}"))?;
+            }
+        }
+        let mut took = Vec::new();
+        for _ in 0..24 {
+            state.tick = state.tick.next_multiple_of(GOSSIP_TICKS) + GOSSIP_TICKS;
+            let start = std::time::Instant::now();
+            state.run_gossip().await;
+            took.push(start.elapsed());
+            while rx.try_recv().is_ok() {}
+        }
+        let start = std::time::Instant::now();
+        state.hear_news(people[60], "news").await;
+        let news = start.elapsed();
+        let start = std::time::Instant::now();
+        let shop = state.shuns(hearers[1], people[60]);
+        println!(
+            "{accusers} against {deniers}: a round {:?}, at most {:?}; news {news:?}; a shop {:?} ({shop})",
+            took.last(),
+            took.iter().max(),
+            start.elapsed()
+        );
+    }
+    Ok(())
+}
+
 /// How long the townsfolk take to find out who has something left to learn, on a busy plaza: one
 /// of them saw every murder, or all of them did.
 /// `cargo test -p uo-world --release -- --ignored a_busy_plaza --nocapture` prints it.

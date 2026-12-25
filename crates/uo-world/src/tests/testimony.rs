@@ -364,3 +364,30 @@ async fn nobody_is_talked_out_of_what_it_saw() -> Result<(), String> {
     assert_eq!(state.world.conviction(baker, tale), CONVICTION);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_priest_weighs_a_flood_of_tales_a_few_at_a_time() -> Result<(), String> {
+    let posts = [("Ilda the priest", Some(NpcRole::Priest), PLAZA)];
+    let (mut state, _rx) = town_of(None, &posts)?;
+    state.run_tick(0.05).await;
+    let names = ["Ann", "Bob", "Cid", "Dee", "Liar", "Rogue", "Knave"];
+    people(&mut state, &names)?;
+    let priest = named(&state, "Ilda the priest")?;
+    let mut tales = 0;
+    for about in &names[..4] {
+        for against in names[..4].iter().filter(|name| *name != about) {
+            for session in [5, 6, 7].map(SessionId) {
+                say(&mut state, session, &format!("{about} murdered {against}")).await;
+            }
+            tales += 1;
+        }
+    }
+    assert_eq!(tales, 12);
+    for vouched in [8, 12, 12] {
+        gossip_once(&mut state).await;
+        let held = state.world.tales_held_by(priest).into_iter();
+        let own = held.filter(|(_, holding)| holding.vouched_by(priest));
+        assert_eq!(own.count(), vouched);
+    }
+    Ok(())
+}

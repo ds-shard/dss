@@ -34,6 +34,16 @@ impl Regard {
         weights.sum()
     }
 
+    /// How sure `who` is of the tale of `holding`.
+    fn conviction(&self, who: Serial, holding: Holding) -> i32 {
+        let words = self.weigh(holding);
+        if holding.hops == 0 && holding.vouched_by(who) {
+            words.max(CONVICTION)
+        } else {
+            words
+        }
+    }
+
     /// The voices, `who` apart, that back [`TALES_TO_DOUBT`] of the tales `held` or more though
     /// more weight stands against each than for it. The denials of whoever is doubted already
     /// weigh nothing.
@@ -270,12 +280,18 @@ impl EcsrWorld {
             return 0;
         };
         let regard = self.regard_of(who, &self.tales_held_by(who), |_| true);
-        let words = regard.weigh(holding);
-        if holding.hops == 0 && holding.vouched_by(who) {
-            words.max(CONVICTION)
-        } else {
-            words
-        }
+        regard.conviction(who, holding)
+    }
+
+    /// Every tale `who` holds, by serial, with how sure it is of it ([`Self::conviction`]). To ask
+    /// of one tale after another reads all of them each time: this reads them once.
+    #[must_use]
+    pub fn verdicts_of(&self, who: Serial) -> Vec<(Serial, Holding, i32)> {
+        let held = self.tales_held_by(who);
+        let regard = self.regard_of(who, &held, |_| true);
+        held.into_iter()
+            .map(|(tale, holding)| (tale, holding, regard.conviction(who, holding)))
+            .collect()
     }
 
     /// Every tale `who` holds, by serial, with how sure the people make it: [`Self::conviction`]
@@ -295,8 +311,9 @@ impl EcsrWorld {
     /// not `count` say nothing.
     ///
     /// Whom it doubts follows from what is said now and from who is close to whom: nothing keeps
-    /// a score that could drift from it, and whoever takes its word back is heard again. The word
-    /// of somebody it doubts blames nobody, so it never doubts those whose tale it holds for true.
+    /// a score that could drift from it, and whoever takes its word back is heard again. The
+    /// denials of whoever backs dead tales bury none, so a tale it holds for true never counts
+    /// against those who back it; two camps that bury each other's tales are both still heard.
     fn regard_of(
         &self,
         who: Serial,
@@ -633,6 +650,37 @@ mod tests {
         all(&mut world, honest, said, Stance::Vouches);
         let tale = world.tale_that(said).expect("told");
         assert_eq!(world.conviction(hearer, tale), 0);
+    }
+
+    #[test]
+    fn two_camps_that_bury_each_others_tales_are_both_still_heard() {
+        let (mut world, who) = people(12);
+        let hearer = who[0];
+        let (these, those) = ([who[1], who[2]], [who[3], who[4]]);
+        let mut tick = 0;
+        for victim in [who[8], who[9]] {
+            for (camp, other, accused) in [(these, those, who[10]), (those, these, who[11])] {
+                let said = murder(accused, victim);
+                let voices = [
+                    (camp[0], Stance::Vouches),
+                    (other[0], Stance::Denies),
+                    (other[1], Stance::Denies),
+                ];
+                for (voice, stance) in voices {
+                    tick += 1;
+                    let tale = world.tell(voice, &[hearer], said, stance, tick);
+                    tale.expect("told");
+                }
+            }
+        }
+        for voice in [these[0], those[0]] {
+            let fresh = world.tell(voice, &[hearer], murder(voice, who[8]), Stance::Vouches, 99);
+            assert_eq!(world.conviction(hearer, fresh.expect("told")), 1);
+        }
+        for (tale, holding, conviction) in world.verdicts_of(hearer) {
+            assert_eq!(world.holding(hearer, tale), Some(holding));
+            assert_eq!(world.conviction(hearer, tale), conviction);
+        }
     }
 
     #[test]

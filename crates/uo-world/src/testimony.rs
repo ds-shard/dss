@@ -200,16 +200,12 @@ impl ShardState {
 
     /// Whether `trader` refuses to deal with `customer`: it holds it for a murderer (RFC-0038
     /// §8), deserved or not.
-    fn shuns(&self, trader: Serial, customer: Serial) -> bool {
-        self.world
-            .tales_held_by(trader)
-            .into_iter()
-            .any(|(tale, _)| {
-                self.world
-                    .said(tale)
-                    .is_some_and(|said| said.kind == TaleKind::Murder && said.about == customer)
-                    && self.world.conviction(trader, tale) >= CONVICTION
-            })
+    pub(crate) fn shuns(&self, trader: Serial, customer: Serial) -> bool {
+        let verdicts = self.world.verdicts_of(trader).into_iter();
+        verdicts
+            .filter(|&(_, _, conviction)| conviction >= CONVICTION)
+            .filter_map(|(tale, _, _)| self.world.said(tale))
+            .any(|said| said.kind == TaleKind::Murder && said.about == customer)
     }
 }
 
