@@ -294,18 +294,8 @@ impl ShardState {
         }
     }
 
-    /// Speech entry point for essence active casting (`[essence <idx> [slot]` or
-    /// `essence <idx> [slot]`).
-    pub(crate) async fn hear_essence(&mut self, session: SessionId, explorer: Serial, text: &str) {
-        let Some((idx, active_slot)) = parse_essence_speech(text) else {
-            return;
-        };
-        if self.world.dead(explorer).is_some()
-            || self.world.downed(explorer).is_some()
-            || self.world.permadead(explorer).is_some()
-        {
-            return;
-        }
+    /// `explorer` begins to cast the essence it holds in `idx` by its power `active_slot`.
+    pub(crate) async fn cast_held(&mut self, explorer: Serial, idx: usize, active_slot: u8) {
         // Said again, it neither starts the wind-up over nor aims it at somebody else.
         if self.essence_casts.pending.contains_key(&explorer) {
             self.tell_mobile(explorer, "You are already invoking an essence.")
@@ -388,7 +378,6 @@ impl ShardState {
                 due_tick: self.tick.saturating_add(ESSENCE_CAST_WINDUP_TICKS),
             },
         );
-        let _ = session;
     }
 
     /// Why no essence of `caster` strikes `target` now, asked as the cast begins and as it

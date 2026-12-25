@@ -17,10 +17,9 @@ use uo_types::{Point3D, Serial};
 
 use crate::containers;
 use crate::loot::{GOLD, gold_coin};
-use crate::npcs::{self, NpcRole};
+use crate::requests::Want;
 use crate::state::ShardState;
 use crate::weight;
-use crate::words::{self, Word};
 
 /// How near an `ExchangeBroker` a player must stand to exchange stones.
 pub(crate) const EXCHANGE_RANGE: u16 = 4;
@@ -72,31 +71,10 @@ pub(crate) fn gold_stacks(mut gold: u32, at: Point3D) -> Vec<NewStack> {
 }
 
 impl ShardState {
-    /// Handles `"trocar"` spoken within [`EXCHANGE_RANGE`] tiles of an
-    /// [`NpcRole::ExchangeBroker`]: converts exchangeable `MagicStone` stacks in the speaker's
-    /// backpack into gold coins via a single logged [`GameCommand::Sell`]. Asked about it, the
-    /// broker only says what it would give.
-    pub(crate) async fn hear_exchange(&mut self, mobile: Serial, text: &str) {
-        if !words::says(text, Word::Exchange) {
-            return;
-        }
-        if self.world.dead(mobile).is_some() || self.world.downed(mobile).is_some() {
-            return;
-        }
-        let Ok(me) = self.world.mobile_snapshot(mobile) else {
-            return;
-        };
-        let Some(&broker) = npcs::near(
-            &self.world,
-            &self.config.npcs,
-            NpcRole::ExchangeBroker,
-            me.facet,
-            me.pos,
-            EXCHANGE_RANGE,
-        )
-        .first() else {
-            return;
-        };
+    /// `broker` converts the exchangeable `MagicStone` stacks in the backpack of `mobile` into gold
+    /// coins via a single logged [`GameCommand::Sell`]. Asked the price, it only says what it would
+    /// give.
+    pub(crate) async fn exchange_stones(&mut self, mobile: Serial, broker: Serial, want: Want) {
         let Some(pack) = self.worn_backpack(mobile) else {
             self.npc_say(broker, "Thou hast no backpack to hold thy gold.")
                 .await;
@@ -127,7 +105,7 @@ impl ShardState {
             return;
         }
         let plural = if total_stones == 1 { "" } else { "s" };
-        if words::asks(text) {
+        if want == Want::Price {
             let offer = format!(
                 "I give {total_gold} gold for thy {total_stones} magic stone{plural}. Say \
                  \"exchange\"."

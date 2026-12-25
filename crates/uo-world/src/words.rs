@@ -13,6 +13,7 @@ macro_rules! words {
 
         impl Word {
             /// Every word, in the order of the list.
+            #[cfg(test)]
             pub(crate) const ALL: &'static [Self] = &[$(Self::$word),+];
 
             /// How it is said, as [`plain`] writes it: the Portuguese the shard's own lines
@@ -61,13 +62,6 @@ words! {
     News: "novidades" | "novidade" | "noticias" | "news";
     /// Whoever keeps a post says what it does.
     Help: "ajuda" | "help";
-}
-
-impl Word {
-    /// Whether it asks somebody the shard plays, or the monument, to do something.
-    pub(crate) const fn is_a_request(self) -> bool {
-        !matches!(self, Self::Pay | Self::Help)
-    }
 }
 
 /// `text` in lower case and without its accents: how what was said is compared.

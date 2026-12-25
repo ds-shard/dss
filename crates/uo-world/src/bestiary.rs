@@ -72,23 +72,25 @@ pub(crate) fn place(facet: Facet) -> String {
         )
 }
 
+/// The window `text` asks for, if it is one of the questions of this file.
+pub(crate) fn window_asked(text: &str) -> Option<Window> {
+    let word = words::plain(text.trim().strip_prefix('[')?);
+    match word.as_str() {
+        "progresso" | "progress" => Some(Window::Progress),
+        "bestiario" | "bestiary" => Some(Window::Bestiary),
+        "epitafios" | "epitaphs" => Some(Window::Epitaphs),
+        "labirinto" | "labyrinth" => Some(Window::Labyrinth),
+        "boatos" | "tales" => Some(Window::Tales),
+        _ => None,
+    }
+}
+
 impl ShardState {
-    /// Answers `text` if it is one of the questions of this file, and says whether it was.
-    pub(crate) async fn answer_explorer(&mut self, explorer: Serial, text: &str) -> bool {
-        let Some(word) = text.trim().strip_prefix('[') else {
-            return false;
-        };
-        let word = words::plain(word);
-        let window = match word.as_str() {
-            "progresso" | "progress" => Window::Progress,
-            "bestiario" | "bestiary" => Window::Bestiary,
-            "epitafios" | "epitaphs" => Window::Epitaphs,
-            "labirinto" | "labyrinth" => Window::Labyrinth,
-            "boatos" | "tales" => Window::Tales,
-            _ => return false,
-        };
+    /// Shows `window` to the player of `explorer`: drawn, or told in lines where its client draws
+    /// none or there is nothing to show.
+    pub(crate) async fn show(&mut self, explorer: Serial, window: Window) {
         if self.open_window(explorer, window).await {
-            return true;
+            return;
         }
         let lines = match window {
             Window::Progress => self.progress_lines(explorer),
@@ -100,7 +102,6 @@ impl ShardState {
         for line in lines {
             self.tell_mobile(explorer, &line).await;
         }
-        true
     }
 
     fn hour_lines(&self, explorer: Serial) -> Vec<String> {
