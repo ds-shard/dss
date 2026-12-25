@@ -56,6 +56,7 @@ mod rift;
 mod rubble;
 mod senses;
 mod session;
+mod skills_ext;
 mod sky;
 mod speech;
 mod stables;

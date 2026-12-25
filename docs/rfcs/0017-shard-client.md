@@ -71,7 +71,7 @@ RFC-0010 §2 introduced a capability bitset sent after `0x91`. This RFC names th
 | 0 | `ui_tree` | Renders the windows the shard sends in `0xBF` `0x4E58` and answers in `0x4E59` (RFC-0010 §2) |
 | 1 | `map_defs` | Accepts `0x10` server map definitions |
 | 2 | `patches` | Fetches content-addressed client-data patches |
-| 3 | `skills_ext` | Accepts skill ids ≥ 58 from the skills patch |
+| 3 | `skills_ext` | Accepts the extended 2-layer skills catalog and progressive-discovery state/deltas via `0xBF 0x4E57` ([RFC-0046](0046-original-skills-catalog.md) Phase C) |
 | 4 | `view_ext` | Accepts a view range above 18 |
 | 5 | `unicode_names` | Accepts the Unicode name packets |
 | 6 | `agent_surface` | Exposes state and commands to a local agent (§5) |

@@ -9,6 +9,7 @@ pub mod packets;
 mod party;
 mod pet_names;
 mod shard_ext;
+mod skills_ext;
 mod ui_tree;
 
 pub use codec::{PacketReader, PacketWriter, ProtocolError};
@@ -27,6 +28,11 @@ pub use packets::{
 };
 pub use party::{PARTY_SUBCOMMAND, PartyRequest};
 pub use pet_names::RenameRequest;
+pub use skills_ext::{
+    SkillsExtClient, SkillsExtServer, WIRE_SKILL_STATE_BYTES, WireSkillAttr, WireSkillDef,
+    WireSkillDefault, WireSkillDifficulty, WireSkillDomain, WireSkillKind, WireSkillLayer,
+    WireSkillState,
+};
 pub use ui_tree::{
     UI_MAX_CHANGES, UI_MAX_DEPTH, UI_MAX_NODES, UI_MAX_TEXT, UiChange, UiEvent, UiNode, UiUpdate,
     UiWidget,
