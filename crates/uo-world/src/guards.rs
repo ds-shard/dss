@@ -89,7 +89,7 @@ impl Guards {
     }
 
     /// Whether a guard is at `target` already: it fights it and has it within its reach. One who
-    /// got away from its guard needs another, for a guard stays where it came.
+    /// got away from its guard gets another, which comes onto its tile and strikes at once.
     fn hold(&self, world: &EcsrWorld, target: Serial) -> bool {
         let Some((facet, at)) = world.entity_placement(target) else {
             return false;
@@ -178,7 +178,8 @@ impl ShardState {
 
     /// `caller` shouted "guards" (RFC-0027). Alive and in a guarded area outside the Labyrinth,
     /// it brings a guard onto every guard candidate within [`law::GUARD_CALL_RANGE`] tiles
-    /// ([`Self::guard_candidate`]), by serial, unless one is at it already.
+    /// ([`Self::guard_candidate`]), by serial, unless one is at it already or it is hidden: a
+    /// guard finds nobody it cannot see, and what the law holds against it stands.
     pub(crate) async fn call_guards(&mut self, caller: Serial) {
         let Ok(me) = self.world.mobile_snapshot(caller) else {
             return;
@@ -194,6 +195,7 @@ impl ShardState {
             .mobiles_in_range(me.facet, me.pos, law::GUARD_CALL_RANGE)
             .into_iter()
             .filter(|&mobile| self.guard_candidate(caller, mobile))
+            .filter(|&mobile| self.world.hidden(mobile).is_none())
             .filter(|&mobile| !self.guards.hold(&self.world, mobile))
             .collect();
         for target in candidates {
