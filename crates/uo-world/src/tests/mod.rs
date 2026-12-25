@@ -25,6 +25,7 @@ mod floor2_fights;
 mod floor_anew;
 mod footwork;
 mod fragment;
+mod gossip;
 mod grapple;
 mod guide;
 mod healing;

@@ -19,7 +19,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use uo_ecsr::{
-    EcsrWorld, GameCommand, MAX_SEAL_QUALITY, MobileSnapshot, SealVerdict, SocialRelation, Temper,
+    EcsrWorld, GameCommand, MAX_SEAL_QUALITY, MobileSnapshot, SealVerdict, SocialRelation,
+    TaleKind, Temper,
 };
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
@@ -223,11 +224,6 @@ pub(crate) struct Law {
 /// crimes, are counted murders, and count them.
 pub(crate) fn is_person(world: &EcsrWorld, mobile: Serial) -> bool {
     world.contains(mobile) && mobile.is_mobile() && world.creature(mobile).is_none()
-}
-
-/// Whether `mobile` can be a witness: a person, alive and not knocked out.
-fn can_witness(world: &EcsrWorld, mobile: Serial) -> bool {
-    is_person(world, mobile) && world.dead(mobile).is_none() && world.downed(mobile).is_none()
 }
 
 /// Whether `knower` knows `mobile` as a murderer: it saw a murder by them, and one is enough
@@ -629,7 +625,7 @@ impl ShardState {
         self.world
             .mobiles_in_range(at.facet, at.pos, WITNESS_RANGE)
             .into_iter()
-            .filter(|&witness| can_witness(&self.world, witness))
+            .filter(|&witness| self.is_awake_somebody(witness))
             .chain(victim.filter(|&victim| is_person(&self.world, victim)))
             .filter(|&witness| witness != doer && self.watches(witness, doer))
             .collect()
@@ -664,8 +660,12 @@ impl ShardState {
     pub(crate) async fn after_act(&mut self, doer: Serial, act: Act, other: Option<Serial>) {
         let news = act.criminal && {
             let witnesses = self.witnesses(doer, other);
-            if let Some(victim) = other {
+            if let Some(victim) = other.filter(|&victim| is_person(&self.world, victim)) {
+                let mut just_saw = witnesses.clone();
+                just_saw
+                    .retain(|&witness| !self.law.has_seen_attack(witness, doer, victim, self.tick));
                 self.law.saw_attack(doer, victim, &witnesses, self.tick);
+                self.bear_witness(&just_saw, TaleKind::Assault, doer, victim);
             }
             self.law.witnessed(doer, &witnesses, self.tick)
         };
@@ -727,9 +727,11 @@ impl ShardState {
             }
             self.tell_mobile(murderer, "You have committed murder!")
                 .await;
-            for witness in self.witnesses_of_murder(fallen, murderer, cause) {
+            let witnesses = self.witnesses_of_murder(fallen, murderer, cause);
+            for &witness in &witnesses {
                 self.learn_of_murder(witness, murderer);
             }
+            self.bear_witness(&witnesses, TaleKind::Murder, murderer, victim);
         }
         let mut changed = self.law.end_fights(victim);
         changed.extend(murderers);
@@ -757,7 +759,7 @@ impl ShardState {
             .mobiles_in_range(fallen.facet, fallen.pos, WITNESS_RANGE)
             .into_iter()
             .filter(|&witness| {
-                can_witness(&self.world, witness)
+                self.is_awake_somebody(witness)
                     && in_sight(&self.world, terrain, witness, fallen.serial).is_ok()
             })
             .chain([fallen.serial])

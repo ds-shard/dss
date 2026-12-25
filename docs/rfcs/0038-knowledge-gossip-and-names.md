@@ -210,7 +210,7 @@ At the target (100 players, 1,100 mobiles): about 100 players × about 200 known
 
 A first slice of phase 3 stands on characters, before there are profiles (phase 2) and deed entities:
 
-- **The witness pass** (`ShardState::witnesses`) follows §6, but it needs line of sight to the doer: a doer nobody sees leaves nobody aware. Witnesses are people, players or not, who are awake, and the victim, at any distance and even knocked out. The bite of a poison tells nobody who gave it; the act of poisoning does.
+- **The witness pass** (`ShardState::witnesses`) follows §6, but it needs line of sight to the doer: a doer nobody sees leaves nobody aware. Witnesses are players and the townsfolk (whoever keeps a post of the config) who are awake, and the victim, at any distance and even knocked out. The bite of a poison tells nobody who gave it; the act of poisoning does.
 - **A fresh crime** is known to its doer and its witnesses for `CRIMINAL_TICKS`. Who knows is planner state, as RFC-0027's criminal flag was, and a restart forgives it.
 - **A murder** is remembered for good: `(KnownMurders(n), murderer)`, `DontFragment`, set by the logged `SetSocialRelation`. When the victim dies, it and the people within `WITNESS_RANGE` who see it fall add one to `n` if they saw the murderer's crime against it, or saw the murderer strike the last blow outside the Labyrinth. Having seen another crime by the same person is not enough. A crime done in Rafdonia whose victim dies on a labyrinth floor is counted by the same rule.
 - **Colors, guard calls and looting** read what the viewer saw (§8). One murder seen is enough.
@@ -227,6 +227,17 @@ A first slice of phase 4 is the ground the planner stands on, in `uo-ecsr` (#422
 - **Weights and conviction** are §7's table. An institution of the knower's community is a founder or an officer of a collective they share.
 - **`Tale`** has no `place` yet, and its kinds are `assault` and `murder`. It is about characters, as long as there are no profiles.
 - **Local truth** (`is_true_in`) counts the mobiles of a collective that are convinced: more than half. There are no collective shares yet.
+
+The planner itself is in `uo-world` (`gossip.rs`, #422):
+
+- **The townsfolk who saw** an assault or a murder swear to it by themselves. A player who saw it does not: a player's word is theirs to give (phase 5), and lying or keeping quiet is a choice too.
+- **Every `GOSSIP_TICKS`** (10 s), one voice in earshot tells aloud the most salient tale that is news to somebody who hears it: players and townsfolk within speech range, whoever they are. Nobody is told twice what they know.
+- **Salience is the time a tale has left:** two hours for a murder and twenty minutes for an assault, halved by each mouth it went through, since this teller last learned something of it. Whoever tells of a murder leaves out the blow that began it.
+- **How it is said shows how sure the teller is:** "I saw Ann murder Bob!", "Ann murdered Bob.", "They say Ann murdered Bob."
+- **`news` or `novidades`**, said within four tiles, gets the nearest one's best tale, one the asker lacks first and however old. With none: "I have heard nothing of note."
+- **A town** is a collective: the guarded area a post is in, or Rafdonia for the rest. The priest, the guild officer and the Crown's collector are its officers, so once they are convinced they vouch, and the town follows. Players belong to no town yet: a townsperson's word weighs one to them, and they judge for themselves.
+
+Not built of phase 4: opinions and chance in who tells whom, `(Knows, …)` pairs, criers, blurring, and tales that travel with people between towns by themselves.
 
 ## Open questions
 

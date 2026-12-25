@@ -46,6 +46,7 @@ mod food;
 mod footwork;
 mod fragment;
 mod gains;
+mod gossip;
 mod grapple;
 mod guards;
 mod guide;
