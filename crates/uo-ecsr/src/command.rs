@@ -670,6 +670,13 @@ pub enum GameCommand {
         /// And the tile: the Dimensional Plaza.
         to_pos: Point3D,
     },
+    /// The Labyrinth floor on `facet` starts anew (RFC-0033 §1): whatever lies loose on it is
+    /// gone, corpses and terrain marks too, with all they hold. What the shard stood there stays
+    /// (portals and things of `FIXED_WEIGHT`). Refused for a facet that is no floor.
+    ClearFloor {
+        /// The floor.
+        facet: Facet,
+    },
     /// The explorer `explorer` offers `cost_stones` magic stones (the units `paid`) at the
     /// floor's monument and a rift opens at `at` (RFC-0033 §1). Refused outside the running
     /// cycle or a floor, while a rift stands open, or when `paid` is not exactly the cost. The
@@ -1501,6 +1508,7 @@ impl GameCommand {
             | Self::SetPortalState { .. }
             | Self::StandDescent { .. }
             | Self::ExpelFloor { .. }
+            | Self::ClearFloor { .. }
             | Self::DefineEssence { .. }
             | Self::DefineMagicStone { .. }
             | Self::SpawnEssenceDrop { .. }

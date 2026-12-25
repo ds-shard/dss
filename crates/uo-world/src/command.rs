@@ -688,6 +688,10 @@ pub(crate) fn execute(
             .stand_descent(*at)
             .map(Some)
             .map_err(|err| failed(command, &err)),
+        GameCommand::ClearFloor { facet } => world
+            .clear_floor(*facet)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::EnterPortal {
             mobile,
             portal,
