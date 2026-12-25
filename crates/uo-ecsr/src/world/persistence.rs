@@ -81,6 +81,11 @@ impl EcsrWorld {
             &mut relations,
             |held| RelationData::AbsorbedEssence(*held),
         );
+        self.collect_pair_relations::<KnownMurders, _>(
+            RelationKind::KnownMurders,
+            &mut relations,
+            |known| RelationData::KnownMurders(known.0),
+        );
         relations.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         relations.dedup();
 
@@ -245,7 +250,7 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(BodyScale);
     owned!(NarrowPassage);
     if view.owns(<Skills>::id())
-        && let Some(value) = view.try_get::<&Skills>(|c| c.clone())
+        && let Some(value) = view.try_get::<&Skills>(Clone::clone)
     {
         out.push(SnapshotComponent::Skills(Box::new(value)));
     }

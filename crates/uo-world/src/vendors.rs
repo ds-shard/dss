@@ -157,7 +157,7 @@ impl ShardState {
     }
 
     /// The graphic, hue and name of `item_type`, if it is an item type.
-    fn look_of(&self, item_type: &str) -> Option<(u16, u16, String)> {
+    pub(crate) fn look_of(&self, item_type: &str) -> Option<(u16, u16, String)> {
         if !self.world.is_spawnable_item(item_type) {
             return None;
         }
@@ -202,6 +202,10 @@ impl ShardState {
         let Some(index) = npcs::index_of(&self.world, &self.config.npcs, vendor) else {
             return;
         };
+        // A ware of the shard's own (iron gear, bandages, potions) may be the first of its type.
+        for ware in self.config.npcs[index].sells.clone() {
+            self.ensure_builtin_type(&ware.item_type);
+        }
         let left = self.stock_of(index).left.clone();
         let mut shown = Vec::new();
         for (i, (ware, &units)) in self.config.npcs[index].sells.iter().zip(&left).enumerate() {
@@ -705,7 +709,7 @@ impl ShardState {
     }
 
     /// `0xAE` from `npc` to `session`'s player alone (ModernUO `SayTo`).
-    async fn say_to(&self, session: SessionId, npc: Serial, text: &str) {
+    pub(crate) async fn say_to(&self, session: SessionId, npc: Serial, text: &str) {
         let Ok(snapshot) = self.world.mobile_snapshot(npc) else {
             return;
         };

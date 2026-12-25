@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use flecs_ecs::prelude::*;
 use uo_types::{
-    BODY_SCALE_DEFAULT, BODY_SCALE_GIANT_THRESHOLD, BODY_SCALE_MAX, BODY_SCALE_MIN,
-    BODY_SCALE_TINY_THRESHOLD, Direction, Facet, Layer, Notoriety, Point3D, SKILL_CAP,
-    SKILL_DECAY_FLOOR, STAT_CAP, STAT_FLOOR, STAT_MAX, Serial, SkillLock, Stat,
+    BODY_SCALE_DEFAULT, BODY_SCALE_MAX, BODY_SCALE_MIN, Direction, Facet, Layer, Notoriety,
+    Point3D, SKILL_CAP, SKILL_DECAY_FLOOR, STAT_CAP, STAT_FLOOR, STAT_MAX, Serial, SizeCategory,
+    SkillLock, Stat,
 };
 
 /// Per-mobile visual and physical scale percentage (`50..=250`, default `100`; RFC-0041 §1).
@@ -36,22 +36,22 @@ impl BodyScale {
         self.0
     }
 
-    /// Whether this mobile counts as a giant (`> 135%`).
+    /// The size category the percentage falls in.
+    #[must_use]
+    pub const fn category(self) -> SizeCategory {
+        SizeCategory::of(self.0)
+    }
+
+    /// Whether a narrow passage stops this mobile (`> 135%`).
     #[must_use]
     pub const fn is_giant(self) -> bool {
-        self.0 > BODY_SCALE_GIANT_THRESHOLD
+        !self.category().fits_narrow_passages()
     }
 
-    /// Whether this mobile counts as tiny (`< 75%`).
+    /// Authoritative melee reach in Chebyshev tiles, by category.
     #[must_use]
-    pub const fn is_tiny(self) -> bool {
-        self.0 < BODY_SCALE_TINY_THRESHOLD
-    }
-
-    /// Authoritative melee reach in Chebyshev tiles (`2` for giants, `1` otherwise).
-    #[must_use]
-    pub const fn melee_reach(self) -> i32 {
-        if self.is_giant() { 2 } else { 1 }
+    pub const fn melee_reach(self) -> u16 {
+        self.category().melee_reach()
     }
 
     /// Deterministic movement noise multiplier in basis points (`10_000` = `1.00x`).
@@ -265,6 +265,12 @@ impl Owes {
         self.0
     }
 }
+
+/// Non-fragmenting relationship `(Knower, KnownMurders, Murderer)`: how many murders of the
+/// target's the subject knows of (RFC-0038 §8). It is what the subject saw, not how many there
+/// were: those are the target's [`Murders`].
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct KnownMurders(pub u16);
 
 /// Non-fragmenting commercial tie tag relationship: `(TradesWith, PartnerEntity)`.
 #[derive(Component, Debug, Default, Clone, Copy)]
@@ -574,7 +580,8 @@ impl StatLocks {
     }
 }
 
-/// A mobile's sparse skills map, keyed by zero-based `u16` skill id (RFC-0046).
+/// A mobile's sparse skills map, keyed by `u16` catalog id (RFC-0046: `data/skills.toml`, read
+/// by `uo-world`, which refuses commands for an id the catalog does not hold).
 ///
 /// Default entries (`0.0`, `Up`, no peak or timestamp) are omitted so RAM and SQLite size
 /// scale with what a mobile actually trained rather than the catalog size.
@@ -595,6 +602,17 @@ impl Skills {
         } else {
             self.0.insert(skill, value);
         }
+    }
+
+    /// The base value of `skill`, in tenths.
+    #[must_use]
+    pub fn base(&self, skill: u16) -> u16 {
+        self.get(skill).base
+    }
+
+    /// The skills kept, by ascending id: every one that is not the default.
+    pub fn iter(&self) -> impl Iterator<Item = (u16, SkillValue)> + '_ {
+        self.0.iter().map(|(&skill, &value)| (skill, value))
     }
 
     /// Sets only the base value of `skill`, preserving lock and decay metadata.
@@ -828,7 +846,8 @@ pub struct CreatureStats {
     pub stats: Stats,
     /// The damage of its blows.
     pub damage: DamageRange,
-    /// Base values in tenths by zero-based skill id, sorted by id; skills left out are `0.0`.
+    /// Base values in tenths by catalog skill id (RFC-0046), sorted by id; skills left out are
+    /// `0.0`.
     pub skills: Vec<(u16, u16)>,
 }
 
@@ -1718,10 +1737,20 @@ pub struct CycleEntry {
 
 /// Most taming progress an absorbed essence reaches (RFC-0033 §3.1).
 pub const ESSENCE_TAMING_MAX: u16 = 1000;
-/// Highest essence and stone grade (9 is the lowest).
+/// Highest grade of a creature, its essence and its stones.
 pub const GRADE_HIGHEST: u8 = 1;
-/// Lowest essence and stone grade.
-pub const GRADE_LOWEST: u8 = 9;
+/// Lowest grade of a creature, its essence and its stones.
+pub const GRADE_LOWEST: u8 = 10;
+
+/// What a grade is worth, more the higher it is: 9 for grade 1, 1 for grade 9. Grade 10 is worth
+/// the same 1, provisionally: nothing in the game has it yet.
+#[must_use]
+pub const fn grade_rank(grade: u8) -> u8 {
+    match GRADE_LOWEST.saturating_sub(grade) {
+        0 => 1,
+        rank => rank,
+    }
+}
 
 /// The colour of an essence (RFC-0033 §3.1): what kind of power it carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1747,7 +1776,7 @@ pub enum EssenceColor {
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 #[flecs(traits((OnInstantiate, Inherit)))]
 pub struct EssenceProps {
-    /// Grade, from [`GRADE_LOWEST`] (9) to [`GRADE_HIGHEST`] (1).
+    /// Grade, from [`GRADE_LOWEST`] to [`GRADE_HIGHEST`].
     pub grade: u8,
     /// Its colour.
     pub color: EssenceColor,

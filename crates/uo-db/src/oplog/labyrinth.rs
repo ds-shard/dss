@@ -81,6 +81,14 @@ struct StandDescentJson {
     result: String,
 }
 
+/// `{"facet": 1, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClearFloorJson {
+    facet: u8,
+    result: String,
+}
+
 /// `{"facet": 1, "at": {..}, "far_end": {..}, "result": "ok"}`
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -162,6 +170,10 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
         }),
         GameCommand::StandDescent { at } => serde_json::to_vec(&StandDescentJson {
             at: (*at).into(),
+            result,
+        }),
+        GameCommand::ClearFloor { facet } => serde_json::to_vec(&ClearFloorJson {
+            facet: facet.id(),
             result,
         }),
         other => Err(serde::ser::Error::custom(format_args!(
@@ -266,6 +278,13 @@ pub(super) fn decode(
         CommandKind::StandDescent => {
             let json: StandDescentJson = parse_payload(payload, context)?;
             let command = GameCommand::StandDescent { at: json.at.into() };
+            (command, json.result)
+        }
+        CommandKind::ClearFloor => {
+            let json: ClearFloorJson = parse_payload(payload, context)?;
+            let command = GameCommand::ClearFloor {
+                facet: facet(json.facet)?,
+            };
             (command, json.result)
         }
         other => {

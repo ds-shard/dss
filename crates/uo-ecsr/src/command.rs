@@ -11,8 +11,8 @@
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
 use crate::components::{
-    CollectiveRole, CreatureStats, CrisisStage, EssenceProps, MarkKind, MaterialProps, MindTier,
-    PetOrder, Stats, StimulusKind, Temper,
+    CollectiveRole, CreatureStats, CrisisStage, EssenceColor, EssenceProps, MarkKind,
+    MaterialProps, MindTier, PetOrder, Stats, StimulusKind, Temper,
 };
 use crate::snapshot::RelationKind;
 
@@ -83,8 +83,8 @@ pub struct CharacterLook {
     pub stats: Stats,
     /// Items the character starts wearing (hair, beard, clothes).
     pub worn: Vec<WornLook>,
-    /// Starting skills as `(zero-based skill id, base in tenths)`; every other skill starts at
-    /// `0.0` (RFC-0015, RFC-0046).
+    /// Starting skills as `(catalog skill id, base in tenths)`; every other skill starts at
+    /// `0.0` (RFC-0015, ids from RFC-0046's catalog).
     pub skills: Vec<(u16, u16)>,
 }
 
@@ -202,7 +202,7 @@ pub enum GameCommand {
     SetSkillLock {
         /// The mobile.
         mobile: Serial,
-        /// Zero-based skill id.
+        /// Catalog skill id (RFC-0046).
         skill: u16,
         /// The new lock.
         lock: SkillLock,
@@ -213,7 +213,7 @@ pub enum GameCommand {
     GainSkill {
         /// The mobile.
         mobile: Serial,
-        /// Zero-based skill id.
+        /// Catalog skill id (RFC-0046).
         skill: u16,
         /// Tenths gained: 1 to 4 below `10.0`, else 1.
         amount: u16,
@@ -670,6 +670,13 @@ pub enum GameCommand {
         /// And the tile: the Dimensional Plaza.
         to_pos: Point3D,
     },
+    /// The Labyrinth floor on `facet` starts anew (RFC-0033 §1): whatever lies loose on it is
+    /// gone, corpses and terrain marks too, with all they hold. What the shard stood there stays
+    /// (portals and things of `FIXED_WEIGHT`). Refused for a facet that is no floor.
+    ClearFloor {
+        /// The floor.
+        facet: Facet,
+    },
     /// The explorer `explorer` offers `cost_stones` magic stones (the units `paid`) at the
     /// floor's monument and a rift opens at `at` (RFC-0033 §1). Refused outside the running
     /// cycle or a floor, while a rift stands open, or when `paid` is not exactly the cost. The
@@ -835,6 +842,19 @@ pub enum GameCommand {
         target: Option<Serial>,
         /// Taming progress gained on cast.
         taming_delta: u16,
+    },
+    /// `creature` strikes `target` with the power of its own kind, which is that of an essence of
+    /// `color` and `grade` (RFC-0033 §3.3). It holds no essence, pays no soul power and never
+    /// drifts.
+    CastInnateActive {
+        /// The creature casting.
+        creature: Serial,
+        /// The color of the essence its kind leaves.
+        color: EssenceColor,
+        /// The grade of that essence.
+        grade: u8,
+        /// Whom it strikes.
+        target: Serial,
     },
     /// The shard makes `item` a fragment stone holding `charges` readings that each reach
     /// `lookback_ticks` back (RFC-0033 §3.1): a new stone, or one recharged. Refused for
@@ -1431,6 +1451,9 @@ pub enum SocialRelation {
     HostileTo,
     /// Symmetric alliance `(AlliedWith, target)`.
     AlliedWith,
+    /// How many of the target's murders the subject knows of, `(KnownMurders, target)`
+    /// (RFC-0038 §8): the new total, not what it grows by.
+    KnownMurders(u16),
 }
 
 impl SocialRelation {
@@ -1445,6 +1468,7 @@ impl SocialRelation {
             Self::CollectiveMember(_) => RelationKind::CollectiveMember,
             Self::HostileTo => RelationKind::HostileTo,
             Self::AlliedWith => RelationKind::AlliedWith,
+            Self::KnownMurders(_) => RelationKind::KnownMurders,
         }
     }
 }
@@ -1484,6 +1508,7 @@ impl GameCommand {
             | Self::SetPortalState { .. }
             | Self::StandDescent { .. }
             | Self::ExpelFloor { .. }
+            | Self::ClearFloor { .. }
             | Self::DefineEssence { .. }
             | Self::DefineMagicStone { .. }
             | Self::SpawnEssenceDrop { .. }
@@ -1492,6 +1517,7 @@ impl GameCommand {
             | Self::AdvanceEssenceTaming { explorer, .. }
             | Self::RemoveEssence { explorer, .. }
             | Self::CastEssenceActive { explorer, .. } => Some(*explorer),
+            Self::CastInnateActive { creature, .. } => Some(*creature),
             Self::InspectFragmentStone { mobile, .. } => Some(*mobile),
             Self::ChargeFragmentStone { .. } | Self::AssessAnnualTax { .. } => None,
             Self::PayTax { resident, .. } => Some(*resident),

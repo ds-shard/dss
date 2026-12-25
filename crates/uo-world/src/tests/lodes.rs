@@ -1,7 +1,7 @@
 //! The veins a cycle lays and the ore in bodies (RFC-0044): a cycle lays its veins where a player
-//! can walk to and past where explorers arrive, a miner digs one with a pickaxe until it is
-//! gone, smelts the ore and forges with it, what the Labyrinth's creatures leave stacks with it,
-//! a restart finds each vein as it was left, and the next cycle starts with veins of its own.
+//! can walk to, out of the empty corners, a miner digs one with a pickaxe until it is gone, smelts
+//! the ore and forges with it, what the Labyrinth's creatures leave stacks with it, a restart
+//! finds each vein as it was left, and the next cycle starts with veins of its own.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,6 +9,7 @@ use super::floor1::{boot, replays, ticks};
 use super::portals::{ANN, both_below, plaza, run, sent};
 use super::*;
 use crate::cavern::lode_chamber;
+use crate::death::Cause;
 use crate::floor1::{FLOOR1_HOME, VEIN_ORE, VEINS};
 use crate::harvest::{HARVEST_DELAY_TICKS, MINING, MINING_DEFINITION};
 use crate::lodes::{VEIN_GRAPHIC, metal_of, ore_in};
@@ -44,7 +45,7 @@ fn counted(veins: &BTreeMap<Serial, (MetalTier, Point3D, u16)>) -> Vec<(MetalTie
 /// Enough ticks for a cycle to lay every vein.
 const ALL_LAID: u64 = VEINS as u64 + 2;
 
-fn said(packets: &[(SessionId, ServerPacket)]) -> Vec<String> {
+pub(super) fn said(packets: &[(SessionId, ServerPacket)]) -> Vec<String> {
     let texts = packets.iter().filter_map(|(to, packet)| match packet {
         ServerPacket::UnicodeMessage { text, .. } if *to == ANN => Some(text.clone()),
         _ => None,
@@ -52,11 +53,11 @@ fn said(packets: &[(SessionId, ServerPacket)]) -> Vec<String> {
     texts.collect()
 }
 
-/// Sets `mobile`'s Mining and Blacksmithy, in tenths.
-fn train(state: &mut ShardState, mobile: Serial, base: u16) -> Result<(), String> {
+/// Sets `mobile`'s Mining, Smelting and Blacksmithy, in tenths.
+pub(super) fn train(state: &mut ShardState, mobile: Serial, base: u16) -> Result<(), String> {
     let skills = state.world.skills_of(mobile);
     let mut skills = skills.map_err(|e| e.to_string())?;
-    for skill in [MINING, blacksmithy::BLACKSMITH] {
+    for skill in [MINING, crate::smelting::SMELTING, blacksmithy::BLACKSMITH] {
         skills.set_base(skill, base);
     }
     let set = state.world.set_skills(mobile, skills);
@@ -64,7 +65,11 @@ fn train(state: &mut ShardState, mobile: Serial, base: u16) -> Result<(), String
 }
 
 /// Puts one item of a built-in type in `pack`.
-fn give(state: &mut ShardState, pack: Serial, item_type: &str) -> Result<Serial, String> {
+pub(super) fn give(
+    state: &mut ShardState,
+    pack: Serial,
+    item_type: &str,
+) -> Result<Serial, String> {
     assert!(state.ensure_builtin_type(item_type), "{item_type}");
     let item = GameCommand::SpawnItemIn {
         item_type: item_type.to_string(),
@@ -78,7 +83,7 @@ fn give(state: &mut ShardState, pack: Serial, item_type: &str) -> Result<Serial,
 
 /// Ann double-clicks `item` and answers its cursor with `target`. Returns what she was sent
 /// since.
-async fn use_on(
+pub(super) async fn use_on(
     state: &mut ShardState,
     rx: &mut mpsc::Receiver<NetCommand>,
     item: Serial,
@@ -105,7 +110,7 @@ async fn use_on(
 }
 
 /// Everything of `item_type` directly in `pack`, as its piles.
-fn piles(state: &ShardState, pack: Serial, item_type: &str) -> Vec<(Serial, u16)> {
+pub(super) fn piles(state: &ShardState, pack: Serial, item_type: &str) -> Vec<(Serial, u16)> {
     let items = state.world.items_in_container(pack).unwrap_or_default();
     let pile = |item| {
         let stack = state.world.item_stack(item).ok()?;
@@ -124,14 +129,14 @@ async fn a_miner_digs_a_vein_smelts_its_ore_and_forges_with_it() -> Result<(), S
 /// The same on the floor's own map; with a real install (`UO_DATA_DIR`), ore stacks there.
 #[tokio::test]
 async fn a_miner_digs_a_vein_on_the_floors_map() -> Result<(), String> {
-    for terrain in floor1_lands()? {
+    for terrain in floor_lands()? {
         dig_smelt_and_forge(Some(terrain)).await?;
     }
     Ok(())
 }
 
-/// Ann goes below as a cycle starts, digs a whole steel vein, smelts the ore, forges a
-/// broadsword, and digs lythinium's vein with skill enough for it and then with too little.
+/// Ann goes below as a cycle starts, digs a whole lythinium vein, smelts the ore, forges a
+/// dagger, and digs the next vein with skill enough for it and then with too little.
 /// Returns the shard as she left it.
 async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardState, String> {
     let (mut state, mut rx, ann, bob) = plaza().await?;
@@ -165,18 +170,16 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
     state.ensure_backpack(ann);
     let pack = state.worn_backpack(ann).ok_or("a backpack")?;
     let pickaxe = give(&mut state, pack, "Pickaxe")?;
-    let first = |tier| {
-        let mut veins = laid.iter();
-        veins
-            .find(|(_, (t, ..))| *t == tier)
-            .map(|(&v, &(_, at, ore))| (v, at, ore))
-    };
-    let (vein, at, ore) = first(MetalTier::Steel).ok_or("a steel vein")?;
-    let deep = first(MetalTier::Lythinium).ok_or("a lythinium vein")?;
+    let mut deep = laid
+        .iter()
+        .filter(|(_, (tier, ..))| *tier == MetalTier::Lythinium)
+        .map(|(&vein, &(_, at, ore))| (vein, at, ore));
+    let (vein, at, ore) = deep.next().ok_or("a lythinium vein")?;
+    let deep = deep.next().ok_or("another")?;
     let far = use_on(&mut state, &mut rx, pickaxe, vein).await?;
     assert!(said(&far).contains(&"That is too far away.".to_string()));
 
-    let steel = spec_for(MetalTier::Steel);
+    let metal = spec_for(MetalTier::Lythinium);
     let beside = Point3D::new(at.x + 1, at.y, at.z);
     let walk = GameCommand::Teleport {
         mobile: ann,
@@ -193,7 +196,7 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
     let click = ClientPacket::SingleClick { serial: vein };
     let version = ClientVersion::DEFAULT_CLASSIC_UO;
     state.handle_packet(ANN, version, click).await;
-    assert_eq!(said(&sent(&mut rx)), ["steel vein"]);
+    assert_eq!(said(&sent(&mut rx)), ["lythinium vein"]);
 
     let person = use_on(&mut state, &mut rx, pickaxe, bob).await?;
     assert!(said(&person).contains(&MINING_DEFINITION.bad_target.to_string()));
@@ -205,7 +208,8 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
         ticks(&mut state, HARVEST_DELAY_TICKS + 1).await;
         let packets = sent(&mut rx);
         assert!(
-            said(&packets).contains(&"You dig some steel ore and put it in your backpack.".into()),
+            said(&packets)
+                .contains(&"You dig some lythinium ore and put it in your backpack.".into()),
             "{dug} of {ore}"
         );
         let left = packets.iter().rev().find_map(|(to, packet)| match packet {
@@ -215,14 +219,14 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
             _ => None,
         });
         if dug < ore {
-            assert_eq!(left, Some((VEIN_GRAPHIC, steel.hue, ore - dug)));
+            assert_eq!(left, Some((VEIN_GRAPHIC, metal.hue, ore - dug)));
         } else {
             let gone = ServerPacket::RemoveEntity { serial: vein };
             assert!(packets.contains(&(ANN, gone)), "she sees it spent");
         }
     }
     assert!(!state.world.contains(vein));
-    let dug = piles(&state, pack, ore_type_for(MetalTier::Steel));
+    let dug = piles(&state, pack, ore_type_for(metal.tier));
     assert_eq!(dug.iter().map(|(_, amount)| amount).sum::<u16>(), ore);
     if state.config.terrain.is_some() {
         assert_eq!(dug.len(), 1, "the tile data makes ore stack");
@@ -253,14 +257,15 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
         assert!(!state.world.contains(pile), "the ore went into the forge");
     }
     let ingots = |state: &ShardState| -> u16 {
-        let piles = piles(state, pack, steel.ingot_type);
+        let piles = piles(state, pack, metal.ingot_type);
         piles.into_iter().map(|(_, amount)| amount).sum()
     };
     assert_eq!(ingots(&state), 2 * ore);
     let hammer = give(&mut state, pack, blacksmithy::HAMMER)?;
     state.handle_double_click(ANN, hammer, false).await;
-    // The next metal after iron, the bladed weapons, and the first of them, a broadsword.
-    for button in [crafting::MATERIAL_BUTTON, 36, 2] {
+    // The second metal after iron, the bladed weapons, and the third of them, a dagger.
+    let metal_button = crafting::MATERIAL_BUTTON;
+    for button in [metal_button, metal_button, 36, 16] {
         let press = ClientPacket::GumpResponse {
             serial: ann,
             gump_id: crafting::CRAFT_GUMP,
@@ -271,8 +276,8 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
         state.handle_packet(ANN, version, press).await;
     }
     ticks(&mut state, crafting::CRAFT_DELAY_TICKS + 1).await;
-    assert_eq!(piles(&state, pack, "SteelBroadsword").len(), 1);
-    assert_eq!(ingots(&state), 2 * ore - 10);
+    assert_eq!(piles(&state, pack, "LythiniumDagger").len(), 1);
+    assert_eq!(ingots(&state), 2 * ore - 3);
 
     // As good a miner as she is now, she gets lythinium out of its vein.
     let (vein, at, ore) = deep;
@@ -399,7 +404,7 @@ async fn slain(
     };
     let corpse = run(state, blow)?.ok_or("a corpse")?;
     state
-        .fall(&fallen, creature, corpse, None, Some(killer))
+        .fall(&fallen, creature, corpse, None, Cause::Blow(killer))
         .await;
     Ok(corpse)
 }
@@ -445,18 +450,18 @@ async fn the_bodies_of_the_labyrinth_hold_ore_that_stacks_with_what_is_dug() -> 
     run(&mut state, drop)?;
     assert_eq!(state.world.amount_of(dug), Ok(amount + 1));
 
-    // Now and then the others leave a little steel.
-    assert!(state.ensure_builtin_type(ore_type_for(MetalTier::Steel)));
+    // Now and then the others leave a little iron.
+    assert!(state.ensure_builtin_type("IronOre"));
     let common = rules.iter().filter(|rule| rule.name != "the Deathfiend");
     let common: Vec<_> = common
         .filter(|rule| Some(rule.facet) == Some(floor))
         .collect();
     assert!(!common.is_empty());
     for rule in common {
-        let steel = |command: &GameCommand| matches!(command, GameCommand::SpawnItemIn { item_type, .. } if item_type == "SteelOre");
+        let iron = |command: &GameCommand| matches!(command, GameCommand::SpawnItemIn { item_type, .. } if item_type == "IronOre");
         let bodies = (0..1_000).filter(|&tick| {
             let held = loot::loot_commands(&state.world, rule, Serial(0x4000_0100), tick);
-            held.iter().any(steel)
+            held.iter().any(iron)
         });
         let bodies = bodies.count();
         assert!((50..=150).contains(&bodies), "{} of 1000", bodies);
@@ -469,7 +474,7 @@ async fn the_bodies_of_the_labyrinth_hold_ore_that_stacks_with_what_is_dug() -> 
 /// Every vein of a cycle finds a tile that can be walked to from the middle of its chamber.
 #[test]
 fn every_vein_lies_within_a_walk() -> Result<(), String> {
-    for terrain in floor1_lands()? {
+    for terrain in floor_lands()? {
         veins_lie_within_a_walk(&terrain)?;
     }
     Ok(())
@@ -479,7 +484,7 @@ fn every_vein_lies_within_a_walk() -> Result<(), String> {
 /// anyone may walk over it, it is no stack, and a click on it asks for its name.
 #[test]
 fn a_veins_rock_is_no_wall_on_a_real_install() -> Result<(), String> {
-    let lands = floor1_lands()?;
+    let lands = floor_lands()?;
     let Some(terrain) = lands.get(2) else {
         eprintln!("UO_DATA_DIR not set; skipping the veins' rock");
         return Ok(());

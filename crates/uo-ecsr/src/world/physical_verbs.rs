@@ -4,7 +4,7 @@
 //! (`--replay-from 0`) reproduces identical state mutations and `chemistry.rs` stimuli.
 
 use flecs_ecs::prelude::*;
-use uo_types::{Direction, Facet, Notoriety, Point3D, Serial, skill_id};
+use uo_types::{Direction, Facet, Notoriety, Point3D, Serial};
 
 use crate::chemistry::StimulusReport;
 use crate::components::{
@@ -148,15 +148,12 @@ pub const fn hp_band(hits: u16, hits_max: u16) -> &'static str {
 }
 
 impl EcsrWorld {
-    /// Reads `actor`'s `Throwing` skill base in tenths (`0..=1000`), or `0` when absent.
+    /// Reads `actor`'s Arremesso Tátil skill base (RFC-0046; was `Throwing`) in tenths (`0..=1000`), or `0` when absent.
     #[must_use]
     pub fn throwing_skill_tenths(&self, actor: Serial) -> u16 {
-        let Some(id) = skill_id("Throwing") else {
-            return 0;
-        };
-        self.skills_of(actor)
-            .ok()
-            .map_or(0, |skills| skills.get(u16::from(id)).base)
+        self.skills_of(actor).map_or(0, |skills| {
+            skills.base(uo_types::skill_ids::ARREMESSO_TATIL)
+        })
     }
 
     /// Computes how many stones `actor` can throw from `Stats.str_val`, `BodyScale`, and
@@ -321,7 +318,7 @@ impl EcsrWorld {
             });
         }
 
-        let grab_reach = u16::try_from(self.body_scale(actor).melee_reach()).unwrap_or(1);
+        let grab_reach = self.body_scale(actor).melee_reach();
         let carried_by_actor = is_item
             && matches!(
                 self.item_root(target)?,
@@ -421,7 +418,7 @@ impl EcsrWorld {
                 defender: target,
             });
         }
-        let reach = u16::try_from(self.body_scale(actor).melee_reach()).unwrap_or(1);
+        let reach = self.body_scale(actor).melee_reach();
         if actor_snap.pos.chebyshev_distance(target_snap.pos) > reach {
             return Err(EcsrError::OutOfReach {
                 attacker: actor,

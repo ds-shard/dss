@@ -268,12 +268,16 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             mobile,
             skill,
             lock,
-        } => serde_json::to_vec(&SetSkillLockJson {
-            mobile: mobile.to_string(),
-            skill: *skill,
-            lock: lock.to_wire(),
-            result,
-        }),
+        } => {
+            let (id, skill) = skill_keys(*skill);
+            serde_json::to_vec(&SetSkillLockJson {
+                mobile: mobile.to_string(),
+                id,
+                skill,
+                lock: lock.to_wire(),
+                result,
+            })
+        }
         GameCommand::SpawnCreature {
             name,
             body,
@@ -376,25 +380,33 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             skill,
             amount,
             lower,
-        } => serde_json::to_vec(&GainSkillJson {
-            mobile: mobile.to_string(),
-            skill: *skill,
-            amount: *amount,
-            lower: *lower,
-            result,
-        }),
+        } => {
+            let (id, skill) = skill_keys(*skill);
+            serde_json::to_vec(&GainSkillJson {
+                mobile: mobile.to_string(),
+                id,
+                skill,
+                amount: *amount,
+                lower: *lower,
+                result,
+            })
+        }
         GameCommand::DecaySkill {
             mobile,
             skill,
             amount,
             floor,
-        } => serde_json::to_vec(&DecaySkillJson {
-            mobile: mobile.to_string(),
-            skill: *skill,
-            amount: *amount,
-            floor: *floor,
-            result,
-        }),
+        } => {
+            let (id, skill) = skill_keys(*skill);
+            serde_json::to_vec(&DecaySkillJson {
+                mobile: mobile.to_string(),
+                id,
+                skill,
+                amount: *amount,
+                floor: *floor,
+                result,
+            })
+        }
         GameCommand::SetStatLock { mobile, stat, lock } => serde_json::to_vec(&SetStatLockJson {
             mobile: mobile.to_string(),
             stat: stat.to_wire(),
@@ -535,6 +547,9 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
                 ),
                 SocialRelation::HostileTo => ("HostileTo", None, None, None),
                 SocialRelation::AlliedWith => ("AlliedWith", None, None, None),
+                SocialRelation::KnownMurders(count) => {
+                    ("KnownMurders", None, Some(u32::from(*count)), None)
+                }
             };
             serde_json::to_vec(&SetSocialRelationJson {
                 subject: subject.to_string(),
@@ -735,7 +750,8 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::OpenRift { .. }
         | GameCommand::CloseRift { .. }
         | GameCommand::OpenRiftExit { .. }
-        | GameCommand::StandDescent { .. }) => labyrinth::encode(command, result),
+        | GameCommand::StandDescent { .. }
+        | GameCommand::ClearFloor { .. }) => labyrinth::encode(command, result),
         command @ (GameCommand::DefineEssence { .. }
         | GameCommand::DefineMagicStone { .. }
         | GameCommand::SpawnEssenceDrop { .. }
@@ -744,6 +760,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::AdvanceEssenceTaming { .. }
         | GameCommand::RemoveEssence { .. }
         | GameCommand::CastEssenceActive { .. }
+        | GameCommand::CastInnateActive { .. }
         | GameCommand::ChargeFragmentStone { .. }
         | GameCommand::InspectFragmentStone { .. }
         | GameCommand::AssessAnnualTax { .. }

@@ -1,7 +1,8 @@
 //! The numbers of how creatures fight (RFC-0051), all in this one file.
 //!
-//! **Every number here is provisional:** picked while building, none is the owner's yet, and each
-//! is meant to be changed after playing. They are shard rules: the planners turn them into logged
+//! **Every number here is provisional:** picked while building, and each is meant to be changed
+//! after playing. The owner agreed to those of the casts (2026-12-24) and to none of the others
+//! yet. They are shard rules: the planners turn them into logged
 //! commands, so a replay never reads them and a change here breaks no old log. Times are in ticks
 //! (20 a second) and distances in tiles (Chebyshev).
 
@@ -53,6 +54,20 @@ pub(crate) const TURN_POINTS: i64 = 15;
 pub(crate) const TURN_HOLD: u64 = 40;
 /// How long a taunted creature stays on its taunter: 6 s.
 pub(crate) const TAUNT_HOLD: u64 = 120;
+
+/// Ticks a creature winds up a cast, in plain sight, before it lands: 1.5 s, and 2.5 s for the
+/// Deathfiend and the Castellan. Someone who sees it has that long to break it or to get away.
+pub(crate) const WINDUP: u64 = 30;
+pub(crate) const CHIEF_WINDUP: u64 = 50;
+/// Ticks between two casts of the same creature: 12, 8, 10 and 8 s.
+pub(crate) const GOBLIN_RECHARGE: u64 = 240;
+pub(crate) const GNOME_RECHARGE: u64 = 160;
+pub(crate) const GHOUL_RECHARGE: u64 = 200;
+pub(crate) const CHIEF_RECHARGE: u64 = 160;
+/// A ghoul drains whoever it fights once it has less than this share of its hits, in percent.
+pub(crate) const GHOUL_DRAINS_BELOW: u32 = 60;
+/// Most creatures that wind up a cast at the same foe at once.
+pub(crate) const CASTERS_AT_ONCE: usize = 2;
 
 /// Ticks between two steps of a creature after its foe: 200 ms a tile, a player's running pace.
 pub(crate) const CHASE_PERIOD: u64 = 4;

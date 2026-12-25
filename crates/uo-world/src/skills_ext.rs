@@ -363,7 +363,8 @@ impl ShardState {
                 self.send_skills_ext_entry(session, mobile, skill).await;
             }
             SkillsExtClient::UseSkill { skill } => {
-                self.handle_use_skill(session, skill).await;
+                let classic = uo_types::skill_ids::to_legacy(skill).map_or(u16::MAX, u16::from);
+                self.handle_use_skill(session, classic).await;
             }
         }
     }

@@ -123,6 +123,22 @@ pub(super) fn cases() -> Vec<Case> {
             ),
         },
         Case {
+            record: record(
+                GameCommand::CastInnateActive {
+                    creature: Serial::new(4),
+                    color: EssenceColor::Green,
+                    grade: 9,
+                    target: explorer,
+                },
+                Ok(()),
+            ),
+            kind: 328,
+            payload: concat!(
+                r#"{"creature":"0x00000004","color":"Green","grade":9,"#,
+                r#""target":"0x00000001","result":"ok"}"#
+            ),
+        },
+        Case {
             record: record(GameCommand::FadeEssence { essence }, Ok(())),
             kind: 327,
             payload: r#"{"essence":"0x40000002","result":"ok"}"#,

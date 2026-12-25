@@ -1,6 +1,12 @@
-//! Miasma alchemy (RFC-0033 §7 front 15): pure recipe table, deterministic `SoulPower`
-//! restoration clamping, and tick-bounded miasma protection for players in Rafdonia's grey
-//! perimeter.
+//! Miasma alchemy (RFC-0033 §7 front 15): how the draughts are brewed, deterministic
+//! `SoulPower` restoration clamping, and tick-bounded miasma protection for players in
+//! Rafdonia's grey perimeter.
+//!
+//! Brewing is a craft like the others ([`crate::crafting`], RFC-0028 §6): a mortar and pestle
+//! the player carries opens the menu, and a draught takes its reagent from the backpack.
+//! **Every number and reagent of [`ALCHEMY_RECIPES`] is provisional** (RFC-0033 §3.3), kept in
+//! that one table: the reagents are what the shard already gives, until herbs grow in the wild
+//! ring.
 //!
 //! What a draught does is world state, changed by logged commands alone: Magic Water is
 //! `GameCommand::RestoreSoulPower` and a `ConsumeItem`, the antidote one
@@ -11,9 +17,21 @@ use uo_ecsr::GameCommand;
 use uo_net::SessionId;
 use uo_types::Serial;
 
+use crate::crafting::{Category, CraftSystem, LOGS, Recipe, Supply, Words};
+use crate::floor1::MAGIC_STONE;
 use crate::food;
 use crate::items::ItemType;
 use crate::state::ShardState;
+
+/// Catalog id of `alquimia_agua_magica` (RFC-0046), which brews both draughts. The antidote
+/// has a skill of its own in the catalog, `antidotos_miasma`, a specialty of this one; it takes
+/// over once specialties draw on their trunk (RFC-0046 phase B3), for until then nobody could
+/// start it.
+pub(crate) const ALCHEMY: u16 = uo_types::skill_ids::ALQUIMIA_AGUA_MAGICA;
+/// Item type of the mortar and pestle, the alchemist's tool.
+pub(crate) const MORTAR: &str = "MortarPestle";
+/// Graphic of the mortar and pestle (ModernUO `MortarPestle`).
+pub(crate) const MORTAR_GRAPHIC: u16 = 0x0E9B;
 
 /// Graphic for Magic Water (blue potion bottle; distinct from `food.rs` potions).
 pub(crate) const MAGIC_WATER_GRAPHIC: u16 = 0x0F09;
@@ -47,8 +65,14 @@ pub(crate) struct AlchemyRecipe {
     pub graphic: u16,
     /// UO palette hue.
     pub hue: u16,
-    /// Minimum alchemy skill in tenths required to brew.
-    pub min_skill_tenths: u16,
+    /// Its name in the menu, which says what it takes.
+    pub label: &'static str,
+    /// Lowest alchemy skill, in tenths, that may brew it: then half the brews come out.
+    pub min_skill_tenths: i16,
+    /// Alchemy skill, in tenths, from which no brew fails.
+    pub max_skill_tenths: i16,
+    /// The reagent.
+    pub reagent: Supply,
     /// Units of reagent consumed per brew.
     pub reagent_units: u16,
     /// Soul power restored on consumption (`0` for non-restoring draughts).
@@ -56,6 +80,13 @@ pub(crate) struct AlchemyRecipe {
     /// Ticks of miasma protection granted on consumption (`0` for non-protecting draughts).
     pub protection_ticks: u64,
 }
+
+/// Magic stones of the common grade 9; the graded ones the Exchange House buys are left alone.
+const STONES: Supply = Supply {
+    item_type: MAGIC_STONE,
+    unit_weight: 0,
+    short: Words::Text("You do not have enough magic stones to make that."),
+};
 
 /// Pure table of Rafdonia's miasma alchemy recipes (RFC-0033 §7 front 15).
 pub(crate) const ALCHEMY_RECIPES: [AlchemyRecipe; 2] = [
@@ -65,7 +96,10 @@ pub(crate) const ALCHEMY_RECIPES: [AlchemyRecipe; 2] = [
         name: "magic water",
         graphic: MAGIC_WATER_GRAPHIC,
         hue: 0x0481,
-        min_skill_tenths: 300,
+        label: "magic water (2 magic stones)",
+        min_skill_tenths: 0,
+        max_skill_tenths: 500,
+        reagent: STONES,
         reagent_units: 2,
         soul_power_gain: MAGIC_WATER_SOUL_GAIN,
         protection_ticks: 0,
@@ -76,12 +110,51 @@ pub(crate) const ALCHEMY_RECIPES: [AlchemyRecipe; 2] = [
         name: "miasma antidote",
         graphic: MIASMA_ANTIDOTE_GRAPHIC,
         hue: 0x0455,
+        label: "miasma antidote (3 logs)",
         min_skill_tenths: 500,
+        max_skill_tenths: 1000,
+        // Charred and ground: charcoal.
+        reagent: LOGS,
         reagent_units: 3,
         soul_power_gain: 0,
         protection_ticks: MIASMA_ANTIDOTE_DURATION_TICKS,
     },
 ];
+
+/// Weight of a draught, in stones.
+const DRAUGHT_WEIGHT: u16 = 1;
+
+/// `recipe` as the craft menu makes it.
+const fn brew(recipe: &AlchemyRecipe) -> Recipe {
+    Recipe {
+        item_type: recipe.item_type,
+        name: recipe.name,
+        label: Words::Text(recipe.label),
+        graphic: recipe.graphic,
+        weight: DRAUGHT_WEIGHT,
+        min: recipe.min_skill_tenths,
+        max: recipe.max_skill_tenths,
+        units: recipe.reagent_units,
+        supply: Some(recipe.reagent),
+    }
+}
+
+/// The alchemist's menu.
+const MENU: [Category; 1] = [Category {
+    label: Words::Text("Draughts"),
+    recipes: &[brew(&ALCHEMY_RECIPES[0]), brew(&ALCHEMY_RECIPES[1])],
+}];
+
+/// Alchemy, with the title and the grinding sound of ModernUO's `DefAlchemy`.
+pub(crate) const SYSTEM: CraftSystem = CraftSystem {
+    skill: ALCHEMY,
+    title: 1_044_001, // ALCHEMY MENU
+    menu: &MENU,
+    supply: STONES,
+    half_at_min: true,
+    sound: 0x242,
+    at_anvil: false,
+};
 
 /// Returns the immutable recipe for `kind`.
 #[must_use]
@@ -119,7 +192,7 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
         name: recipe.name.to_string(),
         graphic: recipe.graphic,
         hue: recipe.hue,
-        weight: 1,
+        weight: DRAUGHT_WEIGHT,
     })
 }
 
@@ -224,5 +297,30 @@ impl ShardState {
         }
         self.tell(session, "The antidote shields you from the witch's miasma.")
             .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menu_says_what_each_draught_takes() {
+        for recipe in ALCHEMY_RECIPES {
+            let units = format!("({} ", recipe.reagent_units);
+            assert!(
+                recipe.label.starts_with(recipe.name) && recipe.label.contains(&units),
+                "{}",
+                recipe.label
+            );
+        }
+        assert_eq!(MENU[0].recipes.len(), ALCHEMY_RECIPES.len());
+    }
+
+    #[test]
+    fn a_novice_can_learn_alchemy_up_to_the_antidote() {
+        let [water, antidote] = ALCHEMY_RECIPES;
+        assert_eq!(water.min_skill_tenths, 0, "skills start at zero");
+        assert!(antidote.min_skill_tenths <= water.max_skill_tenths);
     }
 }

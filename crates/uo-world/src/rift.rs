@@ -15,31 +15,28 @@
 //! The planner keeps nothing: the rift, the way out and who is in the citadel are read from the
 //! world, so a restart or a late login changes nothing.
 //!
-//! The numbers are Clara's (2026-12-21): the offering, the knights' 80 hits and the guardian's
-//! 600. The citadel's hall (`data/floors/bloody_citadel.toml`, laid by `floor1::map`), the
-//! creatures' looks, the essence's grade 7 and its active are placeholders.
+//! The offering is Clara's (2026-12-21), and so are the six knights' 80 hits, the guardian's 600,
+//! its essence's grade 7 and its mithril: those and the rest of the citadel's creatures and
+//! essence are in the Labyrinth's catalog, `data/labyrinth/floors_1_2.toml`
+//! ([`crate::catalog`]), which marks what is still a placeholder. The citadel's hall is
+//! `data/floors/bloody_citadel.toml`, laid by `floor1::map`.
 
-use uo_ecsr::{
-    Creature, CreatureStats, DamageRange, EssenceColor, EssenceProps, FIXED_WEIGHT, GameCommand,
-    MobileSnapshot, PortalKind, Stats, Temper,
-};
+use uo_ecsr::{Creature, FIXED_WEIGHT, GameCommand, MobileSnapshot, PortalKind};
 use uo_types::{Facet, Point3D, Serial};
 
-use crate::bestiary::Page;
-use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK};
+use crate::catalog::{Place, catalog};
+use crate::creatures::{self, CreatureSpawn};
 use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
 use crate::items::ItemType;
-use crate::loot::Loot;
 use crate::npcs;
 use crate::state::ShardState;
 
 /// Magic stones the monument takes to open a rift.
 pub(crate) const OFFERING: u32 = 200;
-/// Where the citadel lies on the first floor, and how far from it its creatures roam and its
-/// visitors arrive.
+/// Where the citadel lies on the first floor, and how far from it its visitors arrive (how far
+/// its creatures roam is their `range` in the catalog).
 pub(crate) const CITADEL: Point3D = Point3D::new(2336, 1024, 0);
 pub(crate) const CITADEL_SPREAD: u16 = 3;
-const CITADEL_RANGE: u8 = 6;
 /// How far from the citadel a player still counts as in it.
 const CITADEL_REACH: u16 = 24;
 /// Where the citadel's way out may open: on whichever of the two is further from where the
@@ -58,23 +55,14 @@ const MONUMENT_RANGE: u16 = 3;
 /// Item type and art of the monument.
 pub(crate) const MONUMENT: &str = "RiftMonument";
 const MONUMENT_GRAPHIC: u16 = 0x1184;
-/// The citadel's creatures.
+/// The citadel's creatures, by the names the catalog gives them: the knights and the guardian,
+/// whose death closes the rift. Every one of them rises on the tick its rift opens (the catalog
+/// refuses a citadel larger than a tick raises).
 pub(crate) const KNIGHT: &str = "a blood knight";
 pub(crate) const GUARDIAN: &str = "the Bloody Castellan";
-const KNIGHTS: u16 = 6;
-// Every creature of the citadel rises on the tick its rift opens.
-const _: () = assert!((KNIGHTS as usize) < MAX_SPAWNS_PER_TICK);
-const BLOOD_HUE: u16 = 0x0021;
-/// The guardian's essence.
+/// The guardian's essence, defined in the catalog. Its corpse holds the only mithril of
+/// Rafdonia, which no vein holds ([`crate::veins`]).
 pub(crate) const GUARDIAN_ESSENCE: &str = "Essence_Castellan_Red";
-const GUARDIAN_GRADE: u8 = 7;
-/// Mithril ore in the Castellan's corpse, fewest and most (provisional, 2026-12-23): the only
-/// mithril of Rafdonia, which no vein holds ([`crate::veins`]).
-pub(crate) const GUARDIAN_MITHRIL: [u16; 2] = [2, 4];
-/// The item type of mithril ore.
-const MITHRIL_ORE: &str = crate::metal_tiers::ore_type_for(crate::metal_tiers::MetalTier::Mithril);
-/// The active its essence casts, after the five of the first floor's species.
-const GUARDIAN_ACTIVE: u16 = 6;
 
 /// The built-in type of the monument.
 pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
@@ -87,79 +75,12 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
     })
 }
 
-/// The citadel's creatures on `facet`: the knights and the guardian.
-pub(crate) fn citadel_rules(facet: Facet) -> [CreatureSpawn; 2] {
-    let rule = |name: &str,
-                body,
-                count,
-                hits,
-                [str_val, dex_val, int_val]: [u16; 3],
-                (min, max),
-                loot: Vec<Loot>| {
-        CreatureSpawn {
-            name: name.to_string(),
-            body,
-            hue: BLOOD_HUE,
-            temper: Temper::Aggressive,
-            facet,
-            home: CITADEL,
-            range: CITADEL_RANGE,
-            count,
-            loot,
-            stats: Some(CreatureStats {
-                hits,
-                stats: Stats {
-                    str_val,
-                    dex_val,
-                    int_val,
-                },
-                damage: DamageRange { min, max },
-                skills: Vec::new(),
-            }),
-            poison: None,
-        }
-    };
-    [
-        rule(
-            KNIGHT,
-            0x0039,
-            KNIGHTS,
-            80,
-            [60, 50, 20],
-            (6, 12),
-            Vec::new(),
-        ),
-        rule(
-            GUARDIAN,
-            0x0018,
-            1,
-            600,
-            [200, 90, 90],
-            (18, 30),
-            vec![Loot {
-                item_type: MITHRIL_ORE.to_string(),
-                chance: 100,
-                min: GUARDIAN_MITHRIL[0],
-                max: GUARDIAN_MITHRIL[1],
-            }],
-        ),
-    ]
-}
-
-/// What the bestiary says of the Castellan, whose essence is [`GUARDIAN_ESSENCE`]. Its knights
-/// leave none, and have no page.
-pub(crate) fn page(essence: &str) -> Option<Page> {
-    let rules = citadel_rules(Facet::Trammel);
-    let guardian = rules.iter().find(|rule| rule.name == GUARDIAN)?;
-    let stats = guardian.stats.as_ref()?;
-    (essence == GUARDIAN_ESSENCE).then(|| Page {
-        name: guardian.name.clone(),
-        grade: GUARDIAN_GRADE,
-        color: EssenceColor::Red,
-        hits: stats.hits,
-        damage: [stats.damage.min, stats.damage.max],
-        stones: [0, 0],
-    })
+/// The citadel's creatures on `facet`, as the catalog has them: the knights and the guardian.
+pub(crate) fn citadel_rules(facet: Facet) -> Vec<CreatureSpawn> {
+    catalog()
+        .creatures_of(1, Place::Citadel)
+        .map(|creature| creature.spawn_at(facet, CITADEL))
+        .collect()
 }
 
 /// Whether `creature` is one the citadel raised: its home is there, whatever its name.
@@ -301,33 +222,21 @@ impl ShardState {
 
     /// `creature` died as `fallen` stood, whatever killed it: if it was the Castellan, its
     /// Guardian Essence lies where it fell, the rift closes and the way out opens. A namesake is
-    /// none. The kill counts for `killer`, if known.
+    /// none. The kill counts for `learners`.
     pub(crate) async fn guardian_fell(
         &mut self,
         creature: &Creature,
         fallen: &MobileSnapshot,
-        killer: Option<Serial>,
+        learners: &[Serial],
     ) {
         if !of_the_citadel(creature) || fallen.name != GUARDIAN {
             return;
         }
-        if self.world.prefab_definition(GUARDIAN_ESSENCE).is_none() {
-            let _ = self.apply_command(GameCommand::DefineEssence {
-                name: GUARDIAN_ESSENCE.to_string(),
-                props: EssenceProps {
-                    grade: GUARDIAN_GRADE,
-                    color: EssenceColor::Red,
-                    is_guardian: true,
-                    passive_id: 0,
-                    active_ids: [GUARDIAN_ACTIVE, 0, 0, 0],
-                    soul_cost: 20,
-                },
-                graphic: 0x1F1C,
-                hue: BLOOD_HUE,
-            });
-        }
-        if let Some(killer) = killer {
-            self.count_kill(killer, GUARDIAN, GUARDIAN_ESSENCE, GUARDIAN_GRADE)
+        if let Some(kind) = catalog().essence(GUARDIAN_ESSENCE) {
+            if self.world.prefab_definition(GUARDIAN_ESSENCE).is_none() {
+                let _ = self.apply_command(kind.define());
+            }
+            self.count_kills(learners, GUARDIAN, GUARDIAN_ESSENCE, kind.props.grade)
                 .await;
         }
         if let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {

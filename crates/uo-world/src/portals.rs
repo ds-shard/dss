@@ -14,14 +14,16 @@ use uo_types::{Facet, Point3D, Serial};
 use crate::cavern;
 use crate::creatures::mix;
 use crate::floor1::FLOOR1_HOME;
-use crate::floor2::FLOOR2_HOME;
 use crate::rift::{CITADEL, CITADEL_SPREAD};
 use crate::state::ShardState;
+use crate::wilds;
 
-/// How far from the floor-1 home a player arrives (`random_arrival`), in tiles.
+/// How far from the landing drawn for it a player arrives (`random_arrival`), in tiles.
 pub(crate) const ARRIVAL_SPREAD: u16 = 8;
 /// How many tiles are tried for one the player can stand on.
 const ARRIVAL_DRAWS: u64 = 32;
+/// Most tiles looked at for a walk from an arrival to the middle of it.
+const ARRIVAL_NODES: usize = 400;
 
 /// A player about to be moved, as it stood: its session, its place and what it saw.
 pub(crate) struct Leaving {
@@ -43,8 +45,8 @@ impl Leaving {
 
 impl ShardState {
     /// Whether this world is Britannia, with its towns, doors, public moongates and teleporters
-    /// where ModernUO puts them. A shard that plays the Labyrinth has land of its own, where they would
-    /// stand in the open; the second floor only borrows its ground (RFC-0045 §5).
+    /// where ModernUO puts them. A shard that plays the Labyrinth has land of its own, where they
+    /// would stand in the open.
     pub(crate) fn is_britannia(&self) -> bool {
         self.config.labyrinth.is_none()
     }
@@ -53,12 +55,13 @@ impl ShardState {
     /// whoever is near, and tells the players in the world that the Blue portal stands open. What
     /// the last cycle left loose on the first floor goes, and the floor's creatures rise as the
     /// cycle begins (RFC-0043 §5), and the cycle's ways down to the second floor stand. A floor
-    /// below the first is expelled at its own hour first.
+    /// below the first is expelled at its own hour first, and fills when its own begins.
     pub(crate) async fn run_labyrinth(&mut self) {
         let Some(plaza) = self.config.labyrinth else {
             return;
         };
         self.run_lower_floors().await;
+        self.raise_floor2().await;
         if let Some((_, cycle)) = self.world.active_cycle() {
             self.raise_floor1(&cycle).await;
             return;
@@ -87,8 +90,8 @@ impl ShardState {
             self.clear_floor1().await;
             // Before the veins, which keep off a tile with an item on it.
             self.ensure_monument();
-            self.stand_descents();
             if let Some((_, cycle)) = self.world.active_cycle() {
+                self.stand_descents(cycle.start_tick);
                 self.raise_floor1(&cycle).await;
             }
             for (gate, _) in self.world.portal_gates() {
@@ -106,7 +109,7 @@ impl ShardState {
     }
 
     /// A player's accepted step onto an open portal: it goes down to the first floor, near its
-    /// home, from there down to the second, through a rift into the Bloody Citadel, or out of
+    /// home, from there down to the second, in the region that way leads to, through a rift into the Bloody Citadel, or out of
     /// it by the monument. Returns
     /// whether it went. One who steps onto the outer end of the citadel's way out hears that it
     /// leads nowhere from there (RFC-0043 §6).
@@ -136,16 +139,20 @@ impl ShardState {
         let rift = gate.kind == PortalKind::Rift;
         let way_out = gate.kind == PortalKind::RiftExit;
         let down = gate.kind == PortalKind::Descent;
+        let cycle = self.world.active_cycle();
+        let start_tick = cycle.map_or(0, |(_, cycle)| cycle.start_tick);
+        let leader = self.parties.group_of(serial);
         let dest_pos = if rift {
             self.arrival(serial, gate.target_facet, CITADEL, CITADEL_SPREAD)
         } else if way_out {
             FLOOR1_HOME
         } else if down {
-            self.arrival(serial, gate.target_facet, FLOOR2_HOME, ARRIVAL_SPREAD)
+            let Some(home) = wilds::landing(snapshot.pos, start_tick, leader) else {
+                return false;
+            };
+            self.arrival(serial, gate.target_facet, home, ARRIVAL_SPREAD)
         } else {
-            let cycle = self.world.active_cycle();
-            let start_tick = cycle.map_or(0, |(_, cycle)| cycle.start_tick);
-            let home = cavern::landing(start_tick, self.parties.group_of(serial));
+            let home = self.landing(start_tick, leader);
             self.arrival(serial, gate.target_facet, home, ARRIVAL_SPREAD)
         };
         let from = Some((snapshot.facet, snapshot.pos));
@@ -198,9 +205,27 @@ impl ShardState {
         entry.is_some_and(|entry| cycle.is_some_and(|(_, now)| now.cycle_id == entry.cycle_id))
     }
 
-    /// Where `mobile` arrives on the floor on `floor`: a tile it can stand on within `spread`
-    /// tiles of `home`, drawn from this tick, or `home` when [`ARRIVAL_DRAWS`] draws find none.
-    fn arrival(&self, mobile: Serial, floor: Facet, home: Point3D, spread: u16) -> Point3D {
+    /// The tile of the first floor the party `leader` stands for arrives around, or `leader`
+    /// alone, in the cycle that started at `start_tick` ([`cavern::landing`]).
+    pub(crate) fn landing(&self, start_tick: u64, leader: Serial) -> Point3D {
+        let floor = uo_ecsr::floor_facet(1);
+        let terrain = self.config.terrain.as_deref().zip(floor);
+        cavern::landing(start_tick, leader, |x, y| match terrain {
+            Some((terrain, floor)) => terrain.walk_height(floor, x, y, FLOOR1_HOME.z).ok()?,
+            None => Some(FLOOR1_HOME.z),
+        })
+    }
+
+    /// Where `mobile` arrives on the floor on `floor`: a tile it can stand on, and walk to `home`
+    /// from, within `spread` tiles of it, drawn from this tick, or `home` when
+    /// [`ARRIVAL_DRAWS`] draws find none.
+    pub(crate) fn arrival(
+        &self,
+        mobile: Serial,
+        floor: Facet,
+        home: Point3D,
+        spread: u16,
+    ) -> Point3D {
         let near = |base: u16, bits: u64| {
             let delta = i32::try_from(bits % u64::from(2 * spread + 1)).unwrap_or(0);
             u16::try_from((i32::from(base) + delta - i32::from(spread)).max(0)).unwrap_or(base)
@@ -209,11 +234,14 @@ impl ShardState {
             .find_map(|draw| {
                 let roll = mix(u64::from(mobile.raw()) ^ mix(self.tick ^ draw));
                 let (x, y) = (near(home.x, roll), near(home.y, roll >> 16));
-                let z = match self.config.terrain.as_deref() {
-                    Some(terrain) => terrain.walk_height(floor, x, y, home.z).ok()?,
-                    None => Some(home.z),
+                let Some(terrain) = self.config.terrain.as_deref() else {
+                    return Some(Point3D::new(x, y, home.z));
                 };
-                z.map(|z| Point3D::new(x, y, z))
+                let z = terrain.walk_height(floor, x, y, home.z).ok()??;
+                let at = Point3D::new(x, y, z);
+                // The next tunnel may be a few tiles away and a long walk.
+                let way = terrain.find_path(floor, at, home, ARRIVAL_NODES).ok()?;
+                way.map(|_| at)
             })
             .unwrap_or(home)
     }

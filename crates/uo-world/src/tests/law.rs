@@ -8,13 +8,13 @@ use crate::law::{CrimeClaimKind, EVIDENCE_RANGE, GUARDS_KEYWORD};
 use crate::replay::replay;
 use crate::state::SessionState;
 use crate::targeting::Purpose;
-use uo_ecsr::{DocumentPlacement, LabyrinthStart};
+use uo_ecsr::{DocumentPlacement, LabyrinthStart, SocialRelation};
 use uo_protocol::{TARGET_OBJECT, TargetFlags, TradeAction};
 
-const PLAZA: Point3D = Point3D::new(1495, 1629, 10);
-const FLOOR1_POS: Point3D = Point3D::new(64, 64, 0);
+pub(super) const PLAZA: Point3D = Point3D::new(1495, 1629, 10);
+pub(super) const FLOOR1_POS: Point3D = Point3D::new(64, 64, 0);
 
-fn law_shard(
+pub(super) fn law_shard(
     mut db: Option<WorldDb>,
     explorers: bool,
 ) -> Result<(ShardState, mpsc::Receiver<NetCommand>), String> {
@@ -61,7 +61,7 @@ fn law_shard(
     Ok((state, rx))
 }
 
-fn spawn_player(
+pub(super) fn spawn_player(
     state: &mut ShardState,
     account: u64,
     name: &str,
@@ -158,7 +158,7 @@ fn issue_and_optionally_seal(
     Ok(doc)
 }
 
-fn guard_count(state: &ShardState) -> usize {
+pub(super) fn guard_count(state: &ShardState) -> usize {
     state
         .world
         .creatures()
@@ -451,6 +451,8 @@ async fn authentic_evidence_in_rafdonia_triggers_lawful_enforcement_and_replays(
         pack,
         true,
     )?;
+    // The witness already saw another crime of theirs, and sees them gray.
+    state.harm(accused, victim).await;
     state.run_tick(0.05).await;
     let _ = drain_packets(&mut rx, SessionId(1));
 
@@ -492,11 +494,24 @@ async fn authentic_evidence_in_rafdonia_triggers_lawful_enforcement_and_replays(
         .await;
 
     assert_eq!(state.world.murders(accused), 1, "murder count raised");
+    let red = |packet: &ServerPacket| {
+        matches!(packet, ServerPacket::MobileMoving { serial, notoriety: Notoriety::Murderer, .. }
+            if *serial == accused)
+    };
+    assert!(
+        drain_packets(&mut rx, SessionId(1)).iter().any(red),
+        "redrawn"
+    );
     assert!(state.law.is_criminal(accused, state.tick));
     assert!(state.law.is_callable(accused, state.tick));
     assert_eq!(
         state.notoriety_for(Some(witness), accused),
-        Notoriety::Criminal
+        Notoriety::Murderer
+    );
+    assert_eq!(
+        state.notoriety_for(Some(victim), accused),
+        Notoriety::Criminal,
+        "the document tells its bearer alone"
     );
     assert!(
         state
@@ -771,6 +786,9 @@ async fn guards_do_not_answer_in_the_labyrinth() -> Result<(), String> {
         };
         state.apply_command(count).map_err(|e| format!("{e:?}"))?;
     }
+    let knows = SocialRelation::KnownMurders(1);
+    let ann_knows = state.world.set_social_relation(ann, bob, knows);
+    ann_knows.map_err(|e| e.to_string())?;
     // A crime on the plaza that guards can still be called for, too.
     state.law.attack(&state.world, bob, ann, state.tick);
     state.law.make_callable(bob, state.tick);
@@ -783,8 +801,8 @@ async fn guards_do_not_answer_in_the_labyrinth() -> Result<(), String> {
         assert!(crate::law::guarded(&state.config.guarded, facet, at));
         let bobs = state.world.mobile_snapshot(bob);
         let bobs = bobs.map_err(|e| e.to_string())?;
-        assert_eq!(state.guard_candidate(bob), guards > 0, "{facet:?}");
-        assert_eq!(state.always_callable(&bobs), guards > 0, "{facet:?}");
+        assert_eq!(state.guard_candidate(ann, bob), guards > 0, "{facet:?}");
+        assert_eq!(state.always_callable(ann, &bobs), guards > 0, "{facet:?}");
         state.call_guards(ann).await;
         assert_eq!(guard_count(&state), guards, "{facet:?}");
     }
@@ -895,7 +913,7 @@ async fn evidence_presented_inside_labyrinth_is_rejected_and_silent_when_accused
     assert!(state.law.is_callable(accused, state.tick));
     assert_eq!(
         state.notoriety_for(Some(witness), accused),
-        Notoriety::Criminal
+        Notoriety::Murderer
     );
     Ok(())
 }

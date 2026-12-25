@@ -1,12 +1,12 @@
 //! What a player asks the shard about its explorer (RFC-0033 §3.1, §6.3), by typing a word after a
-//! `[`: `[progress`, `[bestiary` and `[epitaphs`. Only the one who asks sees the question and the
+//! `[`: `[progress`, `[bestiary`, `[epitaphs` and `[labyrinth` (`guide.rs`). Only the one who asks sees the question and the
 //! answer, in system messages, until the client has a page for them (dss-client#22).
 
 use uo_ecsr::{EssenceColor, ExplorerProgress, xp_for_level};
 use uo_types::{Facet, Serial};
 
+use crate::catalog::catalog;
 use crate::state::ShardState;
-use crate::{floor1, rift};
 
 /// What the bestiary says of a species.
 pub(crate) struct Page {
@@ -78,12 +78,19 @@ impl ShardState {
             "progress" => self.progress_lines(explorer),
             "bestiary" => self.bestiary_lines(explorer),
             "epitaphs" => self.epitaph_lines(explorer),
+            "labyrinth" => self.hour_lines(explorer),
             _ => return false,
         };
         for line in lines {
             self.tell_mobile(explorer, &line).await;
         }
         true
+    }
+
+    fn hour_lines(&self, explorer: Serial) -> Vec<String> {
+        let place = self.world.mobile_snapshot(explorer);
+        let hour = place.ok().and_then(|me| self.labyrinth_hour(me.facet));
+        vec![hour.unwrap_or_else(|| "No Labyrinth opens here.".to_string())]
     }
 
     fn progress_lines(&self, explorer: Serial) -> Vec<String> {
@@ -120,12 +127,12 @@ impl ShardState {
         ]
     }
 
-    fn bestiary_lines(&self, explorer: Serial) -> Vec<String> {
+    pub(crate) fn bestiary_lines(&self, explorer: Serial) -> Vec<String> {
         let known = self.world.species_known_to(explorer);
         let pages: Vec<String> = known
             .iter()
             .filter_map(|species| {
-                let page = floor1::page(species).or_else(|| rift::page(species))?;
+                let page = catalog().page(species)?;
                 let kills = self.world.species_kills(explorer, species).unwrap_or(0);
                 Some(page.text(kills))
             })

@@ -371,7 +371,8 @@ pub(super) fn decode_command(
             CommandRecord {
                 command: GameCommand::SetSkillLock {
                     mobile: serial(&json.mobile)?,
-                    skill: json.skill,
+                    skill: skill_from_keys(json.id, json.skill)
+                        .map_err(|err| context.error(err))?,
                     lock,
                 },
                 result: result(&json.result)?,
@@ -497,7 +498,8 @@ pub(super) fn decode_command(
             CommandRecord {
                 command: GameCommand::GainSkill {
                     mobile: serial(&json.mobile)?,
-                    skill: json.skill,
+                    skill: skill_from_keys(json.id, json.skill)
+                        .map_err(|err| context.error(err))?,
                     amount: json.amount,
                     lower: json.lower,
                 },
@@ -509,7 +511,8 @@ pub(super) fn decode_command(
             CommandRecord {
                 command: GameCommand::DecaySkill {
                     mobile: serial(&json.mobile)?,
-                    skill: json.skill,
+                    skill: skill_from_keys(json.id, json.skill)
+                        .map_err(|err| context.error(err))?,
                     amount: json.amount,
                     floor: json.floor,
                 },
@@ -713,6 +716,15 @@ pub(super) fn decode_command(
                         .amount
                         .ok_or_else(|| context.error("Owes command missing amount"))?;
                     SocialRelation::Owes(amount)
+                }
+                "KnownMurders" if json.score.is_none() && json.role.is_none() => {
+                    let count = json
+                        .amount
+                        .and_then(|amount| u16::try_from(amount).ok())
+                        .ok_or_else(|| {
+                            context.error("KnownMurders command without a count that fits")
+                        })?;
+                    SocialRelation::KnownMurders(count)
                 }
                 "TradesWith"
                     if json.score.is_none() && json.amount.is_none() && json.role.is_none() =>
@@ -965,7 +977,8 @@ pub(super) fn decode_command(
         | CommandKind::OpenRift
         | CommandKind::CloseRift
         | CommandKind::OpenRiftExit
-        | CommandKind::StandDescent) => labyrinth::decode(kind, payload, context)?,
+        | CommandKind::StandDescent
+        | CommandKind::ClearFloor) => labyrinth::decode(kind, payload, context)?,
         kind @ (CommandKind::DefineEssence
         | CommandKind::DefineMagicStone
         | CommandKind::SpawnEssenceDrop
@@ -974,6 +987,7 @@ pub(super) fn decode_command(
         | CommandKind::AdvanceEssenceTaming
         | CommandKind::RemoveEssence
         | CommandKind::CastEssenceActive
+        | CommandKind::CastInnateActive
         | CommandKind::ChargeFragmentStone
         | CommandKind::InspectFragmentStone
         | CommandKind::AssessAnnualTax

@@ -27,13 +27,13 @@ use crate::bodies::{self, BodyKind};
 use crate::creatures::mix;
 use crate::items::ItemType;
 use crate::targeting::{Picked, Purpose};
-use crate::{blacksmithy, containers, crafting, smelting, tester_box};
+use crate::{alchemy, blacksmithy, containers, crafting, smelting, tester_box};
 use crate::{state::ShardState, weight};
 
-/// Zero-based id of Lumberjacking.
-pub(crate) const LUMBERJACKING: u16 = 44;
-/// Zero-based id of Mining.
-pub(crate) const MINING: u16 = 45;
+/// Catalog id of `corte_madeira`, the lumberjack's skill (RFC-0046).
+pub(crate) const LUMBERJACKING: u16 = uo_types::skill_ids::CORTE_MADEIRA;
+/// Catalog id of `mineracao_comum`, the miner's skill (RFC-0046).
+pub(crate) const MINING: u16 = uo_types::skill_ids::MINERACAO_COMUM;
 /// Ticks one harvest takes: ModernUO's `EffectDelay` of 1.6 s at 20 ticks a second.
 pub(crate) const HARVEST_DELAY_TICKS: u64 = 32;
 /// Frames of a harvest's swing (ModernUO `HarvestSystem.DoHarvestingEffect`).
@@ -430,12 +430,13 @@ pub(crate) fn swing_sound(resource: Resource, mobile: Serial, tick: u64) -> u16 
 
 /// A tool a new character finds in its pack for a starting skill (ModernUO
 /// `CharacterCreation`): a pickaxe for Mining, a hatchet for Lumberjacking, a saw for
-/// Carpentry, a smith's hammer for Blacksmithy.
-pub(crate) const STARTER_TOOLS: [(u16, &str); 4] = [
+/// Carpentry, a smith's hammer for Blacksmithy, a mortar and pestle for Alchemy.
+pub(crate) const STARTER_TOOLS: [(u16, &str); 5] = [
     (MINING, "Pickaxe"),
     (LUMBERJACKING, "Hatchet"),
     (crafting::CARPENTRY, "Saw"),
     (blacksmithy::BLACKSMITH, blacksmithy::HAMMER),
+    (alchemy::ALCHEMY, alchemy::MORTAR),
 ];
 
 /// The built-in item types of gathering: the resources and the starter tools, defined when the
@@ -473,7 +474,8 @@ fn near(me: &MobileSnapshot, facet: Facet, pos: Point3D, range: u16) -> bool {
 impl ShardState {
     /// Defines `item_type` from [`metal_tiers::material_builtin_type`] (as a material prefab
     /// carrying orthogonal [`uo_ecsr::MaterialProps`]), or from [`builtin_type`], crafting's,
-    /// smelting's, alchemy's or the tester's box's built-in types, unless the world already has
+    /// smelting's, alchemy's, the tester's box's, the rift's or the Labyrinth catalog's (monster
+    /// parts) built-in types, unless the world already has
     /// it. Returns whether the type exists now.
     pub(crate) fn ensure_builtin_type(&mut self, item_type: &str) -> bool {
         if self.world.is_spawnable_item(item_type) {
@@ -499,11 +501,12 @@ impl ShardState {
         let Some(t) = builtin_type(item_type)
             .or_else(|| crafting::builtin_type(item_type))
             .or_else(|| smelting::builtin_type(item_type))
-            .or_else(|| crate::alchemy::builtin_type(item_type))
+            .or_else(|| alchemy::builtin_type(item_type))
             .or_else(|| tester_box::builtin_type(item_type))
             .or_else(|| crate::fragment::builtin_type(item_type))
             .or_else(|| crate::rift::builtin_type(item_type))
             .or_else(|| crate::lodes::builtin_type(item_type))
+            .or_else(|| crate::catalog::builtin_type(item_type))
         else {
             return false;
         };

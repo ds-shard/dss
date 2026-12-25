@@ -166,8 +166,8 @@ Each leaf uses the same fields:
 ### 4.1 Facets and coordinates
 
 - **Now:** `Facet` (Felucca 7168×4096, Trammel 7168×4096, Ilshenar 2304×1600, Malas 2560×2048, Tokuno 1448×1448, TerMur 1280×4096) and `Point3D { x: u16, y: u16, z: i8 }` in `uo-types`. Distances are Chebyshev (`chebyshev_distance`).
-- **Since the snapshot:** with `--rafdonia` the island is facet 0 (`open_rafdonia`, `crates/uo-world/src/boot.rs`). The Labyrinth's first floor is facet 1, the Crystal Cavern dug from `data/floors/`, with new tunnels each cycle (`crates/uo-world/src/floor1.rs`, RFC-0045), with its first rift's citadel apart on the same facet (`crates/uo-world/src/rift.rs`); its second is facet 2 and borrows Ilshenar's map (`crates/uo-world/src/floor2.rs`).
-- **Gaps:** floors 3 to 10, a map of its own for the second, and more than ghouls in the echo of a cycle's deaths (RFC-0040 §3).
+- **Since the snapshot:** with `--rafdonia` the island is facet 0 (`open_rafdonia`, `crates/uo-world/src/boot.rs`). The Labyrinth's first floor is facet 1, the Crystal Cavern dug from `data/floors/`, with new tunnels each cycle (`crates/uo-world/src/floor1.rs`, RFC-0045), with its first rift's citadel apart on the same facet (`crates/uo-world/src/rift.rs`); its second is facet 2, the open lands grown from `data/floors/` (`crates/uo-world/src/wilds.rs`).
+- **Gaps:** floors 3 to 10, a new shape of the second each cycle, and more than ghouls in the echo of a cycle's deaths (RFC-0040 §3).
 - **To decide:** the floors' and rifts' sizes, whether any are spherical (RFC-0031 §alternatives).
 
 ### 4.2 Client data
@@ -191,7 +191,7 @@ Each leaf uses the same fields:
 ### 4.5 Line of sight
 
 - **Now:** `los.rs`: symmetric 3D LOS (UOnyx, POL ordering), `EYE_HEIGHT` (16), `MAX_LOS_RANGE` (20).
-- **Gaps:** in `uo-world` the physical verbs ask for it (`throw`, `scrutinize`, `taunt`, `grapple`), an essence cast at somebody, and an aggressive creature before it picks a player: blows, speech and view ignore walls.
+- **Gaps:** in `uo-world` the physical verbs ask for it (`throw`, `scrutinize`, `taunt`, `grapple`), an essence cast at somebody (a creature's too), and an aggressive creature before it picks a player: blows, speech and view ignore walls.
 - **To decide:** which other actions require LOS (melee, seeing hidden), and whether view itself should.
 
 ### 4.6 Terrain cells, biomes and marks (planned)
@@ -308,7 +308,7 @@ Each leaf uses the same fields:
 
 ### 8.1 Spawning
 
-- **Now:** `CreatureSpawn` rules from config (name, body, hue, facet, home, range, count, temper, loot). Every `SPAWN_PERIOD` (200 ticks, 10 s) the spawner tops each rule up to its count, at most `MAX_SPAWNS_PER_TICK` (8) per tick. A rule counts creatures whose home, temper, facet, name and body match, so editing a rule leaves the old creatures alone. The new tile must be reachable from home (128-node check) or the creature appears at home. A home with no standable surface spawns nothing and warns. Without config, `uo-server` places default creatures near the birth tile. The Labyrinth's first floor is not topped up (RFC-0043 §5, `floor1.rs`): as a cycle starts, what the last one left loose goes and every rule of that floor rises at its full count, 8 a tick, and nobody comes back before the next cycle.
+- **Now:** `CreatureSpawn` rules from config (name, body, hue, facet, home, range, count, temper, loot). Every `SPAWN_PERIOD` (200 ticks, 10 s) the spawner tops each rule up to its count, at most `MAX_SPAWNS_PER_TICK` (8) per tick. A rule counts creatures whose home, temper, facet, name and body match, so editing a rule leaves the old creatures alone. The new tile must be reachable from home (128-node check) or the creature appears at home. A home with no standable surface spawns nothing and warns. Without config, `uo-server` places default creatures near the birth tile. The Labyrinth's first floor is not topped up (RFC-0043 §5, `floor1.rs`): as a cycle starts, what the last one left loose goes and every rule of that floor rises at its full count, 8 a tick, and nobody comes back before the next cycle. The second floor fills the same way when the ways down to it open, and its own expulsion empties it (`floor2.rs`).
 - **Kept:** `SpawnCreature` commands are logged; `Creature { home, range, temper }` is saved.
 - **To decide:** spawn regions instead of points; respawn delays; ecology (populations that grow, migrate, starve).
 
@@ -376,7 +376,7 @@ Each leaf uses the same fields:
 ### 10.4 Death, corpses, loot, resurrection
 
 - **Now:** `EcsrWorld::kill`: a creature goes into its corpse whole and is despawned; anyone else becomes a ghost (body `0x192`/`0x193`, hits 0, war mode off, death robe), with what it wore (except hair and backpack) and its backpack's contents moved into the corpse. Loot rolls fill a creature's corpse via `SpawnItemIn`. Corpses decay after `CORPSE_DECAY` (6,000 ticks, 5 min). A ghost within `ANKH_RANGE` of an `ankh` item is resurrected on its next step.
-- **Since the snapshot:** an explorer falls `Downed` on a knockout charge instead of dying, and dies for good without one; anybody's bandage gets it up (RFC-0033 §6, RFC-0043 §3, `crates/uo-world/src/knockout.rs`); an inn or the temple gives charges back (`inn_temple.rs`). It absorbs an essence with a double click and casts it by voice (`crates/uo-world/src/essences.rs`). A blacksmith mends worn metal gear for magic stones (RFC-0043 §4, `repairs.rs`). Said aloud, `throw`, `shove`, `scrutinize`, `leap` and `taunt` are physical verbs (RFC-0041 §3, `physical_verbs.rs`).
+- **Since the snapshot:** an explorer falls `Downed` on a knockout charge instead of dying, and dies for good without one; anybody's bandage gets it up (RFC-0033 §6, RFC-0043 §3, `crates/uo-world/src/knockout.rs`); an inn or the temple gives charges back (`inn_temple.rs`). It absorbs an essence with a double click and casts it by voice (`crates/uo-world/src/essences.rs`); the Labyrinth's creatures cast theirs in a fight (`creature_casts.rs`). A blacksmith mends worn metal gear for magic stones (RFC-0043 §4, `repairs.rs`). Said aloud, `throw`, `shove`, `scrutinize`, `leap` and `taunt` are physical verbs (RFC-0041 §3, `physical_verbs.rs`).
 - **Gaps:** no resurrection spells, no insurance or bless (healers came with RFC-0026 §5, murder counts and corpse-looting crimes with RFC-0027).
 - **To decide:** skill or stat loss on a fall.
 
@@ -401,8 +401,8 @@ Each leaf uses the same fields:
 
 ### 11.4 Status and notoriety
 
-- **Now:** `0x11` status on request and after changes (RFC-0016); `0x34` request; names and paperdolls. `Notoriety` (Innocent, Ally, CanBeAttacked, Criminal, Enemy, Murderer, Invulnerable) is stored in `WarMode.notoriety` and sent in `0x22`, `0x77`, `0x78`.
-- **Gaps:** notoriety never changes (no criminal flagging, no murders, no guards).
+- **Now:** `0x11` status on request and after changes (RFC-0016); `0x34` request; names and paperdolls. `Notoriety` (Innocent, Ally, CanBeAttacked, Criminal, Enemy, Murderer, Invulnerable) is computed for each viewer by the law planner (`law.rs`, RFC-0027), from what that viewer saw (RFC-0038 "Built so far"), and sent in `0x22`, `0x77`, `0x78`. Guards come when called in Rafdonia (`guards.rs`).
+- **Kept:** murders each person knows of (`KnownMurders`); crimes and fights only in memory.
 
 ---
 

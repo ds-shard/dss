@@ -10,7 +10,7 @@
 use super::*;
 use crate::components::{
     AbsorbedEssence, DOWNED_TICKS, ESSENCE_TAMING_MAX, EssenceColor, EssenceDrop, EssenceProps,
-    ExplorerProgress, FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, MagicStone,
+    ExplorerProgress, FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, MagicStone, grade_rank,
 };
 
 /// How long an explorer must wait between essence active casts: 2 seconds at 20 Hz.
@@ -82,7 +82,7 @@ struct ReadyCast {
 /// Grade 9 costs `2`, grade 8 costs `3`, ..., grade 1 costs `10`.
 #[must_use]
 pub const fn essence_cast_soul_cost(props: EssenceProps) -> u16 {
-    2 + GRADE_LOWEST.saturating_sub(props.grade) as u16
+    1 + grade_rank(props.grade) as u16
 }
 
 /// Drift odds out of [`ESSENCE_TAMING_MAX`] for an essence at `taming_progress`.
@@ -144,13 +144,32 @@ const fn effective_color(color: EssenceColor, active_slot: u8) -> EssenceColor {
 /// does not drift; `0` for a power that strikes nobody.
 #[must_use]
 pub const fn essence_strike_damage(props: EssenceProps, active_slot: u8) -> u16 {
-    let tier = (GRADE_LOWEST.saturating_sub(props.grade) as u16).saturating_add(1);
-    match effective_color(props.color, active_slot) {
+    strike_damage(effective_color(props.color, active_slot), props.grade)
+}
+
+/// How far above the lowest an essence of `grade` is ([`grade_rank`]): `1` for grades 10 and 9,
+/// `9` for grade 1.
+const fn tier_of(grade: u8) -> u16 {
+    grade_rank(grade) as u16
+}
+
+/// Hits a strike of `color`, already expanded ([`effective_color`]), takes at `grade`.
+const fn strike_damage(color: EssenceColor, grade: u8) -> u16 {
+    let tier = tier_of(grade);
+    match color {
         EssenceColor::Green | EssenceColor::Black => 4 + tier * 2,
         EssenceColor::Yellow => 5 + tier * 2,
         EssenceColor::White => 6 + tier * 3,
         EssenceColor::Red | EssenceColor::Rainbow => 7 + tier * 3,
         EssenceColor::Blue => 0,
+    }
+}
+
+/// Hits a strike of `color` gives its caster back at `grade`.
+const fn siphon(color: EssenceColor, grade: u8) -> u16 {
+    match color {
+        EssenceColor::Black => 2 + tier_of(grade),
+        _ => 0,
     }
 }
 
@@ -195,7 +214,7 @@ impl EcsrWorld {
     /// Defines `item_type`, an item type of magic stones of `grade` (RFC-0033 §3.1).
     ///
     /// # Errors
-    /// [`EcsrError::InvalidPrefab`] for a grade outside `1..=9`, and the errors of
+    /// [`EcsrError::InvalidPrefab`] for a grade outside `1..=10`, and the errors of
     /// [`Self::define_item_type`].
     pub fn define_magic_stone(
         &mut self,
@@ -228,6 +247,14 @@ impl EcsrWorld {
         self.world
             .entity_from_id(*id)
             .try_get::<&EssenceProps>(|props| *props)
+    }
+
+    /// The name of the kind essence `serial` is of (`Essence_Goblin_Green`), if it is an essence.
+    #[must_use]
+    pub fn essence_kind(&self, serial: Serial) -> Option<String> {
+        self.essence_props(serial)?;
+        let id = self.by_serial.get(&serial)?;
+        self.prefab_name_of(self.world.entity_from_id(*id))
     }
 
     /// The essence still to be absorbed that `serial` is, if it is one: when it fades. It may
@@ -493,7 +520,7 @@ impl EcsrWorld {
             let Some(props) = self.essence_props(essence) else {
                 continue;
             };
-            let tier = u16::from(GRADE_LOWEST.saturating_sub(props.grade)).saturating_add(1);
+            let tier = tier_of(props.grade);
             match props.color {
                 EssenceColor::Green => {
                     bonus.damage_min = bonus.damage_min.saturating_add(tier);
@@ -550,6 +577,122 @@ impl EcsrWorld {
             && self
                 .player_character(who)
                 .is_none_or(|character| character.online)
+    }
+
+    /// Refuses a strike of `caster`, that stands as `me`, at whoever no essence of its reaches.
+    fn require_strikable(
+        &self,
+        caster: Serial,
+        me: &MobileSnapshot,
+        who: Serial,
+    ) -> Result<(), EcsrError> {
+        if who == caster {
+            return Err(EcsrError::SelfTarget(caster));
+        }
+        let target_snap = self.mobile_snapshot(who)?;
+        if target_snap.notoriety == Notoriety::Invulnerable {
+            return Err(EcsrError::Invulnerable(who));
+        }
+        if !self.essence_can_reach(who) {
+            return Err(DungeonRefusal::EssenceCastInvalidTarget {
+                explorer: caster,
+                target: who,
+            }
+            .into());
+        }
+        if target_snap.facet != me.facet
+            || target_snap.pos.chebyshev_distance(me.pos) > ESSENCE_CAST_RANGE
+        {
+            return Err(EcsrError::OutOfReach {
+                attacker: caster,
+                defender: who,
+            });
+        }
+        Ok(())
+    }
+
+    /// Whether [`Self::cast_innate_active`] would land this cast now.
+    ///
+    /// # Errors
+    /// Whatever the cast would be refused for.
+    pub fn check_innate_cast(
+        &self,
+        creature: Serial,
+        color: EssenceColor,
+        grade: u8,
+        target: Serial,
+    ) -> Result<(), EcsrError> {
+        self.require_mobile(creature)?;
+        if self.creature(creature).is_none() {
+            return Err(EcsrError::InvalidFact(format!("{creature} is no creature")));
+        }
+        if !(GRADE_HIGHEST..=GRADE_LOWEST).contains(&grade) || essence_active_is_utility(color, 0) {
+            return Err(EcsrError::InvalidFact(format!(
+                "no creature strikes with a {color:?} essence of grade {grade}"
+            )));
+        }
+        if self.vitals_of(creature)?.hits == 0 {
+            return Err(EcsrError::Dead(creature));
+        }
+        let me = self.mobile_snapshot(creature)?;
+        self.require_strikable(creature, &me, target)
+    }
+
+    /// `creature` strikes `target` at tick `now` with the power its kind is made of (RFC-0033
+    /// §3.3): what the first active of an essence of `color` and `grade` does. It is its own
+    /// power, so it pays no soul for it and never drifts. Returns the corpse, if one is left.
+    ///
+    /// # Errors
+    /// Refuses, and changes nothing, if `creature` is no living creature, no essence of that
+    /// color and grade strikes, or `target` is out of range or beyond the reach of an essence.
+    pub fn cast_innate_active(
+        &mut self,
+        creature: Serial,
+        color: EssenceColor,
+        grade: u8,
+        target: Serial,
+        now: u64,
+    ) -> Result<Option<Serial>, EcsrError> {
+        self.check_innate_cast(creature, color, grade, target)?;
+        let color = effective_color(color, 0);
+        let damage = strike_damage(color, grade);
+        let (_, corpse) =
+            self.land_strike(creature, target, damage, color == EssenceColor::Green, now)?;
+        let heal = siphon(color, grade);
+        if heal > 0 {
+            self.regenerate(creature, heal, 0, 0)?;
+        }
+        Ok(corpse)
+    }
+
+    /// `caster`'s essence takes `damage` hits from `struck`, which falls with none left and is
+    /// else poisoned if the essence is `poisonous` and no poison is in it yet. Returns whether
+    /// this poisoned it, and the corpse, if one is left.
+    fn land_strike(
+        &mut self,
+        caster: Serial,
+        struck: Serial,
+        damage: u16,
+        poisonous: bool,
+        now: u64,
+    ) -> Result<(bool, Option<Serial>), EcsrError> {
+        let left = self.vitals_of(struck)?.hits.saturating_sub(damage);
+        self.set_hits(struck, left)?;
+        if left == 0 {
+            let wake = now.saturating_add(DOWNED_TICKS);
+            let gone = !self.is_explorer(struck)
+                || matches!(
+                    self.knock_out(struck, Some(caster), now, wake)?,
+                    KnockoutOutcome::Permadead
+                );
+            let corpse = if gone { Some(self.kill(struck)?) } else { None };
+            return Ok((false, corpse));
+        }
+        if poisonous && self.poison_of(struck).is_none() {
+            self.poison(struck, 0)?;
+            return Ok((true, None));
+        }
+        Ok((false, None))
     }
 
     /// Whether [`Self::cast_essence_active`] would land this cast now. The shard asks before
@@ -632,28 +775,7 @@ impl EcsrWorld {
         } else {
             let who =
                 target.ok_or(DungeonRefusal::EssenceCastTargetRequired { explorer, essence })?;
-            if who == explorer {
-                return Err(EcsrError::SelfTarget(explorer));
-            }
-            let target_snap = self.mobile_snapshot(who)?;
-            if target_snap.notoriety == Notoriety::Invulnerable {
-                return Err(EcsrError::Invulnerable(who));
-            }
-            if !self.essence_can_reach(who) {
-                return Err(DungeonRefusal::EssenceCastInvalidTarget {
-                    explorer,
-                    target: who,
-                }
-                .into());
-            }
-            if target_snap.facet != caster_snap.facet
-                || target_snap.pos.chebyshev_distance(caster_snap.pos) > ESSENCE_CAST_RANGE
-            {
-                return Err(EcsrError::OutOfReach {
-                    attacker: explorer,
-                    defender: who,
-                });
-            }
+            self.require_strikable(explorer, &caster_snap, who)?;
             who
         };
         Ok(ReadyCast {
@@ -699,7 +821,7 @@ impl EcsrWorld {
         progress.soul_power -= soul_cost;
         self.set_component(explorer, id, SnapshotComponent::ExplorerProgress(progress));
 
-        let tier = u16::from(GRADE_LOWEST.saturating_sub(props.grade)).saturating_add(1);
+        let tier = u16::from(grade_rank(props.grade));
         let drifted = essence_will_drift(explorer, essence, absorbed.taming_progress, now);
         let eff = effective_color(props.color, active_slot);
 
@@ -707,7 +829,7 @@ impl EcsrWorld {
         let (base_heal, base_stam, base_recoil, applies_poison, cures_poison) = match eff {
             EssenceColor::Green => (0, 0, 2, true, false),
             EssenceColor::Yellow => (0, 0, 2, false, false),
-            EssenceColor::Black => (2 + tier, 0, 2, false, false),
+            EssenceColor::Black => (siphon(eff, props.grade), 0, 2, false, false),
             EssenceColor::White | EssenceColor::Red | EssenceColor::Rainbow => {
                 (0, 0, 3, false, false)
             }
@@ -726,26 +848,8 @@ impl EcsrWorld {
             } else {
                 base_damage
             };
-            let target_hits = self.vitals_of(recipient)?.hits;
-            let left = target_hits.saturating_sub(damage);
-            self.set_hits(recipient, left)?;
-            if left == 0 {
-                if self.is_explorer(recipient) {
-                    if let KnockoutOutcome::Permadead = self.knock_out(
-                        recipient,
-                        Some(explorer),
-                        now,
-                        now.saturating_add(DOWNED_TICKS),
-                    )? {
-                        corpse = Some(self.kill(recipient)?);
-                    }
-                } else {
-                    corpse = Some(self.kill(recipient)?);
-                }
-            } else if applies_poison && !drifted && self.poison_of(recipient).is_none() {
-                self.poison(recipient, 0)?;
-                poisoned = true;
-            }
+            (poisoned, corpse) =
+                self.land_strike(explorer, recipient, damage, applies_poison && !drifted, now)?;
         }
 
         if base_heal > 0 {
@@ -1176,11 +1280,11 @@ mod tests {
     #[test]
     fn a_magic_stone_type_has_a_grade_and_its_piles_count() {
         let (mut w, _) = world();
-        for grade in [0, 10] {
+        for grade in [0, 11] {
             let refused = w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), grade);
             assert!(refused.is_err(), "grade {grade}");
         }
-        w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), 9)
+        w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), 10)
             .unwrap_or_else(|e| panic!("define: {e}"));
         assert!(w.is_item_type("MagicStone"));
         assert!(w.is_spawnable_item("MagicStone"));

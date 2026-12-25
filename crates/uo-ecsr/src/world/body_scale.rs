@@ -110,7 +110,7 @@ const _: () = assert!(BodyScale::DEFAULT.0 == BODY_SCALE_DEFAULT);
 mod tests {
     use uo_types::{
         BODY_SCALE_DEFAULT, BODY_SCALE_GIANT_THRESHOLD, BODY_SCALE_MAX, BODY_SCALE_MIN,
-        BODY_SCALE_TINY_THRESHOLD, Direction, Facet, Point3D,
+        BODY_SCALE_TINY_THRESHOLD, Direction, Facet, Point3D, SizeCategory,
     };
 
     use super::*;
@@ -124,13 +124,13 @@ mod tests {
         assert_eq!(BodyScale::new(999).pct(), BODY_SCALE_MAX);
 
         let tiny = BodyScale::new(BODY_SCALE_TINY_THRESHOLD - 1);
-        assert!(tiny.is_tiny());
+        assert_eq!(tiny.category(), SizeCategory::Tiny);
         assert!(!tiny.is_giant());
         assert_eq!(tiny.melee_reach(), 1);
         assert_eq!(tiny.noise_multiplier_bps(), 7_400);
 
         let normal = BodyScale::new(BODY_SCALE_DEFAULT);
-        assert!(!normal.is_tiny());
+        assert_eq!(normal.category(), SizeCategory::Medium);
         assert!(!normal.is_giant());
         assert_eq!(normal.melee_reach(), 1);
         assert_eq!(normal.noise_multiplier_bps(), 10_000);
@@ -141,7 +141,7 @@ mod tests {
 
         let giant = BodyScale::new(BODY_SCALE_GIANT_THRESHOLD + 1);
         assert!(giant.is_giant());
-        assert!(!giant.is_tiny());
+        assert_eq!(giant.category(), SizeCategory::Giant);
         assert_eq!(giant.melee_reach(), 2);
         assert_eq!(giant.noise_multiplier_bps(), 13_600);
     }
@@ -181,6 +181,14 @@ mod tests {
             .move_mobile(m, Direction::East, false)
             .expect("135 passes");
         assert_eq!(after.pos, Point3D::new(101, 100, 0));
+
+        // Whoever grows inside one can still walk on, and out.
+        world.set_body_scale(m, 200).expect("grown inside");
+        let out = world.move_mobile(m, Direction::East, false);
+        assert_eq!(out.expect("walks on").pos, Point3D::new(102, 100, 0));
+        world
+            .set_mobile_position(m, Facet::Felucca, Point3D::new(101, 100, 0))
+            .expect("back");
 
         // Tiny (<75) passes deeper into the narrow passage.
         world.set_body_scale(m, 70).expect("set tiny");

@@ -232,6 +232,15 @@ fn actor_is_the_mobile_that_acts() {
             mobile,
         ),
         (
+            GameCommand::CastInnateActive {
+                creature: mobile,
+                color: EssenceColor::Green,
+                grade: 9,
+                target: biter,
+            },
+            mobile,
+        ),
+        (
             GameCommand::InspectFragmentStone {
                 mobile,
                 stone: biter,
@@ -257,6 +266,9 @@ fn actor_is_the_mobile_that_acts() {
         },
         GameCommand::StandDescent {
             at: Point3D::new(1, 1, 0),
+        },
+        GameCommand::ClearFloor {
+            facet: Facet::Trammel,
         },
         GameCommand::ExpelFloor {
             facet: Facet::Trammel,
