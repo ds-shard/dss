@@ -299,8 +299,9 @@ pub(crate) struct Work {
     pub facet: Facet,
     /// The tile.
     pub pos: Point3D,
-    /// The vein a cycle laid (`lodes.rs`), or `None` when the units come from the tile's bank.
-    pub vein: Option<Serial>,
+    /// The vein a cycle laid (`lodes.rs`) or the piece of a barrier (`rubble.rs`) that is struck;
+    /// `None` when the units come from the tile's bank.
+    pub struck: Option<Serial>,
     /// The tick it is done.
     pub done_at: u64,
 }
@@ -486,7 +487,9 @@ impl ShardState {
                 .apply_command(crate::floor1::magic_stone_type())
                 .is_ok();
         }
-        if let Some((t, props)) = crate::metal_tiers::material_builtin_type(item_type) {
+        if let Some((t, props)) = crate::metal_tiers::material_builtin_type(item_type)
+            .or_else(|| crate::rubble::builtin_type(item_type))
+        {
             return self
                 .apply_command(GameCommand::DefineMaterialPrefab {
                     name: t.item_type,
@@ -593,6 +596,19 @@ impl ShardState {
             && (resource == Resource::Ore || self.wields(own, tool))
     }
 
+    /// Swings the tool: the player's animation and the sound.
+    async fn swing_tool(&mut self, me: &MobileSnapshot, resource: Resource) {
+        if BodyKind::of(me.body) == BodyKind::Human {
+            let swing = bodies::Animation {
+                action: resource.definition().action,
+                frames: SWING_FRAMES,
+            };
+            self.animate(me, swing).await;
+        }
+        let sound = swing_sound(resource, me.serial, self.tick);
+        self.play_sound(me, sound).await;
+    }
+
     /// What the player picked with a harvest tool, as a tile: a land tile is looked up in the
     /// map, so without client data only statics can be gathered from; with it, a static must
     /// stand on the tile picked.
@@ -632,8 +648,8 @@ impl ShardState {
     }
 
     /// The player picked where to gather with `tool`: the tile must give `resource`, or be a
-    /// laid vein's, lie within reach and hold enough. Then the swing starts and the work is
-    /// timed.
+    /// laid vein's, lie within reach and hold enough; or it is a piece of a barrier within reach,
+    /// which any of the tools breaks. Then the swing starts and the work is timed.
     pub(crate) async fn harvest_target(
         &mut self,
         session: SessionId,
@@ -651,7 +667,7 @@ impl ShardState {
         let Ok(me) = self.world.mobile_snapshot(own) else {
             return;
         };
-        let (spot, vein) = match picked {
+        let (spot, struck) = match picked {
             Picked::Ground { pos, graphic } => {
                 let tile = self.picked_tile(me.facet, pos, graphic);
                 let island_rock = |tile| {
@@ -661,7 +677,11 @@ impl ShardState {
                 let given = tile.is_some_and(|tile| gives(resource, tile) || island_rock(tile));
                 (given.then_some(pos), None)
             }
-            Picked::Object(item) => (self.picked_vein(resource, me.facet, item), Some(item)),
+            Picked::Object(item) => {
+                let barrier = self.barrier(item).filter(|&(facet, _)| facet == me.facet);
+                let vein = || self.picked_vein(resource, me.facet, item);
+                (barrier.map(|(_, at)| at).or_else(vein), Some(item))
+            }
         };
         let Some(pos) = spot else {
             self.tell(session, def.bad_target).await;
@@ -671,7 +691,8 @@ impl ShardState {
             self.tell(session, "That is too far away.").await;
             return;
         }
-        if self.units_left(resource, me.facet, pos, vein) < def.per_harvest {
+        let gathers = !struck.is_some_and(|item| self.world.is_barrier(item));
+        if gathers && self.units_left(resource, me.facet, pos, struck) < def.per_harvest {
             self.tell(session, def.none_here).await;
             return;
         }
@@ -686,20 +707,12 @@ impl ShardState {
                 resource,
                 facet: me.facet,
                 pos,
-                vein,
+                struck,
                 done_at: self.tick.saturating_add(HARVEST_DELAY_TICKS),
             },
         );
         debug!(%own, ?resource, ?pos, done_at, "harvesting");
-        if BodyKind::of(me.body) == BodyKind::Human {
-            let swing = bodies::Animation {
-                action: def.action,
-                frames: SWING_FRAMES,
-            };
-            self.animate(&me, swing).await;
-        }
-        self.play_sound(&me, swing_sound(resource, own, self.tick))
-            .await;
+        self.swing_tool(&me, resource).await;
     }
 
     /// Finishes the harvests done this tick: the player must be alive, still have its tool,
@@ -715,7 +728,9 @@ impl ShardState {
                 Finished::MovedAway => def.moved_away,
                 Finished::Taken => def.taken,
                 Finished::Failed => def.fail,
-                Finished::PackFull if work.vein.is_some() => {
+                Finished::Struck { stands: true } => continue,
+                Finished::Struck { stands: false } => "You break it, and the way is clear.",
+                Finished::PackFull if work.struck.is_some() => {
                     "Your backpack is full, so the ore stays in the vein."
                 }
                 Finished::PackFull => def.pack_full,
@@ -750,12 +765,21 @@ impl ShardState {
             return Finished::MovedAway;
         }
         let tick = self.tick;
-        if self.units_left(work.resource, work.facet, work.pos, work.vein) < def.per_harvest {
+        if let Some(piece) = work.struck.filter(|&item| self.world.is_barrier(item)) {
+            let stands = self.strike_barrier(own, piece).await;
+            if stands {
+                let done_at = tick.saturating_add(HARVEST_DELAY_TICKS);
+                self.harvesting.begin(own, Work { done_at, ..work });
+                self.swing_tool(&me, work.resource).await;
+            }
+            return Finished::Struck { stands };
+        }
+        if self.units_left(work.resource, work.facet, work.pos, work.struck) < def.per_harvest {
             return Finished::Taken;
         }
         let metal = match work.resource {
             Resource::Ore => {
-                let vein = match work.vein {
+                let vein = match work.struck {
                     Some(vein) => self.vein(vein).map(|(tier, ..)| tier),
                     None => {
                         let (_, _, bx, by) = key(work.resource, work.facet, work.pos);
@@ -791,7 +815,7 @@ impl ShardState {
         let spot = Serial::new(own.raw() ^ (tick as u32));
         let at = gump.map_or(Point3D::new(44, 65, 0), |gump| gump.default_spot(spot));
         // The laid vein first: if it gives nothing up, nothing is gathered.
-        if let Some(vein) = work.vein
+        if let Some(vein) = work.struck
             && !self.consume(own, vein).await
         {
             return Finished::Gone;
@@ -807,7 +831,7 @@ impl ShardState {
         let Ok(Some(stack)) = gathered else {
             return Finished::Gone;
         };
-        if work.vein.is_none() {
+        if work.struck.is_none() {
             self.harvesting
                 .take(work.resource, work.facet, work.pos, def.per_harvest, tick);
         }
@@ -855,6 +879,8 @@ enum Finished {
     MovedAway,
     /// The bank emptied meanwhile.
     Taken,
+    /// It struck a piece of a barrier, which still stands and is struck again, or broke.
+    Struck { stands: bool },
     /// The skill check failed.
     Failed,
     /// The backpack could not hold the units; they are lost.

@@ -51,6 +51,7 @@ impl ShardState {
         };
         let rules = self.config.creatures.iter();
         let risen = risen_by(
+            &self.world,
             self.config.terrain.as_deref(),
             rules.filter(|rule| rises_on(2, &self.config, rule)),
             since,

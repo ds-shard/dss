@@ -480,15 +480,16 @@ impl EcsrWorld {
         Ok(expelled)
     }
 
-    /// What lies loose on the ground of `facet`, corpses and terrain marks too, by serial: all
-    /// but portals and things of [`FIXED_WEIGHT`].
+    /// What a cycle leaves on the ground of `facet`, corpses, terrain marks and pieces of
+    /// barriers too, by serial: all but portals and other things of [`FIXED_WEIGHT`].
     #[must_use]
     pub fn loose_on(&self, facet: Facet) -> Vec<Serial> {
         let loose = |item: &Serial| {
             self.lookup_id(*item).is_ok_and(|id| {
                 let item = self.world.entity_from_id(id);
                 !item.has(PortalGate::id())
-                    && item.try_get::<&Weight>(|w| w.0) != Some(FIXED_WEIGHT)
+                    && (item.owns(Barrier::id())
+                        || item.try_get::<&Weight>(|w| w.0) != Some(FIXED_WEIGHT))
             })
         };
         let mut lay = self.items_in_range(facet, Point3D::new(0, 0, 0), u16::MAX);

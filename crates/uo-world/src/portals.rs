@@ -15,6 +15,7 @@ use crate::cavern;
 use crate::creatures::mix;
 use crate::floor1::FLOOR1_HOME;
 use crate::rift::{CITADEL, CITADEL_SPREAD};
+use crate::rubble::way_round;
 use crate::state::ShardState;
 use crate::wilds;
 
@@ -87,8 +88,8 @@ impl ShardState {
             if let Some(land) = floor.land {
                 self.lay_floor1(land);
             }
-            self.mark_narrow1(floor.narrow);
             self.clear_floor1().await;
+            self.build_floor1(floor.built);
             // Before the veins, which keep off a tile with an item on it.
             self.ensure_monument();
             if let Some((_, cycle)) = self.world.active_cycle() {
@@ -241,7 +242,7 @@ impl ShardState {
                 let z = terrain.walk_height(floor, x, y, home.z).ok()??;
                 let at = Point3D::new(x, y, z);
                 // The next tunnel may be a few tiles away and a long walk.
-                let way = terrain.find_path(floor, at, home, ARRIVAL_NODES).ok()?;
+                let way = way_round(&self.world, terrain, floor, (at, home), ARRIVAL_NODES);
                 way.map(|_| at)
             })
             .unwrap_or(home)

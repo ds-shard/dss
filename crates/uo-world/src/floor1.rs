@@ -38,6 +38,7 @@ use crate::cavern::{self, Chamber};
 use crate::config::ShardConfig;
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK, mix};
 use crate::metal_tiers::MetalTier;
+use crate::rubble::{self, Heap};
 use crate::state::ShardState;
 
 /// `p0`, the drop chance of a species' first kill, in hundredths of a percent: 1%.
@@ -69,8 +70,17 @@ struct Floor {
     /// The cavern from its north-west corner on, the citadel apart to the east, and void around
     /// both.
     land: DungeonFacet,
+    /// What it holds besides.
+    built: Built,
+}
+
+/// What the map of a floor does not tell.
+#[derive(Default)]
+pub(crate) struct Built {
     /// Its narrow passages (RFC-0041 §1).
     narrow: Vec<NarrowPassage>,
+    /// What lies where its tunnels fell in (RFC-0040 §1).
+    heaps: Vec<Heap>,
 }
 
 /// Digs the first floor from `seed`.
@@ -91,7 +101,7 @@ fn dig(seed: u64) -> io::Result<Floor> {
     };
     let (width, height) = FLOOR1.dimensions();
     let mut land = DungeonFacet::new(width, height);
-    let mut narrow = Vec::new();
+    let mut built = Built::default();
     for (at, plan) in [
         (BlockPos::new(0, 0), cavern::plan()),
         (CITADEL_BLOCK, DungeonManifest::from_toml(CITADEL)),
@@ -99,12 +109,13 @@ fn dig(seed: u64) -> io::Result<Floor> {
         let dungeon = build(plan)?;
         let (west, north) = at.origin();
         let passages = dungeon.narrow_passage_rects().into_iter();
-        narrow.extend(passages.map(|(x0, y0, x1, y1)| {
+        built.narrow.extend(passages.map(|(x0, y0, x1, y1)| {
             NarrowPassage::rect(west + x0, north + y0, west + x1, north + y1)
         }));
+        built.heaps.extend(rubble::heaps(&dungeon, at.origin()));
         land = land.place(at, dungeon).map_err(|err| invalid(&err))?;
     }
-    Ok(Floor { land, narrow })
+    Ok(Floor { land, built })
 }
 
 /// The land of facet 1, dug from `seed`.
@@ -115,14 +126,14 @@ pub(crate) fn map(seed: u64) -> io::Result<DungeonFacet> {
     dig(seed).map(|floor| floor.land)
 }
 
-/// `terrain` with the first floor dug from `seed`, and the floor's narrow passages.
+/// `terrain` with the first floor dug from `seed`, and what the map does not tell of the floor.
 ///
 /// # Errors
 /// As [`dig`].
-fn dug(terrain: &ClientData, seed: u64) -> io::Result<(Arc<ClientData>, Vec<NarrowPassage>)> {
-    let Floor { land, narrow } = dig(seed)?;
+fn dug(terrain: &ClientData, seed: u64) -> io::Result<(Arc<ClientData>, Built)> {
+    let Floor { land, built } = dig(seed)?;
     let land = terrain.with_land(FLOOR1, Arc::new(land));
-    land.map(|land| (Arc::new(land), narrow))
+    land.map(|land| (Arc::new(land), built))
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}")))
 }
 
@@ -132,8 +143,8 @@ pub(crate) struct NextFloor {
     pub(crate) seed: u64,
     /// The shard's land with it.
     pub(crate) land: Option<Arc<ClientData>>,
-    /// Its narrow passages.
-    pub(crate) narrow: Vec<NarrowPassage>,
+    /// What the map does not tell of it.
+    pub(crate) built: Built,
 }
 
 /// What the last cycle's floor was dug from ([`uo_ecsr::LabyrinthCycle::floor1_seed`]); 0
@@ -176,11 +187,11 @@ impl ShardState {
             for nth in 0..TRIES {
                 let seed = mix(shard ^ nth).max(1);
                 match dug(opened, seed) {
-                    Ok((land, narrow)) => {
+                    Ok((land, built)) => {
                         return NextFloor {
                             seed,
                             land: Some(land),
-                            narrow,
+                            built,
                         };
                     }
                     Err(err) => warn!(cycle_id, seed, %err, "a shape of the first floor refused"),
@@ -193,13 +204,16 @@ impl ShardState {
         NextFloor {
             seed: 0,
             land,
-            narrow: opened.map_or_else(Vec::new, |floor| floor.narrow),
+            built: opened.map_or_else(Built::default, |floor| floor.built),
         }
     }
 
-    /// The narrow passages of the first floor are `narrow` until the next cycle (a logged
-    /// `SetNarrowPassages`): no giant goes through one.
-    pub(crate) fn mark_narrow1(&mut self, narrow: Vec<NarrowPassage>) {
+    /// The first floor is `built` like this until the next cycle: no giant goes through its narrow
+    /// passages (a logged `SetNarrowPassages`), and nobody past where its tunnels fell in until
+    /// they are cleared. What the last cycle left on its ground is gone by now.
+    pub(crate) fn build_floor1(&mut self, built: Built) {
+        let Built { narrow, heaps } = built;
+        self.raise_heaps(FLOOR1, heaps);
         let standing = self.world.narrow_passages().into_iter();
         let standing = standing.filter(|&(_, facet, _)| facet == FLOOR1);
         let standing: BTreeSet<NarrowPassage> = standing.map(|(.., passage)| passage).collect();
@@ -354,6 +368,7 @@ pub(crate) fn rises_with_a_cycle(config: &ShardConfig, rule: &CreatureSpawn) -> 
 /// every rule in order, the first [`MAX_SPAWNS_PER_TICK`] rise at once, the next ones a
 /// tick later, and so on until all have. How many live has no part in it.
 pub(crate) fn risen_by<'a>(
+    world: &EcsrWorld,
     terrain: Option<&ClientData>,
     rules: impl Iterator<Item = &'a CreatureSpawn>,
     since: u64,
@@ -370,7 +385,7 @@ pub(crate) fn risen_by<'a>(
         .filter_map(|(place, rule)| {
             let home = creatures::standable_home(terrain, rule)?;
             let seed = mix(mix(tick) ^ place as u64);
-            Some(creatures::birth(terrain, rule, home, seed))
+            Some(creatures::birth(world, terrain, rule, home, seed))
         })
         .collect()
 }
@@ -441,6 +456,7 @@ impl ShardState {
         let echo = echo(&self.world, cycle.cycle_id);
         let rules = &self.config.creatures;
         let risen = risen_by(
+            &self.world,
             self.config.terrain.as_deref(),
             rules
                 .iter()

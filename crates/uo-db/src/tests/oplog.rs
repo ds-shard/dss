@@ -768,6 +768,16 @@ fn malformed_command_rows_are_errors_that_name_the_row() -> Result<(), DbError> 
             r#"{"facet":1,"passages":[[11,20,10,30]],"result":"ok"}"#,
             "edges the wrong way round",
         ),
+        (
+            "353",
+            r#"{"item_type":"FallenRock","facet":9,"tiles":[],"result":"ok"}"#,
+            "unknown facet 9",
+        ),
+        (
+            "353",
+            r#"{"item_type":"FallenRock","facet":1,"tiles":[[1,2]],"result":"ok"}"#,
+            "malformed payload",
+        ),
     ];
     for (kind, json, expected) in planted {
         let db = WorldDb::open_in_memory()?;

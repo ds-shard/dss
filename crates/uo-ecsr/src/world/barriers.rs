@@ -2,6 +2,8 @@
 //! of its own, made of something, so whatever breaks matter clears the way
 //! ([`EcsrWorld::apply_stimulus`]).
 
+use std::collections::BTreeSet;
+
 use super::*;
 
 impl EcsrWorld {
@@ -57,6 +59,18 @@ impl EcsrWorld {
         self.entity_tile(piece).ok().map(|(_, at)| at)
     }
 
+    /// The tiles of `facet` with a barrier on them.
+    #[must_use]
+    pub fn barriers(&self, facet: Facet) -> BTreeSet<(u16, u16)> {
+        let mut tiles = BTreeSet::new();
+        self.queries.barriers.each_entity(|piece, (_, at)| {
+            if self.facet_of_entity(piece.id()) == Some(facet) {
+                tiles.insert((at.0.x, at.0.y));
+            }
+        });
+        tiles
+    }
+
     /// Whether a barrier stands between `from` and `to`, neither of them included.
     #[must_use]
     pub fn barred_between(&self, facet: Facet, from: Point3D, to: Point3D) -> bool {
@@ -95,6 +109,8 @@ mod tests {
         let sees = |world: &EcsrWorld, to| {
             !world.barred_between(Facet::Felucca, Point3D::new(100, 100, 0), to)
         };
+        assert_eq!(world.barriers(Facet::Felucca), BTreeSet::from([(101, 100)]));
+        assert!(world.barriers(Facet::Trammel).is_empty());
         assert!(sees(&world, AT), "the rock itself is seen");
         assert!(!sees(&world, past));
         assert!(!world.barred_between(Facet::Trammel, Point3D::new(100, 100, 0), past));
@@ -123,6 +139,7 @@ mod tests {
         assert!(!world.contains(rock), "it breaks in the end");
         assert_eq!(step(&world).expect("the way is clear"), AT);
         assert!(sees(&world, past));
+        assert!(world.barriers(Facet::Felucca).is_empty());
     }
 
     #[test]

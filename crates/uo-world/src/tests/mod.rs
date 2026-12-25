@@ -52,6 +52,7 @@ mod portals;
 mod repairs;
 mod rescue;
 mod rift;
+mod rubble;
 mod session;
 mod sky;
 mod stables;
