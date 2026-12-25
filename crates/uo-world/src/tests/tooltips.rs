@@ -175,6 +175,7 @@ async fn an_item_says_what_it_is_good_for() -> Result<(), String> {
                 "Weight: 1 stone",
             ],
         ),
+        ("Anvil", "an anvil", 0x0FAF, 255, 1, &["an anvil"]),
     ] {
         define(&mut state, item_type, name, graphic, weight)?;
         let item = lies(&mut state, item_type, amount)?;

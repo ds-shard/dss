@@ -11,8 +11,8 @@
 //! [`KEPT`] things a client asked about and still sees.
 
 use uo_ecsr::{
-    CORPSE_GRAPHIC, EcsrWorld, ItemRoot, ItemStack, MaterialProps, MaterialState, MobileSnapshot,
-    PetOrder, PortalKind, SnapshotComponent, Temper, hp_band,
+    CORPSE_GRAPHIC, EcsrWorld, FIXED_WEIGHT, ItemRoot, ItemStack, MaterialProps, MaterialState,
+    MobileSnapshot, PetOrder, PortalKind, SnapshotComponent, Temper, hp_band,
 };
 use uo_net::SessionId;
 use uo_protocol::{Properties, ServerPacket};
@@ -156,8 +156,12 @@ fn look_lines(look: &Look) -> Vec<String> {
     lines
 }
 
-/// The last line of an item that weighs anything.
+/// The last line of an item that weighs anything. What nobody can lift is only as heavy as its type
+/// says so that it stays where it is.
 fn weight_line(look: &Look) -> Option<String> {
+    if look.stack.weight == FIXED_WEIGHT {
+        return None;
+    }
     let stones = weight::pile_weight(&look.stack);
     (stones > 0).then(|| format!("Weight: {}", counted(stones, "stone")))
 }
