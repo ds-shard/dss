@@ -45,28 +45,30 @@ impl ShardState {
         if self.answer_explorer(serial, &text).await {
             return;
         }
-        let Ok(snapshot) = self.world.mobile_snapshot(serial) else {
+        let Ok(speaker) = self.world.mobile_snapshot(serial) else {
             return;
         };
 
-        let nearby =
-            self.world
-                .mobiles_in_range(snapshot.facet, snapshot.pos, DEFAULT_SPEECH_RANGE);
+        let nearby = self
+            .world
+            .mobiles_in_range(speaker.facet, speaker.pos, DEFAULT_SPEECH_RANGE);
 
         let message = ServerPacket::UnicodeMessage {
-            serial: snapshot.serial,
-            graphic: snapshot.body,
+            serial: speaker.serial,
+            graphic: speaker.body,
             msg_type: speech_type,
             hue,
             font,
             lang,
-            name: snapshot.name,
+            name: speaker.name.clone(),
             text,
         };
 
         for target_serial in nearby {
             if let Some(&target_session) = self.serial_to_session.get(&target_serial) {
-                self.send_packet(target_session, message.clone()).await;
+                let mut heard = message.clone();
+                self.name_speaker(&mut heard, target_serial, &speaker);
+                self.send_packet(target_session, heard).await;
             }
         }
         if let ServerPacket::UnicodeMessage { text, .. } = message {
