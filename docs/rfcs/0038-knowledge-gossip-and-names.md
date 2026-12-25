@@ -223,7 +223,7 @@ A first slice of phase 4 is the ground the planner stands on, in `uo-ecsr` (#422
 
 - **`Tell`** (code 360) is logged: a teller **swears** it saw it, **vouches** for what it heard or read, **repeats** what it was told, or **denies** it, to hearers who take over the words it goes by. With no hearers it is a witness who has told nobody yet.
 - **A word is its giver's, and the last one counts.** Every word carries the tick it was given at. Whoever hears an older word of the same voice keeps the newer, whoever brings either, so taking something back works as far as the news of it travels.
-- **Eight voices**, those that weigh most to the listener, whoever came first. What finds no room is forgotten. By these two rules people who go on telling each other a tale come to rest, holding the same whatever the order.
+- **Eight voices**, those that weigh most to the listener, whoever came first. What finds no room is forgotten. By these two rules a listener holds the same in whatever order it hears the same words, and people who go on telling each other a tale come to rest.
 - **Weights and conviction** are §7's table. An institution of the knower's community is a founder or an officer of a collective they share.
 - **`Tale`** has no `place` yet, and its kinds are `assault` and `murder`. It is about characters, as long as there are no profiles.
 - **Local truth** (`is_true_in`) counts the mobiles of a collective that are convinced: more than half. There are no collective shares yet.

@@ -106,3 +106,57 @@ pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
         r#"{"kind":"murder","since_tick":100}"#,
     )]
 }
+
+#[cfg(test)]
+mod tests {
+    use uo_ecsr::{RelationData, RelationKind};
+    use uo_types::Serial;
+
+    use super::*;
+    use crate::mapping::{decode_relation_payload_text, encode_relation_payload_text};
+
+    fn decoded(json: &str) -> Result<Option<RelationData>, DbError> {
+        decode_relation_payload_text(RelationKind::Holds, Some(json), "a holding")
+    }
+
+    #[test]
+    fn a_holding_keeps_its_pinned_json_shape() {
+        let mut words = Words::default();
+        for (voice, tick, denies) in [(1, 100, false), (2, 120, true)] {
+            assert!(words.add(Word {
+                voice: Serial::new(voice),
+                tick,
+                denies,
+            }));
+        }
+        let holding = RelationData::Holds(Holding {
+            words,
+            hops: 1,
+            since_tick: 120,
+        });
+        let json = r#"{"hops":1,"since_tick":120,"words":[{"tick":100,"voice":"0x00000001"},{"denies":true,"tick":120,"voice":"0x00000002"}]}"#;
+        let encoded = encode_relation_payload_text(RelationKind::Holds, Some(holding));
+        assert!(matches!(encoded, Ok(Some(text)) if text == json));
+        assert!(matches!(decoded(json), Ok(Some(data)) if data == holding));
+    }
+
+    #[test]
+    fn a_holding_no_shard_writes_is_refused() {
+        let word = |voice: u32| format!(r#"{{"voice":"0x{voice:08X}","tick":1}}"#);
+        let of = |words: &[String]| {
+            let words = words.join(",");
+            format!(r#"{{"words":[{words}],"hops":0,"since_tick":1}}"#)
+        };
+        let nine: Vec<String> = (1..=9).map(word).collect();
+        assert!(decoded(&of(&nine[..8])).is_ok());
+        for json in [
+            of(&nine),
+            of(&[word(1), word(1)]),
+            of(&[r#"{"voice":"0x00000001"}"#.to_string()]),
+            r#"{"words":[],"hops":0}"#.to_string(),
+            "[]".to_string(),
+        ] {
+            assert!(decoded(&json).is_err(), "{json}");
+        }
+    }
+}
