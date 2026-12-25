@@ -116,6 +116,7 @@ mod weapons;
 mod weather;
 mod weight;
 mod wilds;
+mod windows;
 
 pub use accounts::{SeedAccount, add_account, reset_password};
 pub use boot::ShardHandle;
