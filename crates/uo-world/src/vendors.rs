@@ -173,18 +173,6 @@ impl ShardState {
         Some((graphic, hue, name))
     }
 
-    /// The item type a serial of a buy gump stands for.
-    pub(crate) fn ware_shown(&self, serial: Serial) -> Option<&str> {
-        let index = usize::try_from(serial.0.checked_sub(DISPLAY_SERIALS)? / 0x100).ok()?;
-        let ware = self
-            .config
-            .npcs
-            .get(index)?
-            .sells
-            .get(ware_of(index, serial)?)?;
-        Some(&ware.item_type)
-    }
-
     /// `vendor` opens its buy gump for `mobile`, unless it will not deal with it.
     pub(crate) async fn show_wares(&mut self, session: SessionId, mobile: Serial, vendor: Serial) {
         if !self.refuses_to_trade(session, vendor, mobile).await {
@@ -682,6 +670,18 @@ impl ShardState {
         for item in new {
             self.show_in_container(into, item).await;
         }
+    }
+
+    /// The item type a serial of a buy gump stands for.
+    pub(crate) fn ware_shown(&self, serial: Serial) -> Option<&str> {
+        let index = usize::try_from(serial.0.checked_sub(DISPLAY_SERIALS)? / 0x100).ok()?;
+        let ware = self
+            .config
+            .npcs
+            .get(index)?
+            .sells
+            .get(ware_of(index, serial)?)?;
+        Some(&ware.item_type)
     }
 
     /// `mobile`'s backpack and its graphic.
