@@ -25,7 +25,7 @@ use uo_types::Serial;
 use crate::creatures::mix;
 
 /// Simulation ticks a second.
-const TICKS_PER_SECOND: u64 = 20;
+pub(crate) const TICKS_PER_SECOND: u64 = 20;
 /// Ticks between two steps of hunger for the players online (ModernUO: 5 minutes).
 pub(crate) const HUNGER_DECAY_TICKS: u64 = 5 * 60 * TICKS_PER_SECOND;
 /// Ticks before a heal potion can be drunk again after one (ModernUO: 10 seconds).

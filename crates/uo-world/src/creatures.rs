@@ -11,8 +11,8 @@
 //! is still deterministic for a given world and tick, because its only randomness is a hash of
 //! the creature's serial and the tick.
 //!
-//! The spawner leaves the Labyrinth's first floor alone: its creatures rise with each cycle, and
-//! its dead stay dead until the next (RFC-0043 §5, `floor1.rs`).
+//! The spawner leaves the Labyrinth's floors alone: their creatures rise with each cycle, and
+//! their dead stay dead until the next (RFC-0043 §5, `floor1.rs`, `floor2.rs`).
 //!
 //! Reflexes (RFC-0020) are the first wake-ups of RFC-0018 §2: when a player and a timid
 //! creature come within [`FLEE_RANGE`] of each other, the shard marks the creature in the
@@ -22,6 +22,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use crate::rubble::way_round;
 use crate::state::ShardState;
 use crate::{floor1, npcs, pets};
 use uo_data::ClientData;
@@ -29,7 +30,7 @@ use uo_ecsr::{Creature, CreatureStats, EcsrWorld, GameCommand, Temper};
 use uo_types::{Direction, Facet, Point3D, Serial};
 
 /// A spawn rule: keep `count` creatures of one kind wandering within `range` tiles of `home`. On
-/// the Labyrinth's first floor they rise `count` strong with each cycle instead, and none comes
+/// the Labyrinth's floors they rise `count` strong with each cycle instead, and none comes
 /// back before the next (RFC-0043 §5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreatureSpawn {
@@ -196,7 +197,7 @@ impl Wander {
                 }
                 searches += 1;
                 let goal = wander_goal(serial, tick, &creature, snapshot.facet, terrain);
-                let steps = walk(terrain, snapshot.facet, snapshot.pos, goal);
+                let steps = walk(world, terrain, snapshot.facet, (snapshot.pos, goal));
                 *plan = match steps {
                     Some(steps) if !steps.is_empty() => Plan::Walking {
                         steps: steps.into(),
@@ -273,7 +274,7 @@ impl Wander {
                     break;
                 }
                 *searches += 1;
-                let flight = walk(terrain, snapshot.facet, snapshot.pos, goal)
+                let flight = walk(world, terrain, snapshot.facet, (snapshot.pos, goal))
                     .filter(|steps| !steps.is_empty());
                 if let Some(steps) = flight {
                     self.plans.insert(
@@ -326,7 +327,7 @@ impl Wander {
             }
             *searches += 1;
             self.listens.insert(serial, tick + LISTEN_PERIOD);
-            let way = walk(terrain, snapshot.facet, snapshot.pos, at);
+            let way = walk(world, terrain, snapshot.facet, (snapshot.pos, at));
             if let Some(steps) = way.filter(|steps| !steps.is_empty()) {
                 let plan = Plan::Walking {
                     steps: steps.into(),
@@ -626,7 +627,7 @@ pub(crate) fn spawn_commands<'a>(
                 return (commands, true);
             }
             let seed = mix(mix(tick) ^ ((index as u64) << 32) ^ k as u64);
-            commands.push(birth(terrain, rule, home, seed));
+            commands.push(birth(world, terrain, rule, home, seed));
         }
     }
     (commands, false)
@@ -659,6 +660,7 @@ pub(crate) fn standable_home(
 /// `home`: on a tile within the rule's range picked by `seed`, or on the home tile when that
 /// one cannot be walked to from home.
 pub(crate) fn birth(
+    world: &EcsrWorld,
     terrain: Option<&ClientData>,
     rule: &CreatureSpawn,
     home: Point3D,
@@ -670,10 +672,10 @@ pub(crate) fn birth(
         offset(home, rule.range, rule.facet, seed),
     );
     let at = match terrain {
-        Some(data) => match data.find_path(rule.facet, home, candidate, SPAWN_PATH_NODES) {
-            Ok(Some(_)) => candidate,
-            _ => home,
-        },
+        Some(data) => {
+            let way = way_round(world, data, rule.facet, (home, candidate), SPAWN_PATH_NODES);
+            way.map_or(home, |_| candidate)
+        }
         None => candidate,
     };
     GameCommand::SpawnCreature {
@@ -714,19 +716,16 @@ fn wander_goal(
     )
 }
 
-/// The directions that walk from `from` to `goal`: an A* path with terrain, a straight line on
-/// the flat world. `None` when terrain has no way there within the budget.
+/// The directions that walk from `from` to `goal`: with terrain, a path round what is in the way;
+/// a straight line on the flat world. `None` when terrain has no way there within the budget.
 fn walk(
+    world: &EcsrWorld,
     terrain: Option<&ClientData>,
     facet: Facet,
-    from: Point3D,
-    goal: Point3D,
+    (from, goal): (Point3D, Point3D),
 ) -> Option<Vec<Direction>> {
     match terrain {
-        Some(data) => data
-            .find_path(facet, from, goal, WANDER_PATH_NODES)
-            .ok()
-            .flatten(),
+        Some(data) => way_round(world, data, facet, (from, goal), WANDER_PATH_NODES),
         None => Some(straight_line(from, goal)),
     }
 }
@@ -792,8 +791,9 @@ pub(crate) const fn mix(value: u64) -> u64 {
 impl ShardState {
     /// Plays the creatures for one tick (RFC-0019): tops the spawn rules up every
     /// [`SPAWN_PERIOD`] ticks (a few per tick while a rule is short; the rules of the
-    /// Labyrinth's first floor wait for a cycle, RFC-0043 §5), then takes the steps the wander planner has due. Both go through [`Self::apply_command`], so they are
-    /// logged and replayed like a player's, and players in view are shown what changed.
+    /// Labyrinth's floors wait for a cycle, RFC-0043 §5), then takes the steps the wander
+    /// planner has due. Both go through [`Self::apply_command`], so they are logged and replayed
+    /// like a player's, and players in view are shown what changed.
     pub(crate) async fn run_creatures(&mut self) {
         let tick = self.tick;
         let terrain = self.config.terrain.clone();

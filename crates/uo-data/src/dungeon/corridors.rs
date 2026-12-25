@@ -1,7 +1,8 @@
 //! The tunnels of a floor: where each opening leaves its rooms, how it bends and climbs, and the
 //! branches the grammar adds.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::ops::Range;
 
 use super::carving::{CarvedRect, RampAxis, RectKind};
 use super::manifest::{DungeonManifest, MAX_NARROW_WIDTH, OpeningSpec, SpaceSpec, TunnelState};
@@ -465,7 +466,77 @@ fn primary_segment_rect(segments: &[CarvedRect]) -> Option<(u16, u16, u16, u16)>
             let h = u32::from(seg.y1 - seg.y0 + 1);
             w.max(h)
         })
-        .map(CarvedRect::bounds)
+        .map(|seg| (seg.x0, seg.y0, seg.x1, seg.y1))
+}
+
+/// How many tiles of a collapsed tunnel's length fell in.
+const FALL_DEPTH: u16 = 3;
+
+/// Marks where each collapsed opening fell in: all across the longest stretch of its corridor, as
+/// near to the middle as no other room or tunnel touches it, so that nobody walks around it.
+/// Where one always does, in the middle.
+fn fall_in(
+    rects: &mut Vec<CarvedRect>,
+    openings: &mut [ResolvedOpening],
+    extras: &mut [Range<usize>],
+) {
+    let length = |rect: &CarvedRect| (rect.x1 - rect.x0).max(rect.y1 - rect.y0) + 1;
+    for nth in 0..openings.len() {
+        let own = openings[nth].rects.clone();
+        if openings[nth].state != TunnelState::Collapsed {
+            continue;
+        }
+        let Some(at) = own.max_by_key(|&at| length(&rects[at])) else {
+            continue;
+        };
+        let whole = rects[at];
+        let last = length(&whole).saturating_sub(FALL_DEPTH);
+        let free = |from: u16| {
+            let (_, fall, _) = split(whole, from);
+            let mut others = rects.iter().enumerate().filter(|&(other, _)| other != at);
+            !others.any(|(_, other)| fall.touches(other))
+        };
+        let middle = last / 2;
+        let mut out =
+            (0..=last - middle).flat_map(|off| [middle + off, middle.saturating_sub(off)]);
+        let (before, fall, after) = split(whole, out.find(|&from| free(from)).unwrap_or(middle));
+        let parts: Vec<CarvedRect> = [before, Some(fall), after].into_iter().flatten().collect();
+        let more = parts.len() - 1;
+        rects.splice(at..=at, parts);
+        openings[nth].rects.end += more;
+        let later = openings[nth + 1..].iter_mut().map(|it| &mut it.rects);
+        for later in later.chain(&mut *extras) {
+            later.start += more;
+            later.end += more;
+        }
+    }
+}
+
+/// `rect` with [`FALL_DEPTH`] tiles of its length fallen in, `from` tiles after its start: what is
+/// left before them, they, and what is left after them.
+fn split(rect: CarvedRect, from: u16) -> (Option<CarvedRect>, CarvedRect, Option<CarvedRect>) {
+    let along_x = rect.x1 - rect.x0 >= rect.y1 - rect.y0;
+    let (start, end) = if along_x {
+        (rect.x0, rect.x1)
+    } else {
+        (rect.y0, rect.y1)
+    };
+    let part = |first: u16, last: u16, kind| {
+        let mut part = CarvedRect { kind, ..rect };
+        if along_x {
+            (part.x0, part.x1) = (first, last);
+        } else {
+            (part.y0, part.y1) = (first, last);
+        }
+        part
+    };
+    let first = start + from;
+    let last = (first + FALL_DEPTH - 1).min(end);
+    (
+        (first > start).then(|| part(start, first - 1, rect.kind)),
+        part(first, last, RectKind::CollapsedRubble),
+        (last < end).then(|| part(last + 1, end, rect.kind)),
+    )
 }
 
 /// Generates a deterministic short anthill side-corridor branching outward from `space`.
@@ -606,7 +677,8 @@ pub(super) fn build_anthill_branch(
 pub(super) struct BuiltGeometry {
     pub(super) rects: Vec<CarvedRect>,
     pub(super) resolved_openings: Vec<ResolvedOpening>,
-    pub(super) narrow_passage_rects: Vec<(u16, u16, u16, u16)>,
+    /// Which of `rects` are each tunnel the manifest does not declare: the grammar's.
+    pub(super) extras: Vec<Range<usize>>,
 }
 
 /// Assembles all carved rects (anchor rooms, resolved openings, grammar shortcuts and branches).
@@ -624,7 +696,6 @@ pub(super) fn build_geometry(
         .collect();
 
     let mut rects = Vec::new();
-    let mut narrow_rects = BTreeSet::new();
 
     // 1. Anchor spaces (always flat, highest priority).
     for space in manifest.spaces.values() {
@@ -650,8 +721,8 @@ pub(super) fn build_geometry(
         let from_space = &manifest.spaces[&spec.from];
         let to_space = &manifest.spaces[&spec.to];
         let kind = match plan.state {
-            TunnelState::Open => RectKind::CorridorFloor,
-            TunnelState::Collapsed => RectKind::CollapsedRubble,
+            // Where it fell in is marked last (`fall_in`).
+            TunnelState::Open | TunnelState::Collapsed => RectKind::CorridorFloor,
             TunnelState::FloodedMiasma => RectKind::MiasmaFloor,
         };
         let ((ax, ay), (bx, by), axis) = pick_endpoints(
@@ -677,11 +748,6 @@ pub(super) fn build_geometry(
         );
         let corridor_rect = primary_segment_rect(&segments);
         let is_narrow = spec.is_narrow_passage();
-        if is_narrow {
-            for seg in &segments {
-                narrow_rects.insert(seg.bounds());
-            }
-        }
         let first_rect = rects.len();
         rects.extend(segments);
 
@@ -699,6 +765,8 @@ pub(super) fn build_geometry(
             rects: first_rect..rects.len(),
         });
     }
+
+    let mut extras = Vec::new();
 
     // 3. Grammar shortcuts (skip any shortcut that would bisect a third room or create a Z cliff).
     for &(ia, ib, width, bend_roll, off_a, off_b) in shortcuts {
@@ -724,12 +792,9 @@ pub(super) fn build_geometry(
         {
             continue;
         }
-        if width <= MAX_NARROW_WIDTH {
-            for seg in &segments {
-                narrow_rects.insert(seg.bounds());
-            }
-        }
+        let first_rect = rects.len();
         rects.extend(segments);
+        extras.push(first_rect..rects.len());
     }
 
     // 4. Grammar anthill side branches (skip any branch creating a steep Z clash).
@@ -737,15 +802,14 @@ pub(super) fn build_geometry(
         if clashes_existing_elevation(std::slice::from_ref(&branch), &rects) {
             continue;
         }
-        if branch.is_narrow {
-            narrow_rects.insert(branch.bounds());
-        }
+        extras.push(rects.len()..rects.len() + 1);
         rects.push(branch);
     }
 
+    fall_in(&mut rects, &mut resolved, &mut extras);
     BuiltGeometry {
         rects,
         resolved_openings: resolved,
-        narrow_passage_rects: narrow_rects.into_iter().collect(),
+        extras,
     }
 }

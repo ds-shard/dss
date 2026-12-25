@@ -1,28 +1,37 @@
 //! Notoriety, crimes, murders and guards (RFC-0027).
 //!
-//! Who is a criminal, who attacked whom and who may loot a corpse are planner state, like the
-//! combat planner's swing clocks: never saved or logged, and a restart forgives every crime.
-//! The one lasting mark is a murder count, the `Murders` component, which only the logged
-//! `CountMurder` command raises, so a replay rebuilds it. The planner only decides: it hands
-//! back serials and the shard applies the commands and sends the packets.
+//! A crime is known only to those who saw it ([`ShardState::witnesses`], RFC-0038 §6) and to its
+//! doer. Evidence an authority accepts tells nobody's eyes anything: it charges the accused
+//! ([`Law::charge`], RFC-0038 §8), and guards can be called on them.
 //!
-//! What a mobile looks like to a viewer ([`Law::notoriety`]) depends on the pair: someone who
-//! attacked you shows gray to you alone. So every packet that carries a notoriety byte is
-//! built per viewer.
+//! Who knows of whose crime, who attacked whom, who is charged and who may loot a corpse are
+//! planner state, like the combat planner's swing clocks: never saved or logged, and a restart
+//! forgives every crime.
+//! The lasting marks are a murder count, the `Murders` component, which only the logged
+//! `CountMurder` command raises, and what each witness knows of it, the `KnownMurders` relation,
+//! so a replay rebuilds both. The planner only decides: it hands back serials and the shard
+//! applies the commands and sends the packets.
+//!
+//! What a mobile looks like to a viewer ([`Law::notoriety`]) depends on the pair: a criminal
+//! shows gray to whoever knows, someone who attacked you to you alone. So every packet that
+//! carries a notoriety byte is built per viewer.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use uo_ecsr::{
-    EcsrWorld, GameCommand, MAX_SEAL_QUALITY, MURDERER_COUNT, MobileSnapshot, SealVerdict, Temper,
+    EcsrWorld, GameCommand, MAX_SEAL_QUALITY, MobileSnapshot, SealVerdict, SocialRelation,
+    TaleKind, Temper,
 };
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
 use uo_types::{Facet, Notoriety, Point3D, Serial};
 
 use crate::bodies::BodyKind;
+use crate::death::Cause;
 use crate::guards;
 use crate::npcs::{self, NpcRole};
 use crate::party::Parties;
+use crate::physical_verbs::in_sight;
 use crate::targeting::{Picked, Purpose};
 use tracing::warn;
 
@@ -32,12 +41,11 @@ use crate::state::ShardState;
 /// Ticks a criminal act keeps its doer a criminal: 2 minutes at 20 ticks a second, renewed by
 /// each new act (ModernUO `Mobile.ExpireCriminalDelay`).
 pub(crate) const CRIMINAL_TICKS: u64 = 2_400;
+/// How far from its doer a deed is seen, in tiles (RFC-0038 §6).
+pub(crate) const WITNESS_RANGE: u16 = 12;
 /// Ticks an attack lets the two sides fight without crime: 2 minutes, renewed by each blow
 /// (ModernUO `Mobile.ExpireAggressorsDelay`).
 pub(crate) const AGGRESSION_TICKS: u64 = 2_400;
-/// Ticks after a blow between two people in which neither can flee through a moongate: 30
-/// seconds (ModernUO `SpellHelper.CombatHeatDelay`).
-pub(crate) const COMBAT_HEAT_TICKS: u64 = 600;
 /// Ticks guards can be called on someone after a crime in a guarded area: 15 seconds
 /// (ModernUO `GuardedRegion.GuardTimer`).
 pub(crate) const GUARD_CALL_TICKS: u64 = 300;
@@ -51,9 +59,9 @@ pub(crate) const GUARDS_KEYWORD: u16 = 0x0007;
 /// What kind of offense a verified physical [`uo_ecsr::ClaimRecord`] reports to Rafdonia's law.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CrimeClaimKind {
-    /// Murder indictment: counts a murder via `CountMurder` and flags criminal/guard window.
+    /// Murder: the charge stands until a guard is sent for it.
     Murder,
-    /// Criminal, assault, looting, or bounty offense: flags criminal and opens guard window.
+    /// Assault, looting, a bounty or any other crime: the charge fades as a crime does.
     Criminal,
 }
 
@@ -150,31 +158,6 @@ impl GuardedArea {
             && pos.y >= self.y1
             && pos.y < self.y2
     }
-
-    /// Britain on Felucca, as ModernUO's `regions.json` draws it: the city, its farms and the
-    /// road east, without the graveyard. The shard's guarded areas when its configuration
-    /// names none.
-    #[must_use]
-    pub fn britain() -> Vec<Self> {
-        [
-            (1416, 1498, 1740, 1777),
-            (1500, 1408, 1546, 1498),
-            (1385, 1538, 1416, 1777),
-            (1416, 1777, 1740, 1837),
-            (1385, 1777, 1416, 1907),
-            (1093, 1538, 1385, 1907),
-        ]
-        .into_iter()
-        .map(|(x1, y1, x2, y2)| Self {
-            name: "Britain".to_string(),
-            facet: Facet::Felucca,
-            x1,
-            y1,
-            x2,
-            y2,
-        })
-        .collect()
-    }
 }
 
 /// Whether `pos` on `facet` lies in any of `areas`.
@@ -194,8 +177,8 @@ struct Aggression {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CorpseRights {
     owner: Serial,
-    /// Whether the owner died innocent (neither criminal nor murderer).
-    innocent: bool,
+    /// Who knew, when the owner died, of a fresh crime by it.
+    knew_a_crime: BTreeSet<Serial>,
     /// Who was fighting the owner when it died.
     aggressors: BTreeSet<Serial>,
 }
@@ -214,7 +197,7 @@ pub(crate) struct Act {
 /// What ran out at a tick.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Expired {
-    /// Mobiles that stopped being criminals.
+    /// Mobiles whose crime someone, themselves included, no longer holds against them.
     pub criminals: Vec<Serial>,
     /// Pairs (attacker, defender) whose attack ran out.
     pub aggressions: Vec<(Serial, Serial)>,
@@ -225,10 +208,16 @@ pub(crate) struct Expired {
 /// The law planner (RFC-0027): crimes, attacks, corpses and guard calls, by serial.
 #[derive(Debug, Default)]
 pub(crate) struct Law {
-    criminal_until: BTreeMap<Serial, u64>,
+    /// Who knows of whose fresh crime, by (knower, doer), and until when. A doer knows its own.
+    crimes: BTreeMap<(Serial, Serial), u64>,
+    /// Who saw a criminal attack, by (attacker, victim, witness), and until when it is fresh: a
+    /// murder is known to whoever saw this victim attacked, not to whoever saw another crime.
+    seen_attacks: BTreeMap<(Serial, Serial, Serial), u64>,
     aggressions: BTreeMap<(Serial, Serial), Aggression>,
     corpses: BTreeMap<Serial, CorpseRights>,
     callable_until: BTreeMap<Serial, u64>,
+    /// Whom the law holds a charge against, and until when: `u64::MAX` for a murder.
+    charges: BTreeMap<Serial, u64>,
 }
 
 /// Whether `mobile` is a person: a player's character, not a creature. Only people commit
@@ -237,44 +226,81 @@ pub(crate) fn is_person(world: &EcsrWorld, mobile: Serial) -> bool {
     world.contains(mobile) && mobile.is_mobile() && world.creature(mobile).is_none()
 }
 
-/// Whether `mobile` is a murderer: [`MURDERER_COUNT`] murders or more.
-pub(crate) fn is_murderer(world: &EcsrWorld, mobile: Serial) -> bool {
-    world.murders(mobile) >= MURDERER_COUNT
+/// Whether `knower` knows `mobile` as a murderer: it saw a murder by them, and one is enough
+/// (RFC-0038 §8). Everyone knows their own.
+pub(crate) fn knows_murderer(world: &EcsrWorld, knower: Serial, mobile: Serial) -> bool {
+    let known = if knower == mobile {
+        world.murders(mobile)
+    } else {
+        world.known_murders(knower, mobile)
+    };
+    known > 0
 }
 
 impl Law {
-    /// Whether `mobile` is a criminal at `tick`.
+    /// Whether `mobile` is a criminal at `tick`, whoever knows. Nothing in the game asks: it goes
+    /// by what each one saw.
+    #[cfg(test)]
     pub(crate) fn is_criminal(&self, mobile: Serial, tick: u64) -> bool {
-        self.criminal_until
-            .get(&mobile)
+        self.knows_criminal(mobile, mobile, tick)
+    }
+
+    /// Whether `knower` knows at `tick` of a fresh crime by `mobile`.
+    pub(crate) fn knows_criminal(&self, knower: Serial, mobile: Serial, tick: u64) -> bool {
+        self.crimes
+            .get(&(knower, mobile))
             .is_some_and(|&until| until > tick)
     }
 
-    /// Whether `mobile` struck a person, or was struck by one, less than [`COMBAT_HEAT_TICKS`]
-    /// before `tick` (ModernUO `SpellHelper.CheckCombat`). Each blow renews an aggression, so
-    /// the last one fell [`AGGRESSION_TICKS`] before it expires.
-    pub(crate) fn in_combat_heat(&self, world: &EcsrWorld, mobile: Serial, tick: u64) -> bool {
-        self.aggressions
-            .iter()
-            .any(|(&(attacker, defender), aggression)| {
-                let other = if attacker == mobile {
-                    defender
-                } else if defender == mobile {
-                    attacker
-                } else {
-                    return false;
-                };
-                let last_blow = aggression.expires.saturating_sub(AGGRESSION_TICKS);
-                last_blow + COMBAT_HEAT_TICKS > tick && is_person(world, other)
-            })
+    /// `witnesses` saw `doer`'s crime at `tick`. Says whether any of them knew of none before.
+    pub(crate) fn witnessed(
+        &mut self,
+        doer: Serial,
+        witnesses: &BTreeSet<Serial>,
+        tick: u64,
+    ) -> bool {
+        let mut news = false;
+        for &witness in witnesses {
+            news |= !self.knows_criminal(witness, doer, tick);
+            self.crimes.insert((witness, doer), tick + CRIMINAL_TICKS);
+        }
+        news
+    }
+
+    /// `witnesses` saw `attacker`'s criminal attack on `victim` at `tick`.
+    fn saw_attack(
+        &mut self,
+        attacker: Serial,
+        victim: Serial,
+        witnesses: &BTreeSet<Serial>,
+        tick: u64,
+    ) {
+        for &witness in witnesses {
+            let seen = (attacker, victim, witness);
+            self.seen_attacks.insert(seen, tick + CRIMINAL_TICKS);
+        }
+    }
+
+    /// Whether `witness` saw at `tick`, or not long before, a criminal attack by `attacker` on
+    /// `victim`.
+    fn has_seen_attack(
+        &self,
+        witness: Serial,
+        attacker: Serial,
+        victim: Serial,
+        tick: u64,
+    ) -> bool {
+        self.seen_attacks
+            .get(&(attacker, victim, witness))
+            .is_some_and(|&until| until > tick)
     }
 
     /// How `target` looks to `viewer` at `tick` (ModernUO `MobileNotoriety`, without guilds
-    /// or factions): red for a murderer or an aggressive creature, gray for a criminal, for a
-    /// creature that is not human, and for whoever is at war with the viewer, and blue for
-    /// anyone else, guards included. A tamed creature looks like its master (RFC-0032 §1),
-    /// unless it is at war with the viewer itself. With no viewer (`None`), how it looks to a
-    /// bystander.
+    /// or factions): red for whom the viewer saw murder and for an aggressive
+    /// creature, gray for whom it saw commit a crime, for a creature that is not human, and
+    /// for whoever is at war with the viewer, and blue for anyone else, guards included. A tamed
+    /// creature looks like its master (RFC-0032 §1), unless it is at war with the viewer itself.
+    /// With no viewer (`None`), how it looks to someone who saw nothing.
     pub(crate) fn notoriety(
         &self,
         world: &EcsrWorld,
@@ -292,12 +318,12 @@ impl Law {
             return self.notoriety(world, viewer, master, tick);
         }
         let creature = world.creature(target);
-        if is_murderer(world, target)
+        if viewer.is_some_and(|viewer| knows_murderer(world, viewer, target))
             || creature.is_some_and(|creature| creature.temper == Temper::Aggressive)
         {
             return Notoriety::Murderer;
         }
-        if self.is_criminal(target, tick) {
+        if viewer.is_some_and(|viewer| self.knows_criminal(viewer, target, tick)) {
             return Notoriety::Criminal;
         }
         if creature.is_some()
@@ -366,19 +392,18 @@ impl Law {
         }
     }
 
-    /// Makes `mobile` a criminal for [`CRIMINAL_TICKS`] from `tick`, and says whether it was
-    /// not one before.
+    /// Makes `mobile` a criminal for [`CRIMINAL_TICKS`] from `tick`, known to itself alone until
+    /// someone is said to have [`Self::witnessed`] it, and says whether it was not one before.
     fn commit_crime(&mut self, mobile: Serial, tick: u64) -> bool {
-        let was = self.is_criminal(mobile, tick);
-        self.criminal_until.insert(mobile, tick + CRIMINAL_TICKS);
-        !was
+        self.witnessed(mobile, &BTreeSet::from([mobile]), tick)
     }
 
     /// The people whose crime against `victim` was still fresh when it died at `tick`: each
-    /// gets a murder count (ModernUO's report-murder gump, reported for the victim). Only a
-    /// person's death counts. By ascending serial.
+    /// gets a murder count. Only a person's death counts, wherever it dies: what is done inside
+    /// the Labyrinth is never a crime ([`Self::attack`]), so the crime was done outside. By
+    /// ascending serial.
     pub(crate) fn murderers_of(&self, world: &EcsrWorld, victim: Serial, tick: u64) -> Vec<Serial> {
-        if !is_person(world, victim) || in_labyrinth(world, victim) {
+        if !is_person(world, victim) {
             return Vec::new();
         }
         self.aggressions
@@ -395,8 +420,6 @@ impl Law {
     }
 
     /// `owner` died at `tick` and left `corpse`: remembers who may loot it without crime.
-    /// Call it before the murders are counted, so a fresh murderer still counts as innocent's
-    /// killer, not as a murderer's.
     pub(crate) fn corpse_fell(
         &mut self,
         world: &EcsrWorld,
@@ -410,7 +433,12 @@ impl Law {
         {
             return;
         }
-        let innocent = !self.is_criminal(owner, tick) && !is_murderer(world, owner);
+        let knew_a_crime = self
+            .crimes
+            .iter()
+            .filter(|&(&(_, doer), &until)| doer == owner && until > tick)
+            .map(|(&(knower, _), _)| knower)
+            .collect();
         let aggressors = self
             .aggressions
             .iter()
@@ -421,7 +449,7 @@ impl Law {
             corpse,
             CorpseRights {
                 owner,
-                innocent,
+                knew_a_crime,
                 aggressors,
             },
         );
@@ -447,8 +475,8 @@ impl Law {
         self.corpses.remove(&corpse);
     }
 
-    /// `looter` lifted something out of `corpse` at `tick`. Looting the corpse of someone who
-    /// died innocent is a crime, unless it is your own, you were fighting them, or you are in
+    /// `looter` lifted something out of `corpse` at `tick`. Looting the corpse of someone you
+    /// know no crime of is a crime, unless it is your own, you were fighting them, or you are in
     /// the party they let loot it (ModernUO `CorpseNotoriety`, `Corpse.IsCriminalAction`).
     /// Returns the act, or `None` when it was no crime.
     pub(crate) fn loot(
@@ -463,7 +491,8 @@ impl Law {
         if in_labyrinth(world, looter) || corpse_in_labyrinth(world, corpse) {
             return None;
         }
-        let crime = rights.innocent
+        let crime = !rights.knew_a_crime.contains(&looter)
+            && !knows_murderer(world, looter, rights.owner)
             && rights.owner != looter
             && !rights.aggressors.contains(&looter)
             && !parties.may_loot(rights.owner, looter)
@@ -494,21 +523,42 @@ impl Law {
             .is_some_and(|&until| until > tick)
     }
 
-    /// Guards were called on `mobile`: its window closes.
+    /// Guards were called on `mobile`: its window closes, and the charge against it is answered.
     pub(crate) fn called(&mut self, mobile: Serial) {
         self.callable_until.remove(&mobile);
+        self.charges.remove(&mobile);
+    }
+
+    /// The law takes evidence against `accused` for true at `tick` (RFC-0038 §8), whether or not
+    /// it is: anyone may call guards on them, for [`CRIMINAL_TICKS`], or for a murder until a
+    /// guard is sent. It changes how they look to nobody.
+    pub(crate) fn charge(&mut self, accused: Serial, kind: CrimeClaimKind, tick: u64) {
+        let until = match kind {
+            CrimeClaimKind::Murder => u64::MAX,
+            CrimeClaimKind::Criminal => tick + CRIMINAL_TICKS,
+        };
+        let stands = self.charges.entry(accused).or_insert(until);
+        *stands = until.max(*stands);
+    }
+
+    /// Whether the law holds a charge against `mobile` at `tick`.
+    pub(crate) fn is_charged(&self, mobile: Serial, tick: u64) -> bool {
+        self.charges.get(&mobile).is_some_and(|&until| until > tick)
     }
 
     /// Drops what ran out at `tick`, and says what it was, each list by ascending serial.
     pub(crate) fn expire(&mut self, tick: u64) -> Expired {
         let mut expired = Expired::default();
-        self.criminal_until.retain(|&mobile, &mut until| {
+        let mut criminals = BTreeSet::new();
+        self.crimes.retain(|&(_, doer), &mut until| {
             let keep = until > tick;
             if !keep {
-                expired.criminals.push(mobile);
+                criminals.insert(doer);
             }
             keep
         });
+        expired.criminals.extend(criminals);
+        self.seen_attacks.retain(|_, &mut until| until > tick);
         self.aggressions.retain(|&pair, a| {
             let keep = a.expires > tick;
             if !keep {
@@ -516,19 +566,25 @@ impl Law {
             }
             keep
         });
-        self.callable_until.retain(|&mobile, &mut until| {
-            let keep = until > tick;
-            if !keep {
-                expired.calls.push(mobile);
-            }
-            keep
-        });
+        let mut calls = BTreeSet::new();
+        for windows in [&mut self.callable_until, &mut self.charges] {
+            windows.retain(|&mobile, &mut until| {
+                let keep = until > tick;
+                if !keep {
+                    calls.insert(mobile);
+                }
+                keep
+            });
+        }
+        // One window may outlive the other.
+        calls.retain(|&mobile| !self.is_callable(mobile, tick) && !self.is_charged(mobile, tick));
+        expired.calls.extend(calls);
         expired
     }
 }
 
 impl ShardState {
-    /// How `target` looks to `viewer`, or to a bystander with `None` (RFC-0027).
+    /// How `target` looks to `viewer`, or to someone who saw nothing with `None` (RFC-0027).
     pub(crate) fn notoriety_for(&self, viewer: Option<Serial>, target: Serial) -> Notoriety {
         self.law.notoriety(&self.world, viewer, target, self.tick)
     }
@@ -559,63 +615,174 @@ impl ShardState {
         }
     }
 
-    /// `attacker` attacks or swings at `defender` (RFC-0027): the law weighs it.
+    /// The people who see `doer` now (RFC-0038 §6), `doer` left out: awake, within
+    /// [`WITNESS_RANGE`] tiles, with nothing in the way, and it not hidden. The `victim` is one
+    /// even knocked out or dead: it knows who struck it.
+    fn witnesses(&self, doer: Serial, victim: Option<Serial>) -> BTreeSet<Serial> {
+        let Ok(at) = self.world.mobile_snapshot(doer) else {
+            return BTreeSet::new();
+        };
+        self.world
+            .mobiles_in_range(at.facet, at.pos, WITNESS_RANGE)
+            .into_iter()
+            .filter(|&witness| self.is_awake_somebody(witness))
+            .chain(victim.filter(|&victim| is_person(&self.world, victim)))
+            .filter(|&witness| witness != doer && self.watches(witness, doer))
+            .collect()
+    }
+
+    /// Whether `viewer`, near `doer`, sees it: it is not hidden and nothing is in the way.
+    fn watches(&self, viewer: Serial, doer: Serial) -> bool {
+        let terrain = self.config.terrain.as_deref();
+        self.world
+            .mobile_snapshot(doer)
+            .is_ok_and(|doer| self.sees(viewer, &doer))
+            && in_sight(&self.world, terrain, viewer, doer).is_ok()
+    }
+
+    /// `attacker` attacks or swings at `defender` (RFC-0027): the law weighs it, and whoever
+    /// sees `attacker` knows.
     pub(crate) async fn harm(&mut self, attacker: Serial, defender: Serial) {
         let act = self.law.attack(&self.world, attacker, defender, self.tick);
         self.after_act(attacker, act, Some(defender)).await;
     }
 
-    /// Tells `doer` and those around what its act changed (RFC-0027): a new criminal hears so
-    /// and turns gray, a crime in a guarded area lets guards be called on it for 15 seconds,
-    /// and a new fight redraws both sides.
+    /// The poison `attacker` gave bites `defender` (RFC-0029 §2): the law weighs it as a blow,
+    /// but no one sees in a bite who gave it. They may have seen it given ([`Self::harm`]).
+    pub(crate) async fn harm_by_poison(&mut self, attacker: Serial, defender: Serial) {
+        let act = self.law.attack(&self.world, attacker, defender, self.tick);
+        self.after_unseen_act(attacker, act, Some(defender), false)
+            .await;
+    }
+
+    /// `doer` did `act` in the open (RFC-0038 §6): whoever sees it knows of the crime, if it was
+    /// one, and the rest is [`Self::after_unseen_act`]'s.
     pub(crate) async fn after_act(&mut self, doer: Serial, act: Act, other: Option<Serial>) {
+        let news = act.criminal && {
+            let witnesses = self.witnesses(doer, other);
+            if let Some(victim) = other.filter(|&victim| is_person(&self.world, victim)) {
+                let mut just_saw = witnesses.clone();
+                just_saw
+                    .retain(|&witness| !self.law.has_seen_attack(witness, doer, victim, self.tick));
+                self.law.saw_attack(doer, victim, &witnesses, self.tick);
+                self.bear_witness(&just_saw, TaleKind::Assault, doer, victim);
+            }
+            self.law.witnessed(doer, &witnesses, self.tick)
+        };
+        self.after_unseen_act(doer, act, other, news).await;
+    }
+
+    /// Tells `doer` and those around what its act changed (RFC-0027): a new criminal hears so,
+    /// a crime in a guarded area lets guards be called on it for 15 seconds, and a new fight, or
+    /// a crime that is `news` to someone, redraws both sides.
+    async fn after_unseen_act(
+        &mut self,
+        doer: Serial,
+        act: Act,
+        other: Option<Serial>,
+        news: bool,
+    ) {
         if act.became_criminal {
             self.tell_mobile(doer, "You've committed a criminal act!!")
                 .await;
         }
-        if act.criminal {
-            let in_town = |serial: Serial| {
-                self.world.mobile_snapshot(serial).is_ok_and(|snapshot| {
-                    !is_labyrinth_facet(&self.world, snapshot.facet)
-                        && guarded(&self.config.guarded, snapshot.facet, snapshot.pos)
-                })
-            };
-            if (in_town(doer) || other.is_some_and(in_town))
-                && self.law.make_callable(doer, self.tick)
-            {
-                self.tell_mobile(doer, "Guards can now be called on you!")
-                    .await;
-            }
+        if act.criminal
+            && (self.in_town(doer) || other.is_some_and(|other| self.in_town(other)))
+            && self.law.make_callable(doer, self.tick)
+        {
+            self.tell_mobile(doer, "Guards can now be called on you!")
+                .await;
         }
-        if act.became_criminal || act.new_aggression {
+        if act.became_criminal || act.new_aggression || news {
             let mut changed = BTreeSet::from([doer]);
             changed.extend(other);
             self.refresh_notoriety(&changed).await;
         }
     }
 
-    /// `victim` died (RFC-0027): each person whose crime against it was fresh is counted a
-    /// murder (`CountMurder`), as if the victim reported it, and the fight is over for everyone
-    /// in it.
-    pub(crate) async fn judge_death(&mut self, victim: Serial, murderers: &[Serial]) {
-        if !in_labyrinth(&self.world, victim) {
-            for &murderer in murderers {
-                if self
-                    .apply_command(GameCommand::CountMurder { murderer, victim })
-                    .is_err()
-                {
-                    continue;
-                }
-                self.tell_mobile(murderer, "You have been reported for murder!")
-                    .await;
-                if self.world.murders(murderer) == uo_ecsr::MURDERER_COUNT {
-                    self.tell_mobile(murderer, "You are now known as a murderer!")
-                        .await;
-                }
+    /// Whether `mobile` stands in a guarded area outside the Labyrinth.
+    fn in_town(&self, mobile: Serial) -> bool {
+        self.world.mobile_snapshot(mobile).is_ok_and(|snapshot| {
+            !is_labyrinth_facet(&self.world, snapshot.facet)
+                && guarded(&self.config.guarded, snapshot.facet, snapshot.pos)
+        })
+    }
+
+    /// `fallen` died of `cause` (RFC-0027 §4): each person whose crime against it was fresh is
+    /// counted a murder (`CountMurder`), whoever knows that remembers it (`KnownMurders`), and
+    /// the fight is over for everyone in it. `fallen` is the mobile as it stood before the blow.
+    pub(crate) async fn judge_death(
+        &mut self,
+        fallen: &MobileSnapshot,
+        murderers: &[Serial],
+        cause: Cause,
+    ) {
+        let victim = fallen.serial;
+        for &murderer in murderers {
+            if self
+                .apply_command(GameCommand::CountMurder { murderer, victim })
+                .is_err()
+            {
+                continue;
             }
+            self.tell_mobile(murderer, "You have committed murder!")
+                .await;
+            let witnesses = self.witnesses_of_murder(fallen, murderer, cause);
+            for &witness in &witnesses {
+                self.learn_of_murder(witness, murderer);
+            }
+            self.bear_witness(&witnesses, TaleKind::Murder, murderer, victim);
         }
-        let fighters = self.law.end_fights(victim);
-        self.refresh_notoriety(&fighters).await;
+        let mut changed = self.law.end_fights(victim);
+        changed.extend(murderers);
+        self.refresh_notoriety(&changed).await;
+    }
+
+    /// Who saw `murderer` murder `fallen`, just dead (RFC-0038 §6): the victim and the people who
+    /// see it fall, those of them who saw `murderer`'s crime against it or the last blow struck.
+    /// A blow struck inside the Labyrinth shows no crime (RFC-0033 invariant 5).
+    fn witnesses_of_murder(
+        &self,
+        fallen: &MobileSnapshot,
+        murderer: Serial,
+        cause: Cause,
+    ) -> BTreeSet<Serial> {
+        let terrain = self.config.terrain.as_deref();
+        let struck =
+            cause == Cause::Blow(murderer) && !is_labyrinth_facet(&self.world, fallen.facet);
+        let saw_the_blow = if struck {
+            self.witnesses(murderer, Some(fallen.serial))
+        } else {
+            BTreeSet::new()
+        };
+        self.world
+            .mobiles_in_range(fallen.facet, fallen.pos, WITNESS_RANGE)
+            .into_iter()
+            .filter(|&witness| {
+                self.is_awake_somebody(witness)
+                    && in_sight(&self.world, terrain, witness, fallen.serial).is_ok()
+            })
+            .chain([fallen.serial])
+            .filter(|&witness| {
+                witness != murderer
+                    && (self
+                        .law
+                        .has_seen_attack(witness, murderer, fallen.serial, self.tick)
+                        || saw_the_blow.contains(&witness))
+            })
+            .collect()
+    }
+
+    /// `knower` knows of one more murder by `murderer` (`KnownMurders`).
+    fn learn_of_murder(&mut self, knower: Serial, murderer: Serial) {
+        let known = self.world.known_murders(knower, murderer);
+        if let Err(rejection) = self.apply_command(GameCommand::SetSocialRelation {
+            subject: knower,
+            target: murderer,
+            relation: SocialRelation::KnownMurders(known.saturating_add(1)),
+        }) {
+            warn!(%knower, %murderer, ?rejection, "a murder was not remembered");
+        }
     }
 
     /// Plays the law for one tick (RFC-0027): redraws whoever stopped being a criminal or
@@ -630,8 +797,7 @@ impl ShardState {
         }
         self.refresh_notoriety(&changed).await;
         for mobile in expired.calls {
-            self.tell_mobile(mobile, "Guards can no longer be called on you.")
-                .await;
+            self.tell_guards_cannot_be_called(mobile).await;
         }
         for guard in self.guards.dismissed(&self.world, self.tick) {
             self.remove_from_others_view(guard).await;
@@ -643,19 +809,29 @@ impl ShardState {
         }
     }
 
-    /// Tells a murderer who just walked into a guarded area that guards can be called on it.
+    /// Tells a murderer, or someone the law holds a charge against, who just walked into a guarded
+    /// area that guards can be called on it.
     pub(crate) async fn warn_murderer_entering(
         &self,
         mobile: Serial,
         (facet, pos): (Facet, Point3D),
         now: &MobileSnapshot,
     ) {
-        if is_murderer(&self.world, mobile)
+        if (knows_murderer(&self.world, mobile, mobile) || self.law.is_charged(mobile, self.tick))
             && !is_labyrinth_facet(&self.world, now.facet)
             && !guarded(&self.config.guarded, facet, pos)
             && guarded(&self.config.guarded, now.facet, now.pos)
         {
             self.tell_mobile(mobile, "Guards can now be called on you!")
+                .await;
+        }
+    }
+
+    /// Tells `mobile` that guards can no longer be called on it, unless it is a murderer: whoever
+    /// saw it kill can still call them.
+    pub(crate) async fn tell_guards_cannot_be_called(&self, mobile: Serial) {
+        if !knows_murderer(&self.world, mobile, mobile) {
+            self.tell_mobile(mobile, "Guards can no longer be called on you.")
                 .await;
         }
     }
@@ -764,7 +940,9 @@ impl ShardState {
     ///
     /// Only an intact, authentic, non-revoked [`uo_ecsr::ClaimRecord`] sealed by a recognized
     /// authority, physically carried by `presenter`, alleging a criminal or murder offense
-    /// against a living person backed by the document is enforced. Every invalid, forged,
+    /// against a living person backed by the document is enforced: the law charges the accused
+    /// ([`Law::charge`]). It counts no murder and colors nobody, for the paper shows what its seal
+    /// says and not what happened (RFC-0038 §8). Every invalid, forged,
     /// revoked, unsealed, broken, self-sealed, or unrelated document is rejected truthfully
     /// without flagging anyone.
     pub(crate) async fn present_evidence(
@@ -949,46 +1127,21 @@ impl ShardState {
                 .await;
         }
 
-        if kind == CrimeClaimKind::Murder {
-            if self
-                .apply_command(GameCommand::CountMurder {
-                    murderer: accused,
-                    victim: claim.beneficiary,
-                })
-                .is_err()
-            {
-                return self
-                    .reject_evidence(
-                        authority,
-                        presenter,
-                        "The accusation could not be recorded.",
-                    )
-                    .await;
-            }
-            self.tell_mobile(accused, "You have been reported for murder!")
+        self.law.charge(accused, kind, self.tick);
+        let crime = match kind {
+            CrimeClaimKind::Murder => "murder",
+            CrimeClaimKind::Criminal => "a crime",
+        };
+        self.tell_mobile(accused, &format!("You have been charged with {crime}!"))
+            .await;
+        if self.in_town(accused) {
+            self.tell_mobile(accused, "Guards can now be called on you!")
                 .await;
-            if self.world.murders(accused) == uo_ecsr::MURDERER_COUNT {
-                self.tell_mobile(accused, "You are now known as a murderer!")
-                    .await;
-            }
         }
-        let became_criminal = self.law.commit_crime(accused, self.tick);
-        let act = Act {
-            criminal: true,
-            became_criminal,
-            new_aggression: false,
-        };
-        self.after_act(accused, act, Some(authority)).await;
-
         let accused_name = self.name_of(accused);
-        let reply = match kind {
-            CrimeClaimKind::Murder => format!(
-                "The seal holds true. {accused_name} is charged with murder and marked by Rafdonia's law."
-            ),
-            CrimeClaimKind::Criminal => format!(
-                "The seal holds true. {accused_name} is declared a criminal under Rafdonia's law."
-            ),
-        };
+        let reply = format!(
+            "The seal holds true. {accused_name} is charged with {crime} under Rafdonia's law."
+        );
         self.say_to_or_as(authority, presenter, &reply).await;
         Ok(kind)
     }
@@ -1097,8 +1250,14 @@ mod tests {
         );
         assert_eq!(
             law.notoriety(&world, Some(ann), bob, 2),
+            Notoriety::Innocent,
+            "Ann did not see it"
+        );
+        assert!(law.witnessed(bob, &BTreeSet::from([ann]), 2));
+        assert_eq!(
+            law.notoriety(&world, Some(ann), bob, 2),
             Notoriety::Criminal,
-            "Bob is a criminal now"
+            "Ann knows what Bob did"
         );
     }
 
@@ -1108,6 +1267,7 @@ mod tests {
         let ann = person(&mut world, "Ann", 1495);
         let bob = person(&mut world, "Bob", 1496);
         let carl = person(&mut world, "Carl", 1497);
+        let dora = person(&mut world, "Dora", 1498);
         let mut law = Law::default();
 
         let act = law.attack(&world, ann, bob, 10);
@@ -1119,14 +1279,21 @@ mod tests {
                 new_aggression: true,
             }
         );
-        assert_eq!(
-            law.notoriety(&world, Some(bob), ann, 10),
-            Notoriety::Criminal
+        assert!(law.is_criminal(ann, 10));
+        assert!(law.witnessed(ann, &BTreeSet::from([bob, carl]), 10));
+        assert!(
+            !law.witnessed(ann, &BTreeSet::from([bob, carl]), 10),
+            "no news to them"
         );
-        assert_eq!(
-            law.notoriety(&world, Some(carl), ann, 10),
-            Notoriety::Criminal
-        );
+        for knows in [ann, bob, carl] {
+            assert_eq!(
+                law.notoriety(&world, Some(knows), ann, 10),
+                Notoriety::Criminal
+            );
+        }
+        for unaware in [Some(dora), None] {
+            assert_eq!(law.notoriety(&world, unaware, ann, 10), Notoriety::Innocent);
+        }
         // Bob fights back: Ann is a criminal, so it is no crime.
         let back = law.attack(&world, bob, ann, 11);
         assert!(!back.criminal);
@@ -1153,7 +1320,7 @@ mod tests {
         // Once the crime ran out, Ann stays gray to Bob alone while her attack lasts.
         let mut law2 = Law::default();
         law2.attack(&world, ann, bob, 0);
-        law2.criminal_until.clear();
+        law2.crimes.clear();
         assert_eq!(
             law2.notoriety(&world, Some(bob), ann, 1),
             Notoriety::CanBeAttacked
@@ -1193,7 +1360,8 @@ mod tests {
         let orc = creature(&mut world, 0x11, Temper::Aggressive);
         let mut law = Law::default();
         law.attack(&world, ann, bob, 0);
-        law.attack(&world, carl, ann, 1); // no crime: Ann is a criminal
+        law.witnessed(ann, &BTreeSet::from([carl]), 0);
+        law.attack(&world, carl, ann, 1); // no crime: Carl knows Ann is a criminal
         law.attack(&world, orc, bob, 1);
         assert_eq!(law.murderers_of(&world, bob, 5), vec![ann]);
         assert!(law.murderers_of(&world, ann, 5).is_empty());
@@ -1202,6 +1370,29 @@ mod tests {
             "a stale crime counts no murder"
         );
         assert!(law.murderers_of(&world, orc, 5).is_empty());
+        // Bob went down to the Labyrinth and dies there of whatever: the crime was done above.
+        let floor = uo_ecsr::floor_facet(1).expect("floor 1");
+        world
+            .set_mobile_position(bob, floor, Point3D::new(64, 64, 0))
+            .expect("down");
+        assert_eq!(law.murderers_of(&world, bob, 5), vec![ann]);
+    }
+
+    #[test]
+    fn a_murderer_is_red_to_whoever_knows_and_to_itself() {
+        let mut world = EcsrWorld::new();
+        let ann = person(&mut world, "Ann", 1495);
+        let bob = person(&mut world, "Bob", 1496);
+        let carl = person(&mut world, "Carl", 1497);
+        world.count_murder(ann).expect("counted");
+        world
+            .set_social_relation(bob, ann, SocialRelation::KnownMurders(1))
+            .expect("Bob saw");
+        let law = Law::default();
+        let to = |viewer| law.notoriety(&world, Some(viewer), ann, 9);
+        assert_eq!(to(ann), Notoriety::Murderer);
+        assert_eq!(to(bob), Notoriety::Murderer);
+        assert_eq!(to(carl), Notoriety::Innocent);
     }
 
     #[test]
@@ -1234,12 +1425,22 @@ mod tests {
             "a corpse it never saw"
         );
 
-        // A criminal's corpse is free to loot.
-        law.corpse_fell(&world, ann, other, 7);
+        // A criminal's corpse is free to loot to whoever knew the crime when it died.
         let dave = person(&mut world, "Dave", 1498);
-        assert_eq!(law.loot(&world, &alone, dave, other, 8), None);
+        law.witnessed(ann, &BTreeSet::from([dave]), 6);
+        law.corpse_fell(&world, ann, other, 7);
+        let late = 7 + CRIMINAL_TICKS;
+        assert_eq!(law.loot(&world, &alone, dave, other, late), None);
+        let eve = person(&mut world, "Eve", 1499);
+        assert!(law.loot(&world, &alone, eve, other, 8).is_some());
+        // A murderer's corpse, to whoever knows the murderer.
+        let fay = person(&mut world, "Fay", 1500);
+        world
+            .set_social_relation(fay, ann, SocialRelation::KnownMurders(1))
+            .expect("Fay saw");
+        assert_eq!(law.loot(&world, &alone, fay, other, 8), None);
         law.corpse_gone(corpse);
-        assert_eq!(law.loot(&world, &alone, dave, corpse, 9), None);
+        assert_eq!(law.loot(&world, &alone, eve, corpse, 9), None);
     }
 
     /// A corpse whose owner died in Rafdonia, carried down to the Labyrinth, is free to loot
@@ -1309,44 +1510,41 @@ mod tests {
         assert!(!law.is_callable(ann, 401));
     }
 
+    /// A charge fades as a crime does, a murder's only when a guard is sent, and neither makes
+    /// anyone a criminal. While another window is open, one that closes says nothing.
     #[test]
-    fn britain_holds_the_birth_tile_and_not_the_graveyard() {
-        let areas = GuardedArea::britain();
-        assert!(guarded(
-            &areas,
-            Facet::Felucca,
-            Point3D::new(1495, 1629, 10)
-        ));
-        assert!(!guarded(
-            &areas,
-            Facet::Felucca,
-            Point3D::new(1367, 1474, 0)
-        ));
-        assert!(!guarded(
-            &areas,
-            Facet::Trammel,
-            Point3D::new(1495, 1629, 10)
-        ));
+    fn a_charge_stands_for_its_time_and_a_murder_until_it_is_answered() {
+        let mut law = Law::default();
+        let ann = Serial::new(1);
+        law.charge(ann, CrimeClaimKind::Criminal, 0);
+        law.make_callable(ann, 0);
+        assert!(law.is_charged(ann, CRIMINAL_TICKS - 1) && !law.is_criminal(ann, 1));
+        assert!(law.expire(GUARD_CALL_TICKS).calls.is_empty(), "charged");
+        assert_eq!(law.expire(CRIMINAL_TICKS).calls, vec![ann]);
+
+        law.charge(ann, CrimeClaimKind::Murder, 0);
+        law.charge(ann, CrimeClaimKind::Criminal, 5);
+        assert!(law.expire(100 * CRIMINAL_TICKS).calls.is_empty());
+        assert!(law.is_charged(ann, 100 * CRIMINAL_TICKS));
+        law.called(ann);
+        assert!(!law.is_charged(ann, 0));
     }
 
+    /// The corner at `x1`, `y1` is inside, the one at `x2`, `y2` is not.
     #[test]
-    fn a_blow_between_people_keeps_both_in_the_heat_of_battle_for_thirty_seconds() {
-        let mut world = EcsrWorld::new();
-        let ann = person(&mut world, "Ann", 1495);
-        let bob = person(&mut world, "Bob", 1496);
-        let carl = person(&mut world, "Carl", 1497);
-        let orc = creature(&mut world, 0x11, Temper::Aggressive);
-        let mut law = Law::default();
-
-        law.attack(&world, ann, bob, 100);
-        law.attack(&world, ann, orc, 100);
-        assert!(law.in_combat_heat(&world, ann, 100));
-        assert!(law.in_combat_heat(&world, bob, 100 + COMBAT_HEAT_TICKS - 1));
-        assert!(!law.in_combat_heat(&world, bob, 100 + COMBAT_HEAT_TICKS));
-        assert!(!law.in_combat_heat(&world, carl, 100));
-        // A fight with a creature is not one a gate refuses.
-        let mut law = Law::default();
-        law.attack(&world, ann, orc, 100);
-        assert!(!law.in_combat_heat(&world, ann, 100));
+    fn a_guarded_area_holds_its_own_facet_up_to_its_far_edge() {
+        let area = GuardedArea {
+            name: "The gate".to_string(),
+            facet: Facet::Felucca,
+            x1: 100,
+            y1: 200,
+            x2: 110,
+            y2: 220,
+        };
+        let inside =
+            |facet, x, y| guarded(std::slice::from_ref(&area), facet, Point3D::new(x, y, 10));
+        assert!(inside(Facet::Felucca, 100, 200) && inside(Facet::Felucca, 109, 219));
+        assert!(!inside(Facet::Felucca, 110, 219) && !inside(Facet::Felucca, 109, 220));
+        assert!(!inside(Facet::Trammel, 100, 200));
     }
 }

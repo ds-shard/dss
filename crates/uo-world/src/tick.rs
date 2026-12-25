@@ -24,6 +24,15 @@ pub(crate) struct LoopControl {
     pub(crate) metrics_tx: watch::Sender<ShardMetrics>,
 }
 
+/// What a command given after tick `tick` needs to know of a shard set as `config`.
+pub(crate) fn rules(config: &ShardConfig, tick: u64) -> CommandRules<'_> {
+    CommandRules {
+        terrain: config.terrain.as_deref(),
+        spawn: config.spawn,
+        tick: tick.saturating_add(1),
+    }
+}
+
 impl ShardState {
     /// Saves the world (minus guest mobiles) as a checkpoint at the current tick when a
     /// database is configured, and reports whether it was written. Facts are flushed at the
@@ -90,11 +99,7 @@ impl ShardState {
         if matches!(command, GameCommand::AssignMind { .. }) && !self.world.is_recording_facts() {
             self.world.set_fact_recording(true);
         }
-        let rules = CommandRules {
-            terrain: self.config.terrain.as_deref(),
-            spawn: self.config.spawn,
-            tick: self.tick.saturating_add(1),
-        };
+        let rules = rules(&self.config, self.tick);
         let result = command::execute(&mut self.world, rules, &command);
         self.session_mobiles.note(&command, result);
         if result.is_ok()
@@ -228,6 +233,7 @@ impl ShardState {
         self.run_creatures().await;
         self.metrics.lap("creatures", &mut lap);
         self.run_law().await;
+        self.run_gossip().await;
         self.metrics.lap("law", &mut lap);
         self.run_combat().await;
         self.run_executions().await;
@@ -235,6 +241,7 @@ impl ShardState {
         self.run_rests().await;
         self.run_grapples().await;
         self.run_labyrinth().await;
+        self.run_guide().await;
         self.metrics.lap("combat", &mut lap);
         self.run_regen().await;
         self.metrics.lap("regen", &mut lap);
@@ -246,10 +253,11 @@ impl ShardState {
         self.run_harvests().await;
         self.run_crafts().await;
         self.run_hunger();
+        self.run_skill_decay().await;
         self.metrics.lap("uses", &mut lap);
         self.run_sky().await;
         self.run_weather().await;
-        self.run_doors().await;
+        self.run_windows().await;
         self.metrics.lap("sky", &mut lap);
         self.run_chemistry().await;
         self.run_marks().await;
@@ -266,6 +274,7 @@ impl ShardState {
         self.run_live_map().await;
         self.metrics.lap("live_map", &mut lap);
         self.tick += 1;
+        self.elapsed += 1;
         self.flush_tick();
         self.start_readings();
         self.metrics.lap("oplog", &mut lap);
@@ -372,6 +381,7 @@ pub(crate) async fn run_shard_loop(
                 if skipped > 0 {
                     warn!(tick = state.tick, skipped, "shard loop fell behind; skipped ticks");
                     state.metrics.ticks_skipped += skipped;
+                    state.elapsed += skipped;
                 }
                 deadline = next;
                 if state.tick.is_multiple_of(metrics::PUBLISH_EVERY_TICKS) {

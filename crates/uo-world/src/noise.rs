@@ -6,6 +6,8 @@
 //! other (RFC-0020 §5). Like the other reflexes this only marks the wander planner, whose steps
 //! are logged commands. Every number here is provisional.
 
+use std::cell::LazyCell;
+
 use uo_data::ClientData;
 use uo_ecsr::{BodyScale, Creature, EcsrWorld, Temper};
 use uo_types::{Facet, Point3D, Serial};
@@ -18,6 +20,9 @@ use crate::weight;
 const LOUDEST: u16 = 16;
 /// The tiles a full load adds to a step; a lighter one adds its share.
 const LOAD_TILES: u32 = 4;
+/// What something in the way leaves of a sound, per mille: a heap that shuts an opening, or
+/// whatever it is where no plan tells ([`EcsrWorld::sound_round`]).
+const MUFFLED: u32 = 500;
 /// How far past its home range a creature goes after a sound, in tiles.
 const LEASH: u16 = 16;
 
@@ -61,8 +66,9 @@ pub(crate) fn step_reach(gait: Gait, carried: u32, most: u32, scale: BodyScale) 
 }
 
 /// The creatures `noise` sends to see what made it, by ascending serial: aggressive ones with
-/// nobody to fight, not too far from home. Half the reach is left past something that stands in
-/// the way. One that sees `maker` within [`AGGRO_RANGE`] is after it already.
+/// nobody to fight, not too far from home. Where something stands in the way, the sound goes round
+/// by the floor's openings, and each leaves less of its reach. One that sees `maker` within
+/// [`AGGRO_RANGE`] is after it already.
 pub(crate) fn hearers(
     world: &EcsrWorld,
     terrain: Option<&ClientData>,
@@ -73,8 +79,16 @@ pub(crate) fn hearers(
     if reach == 0 {
         return Vec::new();
     }
-    let clear = |ear: Point3D| {
-        terrain.is_none_or(|terrain| terrain.mobiles_see(facet, ear, at).unwrap_or(false))
+    let heaps = LazyCell::new(|| world.barriers(facet));
+    // How far it is heard towards `ear`, unless nothing stands between them.
+    let muffled = |ear: Point3D| {
+        let barred = world.barred_between(facet, ear, at);
+        let seen = |terrain: &ClientData| terrain.mobiles_see(facet, ear, at).unwrap_or(false);
+        if !barred && terrain.is_none_or(seen) {
+            return None;
+        }
+        let left = world.sound_round(facet, (at, ear), &heaps, MUFFLED);
+        Some(u32::from(reach) * left.unwrap_or(MUFFLED) / 1_000)
     };
     let hears = |serial: Serial| {
         let Some(creature) = world.creature(serial) else {
@@ -90,10 +104,9 @@ pub(crate) fn hearers(
             return false;
         };
         let far = ear.chebyshev_distance(at);
-        if clear(ear) {
-            far > AGGRO_RANGE
-        } else {
-            far <= reach / 2
+        match muffled(ear) {
+            None => far > AGGRO_RANGE,
+            Some(reach) => u32::from(far) <= reach,
         }
     };
     let mut hearers = world.mobiles_in_range(facet, at, reach);
@@ -132,7 +145,12 @@ impl ShardState {
             at: snapshot.pos,
             reach: step_reach(gait, carried, most, world.body_scale(player)),
         };
-        for creature in hearers(world, self.config.terrain.as_deref(), noise, player) {
+        self.is_heard(noise, player);
+    }
+
+    /// `maker` made `noise`: whoever hears it goes to see on the next tick.
+    pub(crate) fn is_heard(&mut self, noise: NoiseImpulse, maker: Serial) {
+        for creature in hearers(&self.world, self.config.terrain.as_deref(), noise, maker) {
             self.wander.hear(creature, noise.at);
         }
     }

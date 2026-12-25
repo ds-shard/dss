@@ -25,8 +25,8 @@ use crate::creatures::mix;
 use crate::targeting::{Picked, Purpose};
 use crate::{gains, state::ShardState};
 
-/// Zero-based id of Animal Taming.
-pub(crate) const ANIMAL_TAMING: u8 = 35;
+/// Catalog id of `doma_montarias`, Animal Taming's stand-in (RFC-0046).
+pub(crate) const ANIMAL_TAMING: u16 = uo_types::skill_ids::DOMA_MONTARIAS;
 /// How near, in tiles, the creature must be when taming starts.
 pub(crate) const START_RANGE: u16 = 2;
 /// How near, in tiles, the creature must stay while it is tamed.
@@ -263,12 +263,7 @@ impl ShardState {
                 .await;
             return;
         }
-        let base = self
-            .world
-            .skills_of(tamer)
-            .ok()
-            .and_then(|skills| skills.get(ANIMAL_TAMING))
-            .map_or(0, |value| value.base);
+        let base = gains::effective(&self.world, tamer, ANIMAL_TAMING);
         if no_chance(base, min) {
             self.tell(session, "You have no chance of taming this creature.")
                 .await;
@@ -344,7 +339,7 @@ impl ShardState {
     }
 
     /// `mobile` says `text` aloud, heard by the players within speech range.
-    async fn say_aloud(&self, mobile: Serial, text: &str) {
+    pub(crate) async fn say_aloud(&self, mobile: Serial, text: &str) {
         let Ok(snapshot) = self.world.mobile_snapshot(mobile) else {
             return;
         };

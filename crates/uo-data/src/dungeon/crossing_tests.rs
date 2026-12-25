@@ -61,11 +61,6 @@ fn faults(dungeon: SynthesizedDungeon) -> Result<Vec<String>, DataError> {
             }
         }
         for &(x, y) in &tiles {
-            if opening.state == TunnelState::Collapsed {
-                client.remove_statics(Facet::Felucca, x, y, |s| {
-                    palette::RUBBLE_STATIC.contains(&s.id)
-                })?;
-            }
             let z = client.land(Facet::Felucca, x, y)?.z;
             let mut rooms = dungeon.spaces.values();
             if rooms.any(|room| inside(room, (x, y)) && z != room.z) {
@@ -213,7 +208,7 @@ fn every_opening_is_walkable_when_rooms_lie_six_apart() -> TestResult {
 #[test]
 fn the_five_rooms_are_generated_as_before() -> TestResult {
     let manifest = DungeonManifest::from_toml(FIVE_ROOMS_TOML)?;
-    assert_eq!(floor_digest(&manifest)?, 0x2900_0721_723a_9a15);
+    assert_eq!(floor_digest(&manifest)?, 0x96e4_866b_9c26_aa35);
     Ok(())
 }
 
@@ -235,6 +230,11 @@ fn floor_digest(manifest: &DungeonManifest) -> Result<u64, Box<dyn std::error::E
                 for side in [x0, y0, x1, y1] {
                     digest.write_u16(side);
                 }
+            }
+            for (x, y, z) in floor.falls().into_iter().flat_map(|fall| fall.tiles) {
+                digest.write_u16(x);
+                digest.write_u16(y);
+                digest.write_u16(u16::from(z.cast_unsigned()));
             }
             for (x0, y0, x1, y1) in floor.narrow_passage_rects() {
                 for side in [x0, y0, x1, y1] {

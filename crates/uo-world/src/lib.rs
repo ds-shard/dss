@@ -9,6 +9,7 @@ use uo_types::Point3D;
 
 mod accounts;
 mod alchemy;
+mod alloys;
 mod appearance;
 mod armor;
 mod bank;
@@ -17,6 +18,7 @@ mod blacksmithy;
 mod bodies;
 mod body_scale;
 mod boot;
+mod catalog;
 mod cavern;
 mod chemistry;
 pub mod chronicler;
@@ -25,9 +27,10 @@ mod command;
 mod config;
 mod containers;
 mod crafting;
+mod creature_casts;
+mod creature_file;
 mod creatures;
 mod death;
-mod doors;
 mod drag_drop;
 #[cfg(test)]
 mod equivalence;
@@ -35,17 +38,22 @@ mod essences;
 mod exchange;
 mod fauna;
 mod feats;
+mod fight_numbers;
 mod filling;
 mod floor1;
 mod floor2;
 mod food;
+mod footwork;
 mod fragment;
 mod gains;
+mod gossip;
 mod grapple;
 mod guards;
+mod guide;
 mod harvest;
 mod headless;
 mod healing;
+mod hearsay;
 mod hiding;
 mod history;
 mod hurry;
@@ -61,7 +69,6 @@ mod metal_tiers;
 pub mod metrics;
 mod miasma;
 pub mod minds;
-mod moongates;
 mod mounts;
 mod movement;
 mod noise;
@@ -72,14 +79,16 @@ mod packs;
 mod party;
 mod pets;
 mod physical_verbs;
+mod plaza;
 mod poison;
 mod portals;
 mod regen;
-mod regions;
 mod repairs;
 mod replay;
 mod rift;
+mod rubble;
 mod session;
+mod sheets;
 pub mod skills_catalog;
 mod sky;
 mod smelting;
@@ -92,10 +101,11 @@ mod stones;
 mod taming;
 mod targeting;
 mod taxes;
-mod teleporters;
 mod tester_box;
+mod testimony;
 #[cfg(test)]
 mod tests;
+mod threat;
 mod tick;
 mod trade;
 mod uses;
@@ -105,16 +115,18 @@ mod view;
 mod weapons;
 mod weather;
 mod weight;
+mod wilds;
+mod windows;
 
 pub use accounts::{SeedAccount, add_account, reset_password};
 pub use boot::ShardHandle;
 pub use boot::spawn_shard;
-pub use boot::{lay_map_edits, open_client_data, open_rafdonia};
+pub use boot::{lay_map_edits, open_rafdonia};
 pub use chronicler::{CausalAudit, ChroniclerSidecar, verify_causal_record};
 pub use command::MAX_MIND_STALENESS_TICKS;
 pub use config::{LabyrinthPlaza, ShardConfig};
+pub use creature_file::CreatureFile;
 pub use creatures::CreatureSpawn;
-pub use fauna::rafdonia_fauna;
 pub use headless::HeadlessShard;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 pub use items::{ItemPlacement, ItemType, is_shards_own_type};
@@ -131,6 +143,7 @@ pub use minds::{
     WakeEntry, WakeMetrics, WakeReason,
 };
 pub use npcs::{NpcRole, NpcSpawn, default_outfit};
+pub use plaza::play_rafdonia_plaza;
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
 pub use skills_catalog::{
     DomainDef, SkillAttr, SkillCatalog, SkillCatalogError, SkillDef, SkillDefault, SkillDifficulty,
@@ -142,7 +155,7 @@ pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper, WornLook, is_valid_prefab_name};
 pub use vendors::{MAX_WARES, Purchase, Ware};
 
-/// Default Felucca spawn point (Britain / New Haven plaza).
+/// Where characters are born on flat ground. On Rafdonia it is the plaza.
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
 /// Default Area-of-Interest tile radius (Chebyshev distance) for movement and removal broadcasts.
 pub const DEFAULT_AOI_RANGE: u16 = 18;

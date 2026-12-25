@@ -25,10 +25,11 @@ use crate::minds::{
     CalibratedChoiceProvider, MindBudgetConfig, MindDecision, MindProvider, MindScheduler,
     ObservationDigest, RulesProvider,
 };
+use crate::windows::{Shown, Window};
 use crate::{
-    combat, crafting, doors, essences, filling, food, gains, guards, harvest, healing, inn_temple,
-    knockout, law, live_map, moongates, party, pets, poison, regen, taming, targeting, trade,
-    vendors, weather,
+    combat, crafting, essences, filling, food, gains, guards, harvest, healing, inn_temple,
+    knockout, law, live_map, party, pets, poison, regen, taming, targeting, threat, trade, vendors,
+    weather,
 };
 
 /// How long a relay `auth_id` handed out by `0xA0` may be used for the `0x91` game login.
@@ -113,13 +114,13 @@ pub(crate) struct SessionState {
     pub(crate) light: Option<u8>,
     /// Whether this client's player stood in the miasma's grey at its last light (RFC-0033 §1).
     pub(crate) grey: bool,
-    /// The region music this client was last sent (`0x6D`); `None` outside a region that has
-    /// music.
-    pub(crate) music: Option<u16>,
-    /// The weather this client was last sent (`0x65`), `None` when it stands under no front.
+    /// The weather this client was last sent (`0x65`), `None` when it stands under no storm.
     pub(crate) weather: Option<weather::Weather>,
-    /// The moongate whose list this client was last sent and has not answered (RFC-0024 §6).
-    pub(crate) moongate: Option<moongates::Gate>,
+    /// Whether this client's player was told it is too big for the narrow passage before it, and
+    /// has not stepped or turned since.
+    pub(crate) told_too_big: bool,
+    /// The windows of the shard's this client has open, as it was last told (RFC-0010 §2).
+    pub(crate) windows: BTreeMap<Window, Shown>,
 }
 
 impl Default for SessionState {
@@ -141,9 +142,9 @@ impl Default for SessionState {
             capabilities_answered: false,
             light: None,
             grey: false,
-            music: None,
             weather: None,
-            moongate: None,
+            told_too_big: false,
+            windows: BTreeMap::new(),
         }
     }
 }
@@ -193,6 +194,9 @@ pub(crate) struct ShardState {
     /// Simulation clock: ticks completed since the world was created (RFC-0008 §1). Facts
     /// are logged with the number of the tick they happened in.
     pub(crate) tick: u64,
+    /// The time that went by since the shard started, in ticks: those that ran and those skipped
+    /// after a stall. What a client counts by itself is counted by this, not by [`Self::tick`].
+    pub(crate) elapsed: u64,
     /// Player mobiles spawned for a session, whose facts are not logged.
     pub(crate) session_mobiles: SessionMobiles,
     /// The first tick whose batch could be neither appended nor covered by a checkpoint. While
@@ -219,6 +223,8 @@ pub(crate) struct ShardState {
     pub(crate) wander: Wander,
     /// When each fighter swings next (RFC-0023). Not world state: never saved or logged.
     pub(crate) combat: combat::Combat,
+    /// What creatures make of whoever they fight (RFC-0051): never saved.
+    pub(crate) threats: threat::Threats,
     /// The regeneration planner (RFC-0023 §10): never saved.
     pub(crate) regen: regen::Regen,
     /// The poison planner (RFC-0029): never saved.
@@ -280,8 +286,6 @@ pub(crate) struct ShardState {
     pub(crate) next_light_check: u64,
     /// The tick at which the shard next looks at every player's weather (RFC-0024 §3).
     pub(crate) next_weather_check: u64,
-    /// Which doors stand open (RFC-0024 §4); never saved.
-    pub(crate) doors: doors::OpenDoors,
     /// What the shard measures about itself (RFC-0022). Write-only: the simulation never
     /// reads it.
     pub(crate) metrics: ShardMetrics,
@@ -352,9 +356,10 @@ impl ShardState {
             Err(err) => error!(%err, "the land of the running cycle cannot be dug again"),
         }
         if config.explorers {
-            // The Labyrinth's first floor has its creatures (RFC-0033 §7, provisional), which
+            // The Labyrinth's floors have their creatures (RFC-0033 §7, provisional), which
             // rise with each cycle (RFC-0043 §5).
             config.creatures.extend(crate::floor1::creatures());
+            config.creatures.extend(crate::floor2::creatures());
         }
         for area in &config.guarded {
             if law::is_labyrinth_facet(&world, area.facet) {
@@ -379,6 +384,7 @@ impl ShardState {
             serial_to_session: BTreeMap::new(),
             commands_tx,
             tick,
+            elapsed: 0,
             session_mobiles: SessionMobiles::default(),
             lost_since: None,
             pending: Vec::new(),
@@ -391,6 +397,7 @@ impl ShardState {
             login_guard: LoginGuard::default(),
             wander: Wander::default(),
             combat: combat::Combat::default(),
+            threats: threat::Threats::default(),
             regen: regen::Regen::default(),
             poisons: poison::Poisons::default(),
             holds: crate::grapple::Holds::default(),
@@ -421,7 +428,6 @@ impl ShardState {
             next_tester_box_check: 0,
             next_light_check: 0,
             next_weather_check: 0,
-            doors: doors::OpenDoors::default(),
             metrics,
             mind_scheduler: MindScheduler::new(),
             mind_provider: ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(

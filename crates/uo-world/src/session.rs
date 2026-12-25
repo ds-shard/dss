@@ -12,7 +12,7 @@ use uo_protocol::{
     CharacterCreation, CharacterSlot, CityEntry, DeleteCharacterRefusal, LoginPopup,
     LoginRejectReason, ServerPacket, ShardEntry,
 };
-use uo_types::{Capabilities, ClientVersion, Serial};
+use uo_types::{Capabilities, ClientVersion, Facet, Point3D, Serial};
 
 use crate::accounts::{
     AfterCheck, CheckOutcome, CheckRequest, PasswordCheck, credential_problem, digests_match,
@@ -21,6 +21,7 @@ use crate::accounts::{
 use crate::chemistry::Place;
 use crate::login_guard::Refusal;
 use crate::state::{AUTH_ID_TTL, PendingAuth, ShardState};
+use crate::tick::rules;
 use crate::{accounts, appearance, healing};
 
 /// Standard modern UO expansion bitmask sent in `0xB9` SupportedFeatures.
@@ -29,14 +30,13 @@ pub(crate) const SUPPORTED_FEATURES_FLAGS: u32 = 0x0003_801F;
 /// Capability bits this shard uses (RFC-0017 §3). A session gets the bits it announced and
 /// this set holds; each capability-gated feature adds its bit here when it lands, and until then
 /// its bit goes unanswered and the client keeps the vanilla behaviour.
-pub(crate) const SHARD_CAPABILITIES: Capabilities =
-    Capabilities::BODY_SCALE.union(Capabilities::MIASMA_GREY);
+pub(crate) const SHARD_CAPABILITIES: Capabilities = Capabilities::BODY_SCALE
+    .union(Capabilities::MIASMA_GREY)
+    .union(Capabilities::UI_TREE);
 
 /// Standard character list flags sent in `0xA9`.
 pub(crate) const CHARACTER_LIST_FLAGS: u32 = 0x0000_0010;
 
-/// The client's own text about New Haven, for the creation screen.
-const NEW_HAVEN_CLILOC: u32 = 1_150_168;
 /// A text the client has and that says nothing. For a number it does not have it shows an error.
 const EMPTY_CLILOC: u32 = 1_005_008;
 
@@ -459,22 +459,15 @@ impl ShardState {
         }
     }
 
-    /// The one place the creation screen offers, which is where every character is born: the
-    /// plaza on a shard that plays the Labyrinth, and New Haven by name on one that plays
-    /// Britannia.
+    /// The one place the creation screen offers, which is where every character is born.
     fn birthplace(&self) -> CityEntry {
-        let (city, building, description_cliloc) = if self.is_britannia() {
-            ("New Haven", "Britannia", NEW_HAVEN_CLILOC)
-        } else {
-            ("Dimensional Plaza", "Rafdonia", EMPTY_CLILOC)
-        };
         let (facet, location) = self.config.spawn;
         CityEntry {
-            city: city.to_string(),
-            building: building.to_string(),
+            city: "Dimensional Plaza".to_string(),
+            building: "Rafdonia".to_string(),
             location,
             facet,
-            description_cliloc,
+            description_cliloc: EMPTY_CLILOC,
         }
     }
 
@@ -850,6 +843,32 @@ impl ShardState {
         account.is_some_and(|id| self.online_accounts.get(&id) == Some(&session))
     }
 
+    /// Where `mobile` stands, when nothing there holds it up.
+    pub(crate) fn over_nothing(&self, mobile: Serial) -> Option<(Facet, Point3D)> {
+        let terrain = self.config.terrain.as_deref()?;
+        let place = self.world.mobile_snapshot(mobile).ok()?;
+        let (facet, at) = (place.facet, place.pos);
+        let ground = terrain.walk_height(facet, at.x, at.y, at.z);
+        (!matches!(ground, Ok(Some(_)))).then_some((facet, at))
+    }
+
+    /// Puts `mobile` where characters are born when it has nothing to stand on: its world was
+    /// saved on other land, as another seed makes it. It could not take a step from there. The
+    /// pets that follow it go along, and so does any other that has nothing to stand on.
+    async fn find_ground(&mut self, mobile: Serial) {
+        if let Some(from) = self.over_nothing(mobile) {
+            let (facet, to) = rules(&self.config, self.tick).spawn_point();
+            warn!(%mobile, ?from, ?to, "no ground under a character; it starts anew");
+            let go = GameCommand::Teleport { mobile, facet, to };
+            if let Err(err) = self.apply_command(go) {
+                warn!(%mobile, ?err, "could not move a character to where there is ground");
+                return;
+            }
+            self.bring_pets(mobile, from).await;
+        }
+        self.pull_out_pets(mobile).await;
+    }
+
     /// Sends the packets that put a mobile that just came into the world on the client's
     /// screen, or disconnects if bringing it in failed.
     pub(crate) async fn enter_world(
@@ -872,6 +891,8 @@ impl ShardState {
         // Before the snapshot below, so the worn items sent to the client include it.
         self.ensure_backpack(serial);
         self.enlist_explorer(serial);
+        self.settle_size(serial);
+        self.find_ground(serial).await;
 
         let snapshot = match self.world.mobile_snapshot(serial) {
             Ok(snap) => snap,
@@ -943,16 +964,13 @@ impl ShardState {
         // Nothing a player carries lights it yet; Night Sight will (RFC-0024 §2).
         self.send_packet(session, ServerPacket::PersonalLight { serial, level: 0 })
             .await;
-        // A client entering the world (again) has no light, music or weather yet. `grey` stays:
+        // A client entering the world (again) has no light or weather yet. `grey` stays:
         // it is what the client was last told of the miasma (RFC-0033 §1).
         if let Some(state) = self.sessions.get_mut(&session) {
             state.light = None;
-            state.music = None;
-            state.moongate = None;
             state.weather = None;
         }
         self.send_light(session, &snapshot).await;
-        self.send_music(session, &snapshot).await;
         self.send_weather(session, &snapshot).await;
 
         // Everyone already in view appears to the newcomer, and the newcomer to them (RFC-0014).
@@ -981,6 +999,8 @@ impl ShardState {
             },
         )
         .await;
+
+        self.tell_the_hour(serial, snapshot.facet).await;
 
         for other in nearby {
             if let Some(&other_session) = self.serial_to_session.get(&other) {

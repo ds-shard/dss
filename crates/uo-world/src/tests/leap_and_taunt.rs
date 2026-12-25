@@ -164,43 +164,6 @@ async fn a_leap_onto_a_portal_goes_down_and_one_out_of_hiding_is_seen() -> Resul
     Ok(())
 }
 
-/// Doors are not on the map: a closed one stops a leap past it, an open one does not.
-#[tokio::test]
-async fn nobody_leaps_through_a_closed_door() -> Result<(), String> {
-    let (mut state, mut rx, ann, _bob) = plaza().await?;
-    // Only Britannia has doors.
-    state.config.labyrinth = None;
-    let door_at = Point3D::new(1411, 1621, 30);
-    let door = crate::doors::in_range(Facet::Felucca, door_at, 0)
-        .find(|&i| crate::doors::DOORS[i].at == door_at)
-        .ok_or("a door at the Britain bank")?;
-    let outside = Point3D::new(1411, 1622, 30);
-    let go = GameCommand::Teleport {
-        mobile: ann,
-        facet: Facet::Felucca,
-        to: outside,
-    };
-    run(&mut state, go)?;
-    let inside = Point3D::new(1411, 1620, 30);
-    let packets = asks(&mut state, &mut rx, "leap", Pick::Tile(inside)).await;
-    assert!(told(&packets, "That path is blocked."));
-    assert_eq!(at(&state, ann)?, outside);
-    let mut upstairs = state
-        .world
-        .mobile_snapshot(ann)
-        .map_err(|e| e.to_string())?;
-    upstairs.pos.z = 50;
-    assert!(
-        !state.door_in_the_way(&upstairs, inside),
-        "a floor above it"
-    );
-
-    state.use_door(ANN, door).await;
-    asks(&mut state, &mut rx, "leap", Pick::Tile(inside)).await;
-    assert_eq!(at(&state, ann)?, inside, "through the open door");
-    Ok(())
-}
-
 /// A pack too full for a leap keeps her where she is.
 #[tokio::test]
 async fn nobody_leaps_overloaded() -> Result<(), String> {

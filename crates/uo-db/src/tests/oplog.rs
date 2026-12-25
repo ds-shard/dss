@@ -738,15 +738,6 @@ fn malformed_command_rows_are_errors_that_name_the_row() -> Result<(), DbError> 
             "invalid serial",
         ),
         (
-            "104",
-            concat!(
-                r#"{"account":7,"slot":1,"name":"Bo","look":{"body":401,"hue":33770,"#,
-                r#""str":40,"dex":30,"int":20,"worn":[],"skills":[{"skill":58,"base":500}]},"#,
-                r#""result":"ok"}"#
-            ),
-            "unknown skill 58",
-        ),
-        (
             "108",
             r#"{"mobile":"0x00000001","skill":1,"lock":3,"result":"ok"}"#,
             "unknown skill lock 3",
@@ -766,6 +757,46 @@ fn malformed_command_rows_are_errors_that_name_the_row() -> Result<(), DbError> 
                 r#""home":{"x":1,"y":2,"z":0},"range":8,"temper":"angry","result":"ok"}"#
             ),
             "unknown temper \"angry\"",
+        ),
+        (
+            "352",
+            r#"{"facet":9,"passages":[],"result":"ok"}"#,
+            "unknown facet 9",
+        ),
+        (
+            "352",
+            r#"{"facet":1,"passages":[[11,20,10,30]],"result":"ok"}"#,
+            "edges the wrong way round",
+        ),
+        (
+            "353",
+            r#"{"item_type":"FallenRock","facet":9,"tiles":[],"result":"ok"}"#,
+            "unknown facet 9",
+        ),
+        (
+            "353",
+            r#"{"item_type":"FallenRock","facet":1,"tiles":[[1,2]],"result":"ok"}"#,
+            "malformed payload",
+        ),
+        (
+            "354",
+            r#"{"facet":9,"spaces":[],"openings":[],"result":"ok"}"#,
+            "unknown facet 9",
+        ),
+        (
+            "354",
+            r#"{"facet":1,"spaces":[["hall",[19,10,10,19],700]],"openings":[],"result":"ok"}"#,
+            "edges the wrong way round",
+        ),
+        (
+            "354",
+            r#"{"facet":1,"spaces":[],"openings":[["grate",[[20,15,23,14]],900]],"result":"ok"}"#,
+            "edges the wrong way round",
+        ),
+        (
+            "354",
+            r#"{"facet":1,"spaces":[],"openings":[],"flooded":[0],"result":"ok"}"#,
+            "no opening 0 to flood",
         ),
     ];
     for (kind, json, expected) in planted {

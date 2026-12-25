@@ -11,8 +11,8 @@
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
 use crate::components::{
-    CollectiveRole, CreatureStats, CrisisStage, EssenceProps, MarkKind, MaterialProps, MindTier,
-    PetOrder, Stats, StimulusKind, Temper,
+    CollectiveRole, CreatureStats, CrisisStage, EssenceColor, EssenceProps, MarkKind,
+    MaterialProps, MindTier, PetOrder, Stats, StimulusKind, Temper,
 };
 use crate::snapshot::RelationKind;
 
@@ -83,9 +83,9 @@ pub struct CharacterLook {
     pub stats: Stats,
     /// Items the character starts wearing (hair, beard, clothes).
     pub worn: Vec<WornLook>,
-    /// Starting skills as `(zero-based skill id, base in tenths)`; every other skill starts at
-    /// `0.0` (RFC-0015).
-    pub skills: Vec<(u8, u16)>,
+    /// Starting skills as `(catalog skill id, base in tenths)`; every other skill starts at
+    /// `0.0` (RFC-0015, ids from RFC-0046's catalog).
+    pub skills: Vec<(u16, u16)>,
 }
 
 /// One item a new character starts wearing.
@@ -198,27 +198,38 @@ pub enum GameCommand {
         /// The character.
         mobile: Serial,
     },
-    /// A mobile sets which way one of its skills may move (RFC-0015).
+    /// A mobile sets which way one of its skills may move (RFC-0015, RFC-0046).
     SetSkillLock {
         /// The mobile.
         mobile: Serial,
-        /// Zero-based skill id.
-        skill: u8,
+        /// Catalog skill id (RFC-0046).
+        skill: u16,
         /// The new lock.
         lock: SkillLock,
     },
-    /// A mobile's skill gains from use (RFC-0015 phase 2). The shard rolls whether it gains,
-    /// how much and whether a skill set to fall gives way; the command carries those, so a
-    /// replay never rolls. The world applies [`crate::Skills::gain`].
+    /// A mobile's skill gains from use (RFC-0015 phase 2, RFC-0046). The shard rolls whether it
+    /// gains and how much; `lower` is kept for legacy log replay. The world applies
+    /// [`crate::Skills::gain`].
     GainSkill {
         /// The mobile.
         mobile: Serial,
-        /// Zero-based skill id.
-        skill: u8,
+        /// Catalog skill id (RFC-0046).
+        skill: u16,
         /// Tenths gained: 1 to 4 below `10.0`, else 1.
         amount: u16,
-        /// Whether the first skill set to fall gives up `amount` first.
+        /// Legacy RFC-0015 flag: whether the first `Down` skill gives up `amount` first.
         lower: bool,
+    },
+    /// Unused mastery in a mobile's skill softens gently toward `floor` (RFC-0046).
+    DecaySkill {
+        /// The mobile.
+        mobile: Serial,
+        /// Zero-based skill id.
+        skill: u16,
+        /// Tenths decayed.
+        amount: u16,
+        /// Floor in tenths below which decay never pushes the skill.
+        floor: u16,
     },
     /// The arrow beside a stat in a player's status gump was changed (RFC-0015 §5).
     SetStatLock {
@@ -422,8 +433,7 @@ pub enum GameCommand {
         /// The ghost.
         mobile: Serial,
     },
-    /// A mobile is moved at once to `to` on `facet`, as a teleporter in the world does
-    /// (RFC-0024 §5).
+    /// A mobile is moved at once to `to` on `facet`, as a portal does (RFC-0024 §5).
     Teleport {
         /// The mobile that is moved.
         mobile: Serial,
@@ -659,6 +669,13 @@ pub enum GameCommand {
         /// And the tile: the Dimensional Plaza.
         to_pos: Point3D,
     },
+    /// The Labyrinth floor on `facet` starts anew (RFC-0033 §1): whatever lies loose on it is
+    /// gone, corpses and terrain marks too, with all they hold. What the shard stood there stays
+    /// (portals and things of `FIXED_WEIGHT`). Refused for a facet that is no floor.
+    ClearFloor {
+        /// The floor.
+        facet: Facet,
+    },
     /// The explorer `explorer` offers `cost_stones` magic stones (the units `paid`) at the
     /// floor's monument and a rift opens at `at` (RFC-0033 §1). Refused outside the running
     /// cycle or a floor, while a rift stands open, or when `paid` is not exactly the cost. The
@@ -824,6 +841,19 @@ pub enum GameCommand {
         target: Option<Serial>,
         /// Taming progress gained on cast.
         taming_delta: u16,
+    },
+    /// `creature` strikes `target` with the power of its own kind, which is that of an essence of
+    /// `color` and `grade` (RFC-0033 §3.3). It holds no essence, pays no soul power and never
+    /// drifts.
+    CastInnateActive {
+        /// The creature casting.
+        creature: Serial,
+        /// The color of the essence its kind leaves.
+        color: EssenceColor,
+        /// The grade of that essence.
+        grade: u8,
+        /// Whom it strikes.
+        target: Serial,
     },
     /// The shard makes `item` a fragment stone holding `charges` readings that each reach
     /// `lookback_ticks` back (RFC-0033 §3.1): a new stone, or one recharged. Refused for
@@ -1223,6 +1253,47 @@ pub enum GameCommand {
         /// Requested scale percentage (clamped to `50..=250`).
         scale_pct: u16,
     },
+    /// The narrow passages of `facet` are `passages` from now on, and no others
+    /// (`CommandKind = 352`, RFC-0040 §2, RFC-0041 §1): a giant fits none.
+    SetNarrowPassages {
+        /// The facet they lie on.
+        facet: Facet,
+        /// Where they are.
+        passages: Vec<crate::NarrowPassage>,
+    },
+    /// Lays pieces of an item type on tiles, and nobody passes over them or sees past them until
+    /// they break (`CommandKind = 353`, RFC-0040 §1).
+    RaiseBarrier {
+        /// What the pieces are; a type made of something ([`Self::DefineMaterialPrefab`]).
+        item_type: String,
+        /// The facet they lie on.
+        facet: Facet,
+        /// Where each lies, and the graphic it shows.
+        tiles: Vec<(Point3D, u16)>,
+    },
+    /// `facet` is planned like this from now on, in place of the plan it had
+    /// (`CommandKind = 354`, RFC-0040 §1): which chambers it has, and what joins them.
+    SetFloorPlan {
+        /// The facet it is the plan of.
+        facet: Facet,
+        /// The plan.
+        plan: crate::FloorPlan,
+    },
+    /// `teller` says something of somebody to `hearers`, and stands by it as `stance`
+    /// (`CommandKind = 360`, RFC-0038 §7). With no hearers it gives its word and has told nobody
+    /// yet, as a witness does. Yields the tale.
+    Tell {
+        /// Who speaks.
+        teller: Serial,
+        /// Who hears it, by serial.
+        hearers: Vec<Serial>,
+        /// What it says.
+        said: crate::Said,
+        /// Whether it passes on what it heard, gives its own word, or denies it.
+        stance: crate::Stance,
+        /// The tick it is said at.
+        tick: u64,
+    },
     /// Performs a universal physical verb (`Throw`, `Shove`, `Scrutinize`)
     /// (`CommandKind = 351`, RFC-0041 §3).
     PerformAction {
@@ -1420,6 +1491,9 @@ pub enum SocialRelation {
     HostileTo,
     /// Symmetric alliance `(AlliedWith, target)`.
     AlliedWith,
+    /// How many of the target's murders the subject saw, `(KnownMurders, target)`
+    /// (RFC-0038 §8): the new total, not what it grows by.
+    KnownMurders(u16),
 }
 
 impl SocialRelation {
@@ -1434,6 +1508,7 @@ impl SocialRelation {
             Self::CollectiveMember(_) => RelationKind::CollectiveMember,
             Self::HostileTo => RelationKind::HostileTo,
             Self::AlliedWith => RelationKind::AlliedWith,
+            Self::KnownMurders(_) => RelationKind::KnownMurders,
         }
     }
 }
@@ -1473,6 +1548,10 @@ impl GameCommand {
             | Self::SetPortalState { .. }
             | Self::StandDescent { .. }
             | Self::ExpelFloor { .. }
+            | Self::ClearFloor { .. }
+            | Self::SetNarrowPassages { .. }
+            | Self::RaiseBarrier { .. }
+            | Self::SetFloorPlan { .. }
             | Self::DefineEssence { .. }
             | Self::DefineMagicStone { .. }
             | Self::SpawnEssenceDrop { .. }
@@ -1481,6 +1560,7 @@ impl GameCommand {
             | Self::AdvanceEssenceTaming { explorer, .. }
             | Self::RemoveEssence { explorer, .. }
             | Self::CastEssenceActive { explorer, .. } => Some(*explorer),
+            Self::CastInnateActive { creature, .. } => Some(*creature),
             Self::InspectFragmentStone { mobile, .. } => Some(*mobile),
             Self::ChargeFragmentStone { .. } | Self::AssessAnnualTax { .. } => None,
             Self::PayTax { resident, .. } => Some(*resident),
@@ -1518,6 +1598,7 @@ impl GameCommand {
             | Self::Move { mobile, .. }
             | Self::SetSkillLock { mobile, .. }
             | Self::GainSkill { mobile, .. }
+            | Self::DecaySkill { mobile, .. }
             | Self::GainStat { mobile, .. }
             | Self::SetStatLock { mobile, .. }
             | Self::SetWarMode { mobile, .. }
@@ -1568,6 +1649,7 @@ impl GameCommand {
             | Self::Poison { actor, .. }
             | Self::CurePoison { actor, .. } => Some(*actor),
             Self::VerifyClaim { verifier, .. } => Some(*verifier),
+            Self::Tell { teller, .. } => Some(*teller),
             Self::ReviveDowned { rescuer, .. } => Some(*rescuer),
             Self::ExecuteDowned { attacker, .. } => Some(*attacker),
             Self::RecordFirstKill { explorer, .. }

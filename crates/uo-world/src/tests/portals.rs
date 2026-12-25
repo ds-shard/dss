@@ -145,28 +145,32 @@ pub(super) async fn plaza()
             tick,
         },
     );
-    let mut players = Vec::new();
-    for (session, name) in [(ANN, "Ann"), (BOB, "Bob")] {
-        let account = session.0;
-        let serial = run(
-            &mut state,
-            GameCommand::CreateCharacter {
-                account,
-                slot: 0,
-                name: name.to_string(),
-                look: None,
-            },
-        )?
-        .ok_or("a character")?;
-        run(&mut state, GameCommand::LogIn { mobile: serial })?;
-        state.enlist_explorer(serial);
-        state.sessions.entry(session).or_default().account = Some(account);
-        state.session_to_serial.insert(session, serial);
-        state.serial_to_session.insert(serial, session);
-        players.push(serial);
-    }
+    let ann = enters(&mut state, ANN, "Ann")?;
+    let bob = enters(&mut state, BOB, "Bob")?;
     state.run_tick(0.05).await;
-    Ok((state, rx, players[0], players[1]))
+    Ok((state, rx, ann, bob))
+}
+
+/// `name`, an explorer, comes into the game on `session`, whose number is its account's too.
+pub(super) fn enters(
+    state: &mut ShardState,
+    session: SessionId,
+    name: &str,
+) -> Result<Serial, String> {
+    let account = session.0;
+    let create = GameCommand::CreateCharacter {
+        account,
+        slot: 0,
+        name: name.to_string(),
+        look: None,
+    };
+    let serial = run(state, create)?.ok_or("a character")?;
+    run(state, GameCommand::LogIn { mobile: serial })?;
+    state.enlist_explorer(serial);
+    state.sessions.entry(session).or_default().account = Some(account);
+    state.session_to_serial.insert(session, serial);
+    state.serial_to_session.insert(serial, session);
+    Ok(serial)
 }
 
 pub(super) fn run(state: &mut ShardState, command: GameCommand) -> Result<Option<Serial>, String> {
@@ -367,86 +371,6 @@ async fn the_plaza_sees_its_portals_come_and_go() -> Result<(), String> {
     Ok(())
 }
 
-/// The Labyrinth's facets are Britannia's by number only: none of its ways out stands there
-/// (RFC-0045 §5).
-#[tokio::test]
-async fn britannias_gates_and_teleporters_do_not_work_with_the_labyrinth() -> Result<(), String> {
-    let (mut state, _rx, ann, _) = plaza().await?;
-    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    let gate = crate::moongates::in_range(floor, FLOOR1_HOME, u16::MAX)
-        .next()
-        .ok_or("a gate of Trammel's")?;
-    let (_, gate_at) = gate.place().ok_or("a place")?;
-    let teleporter = crate::teleporters::TELEPORTERS
-        .iter()
-        .find(|t| t.facet == floor)
-        .ok_or("a teleporter of Trammel's")?;
-    for at in [gate_at, teleporter.at] {
-        // One step west of it, facing it.
-        run(
-            &mut state,
-            GameCommand::Teleport {
-                mobile: ann,
-                facet: floor,
-                to: Point3D::new(at.x - 1, at.y, at.z),
-            },
-        )?;
-        let seen = state
-            .world
-            .mobile_snapshot(ann)
-            .map_err(|e| e.to_string())?;
-        assert!(!state.items_in_view(&seen).contains(&gate.serial()));
-        for _ in 0..2 {
-            let sequence = state.sessions[&ANN].expected_move_seq.raw();
-            let here = state.world.mobile_snapshot(ann).map(|s| s.pos);
-            if here != Ok(at) {
-                state
-                    .handle_move_request(ANN, Direction::East, false, sequence)
-                    .await;
-            }
-        }
-        let now = state
-            .world
-            .mobile_snapshot(ann)
-            .map_err(|e| e.to_string())?;
-        assert_eq!((now.facet, now.pos), (floor, at), "she stands on it");
-        assert_eq!(state.sessions[&ANN].moongate, None, "no list opened");
-    }
-    Ok(())
-}
-
-/// Nor do its doors, on the island or on the first floor, nor the tunes of its towns.
-#[tokio::test]
-async fn britannias_doors_and_towns_are_not_there_with_the_labyrinth() -> Result<(), String> {
-    let (mut state, mut rx, ann, _) = plaza().await?;
-    for facet in [Facet::Felucca, Facet::Trammel] {
-        let mut doors = crate::doors::DOORS.iter().enumerate();
-        let (door, stands) = doors.find(|(_, d)| d.facet == facet).ok_or("a door")?;
-        let by = GameCommand::Teleport {
-            mobile: ann,
-            facet,
-            to: Point3D::new(stands.at.x, stands.at.y + 1, stands.at.z),
-        };
-        run(&mut state, by)?;
-        let me = state.world.mobile_snapshot(ann);
-        let me = me.map_err(|e| e.to_string())?;
-        let serial = crate::doors::serial_of(door);
-        sent(&mut rx);
-        state.use_door(ANN, door).await;
-        assert!(!state.items_in_view(&me).contains(&serial), "{facet:?}");
-        assert!(!state.doors.is_open(door) && sent(&mut rx).is_empty());
-
-        // The same places in Britannia have both.
-        let ocllo = Point3D::new(3650, 2500, 0);
-        assert!(state.region(facet, ocllo).is_none());
-        let labyrinth = state.config.labyrinth.take();
-        assert!(state.items_in_view(&me).contains(&serial), "{facet:?}");
-        assert_eq!(state.region(facet, ocllo).map(|r| r.name), Some("Ocllo"));
-        state.config.labyrinth = labyrinth;
-    }
-    Ok(())
-}
-
 /// How many tiles [`ShardState::arrival`] may draw within `spread` of `home`, and those of them
 /// with no way to `home`.
 pub(super) fn arrivals(
@@ -473,32 +397,146 @@ pub(super) fn arrivals(
     Ok((drawn, stuck))
 }
 
-/// Whoever steps through the Blue portal can walk from wherever it may arrive to the middle of
-/// that arrival (#257), in all four corners.
-#[test]
-fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
+/// Nobody arrives on a piece of a barrier: not where a party lands, though its tile is drawn, nor
+/// around it, though one could walk off from the edge of a fall.
+#[tokio::test]
+async fn nobody_arrives_on_a_barrier() -> Result<(), String> {
     use crate::portals::ARRIVAL_SPREAD;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    for terrain in floor1_lands()? {
-        for &landing in cavern::landings() {
-            let ground = terrain.walk_height(floor, landing.x, landing.y, landing.z);
-            assert_eq!(ground.map_err(|e| e.to_string())?, Some(landing.z));
-            let (drawn, stuck) = arrivals(&terrain, floor, landing, ARRIVAL_SPREAD)?;
-            assert_eq!(stuck, [], "of {drawn} tiles, these cannot be left");
-            assert!(drawn > 50, "only {drawn} tiles to arrive on at {landing:?}");
+    let (mut state, _rx, ann, _) = plaza().await?;
+    state.config.terrain = Some(floor_lands()?.swap_remove(0));
+    assert!(state.ensure_builtin_type("FallenRock"));
+    for leader in 0..20 {
+        let leader = Serial::new(leader);
+        run(&mut state, GameCommand::ClearFloor { facet: floor })?;
+        let drawn = state.landing(7, leader);
+        // A row of rock over where the party would land, each piece with open floor beside it.
+        let row = (drawn.y - 4..=drawn.y + 4).map(|y| (Point3D::new(drawn.x, y, drawn.z), 0x134F));
+        let raise = GameCommand::RaiseBarrier {
+            item_type: "FallenRock".to_string(),
+            facet: floor,
+            tiles: row.collect(),
+        };
+        run(&mut state, raise)?;
+        let landing = state.landing(7, leader);
+        assert_ne!(landing, drawn);
+        assert!(
+            state
+                .world
+                .barrier_at(floor, landing.x, landing.y)
+                .is_none()
+        );
+        for tick in 0..20 {
+            state.tick = tick;
+            let beside = Point3D::new(drawn.x + 1, drawn.y, drawn.z);
+            let at = state.arrival(ann, floor, beside, ARRIVAL_SPREAD);
+            assert!(
+                state.world.barrier_at(floor, at.x, at.y).is_none(),
+                "{at:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Wherever a portal of the plaza leads, companions can walk to each other and none is by a nest
+/// (RFC-0045 §3, #257). Tunnels, where the next one may be a few tiles away, and chambers are
+/// tried alike.
+#[tokio::test]
+async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
+    use crate::portals::ARRIVAL_SPREAD;
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let plan = cavern::plan().map_err(|e| e.to_string())?;
+    let (mut state, _rx, ann, bob) = plaza().await?;
+    for (terrain, seed) in floor_lands()?.into_iter().zip(FLOOR_SEEDS) {
+        state.config.terrain = Some(Arc::clone(&terrain));
+        super::rubble::raise_falls(&mut state, seed)?;
+        let barriers = state.world.barriers(floor);
+        let mut tried = [0; 2];
+        for leader in 0..200 {
+            let landing = state.landing(7, Serial::new(leader));
+            assert_ne!(landing, FLOOR1_HOME, "no tile found for {leader}");
+            let mut spaces = plan.spaces.values();
+            let tunnel = !spaces.any(|space| {
+                (space.x..space.x + space.width).contains(&landing.x)
+                    && (space.y..space.y + space.height).contains(&landing.y)
+            });
+            let tried = &mut tried[usize::from(tunnel)];
+            *tried += 1;
+            if *tried > 6 {
+                continue;
+            }
+            let way = |from, to, nodes| {
+                let barred = |x, y| barriers.contains(&(x, y));
+                let path = terrain.find_path_around(floor, from, to, nodes, barred);
+                path.map(|way| way.is_some()).map_err(|e| e.to_string())
+            };
+            for tick in 0..4 {
+                state.tick = tick;
+                let [hers, his] =
+                    [ann, bob].map(|who| state.arrival(who, floor, landing, ARRIVAL_SPREAD));
+                for at in [hers, his] {
+                    assert!(!barriers.contains(&(at.x, at.y)), "on a rock at {at:?}");
+                    assert!(at.chebyshev_distance(landing) <= ARRIVAL_SPREAD);
+                    assert!(
+                        !cavern::by_a_nest(at.x, at.y, cavern::CLEAR_OF_NESTS),
+                        "{at:?}"
+                    );
+                }
+                assert!(way(hers, his, 800)?, "from {hers:?} to {his:?}");
+            }
+        }
+        assert!(tried.iter().all(|&tried| tried >= 20), "{tried:?}");
+    }
+    Ok(())
+}
+
+/// No arrival is cut off from the middle of the floor: every tile one can walk to from there is
+/// walked.
+#[tokio::test]
+#[ignore = "walks half a million tiles; run with --release"]
+async fn no_arrival_on_the_first_floor_is_cut_off() -> Result<(), String> {
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let (mut state, _rx, _, _) = plaza().await?;
+    for (terrain, seed) in floor_lands()?.into_iter().zip(FLOOR_SEEDS) {
+        super::rubble::raise_falls(&mut state, seed)?;
+        let barriers = state.world.barriers(floor);
+        let mut walked = std::collections::BTreeSet::from([(FLOOR1_HOME.x, FLOOR1_HOME.y)]);
+        let mut ends = vec![FLOOR1_HOME];
+        while let Some(from) = ends.pop() {
+            for way in [
+                Direction::North,
+                Direction::East,
+                Direction::South,
+                Direction::West,
+            ] {
+                let step = terrain.resolve_step(floor, from, way);
+                if let uo_data::StepOutcome::Stepped { position, .. } =
+                    step.map_err(|e| e.to_string())?
+                    && !barriers.contains(&(position.x, position.y))
+                    && walked.insert((position.x, position.y))
+                {
+                    ends.push(position);
+                }
+            }
+        }
+        state.config.terrain = Some(terrain);
+        for leader in 0..5_000 {
+            let at = state.landing(7, Serial::new(leader));
+            assert!(walked.contains(&(at.x, at.y)), "{at:?} is cut off");
         }
     }
     Ok(())
 }
 
 /// Companions arrive together, whichever portal and minute each goes in at; whoever is alone
-/// has a draw of its own, and over the cycles comes to every corner (RFC-0045 §3).
+/// has a draw of its own, and over the cycles comes to every quarter of the floor (RFC-0045 §3).
 #[tokio::test]
 async fn a_party_arrives_together_and_the_others_anywhere() -> Result<(), String> {
     let (mut state, _rx, ann, bob) = plaza().await?;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let mut apart = 0;
-    let mut corners = std::collections::BTreeSet::new();
+    let mut quarters = std::collections::BTreeSet::new();
     for cycle in 0..24 {
         if cycle == 16 {
             rescue::joins(&mut state, ann, BOB, bob).await;
@@ -527,7 +565,7 @@ async fn a_party_arrives_together_and_the_others_anywhere() -> Result<(), String
             let below = state.world.mobile_snapshot(who);
             let below = below.map_err(|e| e.to_string())?;
             assert_eq!(below.facet, floor);
-            corners.insert((below.pos.x > FLOOR1_HOME.x, below.pos.y > FLOOR1_HOME.y));
+            quarters.insert((below.pos.x > FLOOR1_HOME.x, below.pos.y > FLOOR1_HOME.y));
             stood.push(below.pos);
         }
         let between = stood[0].chebyshev_distance(stood[1]);
@@ -540,7 +578,7 @@ async fn a_party_arrives_together_and_the_others_anywhere() -> Result<(), String
         state.run_tick(0.05).await;
     }
     assert!(apart > 8, "strangers fell apart in {apart} cycles of 16");
-    assert_eq!(corners.len(), 4, "every corner");
+    assert_eq!(quarters.len(), 4, "every quarter of the floor");
     Ok(())
 }
 
@@ -550,7 +588,7 @@ async fn a_party_arrives_together_and_the_others_anywhere() -> Result<(), String
 fn the_citadel_can_be_walked_but_not_left() -> Result<(), String> {
     use crate::rift::{CITADEL, CITADEL_SPREAD, EXITS, MONUMENT_AT, RIFT_AT};
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    for terrain in floor1_lands()? {
+    for terrain in floor_lands()? {
         let way = |from: Point3D, to: Point3D| {
             let path = terrain.find_path(floor, from, to, 20_000);
             path.map(|way| way.is_some()).map_err(|e| e.to_string())
@@ -764,7 +802,7 @@ async fn an_essence_a_kill_leaves_is_shown() -> Result<(), String> {
         };
         let corpse = run(&mut state, strike)?.ok_or("a corpse")?;
         sent(&mut rx);
-        state.floor1_kill(ann, &fallen, corpse).await;
+        state.floor_kill(&[ann], &fallen, corpse).await;
         let Some(&(essence, _)) = state.world.essence_drops().first() else {
             continue;
         };

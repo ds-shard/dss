@@ -391,8 +391,8 @@ fn a_creature_is_born_with_its_rule_stats() -> Result<(), String> {
         Some(cat.stats)
     );
     let skills = state.world.skills_of(serial).map_err(|e| e.to_string())?;
-    assert_eq!(skills.get(43).map(|value| value.base), Some(50));
-    assert_eq!(skills.get(27).map(|value| value.base), Some(40));
+    assert_eq!(skills.get(43).base, 50);
+    assert_eq!(skills.get(27).base, 40);
     assert_eq!(
         state
             .world
@@ -412,7 +412,7 @@ fn a_creature_is_born_with_its_rule_stats() -> Result<(), String> {
             ..cat.clone()
         },
         CreatureStats {
-            skills: vec![(200, 1)],
+            skills: vec![(uo_types::skill_ids::CATALOG_LEN, 1)],
             ..cat.clone()
         },
     ] {

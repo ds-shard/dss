@@ -222,6 +222,6 @@ mod tests {
         assert!(decode("EssenceProps", grade).is_err());
         let color = r#"{"grade":9,"color":"Mauve","is_guardian":false,"passive_id":7,"active_ids":[21,0,0,0],"soul_cost":5}"#;
         assert!(decode("EssenceProps", color).is_err());
-        assert!(decode("MagicStone", r#"{"grade":10}"#).is_err());
+        assert!(decode("MagicStone", r#"{"grade":11}"#).is_err());
     }
 }

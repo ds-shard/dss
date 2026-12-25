@@ -78,7 +78,6 @@ pub struct ShardConfig {
     /// Items the shard keeps lying on the ground, by type (RFC-0021). Empty by default.
     pub items: Vec<ItemPlacement>,
     /// Where guards answer a "guards" call (RFC-0027). Empty by default: no guards anywhere.
-    /// [`GuardedArea::britain`] gives Britain.
     pub guarded: Vec<GuardedArea>,
     /// People the shard keeps at their posts, bankers among them (RFC-0026). Empty by default.
     pub npcs: Vec<NpcSpawn>,

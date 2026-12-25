@@ -4,7 +4,7 @@
 //! (`--replay-from 0`) reproduces identical state mutations and `chemistry.rs` stimuli.
 
 use flecs_ecs::prelude::*;
-use uo_types::{Direction, Facet, Notoriety, Point3D, Serial, skill_id};
+use uo_types::{Direction, Facet, Notoriety, Point3D, Serial};
 
 use crate::chemistry::StimulusReport;
 use crate::components::{
@@ -148,16 +148,12 @@ pub const fn hp_band(hits: u16, hits_max: u16) -> &'static str {
 }
 
 impl EcsrWorld {
-    /// Reads `actor`'s `Throwing` skill base in tenths (`0..=1000`), or `0` when absent.
+    /// Reads `actor`'s Arremesso Tátil skill base (RFC-0046; was `Throwing`) in tenths (`0..=1000`), or `0` when absent.
     #[must_use]
     pub fn throwing_skill_tenths(&self, actor: Serial) -> u16 {
-        let Some(id) = skill_id("Throwing") else {
-            return 0;
-        };
-        self.skills_of(actor)
-            .ok()
-            .and_then(|skills| skills.0.get(usize::from(id)).map(|v| v.base))
-            .unwrap_or(0)
+        self.skills_of(actor).map_or(0, |skills| {
+            skills.base(uo_types::skill_ids::ARREMESSO_TATIL)
+        })
     }
 
     /// Computes how many stones `actor` can throw from `Stats.str_val`, `BodyScale`, and
@@ -248,7 +244,8 @@ impl EcsrWorld {
     /// # Errors
     /// Rejects if `actor` cannot act, `target == actor`, facets differ, `target` is out of grab
     /// reach, `target` exceeds `throw_capacity`, `dest` exceeds `max_throw_range` or facet bounds,
-    /// or a giant mobile would land inside a [`crate::NarrowPassage`].
+    /// a giant mobile would land inside a [`crate::NarrowPassage`], or any on a barrier. An item
+    /// thrown at a barrier lands on it.
     pub fn throw_target(
         &mut self,
         actor: Serial,
@@ -322,7 +319,7 @@ impl EcsrWorld {
             });
         }
 
-        let grab_reach = u16::try_from(self.body_scale(actor).melee_reach()).unwrap_or(1);
+        let grab_reach = self.body_scale(actor).melee_reach();
         let carried_by_actor = is_item
             && matches!(
                 self.item_root(target)?,
@@ -357,6 +354,9 @@ impl EcsrWorld {
             && self.is_narrow_passage(actor_snap.facet, dest)
         {
             return Err(EcsrError::NarrowPassageBlocked(target));
+        }
+        if is_mobile && self.barrier_at(actor_snap.facet, dest.x, dest.y).is_some() {
+            return Err(EcsrError::Barred(target));
         }
 
         if is_mobile {
@@ -394,7 +394,7 @@ impl EcsrWorld {
     /// # Errors
     /// Rejects if `actor` cannot act, `target` is not a different living unmounted mobile on the
     /// same facet, out of melee reach, too heavy/scaled to shove, at the facet edge, or blocked
-    /// by a [`crate::NarrowPassage`].
+    /// by a [`crate::NarrowPassage`] or a barrier.
     pub fn validate_shove(
         &self,
         actor: Serial,
@@ -422,7 +422,7 @@ impl EcsrWorld {
                 defender: target,
             });
         }
-        let reach = u16::try_from(self.body_scale(actor).melee_reach()).unwrap_or(1);
+        let reach = self.body_scale(actor).melee_reach();
         if actor_snap.pos.chebyshev_distance(target_snap.pos) > reach {
             return Err(EcsrError::OutOfReach {
                 attacker: actor,
@@ -449,6 +449,9 @@ impl EcsrWorld {
         }
         if self.body_scale(target).is_giant() && self.is_narrow_passage(target_snap.facet, dest) {
             return Err(EcsrError::NarrowPassageBlocked(target));
+        }
+        if self.barrier_at(target_snap.facet, dest.x, dest.y).is_some() {
+            return Err(EcsrError::Barred(target));
         }
 
         Ok((target_snap.facet, target_snap.pos, dest))
@@ -484,7 +487,7 @@ impl EcsrWorld {
     /// # Errors
     /// Rejects if `actor` cannot act, `target` is not a different living unmounted mobile on the
     /// same facet, out of melee reach, too heavy/scaled to shove, at the facet edge, or blocked
-    /// by a [`crate::NarrowPassage`].
+    /// by a [`crate::NarrowPassage`] or a barrier.
     pub fn shove_target(
         &mut self,
         actor: Serial,
@@ -625,7 +628,8 @@ impl EcsrWorld {
     ///
     /// # Errors
     /// Rejects if `actor` cannot act, rides, is held, lacks the stamina, or if `dest` is outside
-    /// [`LEAP_RANGE`] or the facet, or if a giant would pass a [`crate::NarrowPassage`].
+    /// [`LEAP_RANGE`] or the facet, if a giant would pass a [`crate::NarrowPassage`], or if
+    /// anybody would pass a barrier.
     pub fn validate_leap(&self, actor: Serial, dest: Point3D) -> Result<(Facet, u16), EcsrError> {
         self.require_acting_mobile(actor)?;
         if let Some(mount) = self.mount_of(actor) {
@@ -649,6 +653,10 @@ impl EcsrWorld {
             |&(x, y): &(u16, u16)| self.is_narrow_passage(me.facet, Point3D::new(x, y, dest.z));
         if self.body_scale(actor).is_giant() && me.pos.way_to(dest).iter().any(narrow) {
             return Err(EcsrError::NarrowPassageBlocked(actor));
+        }
+        let barred = |&(x, y): &(u16, u16)| self.barrier_at(me.facet, x, y).is_some();
+        if me.pos.way_to(dest).iter().any(barred) {
+            return Err(EcsrError::Barred(actor));
         }
         Ok((me.facet, cost))
     }

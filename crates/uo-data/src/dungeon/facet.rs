@@ -1,10 +1,12 @@
-//! A facet made of dungeons: each lies where it was placed, and solid void fills the rest.
+//! A facet made of dungeons, carved or open: each lies where it was placed, and solid void fills the rest.
 //!
 //! A client reads a facet at the size it knows for it, so a floor smaller than that is written
 //! out with void around it, and what is no part of the floor but shares its facet (a rift's
 //! citadel) lies apart in that void.
 
-use super::synth::{SynthesizedDungeon, palette};
+use std::sync::Arc;
+
+use super::synth::palette;
 use crate::error::DataError;
 use crate::map::{LAND_CELLS, LandBlock, LandCell};
 use crate::statics::StaticTile;
@@ -14,7 +16,7 @@ use crate::terrain::{BlockPos, TerrainSource, block_out_of_range, validate_dimen
 #[derive(Debug, Clone)]
 struct Placed {
     at: BlockPos,
-    dungeon: SynthesizedDungeon,
+    dungeon: Arc<dyn TerrainSource>,
 }
 
 impl Placed {
@@ -60,10 +62,17 @@ impl DungeonFacet {
     /// # Errors
     /// The facet's own size is no whole number of blocks, or the dungeon would reach past its
     /// edge or over another one.
-    pub fn place(mut self, at: BlockPos, dungeon: SynthesizedDungeon) -> Result<Self, DataError> {
+    pub fn place(
+        mut self,
+        at: BlockPos,
+        dungeon: impl TerrainSource + 'static,
+    ) -> Result<Self, DataError> {
         validate_dimensions(&self)?;
         let (columns, rows) = self.block_dimensions();
-        let new = Placed { at, dungeon };
+        let new = Placed {
+            at,
+            dungeon: Arc::new(dungeon),
+        };
         let (across, down) = new.dungeon.block_dimensions();
         let fits = |start: u16, size: u16, limit: u16| {
             u32::from(start) + u32::from(size) <= u32::from(limit)
@@ -86,14 +95,14 @@ impl DungeonFacet {
     fn dungeon_at(
         &self,
         pos: BlockPos,
-    ) -> Result<Option<(&SynthesizedDungeon, BlockPos)>, DataError> {
+    ) -> Result<Option<(&dyn TerrainSource, BlockPos)>, DataError> {
         if !self.contains_block(pos) {
             return Err(block_out_of_range(self, pos));
         }
         Ok(self
             .placed
             .iter()
-            .find_map(|placed| Some((&placed.dungeon, placed.inner(pos)?))))
+            .find_map(|placed| Some((placed.dungeon.as_ref(), placed.inner(pos)?))))
     }
 }
 
@@ -125,7 +134,7 @@ impl TerrainSource for DungeonFacet {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CycleEchoSummary, DungeonManifest, synthesize};
+    use super::super::{CycleEchoSummary, DungeonManifest, SynthesizedDungeon, synthesize};
     use super::*;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
