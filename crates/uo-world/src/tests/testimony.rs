@@ -307,3 +307,72 @@ async fn a_word_may_grow_firmer_at_once_but_turns_only_after_a_while() -> Result
     assert_eq!(report.divergence, None, "{report}");
     Ok(())
 }
+
+#[tokio::test]
+async fn whoever_backs_two_dead_tales_has_no_word_left_until_it_takes_one_back()
+-> Result<(), String> {
+    let (mut state, mut rx) = town_of(None, &[("Bea the baker", None, PLAZA)])?;
+    state.run_tick(0.05).await;
+    let names = ["Ann", "Bob", "Liar", "Friend", "Rogue", "Cid"];
+    let who = people(&mut state, &names)?;
+    let baker = named(&state, "Bea the baker")?;
+    let [liar, friend, rogue] = [3, 4, 5].map(SessionId);
+
+    // What the baker thinks of Liar and of Rogue after each sentence.
+    for (session, words, of_liar, of_rogue) in [
+        (liar, "Ann murdered Bob", None, None),
+        // One word against another settles nothing.
+        (friend, "Ann did not murder Bob", None, None),
+        (rogue, "Ann did not murder Bob", Some(-250), None),
+        (liar, "They say Ann murdered Bob", Some(-250), None),
+        // Whoever turns its coat, however often, takes nothing more from Liar.
+        (rogue, "Ann murdered Bob", Some(0), None),
+        (rogue, "Ann did not murder Bob", Some(-250), None),
+        (rogue, "Ann murdered Bob", Some(0), None),
+        (rogue, "Ann did not murder Bob", Some(-250), None),
+        (liar, "Ann attacked Bob", Some(-250), None),
+        (friend, "Ann did not attack Bob", Some(-250), None),
+        (rogue, "Ann did not attack Bob", Some(-500), None),
+        (liar, "Ann murdered Cid", Some(-500), None),
+    ] {
+        state.tick += 200;
+        heard(&mut rx, session);
+        say(&mut state, session, words).await;
+        for (whom, thinks) in [(2, of_liar), (4, of_rogue)] {
+            let opinion = state.world.opinion_of(baker, who[whom]);
+            assert_eq!(opinion, Ok(thinks), "{words}: {}", names[whom]);
+        }
+    }
+    let answers = heard(&mut rx, liar);
+    let answer = (baker, "I do not believe thee.".to_string());
+    assert!(answers.contains(&answer), "{answers:?}");
+    let tale = state.world.tale_that(murder(who[0], who[5]));
+    let tale = tale.ok_or("no tale")?;
+    assert_eq!(state.world.conviction(baker, tale), 0);
+
+    say(&mut state, liar, "Ann did not attack Bob").await;
+    assert_eq!(state.world.opinion_of(baker, who[2]), Ok(Some(-250)));
+    assert_eq!(state.world.conviction(baker, tale), 1, "heard again");
+    Ok(())
+}
+
+#[tokio::test]
+async fn nobody_is_talked_out_of_what_it_saw() -> Result<(), String> {
+    let (mut state, _rx) = town_of(None, &[("Bea the baker", None, PLAZA)])?;
+    state.run_tick(0.05).await;
+    let who = people(&mut state, &["Ann", "Bob", "Rogue", "Knave", "Liar", "Cid"])?;
+    let baker = named(&state, "Bea the baker")?;
+    let witnesses = std::collections::BTreeSet::from([baker]);
+    let kind = uo_ecsr::TaleKind::Murder;
+    state.bear_witness(&witnesses, kind, who[0], who[1]);
+    say(&mut state, SessionId(6), "Ann murdered Bob").await;
+    for session in [1, 3, 4, 5].map(SessionId) {
+        say(&mut state, session, "Ann did not murder Bob").await;
+    }
+    let tale = state.world.tale_that(murder(who[0], who[1]));
+    let tale = tale.ok_or("no tale")?;
+    assert_eq!(state.world.conviction(baker, tale), CONVICTION);
+    let cid = state.world.opinion_of(baker, who[5]);
+    assert_eq!(cid.map_err(|e| e.to_string())?, None, "no lie to it");
+    Ok(())
+}

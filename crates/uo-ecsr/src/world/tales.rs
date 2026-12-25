@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::tales::{
-    About, Against, CONVICTION, Holding, INSTITUTION_WEIGHT, NEIGHBOUR_WEIGHT, STRANGER_WEIGHT,
-    Said, Stance, Tale, TaleKind, Word,
+    About, Against, CONVICTION, Holding, INSTITUTION_WEIGHT, NEIGHBOUR_WEIGHT, NO_CREDIT,
+    STRANGER_WEIGHT, Said, Stance, Tale, TaleKind, Word,
 };
 
 /// Registers how the tales' relations are stored.
@@ -207,13 +207,19 @@ impl EcsrWorld {
 
     /// How sure `who` is of `tale` (RFC-0038 §7): the word of each first teller it goes back to,
     /// weighed by how close they are, less the word of each who denies it. From [`CONVICTION`]
-    /// on it holds the tale for true. 0 for one it never heard.
+    /// on it holds the tale for true. 0 for one it never heard. What it swore it saw it holds for
+    /// true, whoever denies it.
     #[must_use]
     pub fn conviction(&self, who: Serial, tale: Serial) -> i32 {
         let Some(holding) = self.holding(who, tale) else {
             return 0;
         };
-        self.weigh(who, holding.words.iter())
+        let words = self.weigh(who, holding.words.iter());
+        if holding.hops == 0 && holding.vouched_by(who) {
+            words.max(CONVICTION)
+        } else {
+            words
+        }
     }
 
     /// [`Self::conviction`] without the word of any institution, `who` itself included: what the
@@ -229,6 +235,32 @@ impl EcsrWorld {
         self.weigh(who, people)
     }
 
+    /// Who still backs `tale` though more weight stands against it than for it, as `who` was told:
+    /// it thinks less of them for that (RFC-0038 §7). Nobody, when it swore to the tale itself.
+    ///
+    /// It follows from what is said now and from who is close to whom, not from what `who` already
+    /// thinks of them, so whoever undoes the one can undo the other.
+    #[must_use]
+    pub fn blamed_for(&self, who: Serial, tale: Serial) -> Vec<Serial> {
+        let Some(holding) = self.holding(who, tale) else {
+            return Vec::new();
+        };
+        let weight: i32 = holding
+            .words
+            .iter()
+            .map(|word| {
+                let weight = self.tie_of(word.voice, who);
+                if word.denies { -weight } else { weight }
+            })
+            .sum();
+        if weight >= 0 || (holding.hops == 0 && holding.vouched_by(who)) {
+            return Vec::new();
+        }
+        let backers = holding.words.iter().filter(|word| !word.denies);
+        let backers = backers.map(|word| word.voice);
+        backers.filter(|&voice| voice != who).collect()
+    }
+
     /// What `words` amount to for `who`: those for a tale, less those against it.
     fn weigh(&self, who: Serial, words: impl Iterator<Item = Word>) -> i32 {
         let weigh = |word: Word| {
@@ -240,6 +272,18 @@ impl EcsrWorld {
 
     /// What the word of `voice` weighs to `listener`.
     fn word_of(&self, voice: Serial, listener: Serial) -> i32 {
+        if voice == listener {
+            return INSTITUTION_WEIGHT;
+        }
+        let opinion = self.opinion_of(listener, voice).ok().flatten();
+        if opinion.is_some_and(|opinion| opinion <= NO_CREDIT) {
+            return 0;
+        }
+        self.tie_of(voice, listener)
+    }
+
+    /// How close `voice` is to `listener`: what its word weighs, whatever it thinks of it.
+    fn tie_of(&self, voice: Serial, listener: Serial) -> i32 {
         if voice == listener {
             return INSTITUTION_WEIGHT;
         }
@@ -456,6 +500,10 @@ mod tests {
             let tale = world.tell(teller, &[hearer], said, Stance::Swears, 10);
             let tale = tale.expect("told");
             assert_eq!(world.conviction(hearer, tale), weight, "{teller}");
+            for (opinion, weight) in [(NO_CREDIT + 1, weight), (NO_CREDIT, 0)] {
+                world.set_opinion(hearer, teller, opinion).expect("thinks");
+                assert_eq!(world.conviction(hearer, tale), weight, "{teller} {opinion}");
+            }
         }
         let unheard = world.tell(stranger, &[], murder(ann, bob), Stance::Swears, 10);
         assert_eq!(world.conviction(hearer, unheard.expect("told")), 0);
