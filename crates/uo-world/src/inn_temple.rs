@@ -156,6 +156,13 @@ impl ShardState {
                 .await;
             return;
         }
+        // To ask again does not start the rest anew.
+        let resting = self.rests.0.get(&explorer);
+        if resting.is_some_and(|&(with, _)| with == innkeeper) {
+            self.tell_mobile(explorer, "Você já está descansando.")
+                .await;
+            return;
+        }
         self.rests.0.insert(explorer, (innkeeper, self.tick));
         self.tell_mobile(explorer, "You take a room and begin to rest.")
             .await;

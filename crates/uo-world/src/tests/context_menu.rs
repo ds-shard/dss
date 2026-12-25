@@ -563,11 +563,10 @@ async fn one_key_robs_nobody() -> Result<(), String> {
             hue: None,
         };
         let lute = run(&mut state, lute)?.ok_or("a lute")?;
-        assert!(
-            reads(&mut state, &mut rx, lute)
-                .await?
-                .contains(&"Pegar".to_string())
-        );
+        let says = reads(&mut state, &mut rx, lute).await?;
+        assert!(says.contains(&"Pegar".to_string()));
+        // To throw what lies in a corpse is to loot it.
+        assert_eq!(says.contains(&"Arremessar...".to_string()), !innocents);
         let first = one_key(&mut state, &mut rx, lute).await?;
         let harmless = if innocents { "Examinar" } else { "Pegar" };
         assert_eq!(first.as_deref(), Some(harmless));
@@ -597,6 +596,31 @@ async fn a_client_knows_how_near_to_walk() -> Result<(), String> {
     let pack = state.worn_backpack(ann).ok_or("a pack")?;
     let entries = menu(&mut state, &mut rx, pack).await?;
     assert!(entries.iter().all(|entry| entry.hint.reach.is_none()));
+    // One takes a thing from two tiles away, and throws it from the next one.
+    let near = lies(&mut state, "Lute", 2)?;
+    stands(&mut state, ann, 0)?;
+    let entries = menu(&mut state, &mut rx, near).await?;
+    let throw = entries.iter().find(|entry| entry.label == "Arremessar...");
+    let throw = throw.ok_or("nothing to throw")?;
+    assert_eq!((throw.ready, throw.hint.reach), (false, Some(1)));
+    // To walk to a horse is no help to who sits on another.
+    let (one, other) = (
+        beast(&mut state, "Baio", 0xC8, 1)?,
+        beast(&mut state, "Alazão", 0xC8, 9)?,
+    );
+    for creature in [one, other] {
+        let tame = GameCommand::Tame {
+            tamer: ann,
+            creature,
+        };
+        run(&mut state, tame)?;
+    }
+    picks(&mut state, &mut rx, one, "Montar").await?;
+    let entries = menu(&mut state, &mut rx, other).await?;
+    let mount = entries.iter().find(|entry| entry.label == "Montar");
+    let mount = mount.ok_or("no other horse")?;
+    assert_eq!((mount.ready, mount.hint.reach), (false, None));
+    assert!(!mount.hint.first);
     Ok(())
 }
 

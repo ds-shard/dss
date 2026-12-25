@@ -162,6 +162,18 @@ pub(crate) fn encode_classic(menu: &ClassicMenu) -> Result<Vec<u8>, ProtocolErro
     w.finish()
 }
 
+/// The length of a label, which is never empty: a line with no words is no choice.
+fn label_length(bytes: usize) -> Result<u16, ProtocolError> {
+    let out_of_range = ProtocolError::FieldOutOfRange {
+        field: "0xBF menu label length",
+        value: u32::try_from(bytes).unwrap_or(u32::MAX),
+    };
+    match u16::try_from(bytes) {
+        Ok(length @ 1..) => Ok(length),
+        _ => Err(out_of_range),
+    }
+}
+
 /// Encodes a menu in the shard's words.
 pub(crate) fn encode_text(menu: &TextMenu) -> Result<Vec<u8>, ProtocolError> {
     let mut w = PacketWriter::dynamic(0xBF, 10 + menu.entries.len() * 24);
@@ -169,11 +181,7 @@ pub(crate) fn encode_text(menu: &TextMenu) -> Result<Vec<u8>, ProtocolError> {
     w.write_serial(menu.serial);
     w.write_u8(count_of(menu)?);
     for entry in &menu.entries {
-        let length =
-            u16::try_from(entry.label.len()).map_err(|_| ProtocolError::FieldOutOfRange {
-                field: "0xBF menu label length",
-                value: u32::try_from(entry.label.len()).unwrap_or(u32::MAX),
-            })?;
+        let length = label_length(entry.label.len())?;
         let grey = if entry.ready { 0 } else { GREY };
         w.write_u16_be(entry.index);
         w.write_u16_be(grey | entry.hint.flags());
@@ -219,7 +227,7 @@ pub(crate) fn decode_server(
                 .map(|_| {
                     let index = r.read_u16_be()?;
                     let flags = r.read_u16_be()?;
-                    let length = usize::from(r.read_u16_be()?);
+                    let length = usize::from(label_length(usize::from(r.read_u16_be()?))?);
                     let label = String::from_utf8_lossy(r.read_bytes(length)?).into_owned();
                     Ok(MenuEntry {
                         index,
@@ -304,7 +312,7 @@ mod tests {
         ]);
         let text = menu(vec![
             entry(1, "é".to_string(), true),
-            entry(0x0102, String::new(), false),
+            entry(0x0102, "a".to_string(), false),
         ]);
         for (packet, wire) in [
             (
@@ -318,9 +326,9 @@ mod tests {
             (
                 ServerPacket::TextMenu(text),
                 &[
-                    0xBF, 0, 24, 0x4E, 0x5A, 1, 2, 3, 4, 2, // the head and how many
+                    0xBF, 0, 25, 0x4E, 0x5A, 1, 2, 3, 4, 2, // the head and how many
                     0, 1, 0, 0, 0, 2, 0xC3, 0xA9, // "é"
-                    1, 2, 0, 1, 0, 0, // nothing, grey
+                    1, 2, 0, 1, 0, 1, 0x61, // "a", grey
                 ],
             ),
         ] {
@@ -380,6 +388,13 @@ mod tests {
             assert_eq!(wire[12..14], flags);
             assert_eq!(decode_server_packet(&wire, VERSION), Ok(packet));
         }
+        let wordless = ServerPacket::TextMenu(menu(vec![entry(1, String::new(), true)]));
+        assert!(encode_server_packet(&wordless).is_err());
+        let wordless = [
+            0xBF, 0, 16, 0x4E, 0x5A, 1, 2, 3, 4, 1, // the head and how many
+            0, 1, 0, 0, 0, 0, // no words
+        ];
+        assert!(decode_server_packet(&wordless, VERSION).is_err());
         let many = menu(vec![entry(0, 0, true); 256]);
         assert!(encode_server_packet(&ServerPacket::Menu(many)).is_err());
     }

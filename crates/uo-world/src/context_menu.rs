@@ -291,14 +291,14 @@ impl Act {
         match self {
             Self::Open => Some(containers::REACH),
             Self::Eat | Self::Drink | Self::Use => Some(uses::USE_REACH),
-            Self::Absorb | Self::ReadPast | Self::Take | Self::Wear | Self::Throw => {
+            Self::Absorb | Self::ReadPast | Self::Take | Self::Wear | Self::AnimalPack => {
                 Some(ITEM_REACH)
             }
-            Self::AnimalPack => Some(ITEM_REACH),
             Self::Examine => Some(SCRUTINIZE_MAX_RANGE),
             Self::Mount => Some(mounts::MOUNT_RANGE),
             Self::Taunt => Some(TAUNT_RANGE),
-            Self::Grapple | Self::Shove => Some(1),
+            // A big body reaches farther than this, and none less.
+            Self::Grapple | Self::Shove | Self::Throw => Some(1),
             Self::Tame => Some(taming::START_RANGE),
             Self::Bandage => Some(healing::BANDAGE_RANGE),
             Self::Mine => Some(Resource::Ore.definition().max_range),
@@ -392,22 +392,45 @@ const RECORDS: [Act; 5] = [
     Act::Epitaphs,
 ];
 
-/// The acts on a menu, in order, each with whether it can be done now.
-type Offers = Vec<(Act, bool)>;
+/// Whether an act on a menu can be done now, and what it waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum When {
+    Now,
+    /// Once the player stands nearer; nothing else is in the way.
+    Nearer,
+    /// Once something else changes: a free hand, a foot on the ground.
+    Later,
+}
+
+impl When {
+    /// When `act` can be done with what is `away` tiles away, by whether it `can` be now.
+    fn of(act: Act, can: bool, away: u16) -> Self {
+        if can {
+            Self::Now
+        } else if act.reach().is_some_and(|reach| away > reach) {
+            Self::Nearer
+        } else {
+            Self::Later
+        }
+    }
+}
+
+/// The acts on a menu, in order, each with when it can be done.
+type Offers = Vec<(Act, When)>;
 
 /// `offers` as the lines of a menu, those that `label` has something to call.
 fn lines<T>(
     offers: &Offers,
     label: impl Fn(&'static str, Option<u32>) -> Option<T>,
-    hint: impl Fn(Act) -> Hint,
+    hint: impl Fn(Act, When) -> Hint,
 ) -> Vec<MenuEntry<T>> {
-    let line = |&(offered, ready): &(Act, bool)| {
+    let line = |&(offered, when): &(Act, When)| {
         let &(_, text, cliloc) = ACTS.iter().find(|&&(act, ..)| act == offered)?;
         Some(MenuEntry {
             index: offered.index(),
             label: label(text, cliloc)?,
-            ready,
-            hint: hint(offered),
+            ready: when == When::Now,
+            hint: hint(offered, when),
         })
     };
     offers.iter().filter_map(line).collect()
@@ -425,18 +448,19 @@ impl ShardState {
             .is_some_and(|state| state.capabilities.contains(Capabilities::MENU_TEXT));
         let menu = if in_words {
             let away = self.away_from(session, serial);
-            let first = self.first_of(session, serial, &offers, away);
+            let first = self.first_of(session, serial, &offers);
             let near = |act: Act| away.and(act.reach()).and_then(|near| near.try_into().ok());
-            let hint = |act: Act| Hint {
+            let hint = |act: Act, when: When| Hint {
                 first: first == Some(act),
                 hostile: act.is_hostile(),
                 look: act == Act::Examine,
-                reach: near(act),
+                // Nobody is sent to walk to what a walk does not help.
+                reach: near(act).filter(|_| when != When::Later),
             };
             let entries = lines(&offers, |text, _| Some(text.to_string()), hint);
             Some(ServerPacket::TextMenu(Menu { serial, entries }))
         } else {
-            let entries = lines(&offers, |_, cliloc| cliloc, |_| Hint::default());
+            let entries = lines(&offers, |_, cliloc| cliloc, |_, _| Hint::default());
             (!entries.is_empty()).then_some(ServerPacket::Menu(Menu { serial, entries }))
         };
         if let Some(menu) = menu {
@@ -464,7 +488,7 @@ impl ShardState {
         }
         let offers = self.offers(session, serial);
         let picked = offers.iter().find(|(act, _)| act.index() == index);
-        let Some(&(act, true)) = picked else {
+        let Some(&(act, When::Now)) = picked else {
             // The step onto its tile already went through the portal.
             if index != Act::Enter.index() || !offers.is_empty() {
                 self.tell(session, NOT_NOW).await;
@@ -494,28 +518,18 @@ impl ShardState {
         Some(me.pos.chebyshev_distance(at))
     }
 
-    /// Which of `offers` one key does with `serial`, `away` tiles away: a blow at a foe, or else
-    /// the first harmless one that can be done, if need be after a walk.
-    fn first_of(
-        &self,
-        session: SessionId,
-        serial: Serial,
-        offers: &Offers,
-        away: Option<u16>,
-    ) -> Option<Act> {
+    /// Which of `offers` one key does with `serial`: a blow at a foe, or else the first harmless
+    /// one that can be done, if need be after a walk.
+    fn first_of(&self, session: SessionId, serial: Serial, offers: &Offers) -> Option<Act> {
         let own = *self.session_to_serial.get(&session)?;
         let offered = |act| offers.iter().any(|&(other, _)| other == act);
         if offered(Act::Attack) && self.is_after(own, serial) {
             return Some(Act::Attack);
         }
-        let only_far = |act: Act| {
-            let near = act.reach().zip(away);
-            near.is_some_and(|(reach, away)| away > reach)
-        };
         let robs = offered(Act::Take) && self.taking_is_a_crime(own, serial);
         offers
             .iter()
-            .filter(|&&(act, ready)| ready || only_far(act))
+            .filter(|&&(_, when)| when != When::Later)
             .map(|&(act, _)| act)
             .filter(|&act| act.is_harmless())
             // What lies there is picked up before it is worn.
@@ -575,13 +589,14 @@ impl ShardState {
     }
 
     /// Bandaging `who`, `away` tiles away, if it is hurt and `own` has a bandage.
-    fn bandage_offer(&self, own: Serial, who: Serial, away: u16) -> Option<(Act, bool)> {
+    fn bandage_offer(&self, own: Serial, who: Serial, away: u16) -> Option<(Act, When)> {
         let vitals = self.world.vitals_of(who).ok()?;
         let hurt = vitals.hits < vitals.hits_max
             || self.world.downed(who).is_some()
             || self.world.poison_of(who).is_some();
         let can = hurt && self.world.dead(who).is_none() && self.bandage_of(own).is_some();
-        can.then_some((Act::Bandage, away <= healing::BANDAGE_RANGE))
+        let near = away <= healing::BANDAGE_RANGE;
+        can.then(|| (Act::Bandage, When::of(Act::Bandage, near, away)))
     }
 
     /// What the player of `session` can do with `serial`; nothing with what it does not see.
@@ -626,24 +641,25 @@ impl ShardState {
             _ => me.pos,
         };
         let away = me.pos.chebyshev_distance(place);
+        let at = |act: Act, can: bool| (act, When::of(act, can, away));
         if let Some(gate) = self.world.portal_gate(item) {
             if gate.open {
-                offers.push((Act::Enter, away == 0));
+                offers.push(at(Act::Enter, away == 0));
             }
             if matches!(gate.kind, PortalKind::Blue | PortalKind::Red) {
-                offers.push((Act::Hours, true));
+                offers.push((Act::Hours, When::Now));
             }
         }
         if self.vein(item).is_some() || self.world.is_barrier(item) {
             let near = away <= Resource::Ore.definition().max_range;
-            offers.push((Act::Mine, near));
+            offers.push(at(Act::Mine, near));
         }
         if self.world.essence_drop(item).is_some() {
-            offers.push((Act::Absorb, within_reach));
+            offers.push(at(Act::Absorb, within_reach));
         } else if self.world.fragment_stone(item).is_some() {
-            offers.push((Act::ReadPast, within_reach));
+            offers.push(at(Act::ReadPast, within_reach));
         } else if containers::gump_of(graphic).is_some() {
-            offers.push((Act::Open, self.reachable_container(own, item).is_some()));
+            offers.push(at(Act::Open, self.reachable_container(own, item).is_some()));
         } else {
             let name = self.world.entity_name(item).unwrap_or_default();
             let act = uses::use_of(graphic, &name).map(|what| match what {
@@ -655,18 +671,18 @@ impl ShardState {
                 _ => Act::Use,
             });
             if let Some(act) = act {
-                offers.push((act, self.usable_graphic(own, item).is_some()));
+                offers.push(at(act, self.usable_graphic(own, item).is_some()));
             }
         }
         if self.world.is_explorer(own) && self.is_the_monument(item) {
             for act in [Act::Offer, Act::PriceToOffer] {
-                offers.push((act, self.by_the_monument(own, Some(item))));
+                offers.push(at(act, self.by_the_monument(own, Some(item))));
             }
         }
         let worn = self.world.worn_items(own).unwrap_or_default();
         if let Some(worn) = worn.iter().find(|worn| worn.serial == item) {
             if is_dress(worn.layer) {
-                offers.push((Act::TakeOff, true));
+                offers.push((Act::TakeOff, When::Now));
             }
         } else if !self.world.stays_put(item) {
             let mine = matches!(root, Ok(ItemRoot::Worn { mobile, .. }) if mobile == own)
@@ -674,19 +690,32 @@ impl ShardState {
             let someone_elses = matches!(self.reach(me, item), Err(LiftRejectReason::NotYours));
             if let Some(layer) = self.dress_layer(item, graphic).filter(|_| !someone_elses) {
                 let free = worn.iter().all(|worn| worn.layer != layer);
-                offers.push((Act::Wear, free && within_reach));
+                offers.push(if free {
+                    at(Act::Wear, within_reach)
+                } else {
+                    (Act::Wear, When::Later)
+                });
             }
             if !mine && !someone_elses {
-                offers.push((Act::Take, within_reach));
+                offers.push(at(Act::Take, within_reach));
             }
+            let weight = self.world.physical_weight(item);
+            let light = weight.is_ok_and(|weight| weight <= self.world.throw_capacity(own));
             if mine && self.in_trade(item).is_none() {
-                offers.push((Act::LayDown, true));
-                offers.push((Act::Throw, true));
-            } else if matches!(root, Ok(ItemRoot::Ground { .. })) && !someone_elses {
-                offers.push((Act::Throw, within_reach));
+                offers.push((Act::LayDown, When::Now));
+                if light {
+                    offers.push((Act::Throw, When::Now));
+                }
+            } else if matches!(root, Ok(ItemRoot::Ground { .. }))
+                && light
+                && !someone_elses
+                && !self.taking_is_a_crime(own, item)
+            {
+                let near = away <= self.world.body_scale(own).melee_reach();
+                offers.push(at(Act::Throw, near));
             }
         }
-        offers.push((Act::Examine, away <= SCRUTINIZE_MAX_RANGE));
+        offers.push(at(Act::Examine, away <= SCRUTINIZE_MAX_RANGE));
         offers
     }
 
@@ -702,20 +731,20 @@ impl ShardState {
     fn own_offers(&self, me: &MobileSnapshot) -> Offers {
         let mut offers = Offers::new();
         if self.world.mount_of(me.serial).is_some() {
-            offers.push((Act::Dismount, true));
+            offers.push((Act::Dismount, When::Now));
         }
         if self.worn_backpack(me.serial).is_some() {
-            offers.push((Act::Backpack, true));
+            offers.push((Act::Backpack, When::Now));
         }
         if has_paperdoll(me.body) {
-            offers.push((Act::Paperdoll, true));
+            offers.push((Act::Paperdoll, When::Now));
         }
         offers.extend(self.bandage_offer(me.serial, me.serial, 0));
         if self.parties.of(me.serial).is_some() {
-            offers.push((Act::LeaveParty, true));
+            offers.push((Act::LeaveParty, When::Now));
         }
         if self.world.is_explorer(me.serial) {
-            offers.extend(RECORDS.map(|act| (act, true)));
+            offers.extend(RECORDS.map(|act| (act, When::Now)));
         }
         offers
     }
@@ -724,12 +753,13 @@ impl ShardState {
     fn mobile_offers(&self, me: &MobileSnapshot, it: &MobileSnapshot) -> Offers {
         let (own, serial) = (me.serial, it.serial);
         let away = me.pos.chebyshev_distance(it.pos);
+        let at = |act: Act, can: bool| (act, When::of(act, can, away));
         let made_out = self.makes_out(own, it);
         let mut offers = Offers::new();
         let mut fair_game = !made_out;
         if made_out {
             if let Some(npc) = npcs::rule_of(&self.world, &self.config.npcs, serial) {
-                offers.extend(self.npc_offers(own, serial, npc));
+                offers.extend(self.npc_offers(own, serial, npc, away));
             } else if self.world.controlled_by(serial) == Some(own) {
                 offers.extend(self.pet_offers(me, it, away));
             } else if self.world.creature(serial).is_some() {
@@ -740,14 +770,14 @@ impl ShardState {
                         min,
                     )
                 {
-                    offers.push((Act::Tame, away <= taming::START_RANGE));
+                    offers.push(at(Act::Tame, away <= taming::START_RANGE));
                 }
                 if packs::is_pack_animal(it.body) && self.is_led_by(own, serial) {
-                    offers.push((Act::AnimalPack, self.carries_for(own, serial)));
+                    offers.push(at(Act::AnimalPack, self.carries_for(own, serial)));
                 }
             }
             if has_paperdoll(it.body) {
-                offers.push((Act::Paperdoll, true));
+                offers.push((Act::Paperdoll, When::Now));
             }
             offers.extend(self.bandage_offer(own, serial, away));
             offers.extend(self.party_offers(own, serial));
@@ -760,19 +790,19 @@ impl ShardState {
             fair_game = !innocent && self.world.controlled_by(serial) != Some(own);
         }
         if fair_game && self.world.dead(serial).is_none() && self.world.downed(serial).is_none() {
-            offers.push((Act::Attack, true));
+            offers.push((Act::Attack, When::Now));
             if made_out && self.world.creature(serial).is_some() {
-                offers.push((Act::Taunt, away <= TAUNT_RANGE));
+                offers.push(at(Act::Taunt, away <= TAUNT_RANGE));
             }
-            offers.push((Act::Grapple, away <= 1));
-            offers.push((Act::Shove, away <= 1));
+            offers.push(at(Act::Grapple, away <= 1));
+            offers.push(at(Act::Shove, away <= 1));
         }
-        offers.push((Act::Examine, away <= SCRUTINIZE_MAX_RANGE));
+        offers.push(at(Act::Examine, away <= SCRUTINIZE_MAX_RANGE));
         offers
     }
 
     /// What `own` can ask of somebody the shard plays.
-    fn npc_offers(&self, own: Serial, serial: Serial, npc: &npcs::NpcSpawn) -> Offers {
+    fn npc_offers(&self, own: Serial, serial: Serial, npc: &npcs::NpcSpawn, away: u16) -> Offers {
         let mut offers = Offers::new();
         for act in SERVICES {
             let Some(request) = act.request() else {
@@ -784,7 +814,8 @@ impl ShardState {
                 && (!request.is_for_explorers() || self.world.is_explorer(own))
                 && (act != Act::Buy || has_wares)
             {
-                offers.push((act, self.answers(own, &request, serial)));
+                let answers = self.answers(own, &request, serial);
+                offers.push((act, When::of(act, answers, away)));
             }
         }
         offers
@@ -792,17 +823,22 @@ impl ShardState {
 
     /// What a player can do with its own pet.
     fn pet_offers(&self, me: &MobileSnapshot, it: &MobileSnapshot, away: u16) -> Offers {
+        let at = |act: Act, can: bool| (act, When::of(act, can, away));
         let hears = self.pets_hearing(me.serial, None).contains(&it.serial);
         let mut offers = Offers::new();
         if mount_item(it.body).is_some() {
             let on_foot = self.world.mount_of(me.serial).is_none();
-            offers.push((Act::Mount, on_foot && away <= mounts::MOUNT_RANGE));
+            offers.push(if on_foot {
+                at(Act::Mount, away <= mounts::MOUNT_RANGE)
+            } else {
+                (Act::Mount, When::Later)
+            });
         }
         if packs::is_pack_animal(it.body) {
-            offers.push((Act::AnimalPack, self.carries_for(me.serial, it.serial)));
+            offers.push(at(Act::AnimalPack, self.carries_for(me.serial, it.serial)));
         }
         for act in ORDERS {
-            offers.push((act, hears));
+            offers.push(at(act, hears));
         }
         offers
     }
@@ -815,13 +851,13 @@ impl ShardState {
         let leads = self.parties.leads(own);
         if self.parties.together(own, other) {
             return if leads {
-                vec![(Act::Expel, true)]
+                vec![(Act::Expel, When::Now)]
             } else {
                 Offers::new()
             };
         }
         if self.parties.of(other).is_none() && (leads || self.parties.of(own).is_none()) {
-            return vec![(Act::Invite, true)];
+            return vec![(Act::Invite, When::Now)];
         }
         Offers::new()
     }
