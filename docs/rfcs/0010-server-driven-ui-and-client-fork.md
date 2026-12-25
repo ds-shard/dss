@@ -49,6 +49,36 @@ Every UI is authored once, as a UI tree. A lowering step turns the tree into a l
 - **Server model:** an open UI is an entity with `(ShownTo, player)` and `(Displays, subject)`. Its tree is a pure function of displayed components. The server diffs the new tree against the last one sent and emits patches.
 - **Authoring:** UI trees come from data files (RON first; Flecs Script templates are an option once the `flecs_ecs` 4.2 upgrade lands), hot-reloaded in dev. The client fork shows a **designer overlay** in dev builds: node outlines, ids and bindings, plus live reload, so a window is designed against the running shard.
 
+#### The wire, first version
+
+Added 2026-12-25 (#407), in `crates/uo-protocol/src/ui_tree.rs`. It may still change until `dss-client` announces `ui_tree`; after that, a new kind of widget or change takes a capability bit of its own, because a client refuses what it does not know.
+
+Everything rides in `0xBF`, numbers big-endian. A *text* is its length in bytes (`u16`) and that many bytes of UTF-8. A *widget* is its number (`u16`), its kind (`u8`) and what the kind holds:
+
+| Kind | Widget | Holds |
+| :--- | :--- | :--- |
+| 1 | column | count `u16`, then that many widgets |
+| 2 | row | count `u16`, then that many widgets |
+| 3 | text | a text |
+| 4 | bar | value `u32`, max `u32` (not 0, no less than the value) |
+| 5 | countdown | seconds left `u32`; the client counts down by itself |
+| 6 | button | a text |
+
+**`0x4E58` ("NX"), server to client:** op `u8`, window `u32`, then by op:
+
+| Op | Meaning | Holds |
+| :--- | :--- | :--- |
+| 1 | opens a window, in place of an open one with that number | title (a text), then the outermost widget |
+| 2 | changes it | count `u16`, then that many changes, applied in order |
+| 3 | closes it | nothing |
+
+A change is a `u8` and: `1` replace, a widget that takes the place of the one with its number; `2` insert, parent `u16`, how many come before it `u16`, a widget; `3` remove, number `u16`.
+
+**`0x4E59` ("NY"), client to server:** op `u8`, window `u32`, then: `1` closed, nothing; `2` pressed, the button's number `u16`.
+
+- **Limits**, the same for who writes and who reads: 512 widgets in a tree, 8 deep, 512 bytes a text, 256 changes a packet, and the 65,535 bytes of any packet. A widget's number is not 0 and comes once in a window. A packet that breaks one, or has bytes left over, is malformed.
+- **Bindings** are not on the wire. A value that changes is a `replace` of the one widget that shows it, which costs the same bytes as a value update would, so the client needs no table of `(serial, property)`. The other widgets, events with a payload (text input, drags) and the tooltip nodes of §3 come with the first window that needs them.
+
 ### 3. Property lists
 
 `0xD6` / `0xDC` remain the hover surface for every client, generated from components. The client fork may render them through the rich tier (bound tooltip nodes).

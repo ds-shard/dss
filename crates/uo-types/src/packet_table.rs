@@ -62,6 +62,16 @@ pub const MIASMA_GREY_SUBCOMMAND: u16 = 0x4E56;
 /// Payload length of the miasma subcommand, in bytes (`1` in the grey, `0` out of it).
 pub const MIASMA_GREY_PAYLOAD_LENGTH: usize = 1;
 
+// `0x4E57` ("NW") is kept for the extended skills (RFC-0046, phase C).
+
+/// `0xBF` General Information subcommand by which the shard opens, changes and closes windows on
+/// a client (`0x4E58`, "NX"; RFC-0010 §2). Its length varies.
+pub const UI_UPDATE_SUBCOMMAND: u16 = 0x4E58;
+
+/// `0xBF` General Information subcommand by which a client tells what its player did with such a
+/// window (`0x4E59`, "NY"; RFC-0010 §2). Its length varies.
+pub const UI_EVENT_SUBCOMMAND: u16 = 0x4E59;
+
 /// Complete 256-entry UO packet length table calibrated for a specific client version.
 #[derive(Debug, Clone)]
 pub struct PacketLengthTable {

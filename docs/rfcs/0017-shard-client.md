@@ -68,7 +68,7 @@ RFC-0010 §2 introduced a capability bitset sent after `0x91`. This RFC names th
 
 | Bit | Name | Meaning |
 | :--- | :--- | :--- |
-| 0 | `ui_tree` | Renders the rich UI tier |
+| 0 | `ui_tree` | Renders the windows the shard sends in `0xBF` `0x4E58` and answers in `0x4E59` (RFC-0010 §2) |
 | 1 | `map_defs` | Accepts `0x10` server map definitions |
 | 2 | `patches` | Fetches content-addressed client-data patches |
 | 3 | `skills_ext` | Accepts skill ids ≥ 58 from the skills patch |
