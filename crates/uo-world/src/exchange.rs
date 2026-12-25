@@ -71,6 +71,11 @@ pub(crate) fn gold_stacks(mut gold: u32, at: Point3D) -> Vec<NewStack> {
     stacks
 }
 
+/// How an order to exchange may name what is exchanged, as [`words::plain`] writes it.
+const STONES: &[&str] = &[
+    "pedra", "pedras", "magica", "magicas", "ouro", "stone", "stones", "magic", "gold", "for",
+];
+
 impl ShardState {
     /// Handles `"trocar"` spoken within [`EXCHANGE_RANGE`] tiles of an
     /// [`NpcRole::ExchangeBroker`]: converts exchangeable `MagicStone` stacks in the speaker's
@@ -127,7 +132,8 @@ impl ShardState {
             return;
         }
         let plural = if total_stones == 1 { "" } else { "s" };
-        if words::asks(text) {
+        // It takes every stone at once: only a line that says nothing else is the order for it.
+        if words::asks(text) || !words::only_says(text, Word::Exchange, STONES) {
             let offer = format!(
                 "I give {total_gold} gold for thy {total_stones} magic stone{plural}. Say \
                  \"exchange\"."

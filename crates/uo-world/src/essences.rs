@@ -762,6 +762,8 @@ mod tests {
     fn parses_essence_speech_commands() {
         assert_eq!(parse_essence_speech("essence 0"), Some((0, 0)));
         assert_eq!(parse_essence_speech("[essence 1"), Some((1, 0)));
+        assert_eq!(parse_essence_speech("Essência 1 2"), Some((1, 2)));
+        assert_eq!(parse_essence_speech("[essencia 0"), Some((0, 0)));
         assert_eq!(parse_essence_speech("[ESSENCE 0 2"), Some((0, 2)));
         assert_eq!(parse_essence_speech("  essence  3  1  "), Some((3, 1)));
         assert_eq!(parse_essence_speech("essence"), None);

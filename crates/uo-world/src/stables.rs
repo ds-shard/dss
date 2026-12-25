@@ -43,6 +43,11 @@ fn stalls(taming: u16, lore: u16, veterinary: u16) -> usize {
     by_sum + mastered(taming) + mastered(lore) + mastered(veterinary)
 }
 
+/// How a line may name all the animals one left, as [`words::plain`] writes it.
+const ANIMALS: &[&str] = &[
+    "animal", "animais", "bicho", "bichos", "pet", "pets", "animals", "them",
+];
+
 impl ShardState {
     /// "guardar" or "buscar" said near a stablemaster.
     pub(crate) async fn hear_stablemaster(
@@ -73,13 +78,10 @@ impl ShardState {
             self.npc_say(keeper, "Which animal wouldst thou like to stable here?")
                 .await;
         } else {
-            // "buscar Rex": a line that opens with the word names the pet.
-            let said = text.trim().split_once(char::is_whitespace);
-            let named = said
-                .filter(|(word, _)| words::says(word, Word::Claim))
-                .map(|(_, name)| name.trim())
-                .filter(|name| !name.is_empty());
-            self.claim_pets(master, keeper, named).await;
+            // "buscar o Rex" names the pet; "quero buscar meus animais" asks for all of them.
+            let named = words::named_after(text, Word::Claim)
+                .filter(|_| !words::only_says(text, Word::Claim, ANIMALS));
+            self.claim_pets(master, keeper, named.as_deref()).await;
         }
     }
 
@@ -170,16 +172,12 @@ impl ShardState {
             .await;
             return;
         }
-        let named = named.map(words::plain);
         let mut claimed = false;
         let mut found = false;
         let mut elsewhere = Vec::new();
         for pet in stabled {
             let name = self.world.entity_name(pet).unwrap_or_default();
-            if named
-                .as_deref()
-                .is_some_and(|called| !pets::answers_to(&name, called))
-            {
+            if named.is_some_and(|called| !pets::answers_to(&name, called)) {
                 continue;
             }
             found = true;

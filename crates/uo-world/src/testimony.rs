@@ -70,15 +70,30 @@ fn parse(text: &str) -> Option<Sentence> {
     }
     // Only what ends the sentence is dropped: "Ana atacou, Beto!" warns Beto.
     let plain = plain.trim_end_matches(|c: char| !c.is_alphanumeric());
-    let words: Vec<&str> = plain.split_whitespace().collect();
+    let words: Vec<&str> = plain
+        .split_whitespace()
+        .flat_map(|word| match word.strip_suffix("-me") {
+            // "Ana atacou-me".
+            Some(deed) => vec![deed, "me"],
+            None => vec![word],
+        })
+        .collect();
     let (at, (kind, form)) = words
         .iter()
         .enumerate()
         .find_map(|(at, word)| Some((at, deed(word)?)))?;
     let (before, after) = (&words[..at], &words[at + 1..]);
-    // "Ana me atacou": the one it was done to stands before the deed.
+    // "Ana me atacou": the one it was done to stands before the deed, and in "Me atacou o Beto"
+    // or "Não me atacou o Beto" who did it stands after.
+    let turned: Vec<&str>;
     let (before, after): (&[&str], &[&str]) = match (before, after) {
         ([before @ .., "me"], []) => (before, &["me"]),
+        ([], _) | (_, []) => (before, after),
+        ([not @ .., "me"], who) if matches!(not, [] | ["nao" | "nunca"]) => {
+            turned = [who, not].concat();
+            (&turned, &["me"])
+        }
+        ([.., "me"], _) => return None,
         _ => (before, after),
     };
     let (stance, about) = match (before, form) {
@@ -284,6 +299,23 @@ mod tests {
                 called("velho beto"),
             ),
             ("A Ana me atacou", Vouches, Assault, called("ana"), Speaker),
+            ("Ana atacou-me", Vouches, Assault, called("ana"), Speaker),
+            // Who did it may stand after the deed, and is not the one who speaks.
+            (
+                "Me atacou o Beto",
+                Vouches,
+                Assault,
+                called("beto"),
+                Speaker,
+            ),
+            ("Me matou a Ana!", Vouches, Murder, called("ana"), Speaker),
+            (
+                "Não me atacou o Beto",
+                Denies,
+                Assault,
+                called("beto"),
+                Speaker,
+            ),
             ("matei Beto", Vouches, Murder, Speaker, called("beto")),
             (
                 "Eu não ataquei o Beto",
@@ -378,6 +410,13 @@ mod tests {
             "Ann murdered Bob?",
             "Ann murdered Bob?!",
             "Ann attacked, Bob!",
+            "Me atacou, Beto!",
+            "me atacou",
+            "Ana me atacou ontem",
+            "Ana foi morta por Beto",
+            "vi Beto ser morto por Ana",
+            "não vi Ana matar Beto",
+            "nunca vi Ana matar Beto",
             "all attack",
             "Rex attack Bob",
             "murdered",
