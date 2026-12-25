@@ -129,9 +129,9 @@ impl ShardState {
                     .await;
             }
             self.show_change(own, &saw).await;
+            self.say_over(session, &me, HIDDEN_HUE, "Você se escondeu bem.")
+                .await;
         }
-        self.say_over(session, &me, HIDDEN_HUE, "Você se escondeu bem.")
-            .await;
         SKILL_DELAY_TICKS
     }
 

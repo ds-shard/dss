@@ -1089,6 +1089,14 @@ mod tests {
         }
         assert!(encode_server_packet(&ServerPacket::SkillsExt(bad_parent)).is_err());
 
+        // Usable: more ids than the bound, and more than there are.
+        assert!(decode_s(&[0xBF, 0x00, 0x08, 0x4E, 0x57, 0x04, 0x04, 0x01]).is_err());
+        assert!(decode_s(&[0xBF, 0x00, 0x0A, 0x4E, 0x57, 0x04, 0x00, 0x02, 0x00, 0x3E]).is_err());
+        let too_many = SkillsExtServer::Usable {
+            skills: vec![0; SKILLS_EXT_MAX_STATE_ENTRIES + 1],
+        };
+        assert!(encode_server_packet(&ServerPacket::SkillsExt(too_many)).is_err());
+
         // Invalid UTF-8 in domain slug.
         assert!(
             decode_s(&[

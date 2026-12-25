@@ -303,7 +303,9 @@ async fn only_what_is_usable_does_something_when_asked() -> Result<(), String> {
         state
             .handle_skills_ext(session, SkillsExtClient::UseSkill { skill: id })
             .await;
-        let refused = drain_sent(&mut rx).iter().any(|(_, packet)| {
+        let sent = drain_sent(&mut rx);
+        assert!(!sent.is_empty(), "{} says nothing at all", skill.name);
+        let refused = sent.iter().any(|(_, packet)| {
             matches!(packet, ServerPacket::UnicodeMessage { text, .. }
                 if text == "Essa skill não se usa por si só.")
         });
