@@ -5,29 +5,8 @@ use uo_protocol::ServerPacket;
 use uo_types::Serial;
 
 use crate::state::ShardState;
+use crate::words::{self, Word};
 use crate::{DEFAULT_SPEECH_RANGE, essences, npcs, pets, physical_verbs, rift};
-
-/// The words the people and the places of the shard answer to, for someone knocked out to be
-/// told why they do not. One left out is refused all the same, in silence.
-const REQUESTS: [&str; 17] = [
-    "balance",
-    "bank",
-    "buy",
-    "claim",
-    "evidence",
-    "exchange",
-    "news",
-    "novidades",
-    "offer",
-    "recover",
-    "remove",
-    "repair",
-    "report",
-    "rest",
-    "sell",
-    "stable",
-    "tax",
-];
 
 /// How many lines somebody says in one breath. Provisional (issue #427).
 pub(crate) const BREATH: u8 = 10;
@@ -185,7 +164,9 @@ impl ShardState {
         {
             return true;
         }
-        REQUESTS.iter().any(|word| npcs::says(text, word))
+        Word::ALL
+            .iter()
+            .any(|&word| word.is_a_request() && words::says(text, word))
             && self.world.mobile_snapshot(mobile).is_ok_and(|me| {
                 let npcs = &self.config.npcs;
                 let near = |pos| me.pos.chebyshev_distance(pos) <= npcs::BANKER_RANGE;

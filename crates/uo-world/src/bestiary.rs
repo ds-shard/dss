@@ -1,6 +1,6 @@
 //! What a player asks the shard about its explorer (RFC-0033 §3.1, §6.3), by typing a word after a
-//! `[`: `[progress`, `[bestiary`, `[epitaphs`, `[tales`
-//! (`hearsay.rs`) and `[labyrinth` (`guide.rs`). Only the one who asks sees
+//! `[`: `[progresso`, `[bestiario`, `[epitafios`, `[boatos`
+//! (`hearsay.rs`) and `[labirinto` (`guide.rs`). Only the one who asks sees
 //! the question and the answer: a window on a client that draws them (`windows.rs`, `sheets.rs`),
 //! system messages on any other, or when there is nothing to show.
 
@@ -10,6 +10,7 @@ use uo_types::{Facet, Serial};
 use crate::catalog::catalog;
 use crate::state::ShardState;
 use crate::windows::Window;
+use crate::words;
 
 /// What the bestiary says of a species.
 pub(crate) struct Page {
@@ -77,13 +78,13 @@ impl ShardState {
         let Some(word) = text.trim().strip_prefix('[') else {
             return false;
         };
-        let word = word.to_ascii_lowercase();
+        let word = words::plain(word);
         let window = match word.as_str() {
-            "progress" => Window::Progress,
-            "bestiary" => Window::Bestiary,
-            "epitaphs" => Window::Epitaphs,
-            "labyrinth" => Window::Labyrinth,
-            "tales" => Window::Tales,
+            "progresso" | "progress" => Window::Progress,
+            "bestiario" | "bestiary" => Window::Bestiary,
+            "epitafios" | "epitaphs" => Window::Epitaphs,
+            "labirinto" | "labyrinth" => Window::Labyrinth,
+            "boatos" | "tales" => Window::Tales,
             _ => return false,
         };
         if self.open_window(explorer, window).await {
