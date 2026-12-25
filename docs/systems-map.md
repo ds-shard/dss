@@ -401,8 +401,8 @@ Each leaf uses the same fields:
 
 ### 11.4 Status and notoriety
 
-- **Now:** `0x11` status on request and after changes (RFC-0016); `0x34` request; names and paperdolls. `Notoriety` (Innocent, Ally, CanBeAttacked, Criminal, Enemy, Murderer, Invulnerable) is stored in `WarMode.notoriety` and sent in `0x22`, `0x77`, `0x78`.
-- **Gaps:** notoriety never changes (no criminal flagging, no murders, no guards).
+- **Now:** `0x11` status on request and after changes (RFC-0016); `0x34` request; names and paperdolls. `Notoriety` (Innocent, Ally, CanBeAttacked, Criminal, Enemy, Murderer, Invulnerable) is computed for each viewer by the law planner (`law.rs`, RFC-0027), from what that viewer saw (RFC-0038 "Built so far"), and sent in `0x22`, `0x77`, `0x78`. Guards come when called in Rafdonia (`guards.rs`).
+- **Kept:** murders each person knows of (`KnownMurders`); crimes and fights only in memory.
 
 ---
 

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-17)
 - **Amends:** [RFC-0016](0016-names-paperdolls-status.md) §2 (a clicked mobile's name color is computed for its viewer), [RFC-0020](0020-reflexes.md) §1 (a fourth temper, `Guard`)
-- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 and invariant 5 (guards and automatic notoriety only in Rafdonia), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§3: a party loots without crime a member who lets it), [RFC-0038](0038-knowledge-gossip-and-names.md) §6 and §8 (§1, §3, §4 and §6: a crime is known only to those who saw it)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 and invariant 5 (guards and automatic notoriety only in Rafdonia), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§3: a party loots without crime a member who lets it), [RFC-0038](0038-knowledge-gossip-and-names.md) §6 and §8 (§1, §3, §4, §6 and invariant 1: a crime is known only to those who saw it)
 - **Owner:** `uo-world` (the law planner, guards, per-viewer notoriety in packets), `uo-ecsr` (`Murders`, `Temper::Guard`, `CountMurder`, `DespawnCreature`), `uo-db` (storage, `CommandKind` 200 and 201), `uo-server` (`[[guarded]]`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0019 (creatures), RFC-0020 (tempers, the planner pattern), RFC-0023 (combat and death)
 
@@ -89,6 +89,8 @@ In the combat planner a guard's swing never misses and its damage is every hit i
 `guards::Guards` dismisses a guard 10 seconds (`GUARD_LINGER`) after it last had a combatant, with `GameCommand::DespawnCreature { mobile }` (`CommandKind` 201): the creature and all it wears leave the world, with no corpse; it is refused for anything that is not a creature. At boot every guard already in the world gets a full linger. A guard that dies leaves a corpse that decays at once, so its plate is never loot. Spawn rules may not use the guard temper.
 
 ## Invariants
+
+> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) *Built so far*, invariant 1: the law also changes the world through `SetSocialRelation`, to remember a murder (`KnownMurders`).
 
 1. The law changes the world only through `CountMurder`, and guards only through `SpawnCreature`, `GiveWornItem`, `Attack`, `Strike` and `DespawnCreature`, all applied by `apply_command` and replayed by the command replay.
 2. The law planner's work each tick is proportional to the criminals, fights, corpses and guard windows it holds, never to the mobiles in the world; it walks the mobiles near a caller only when someone calls the guards.

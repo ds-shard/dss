@@ -3,7 +3,7 @@
 - **Status:** Proposed (2026-12-19)
 - **Owner:** `uo-ecsr` (profiles, knowledge relations, deeds), `uo-world` (the identity label, per-viewer notoriety, the witness pass, the gossip planner, per-viewer names in packets), `uo-db` (storage and new `CommandKind`s)
 - **Depends on:** [RFC-0006](0006-design-pillars.md) pillars B2 and B5, [RFC-0008](0008-op-log-ledger.md) (logged commands), [RFC-0016](0016-names-paperdolls-status.md) (names), [RFC-0018](0018-minds-off-the-tick.md) §6 (dense relations), [RFC-0027](0027-notoriety-and-guards.md) (crimes, guards)
-- **Amends:** [RFC-0027](0027-notoriety-and-guards.md) §1, §3, §4 and §6 (notoriety and crimes become what each viewer knows)
+- **Amends:** [RFC-0027](0027-notoriety-and-guards.md) §1, §3, §4, §6 and invariant 1 (notoriety and crimes become what each viewer knows)
 - **Amends, when built:** RFC-0016 §2 and §3 (names become per viewer)
 - **Design:** what this means in play lives in [the social world](../design/social-world.md) §6
 - **Origin:** Owner's request and decisions (2026-12-19; 2026-12-24: a murder counts wherever its victim dies, and whoever did not see it does not know)
