@@ -110,7 +110,7 @@ impl ShardState {
 
     /// Tells `viewers` a rider got off: the mount item goes, and the mount appears.
     pub(crate) async fn show_dismounted(
-        &self,
+        &mut self,
         viewers: &[SessionId],
         item: Serial,
         mount: Option<Serial>,

@@ -60,8 +60,8 @@ fn calibrated_provider_degrades_gracefully_to_rules_on_budget_exhaustion() {
 
     let wake = WakeEntry::new(WakeReason::CadenceDue, hero, 10);
     let recent = VecDeque::new();
-    let digest =
-        ObservationDigest::from_world(&world, hero, &wake, &recent, 10, [true; 8]).expect("digest");
+    let digest = ObservationDigest::from_world(&world, hero, &wake, &recent, 10, ([true; 8], 18))
+        .expect("digest");
     assert_eq!(digest.nearby_mobiles[0].serial, ally);
 
     let cfg = MindBudgetConfig {
@@ -145,7 +145,7 @@ fn cross_assemblage_wakes_and_digest_hash_sensitivity() {
     sched.observe_facts(&init_facts, 1, &world);
     // Clear any initial queue entries.
     let mut rules = RulesProvider;
-    let _ = sched.dispatch_due(&world, 1, &mut rules, 16, &|_| [true; 8]);
+    let _ = sched.dispatch_due(&world, 1, &mut rules, 16, &|_| ([true; 8], 18));
 
     let baseline_entry = WakeEntry::new(WakeReason::CadenceDue, guildmaster, 2);
     let baseline_digest = ObservationDigest::from_world(
@@ -154,7 +154,7 @@ fn cross_assemblage_wakes_and_digest_hash_sensitivity() {
         &baseline_entry,
         &sched.recent_facts,
         2,
-        [true; 8],
+        ([true; 8], 18),
     )
     .expect("baseline digest");
     assert_eq!(baseline_digest.nearby_intact_claims, 1);
@@ -187,7 +187,7 @@ fn cross_assemblage_wakes_and_digest_hash_sensitivity() {
         post_entry,
         &sched.recent_facts,
         3,
-        [true; 8],
+        ([true; 8], 18),
     )
     .expect("post digest");
     assert_eq!(post_digest.nearby_intact_claims, 0);
@@ -196,7 +196,7 @@ fn cross_assemblage_wakes_and_digest_hash_sensitivity() {
     assert_eq!(post_digest.mirror_echo.ruptured_count, 1);
     assert_ne!(post_digest.digest_hash, baseline_digest.digest_hash);
 
-    let cmds = sched.dispatch_due(&world, 3, &mut rules, 16, &|_| [true; 8]);
+    let cmds = sched.dispatch_due(&world, 3, &mut rules, 16, &|_| ([true; 8], 18));
     assert_eq!(cmds.len(), 2);
 
     // 2. Claim destruction (Despawn) also wakes concerned minds.
@@ -204,4 +204,35 @@ fn cross_assemblage_wakes_and_digest_hash_sensitivity() {
     let destroy_facts = world.drain_facts();
     sched.observe_facts(&destroy_facts, 4, &world);
     assert!(sched.queue.contains_key(&guildmaster));
+}
+
+/// RFC-0041 §2: what one does not make out never reaches its digest.
+#[test]
+fn a_mind_is_told_of_a_shape_where_it_is_and_no_more() {
+    let mut world = EcsrWorld::new();
+    let mut spawn = |name, x| {
+        let at = Point3D::new(x, 1629, 10);
+        let spawned = world.spawn_mobile(name, Some("Human"), Facet::Felucca, at, None);
+        spawned.expect(name)
+    };
+    let (me, near, far) = (spawn("Me", 1495), spawn("Near", 1503), spawn("Far", 1504));
+    for mind in [me, near, far] {
+        let assigned = world.assign_mind(mind, MindTier::Prominent, 2, 10);
+        assigned.expect("mind");
+    }
+    let wake = WakeEntry::new(WakeReason::CadenceDue, me, 10);
+    let body = ([true; 8], 8);
+    let digest = ObservationDigest::from_world(&world, me, &wake, &VecDeque::new(), 10, body);
+    let told: Vec<_> = digest
+        .expect("digest")
+        .nearby_mobiles
+        .into_iter()
+        .map(|seen| (seen.serial, seen.name, seen.prominent, seen.minded))
+        .collect();
+    let shape = crate::senses::SHAPE_NAME.to_string();
+    let expected = [
+        (near, "Near".to_string(), true, true),
+        (far, shape, false, false),
+    ];
+    assert_eq!(told, expected);
 }
