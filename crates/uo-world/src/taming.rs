@@ -261,8 +261,11 @@ impl ShardState {
         }
         let base = gains::effective(&self.world, tamer, ANIMAL_TAMING);
         if no_chance(base, min) {
-            self.tell(session, "Essa criatura está muito além da sua doma.")
-                .await;
+            self.tell(
+                session,
+                "Domar essa criatura está muito além da sua habilidade.",
+            )
+            .await;
             return;
         }
         self.taming.begin(tamer, creature, self.tick);
@@ -325,7 +328,7 @@ impl ShardState {
             }
             if let Some(session) = session {
                 let text = if tamed {
-                    "Ela parece aceitar você."
+                    "O animal parece aceitar você como dono."
                 } else {
                     "Você não conseguiu domar a criatura."
                 };
@@ -420,10 +423,12 @@ mod tests {
     }
 
     #[test]
-    fn the_tamer_calls_the_animal_by_name_without_its_article() {
-        assert_eq!(phrase("a horse", 0), "Eu sempre quis a horse assim.");
+    fn the_tamer_wishes_for_such_an_animal_and_calls_it_without_its_article() {
+        assert_eq!(phrase("um cavalo", 0), "Eu sempre quis um cavalo assim.");
+        assert_eq!(phrase("um cavalo", 1), "Isso, cavalo.");
+        assert_eq!(phrase("uma águia", 2), "Aqui, águia.");
         assert_eq!(phrase("an eagle", 1), "Isso, eagle.");
         assert_eq!(phrase("Rex", 2), "Aqui, Rex.");
-        assert_eq!(phrase("a horse", 3), "Não vou machucar você.");
+        assert_eq!(phrase("um cavalo", 3), "Não vou machucar você.");
     }
 }

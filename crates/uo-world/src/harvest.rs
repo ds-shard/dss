@@ -154,17 +154,17 @@ pub(crate) const LUMBERJACKING_DEFINITION: Definition = Definition {
     weight: 2,
     ask: "Em que você quer usar isso?",
     bad_target: "Não dá para usar um machado nisso.",
-    none_here: "Não há madeira que chegue aqui.",
-    taken: "Não há madeira que chegue aqui.",
+    none_here: "Não há madeira suficiente aqui.",
+    taken: "Não há madeira suficiente aqui.",
     moved_away: "Isso está longe demais.",
     fail: "Você golpeia a árvore por um tempo, mas não tira madeira que preste.",
     success: "Você guarda umas toras na mochila.",
     pack_full: "Não cabe mais madeira na sua mochila!",
-    busy: "Você já está cortando.",
+    busy: "Você já está cortando lenha.",
 };
 
 /// Said when an axe is used from the pack.
-pub(crate) const AXE_NOT_EQUIPPED: &str = "Para cortar madeira de verdade, empunhe o machado.";
+pub(crate) const AXE_NOT_EQUIPPED: &str = "Para cortar lenha pra valer, empunhe o machado.";
 
 impl Resource {
     /// How it is gathered.

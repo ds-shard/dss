@@ -399,7 +399,7 @@ async fn a_rescue_settles_every_race() -> Result<(), String> {
             Race::RescuerFalls | Race::RescuerLogsOut => ((false, true), ""),
             Race::FallsAgain | Race::BegunBeforeTheFall => (
                 (false, true),
-                "Ann desmaiou enquanto você enfaixava. Agora só com outra bandagem.",
+                "Ann desmaiou enquanto você enfaixava. Só uma bandagem nova põe essa pessoa de pé.",
             ),
         };
         assert_eq!((raised, down), expected, "{race:?}");

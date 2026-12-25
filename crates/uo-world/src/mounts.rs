@@ -62,7 +62,7 @@ impl ShardState {
             return true;
         }
         if self.world.mount_of(own).is_some() {
-            self.tell(session, "Você já está montando.").await;
+            self.tell(session, "Você já está numa montaria.").await;
             return true;
         }
         let viewers = self.sessions_near(&it);

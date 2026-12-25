@@ -282,7 +282,7 @@ async fn the_explorers_sheet_keeps_up_with_it() -> Result<(), String> {
         "Nível 1 | 0/5 | 0 de 5 de experiência",
         "Poder da alma | 15/15 | 15 de 15",
         "Quedas que você ainda aguenta: 3 de 3",
-        "Ciclos no Labirinto: 0, os últimos 0 sem cair",
+        "Ciclos no Labirinto: 0; seguidos sem cair: 0",
         "Essências: 0 de 1",
         "<Bestiário> | <Epitáfios> | <Boatos>",
     ];
@@ -371,7 +371,7 @@ async fn the_bestiary_is_turned_a_page_at_a_time() -> Result<(), String> {
     types(&mut state, "[bestiary").await;
     screen.look(&mut rx)?;
     let first = screen.reads(BESTIARIES);
-    let head = "Espécie | Grau | Vida | Golpe | Essência | Pedras | Mortes";
+    let head = "Espécie | Grau | Vida | Dano | Essência | Pedras | Mortes";
     assert_eq!(first.first().map(String::as_str), Some(head));
     assert_eq!(first.len(), 1 + 8 + 1, "{first:?}");
     assert_eq!(first[9], "<Voltar> | 1 de 2 | <Avançar>");

@@ -178,7 +178,7 @@ impl ShardState {
     ) {
         if !begun_since {
             let text = format!(
-                "{} desmaiou enquanto você enfaixava. Agora só com outra bandagem.",
+                "{} desmaiou enquanto você enfaixava. Só uma bandagem nova põe essa pessoa de pé.",
                 fallen.name
             );
             self.tell_mobile(healer, &text).await;
@@ -289,13 +289,13 @@ impl ShardState {
                             .await;
                         self.tell_if_dead_for_good(victim).await;
                     } else if landed.is_ok() {
-                        self.tell_mobile(victim, "Executaram você, e uma queda se foi.")
+                        self.tell_mobile(victim, "A execução custou uma das suas quedas.")
                             .await;
                     }
                 }
                 Step::Interrupt => {
                     if self.executions.0.remove(&caster).is_some() {
-                        self.tell_mobile(caster, "Sua execução foi interrompida.")
+                        self.tell_mobile(caster, "Você não conseguiu terminar a execução.")
                             .await;
                     }
                 }
@@ -316,7 +316,7 @@ impl ShardState {
     pub(crate) async fn interrupt_execution(&mut self, caster: Serial) -> bool {
         let mut interrupted = false;
         if self.executions.0.remove(&caster).is_some() {
-            self.tell_mobile(caster, "Sua execução foi interrompida.")
+            self.tell_mobile(caster, "Você não conseguiu terminar a execução.")
                 .await;
             interrupted = true;
         }

@@ -184,7 +184,7 @@ impl ShardState {
             if own.denies != (stance == Stance::Denies) {
                 if since < CHANGE_OF_MIND_TICKS {
                     if let Some((listener, _)) = listener {
-                        self.say_aloud(listener, "Make up thy mind.").await;
+                        self.say_aloud(listener, "Decida-se de uma vez.").await;
                     }
                     return;
                 }

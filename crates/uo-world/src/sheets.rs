@@ -113,7 +113,7 @@ impl ShardState {
         let falls = format!("Quedas que você ainda aguenta: {falls} de {most}");
         held.push(text(30, falls));
         let (cycles, unfallen) = (now.cycles_entered, now.cycles_unfallen());
-        let cycles = format!("Ciclos no Labirinto: {cycles}, os últimos {unfallen} sem cair");
+        let cycles = format!("Ciclos no Labirinto: {cycles}; seguidos sem cair: {unfallen}");
         held.push(text(31, cycles));
 
         let known = self.world.species_known_to(explorer);
@@ -187,7 +187,7 @@ impl ShardState {
             "Espécie",
             "Grau",
             "Vida",
-            "Golpe",
+            "Dano",
             "Essência",
             "Pedras",
             "Mortes",

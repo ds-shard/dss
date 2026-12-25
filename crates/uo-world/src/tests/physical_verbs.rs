@@ -253,7 +253,7 @@ async fn shove_knocks_target_back_and_interrupts_execution_cast() {
     let interrupt_packets = drain_sent(&mut rx);
     assert!(
         interrupt_packets.iter().any(|(s, p)| *s == caster_sess
-            && matches!(p, ServerPacket::UnicodeMessage { text, .. } if text.contains("interrompida"))),
+            && matches!(p, ServerPacket::UnicodeMessage { text, .. } if text.contains("terminar a execução"))),
         "caster must hear execution interrupted: {interrupt_packets:?}"
     );
 }
@@ -1101,7 +1101,7 @@ async fn wire_shove_player_interrupts_execution_resyncs_0x20_and_resets_move_seq
     assert!(
         packets_for(&pkts, caster_sess).iter().any(|p| matches!(
             p,
-            ServerPacket::UnicodeMessage { text, .. } if text.contains("interrompida")
+            ServerPacket::UnicodeMessage { text, .. } if text.contains("terminar a execução")
         )),
         "shoved caster must be interrupted: {pkts:?}"
     );

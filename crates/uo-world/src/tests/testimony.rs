@@ -281,7 +281,7 @@ async fn a_word_may_grow_firmer_at_once_but_turns_only_after_a_while() -> Result
     heard(&mut rx, SessionId(3));
     let before = state.world.holding(baker, tale);
     say(&mut state, SessionId(3), "Ann did not murder Bob").await;
-    let answer = (baker, "Make up thy mind.".to_string());
+    let answer = (baker, "Decida-se de uma vez.".to_string());
     assert!(heard(&mut rx, SessionId(3)).contains(&answer));
     assert_eq!(state.world.holding(baker, tale), before);
     gossip_once(&mut state).await;

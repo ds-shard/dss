@@ -27,7 +27,7 @@ pub(crate) const HAMMER_GRAPHIC: u16 = 0x13E3;
 pub(crate) const ANVIL_REACH: u16 = 2;
 /// Cliloc 1044267, said when the menu would open away from them.
 pub(crate) const NOT_NEAR: &str = "Para forjar, fique perto de uma bigorna e de uma forja.";
-/// Cliloc "Para forjar, fique perto de uma bigorna e de uma forja."
+/// Cliloc "You must be near an anvil and a forge to smith items."
 pub(crate) const NOT_NEAR_CLILOC: u32 = 1_044_267;
 
 /// Blacksmithy (ModernUO `DefBlacksmithy`): the hammer's sound 0x2A.
