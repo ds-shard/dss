@@ -402,18 +402,22 @@ async fn a_busy_plaza_takes_its_time_to_gossip() -> Result<(), String> {
                 swears.map_err(|e| format!("{e:?}"))?;
             }
         }
-        let mut took = Vec::new();
-        for _ in 0..200 {
+        // Until everyone who could speak first had its turn and nothing was told.
+        let (mut took, mut quiet) = (Vec::new(), 0);
+        while quiet < names.len() && took.len() < 700 {
             state.tick = state.tick.next_multiple_of(GOSSIP_TICKS) + GOSSIP_TICKS;
+            let before = state.metrics.commands_applied;
             let start = std::time::Instant::now();
             state.run_gossip().await;
             took.push(start.elapsed());
+            let told = state.metrics.commands_applied != before;
+            quiet = if told { 0 } else { quiet + 1 };
             while rx.try_recv().is_ok() {}
         }
-        let longest = took.iter().max();
+        let (rounds, longest) = (took.len(), took.iter().max());
         println!(
-            "{witnesses} saw it: longest {longest:?}, at rest {:?}",
-            took[199]
+            "{witnesses} saw it: {rounds} rounds, {quiet} quiet, longest {longest:?}, last {:?}",
+            took.last()
         );
     }
     Ok(())
