@@ -37,7 +37,7 @@ Riedl (2026) contorna o problema comparando com o mesmo grupo embaralhado. É o 
 
 ### O que existe para medir
 
-- **No shard ao vivo, quase nada.** O único coletivo que ele cria é a Coroa de Rafdonia (`taxes.rs`). Os parties não são gravados (RFC-0030). Os agregados só são recalculados quando existe alguma mente, e fora dos testes ninguém cria uma.
+- **No shard ao vivo, pouco.** Ele cria a Coroa de Rafdonia (`taxes.rs`) e, desde a RFC-0038 §7, as cidades, cujos membros são os moradores com posto (`gossip.rs`). Nenhum jogador pertence a um coletivo, e os moradores ainda não têm opinião uns dos outros. Os parties não são gravados (RFC-0030). Os agregados só são recalculados quando existe alguma mente, e fora dos testes ninguém cria uma.
 - **Nos experimentos, sim:** as cenas do [experimento 0001](../experiments/0001-sociotechnical-assemblages.md) têm coletivos, membros e opiniões.
 - **Golpes, sim:** todo `Strike` aceito está no op-log com quem bateu e quanto. Dá para medir pessoas que lutam juntas, com ou sem guilda.
 
@@ -114,7 +114,7 @@ A comparação precisa de pelo menos cinco passantes por membro. Com menos, o re
 
 1. **Fase 1:** a conta, as duas comparações e os grupos simulados. Sem banco.
 2. **Fase 2:** as séries do op-log e o comando, com `esforco`.
-3. **Fase 3:** `lacos`, quando o shard tiver coletivos com membros (issue #212).
+3. **Fase 3:** `lacos`, quando os membros de um coletivo tiverem opiniões uns dos outros (issue #212).
 
 *Sugestão de ordem:* aceitar a decisão agora e fazer a fase 1 antes da #212, para que ela não adote `Ψ > 0`. A fase 3 espera.
 
