@@ -930,8 +930,7 @@ impl ShardState {
                         let Some(&viewer) = self.session_to_serial.get(&other) else {
                             continue;
                         };
-                        let moving = self.moving_packet(&after, viewer);
-                        self.send_packet(other, moving).await;
+                        self.show_moving(other, viewer, &after).await;
                     } else {
                         self.send_mobile_incoming(other, serial).await;
                     }

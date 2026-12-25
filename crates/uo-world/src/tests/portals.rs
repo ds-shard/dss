@@ -397,6 +397,29 @@ pub(super) fn arrivals(
     Ok((drawn, stuck))
 }
 
+/// A tester's shard takes everyone to the tile it asks for, but not onto a barrier.
+#[tokio::test]
+async fn a_tester_says_where_everyone_lands() -> Result<(), String> {
+    let (mut state, _rx, ann, bob) = plaza().await?;
+    let drawn = state.landing(7, ann);
+    let asked = Point3D::new(drawn.x + 100, drawn.y, drawn.z);
+    state.config.labyrinth_landing = Some((asked.x, asked.y));
+    for (cycle, who) in [(7, ann), (7, bob), (8, ann)] {
+        assert_eq!(state.landing(cycle, who), asked);
+    }
+    assert!(state.ensure_builtin_type("FallenRock"));
+    let raise = GameCommand::RaiseBarrier {
+        item_type: "FallenRock".to_string(),
+        facet: uo_ecsr::floor_facet(1).ok_or("floor 1")?,
+        tiles: vec![(asked, 0x134F)],
+    };
+    run(&mut state, raise)?;
+    assert_eq!(state.landing(7, ann), drawn, "drawn as ever");
+    state.config.labyrinth_landing = Some((2328, 1016));
+    assert_eq!(state.landing(7, ann), drawn, "past the cavern's edge");
+    Ok(())
+}
+
 /// Nobody arrives on a piece of a barrier: not where a party lands, though its tile is drawn, nor
 /// around it, though one could walk off from the edge of a fall.
 #[tokio::test]

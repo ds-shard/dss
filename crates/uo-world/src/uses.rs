@@ -836,6 +836,11 @@ impl ShardState {
             debug!(?session, %target, "0x06 double click on nothing in view ignored");
             return;
         };
+        if !self.makes_out(own, &seen) {
+            self.system_message(session, "You cannot make out who that is.")
+                .await;
+            return;
+        }
         if !has_paperdoll(seen.body) {
             debug!(?session, %target, body = seen.body, "0x06 on a body with no paperdoll");
             return;

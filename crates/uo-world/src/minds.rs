@@ -8,6 +8,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::command::CommandRules;
+use crate::senses::sight_of_mind;
 use crate::state::ShardState;
 use uo_ecsr::{
     CausalRecord, ClaimControl, Collective, Crisis, CrisisStage, EcsrWorld, Fact, GameCommand,
@@ -728,15 +729,15 @@ impl MindScheduler {
 
     /// Dispatches up to `max_dispatches` coalesced wake entries, prioritized by tier
     /// (`Slow` / `Prominent` first, deterministic tie-breaking by `newest_tick` then `Serial`),
-    /// returning [`GameCommand::MindAct`] commands to execute at the tick boundary. `open_ways`
-    /// tells each mind where its body can walk ([`ObservationDigest::open_ways`]).
+    /// returning [`GameCommand::MindAct`] commands to execute at the tick boundary. `body` tells
+    /// each mind where it can walk ([`ObservationDigest::open_ways`]) and how far it sees clearly.
     pub fn dispatch_due(
         &mut self,
         world: &EcsrWorld,
         tick: u64,
         provider: &mut dyn MindProvider,
         max_dispatches: usize,
-        open_ways: &dyn Fn(Serial) -> [bool; 8],
+        body: &dyn Fn(Serial) -> ([bool; 8], u16),
     ) -> Vec<GameCommand> {
         if self.queue.is_empty() || max_dispatches == 0 {
             return Vec::new();
@@ -767,14 +768,14 @@ impl MindScheduler {
             let Some(entry) = self.queue.remove(&serial) else {
                 continue;
             };
-            let ways = open_ways(serial);
+            let body = body(serial);
             let Some(digest) = ObservationDigest::from_world(
                 world,
                 serial,
                 &entry,
                 &self.recent_facts,
                 tick,
-                ways,
+                body,
             ) else {
                 continue;
             };
@@ -1034,7 +1035,7 @@ impl ObservationDigest {
         wake: &WakeEntry,
         recent_facts: &VecDeque<FactNote>,
         tick: u64,
-        open_ways: [bool; 8],
+        (open_ways, sharp): ([bool; 8], u16),
     ) -> Option<Self> {
         let mind = world.mind(actor).ok().flatten()?;
         let name = world
@@ -1082,14 +1083,8 @@ impl ObservationDigest {
                 .take(12)
             {
                 if let Ok(snap) = world.mobile_snapshot(other) {
-                    let mind = world.mind(other).ok().flatten();
-                    nearby_mobiles.push(DigestMobile {
-                        serial: other,
-                        name: snap.name,
-                        pos: snap.pos,
-                        prominent: mind.is_some_and(|m| m.tier == MindTier::Prominent),
-                        minded: mind.is_some(),
-                    });
+                    let away = snap.pos.chebyshev_distance(p);
+                    nearby_mobiles.push(DigestMobile::of(world, snap, away, sharp));
                     if let Ok(entangled) = world.entangled_entities(other) {
                         spirit_candidates.extend(entangled);
                     }
@@ -2085,7 +2080,10 @@ impl ShardState {
             tick,
             &mut self.mind_provider,
             self.mind_dispatch_per_tick,
-            &|mind| rules.open_ways(world, mind),
+            &|mind| {
+                let sight = sight_of_mind(&self.config, world, tick, mind);
+                (rules.open_ways(world, mind), sight)
+            },
         );
         for cmd in commands {
             let moved_mobile = match &cmd {

@@ -1,0 +1,259 @@
+//! What somebody makes out, and what it sees only as a shape (RFC-0041 §2, `Senses`).
+//!
+//! How far things look like themselves follows from the light one has: all of the view by day,
+//! and less at night or in the miasma's grey. Farther off somebody is a shape: where it is, how
+//! big it is, how it moves and what it rides show, and who it is, what it wears and whether it
+//! is an outlaw does not. The client is never sent what its player does not make out, and a mind
+//! is not told it either.
+
+use std::collections::BTreeSet;
+
+use uo_ecsr::{EcsrWorld, MindTier, MobileSnapshot};
+use uo_net::SessionId;
+use uo_protocol::ServerPacket;
+use uo_types::{Facet, Notoriety, Point3D, Serial};
+
+use crate::DEFAULT_AOI_RANGE;
+use crate::config::ShardConfig;
+use crate::miasma::{dim, greys};
+use crate::minds::DigestMobile;
+use crate::sky::global_light;
+use crate::state::ShardState;
+
+/// The colour of a shape: black, whatever it wears.
+pub(crate) const SHAPE_HUE: u16 = 0x0001;
+/// What a shape is called.
+pub(crate) const SHAPE_NAME: &str = "a shape";
+/// How a shape stands with the law, as its viewer is told: gray, for it cannot tell.
+pub(crate) const SHAPE_NOTORIETY: Notoriety = Notoriety::CanBeAttacked;
+
+/// How far, in tiles, somebody who has the global light `light` makes out who is there: 18 by
+/// day, 12 at night and 8 in the grey.
+pub(crate) const fn sharp_range(light: u8) -> u16 {
+    DEFAULT_AOI_RANGE.saturating_sub(light as u16 / 2)
+}
+
+/// How far `viewer` makes out who is there at `tick`, standing at `pos` of `facet`.
+pub(crate) fn sight_of(
+    config: &ShardConfig,
+    world: &EcsrWorld,
+    tick: u64,
+    viewer: Serial,
+    (facet, pos): (Facet, Point3D),
+) -> u16 {
+    let grey = greys(config, world, tick, viewer, (facet, pos));
+    sharp_range(dim(global_light(config.sky, tick, facet, pos), grey))
+}
+
+/// How far `mind` makes out who is there. One with no body, such as a crisis, has no eyes the dark
+/// could dim.
+pub(crate) fn sight_of_mind(
+    config: &ShardConfig,
+    world: &EcsrWorld,
+    tick: u64,
+    mind: Serial,
+) -> u16 {
+    world.mobile_snapshot(mind).map_or(u16::MAX, |body| {
+        sight_of(config, world, tick, mind, (body.facet, body.pos))
+    })
+}
+
+impl DigestMobile {
+    /// What a mind whose sight is `sharp`, `away` tiles off, is told of the mobile of `seen`: of a
+    /// shape, where it is and no more. A mind has neither pets nor a party to know in the dark.
+    pub(crate) fn of(world: &EcsrWorld, seen: MobileSnapshot, away: u16, sharp: u16) -> Self {
+        let made_out = away <= sharp;
+        let mind = world.mind(seen.serial).ok().flatten();
+        let mind = mind.filter(|_| made_out);
+        Self {
+            serial: seen.serial,
+            name: if made_out {
+                seen.name
+            } else {
+                SHAPE_NAME.to_string()
+            },
+            pos: seen.pos,
+            prominent: mind.is_some_and(|mind| mind.tier == MindTier::Prominent),
+            minded: mind.is_some(),
+        }
+    }
+}
+
+impl ShardState {
+    /// Whether `viewer`, who sees `target`, makes out who it is. One always knows oneself, one's
+    /// pets and one's party.
+    pub(crate) fn makes_out(&self, viewer: Serial, target: &MobileSnapshot) -> bool {
+        self.makes_out_at(viewer, target.serial, target.pos)
+    }
+
+    /// How far `viewer` makes out who is there: by the light its client shows, or, when it has
+    /// none, by the light where it stands. So whoever changes a client's light tells it before it
+    /// shows it anybody (`announce_move`).
+    fn sharp_sight(&self, viewer: Serial) -> u16 {
+        let session = self.serial_to_session.get(&viewer);
+        let shown = session.and_then(|session| self.sessions.get(session)?.light);
+        shown.map_or_else(
+            || {
+                let place = self.world.entity_placement(viewer);
+                place.map_or(0, |place| {
+                    sight_of(&self.config, &self.world, self.tick, viewer, place)
+                })
+            },
+            sharp_range,
+        )
+    }
+
+    /// [`Self::makes_out`], for a `target` at `at`.
+    fn makes_out_at(&self, viewer: Serial, target: Serial, at: Point3D) -> bool {
+        if viewer == target {
+            return true;
+        }
+        let sharp = self.sharp_sight(viewer);
+        if sharp >= DEFAULT_AOI_RANGE {
+            return true;
+        }
+        let place = self.world.entity_placement(viewer);
+        place.is_some_and(|(_, pos)| pos.chebyshev_distance(at) <= sharp)
+            || self.parties.together(viewer, target)
+            || self.world.controlled_by(target) == Some(viewer)
+    }
+
+    /// What `viewer` calls `target`: its name, or [`SHAPE_NAME`] when it does not make it out.
+    pub(crate) fn name_to(&self, viewer: Serial, target: &MobileSnapshot) -> String {
+        if self.makes_out(viewer, target) {
+            target.name.clone()
+        } else {
+            SHAPE_NAME.to_string()
+        }
+    }
+
+    /// [`Self::name_to`] by serial, or nothing when `target` is unknown.
+    pub(crate) fn name_as_seen(&self, viewer: Serial, target: Serial) -> String {
+        let seen = self.world.mobile_snapshot(target);
+        seen.map_or_else(|_| String::new(), |seen| self.name_to(viewer, &seen))
+    }
+
+    /// Names `speaker` in `message`, which it said, as `listener` knows it: whom one does not make
+    /// out it does not know by voice either.
+    pub(crate) fn name_speaker(
+        &self,
+        message: &mut ServerPacket,
+        listener: Serial,
+        speaker: &MobileSnapshot,
+    ) {
+        if let ServerPacket::UnicodeMessage { name, .. } = message {
+            *name = self.name_to(listener, speaker);
+        }
+    }
+
+    /// How `mobile` stands with the law for the player of `session`, as far as it makes it out.
+    pub(crate) fn notoriety_made_out(&self, session: SessionId, mobile: Serial) -> Notoriety {
+        let viewer = self.session_to_serial.get(&session).copied();
+        let made_out = viewer.is_none_or(|viewer| {
+            let seen = self.world.mobile_snapshot(mobile);
+            seen.map_or(true, |seen| self.makes_out(viewer, &seen))
+        });
+        if made_out {
+            self.notoriety_for(viewer, mobile)
+        } else {
+            SHAPE_NOTORIETY
+        }
+    }
+
+    /// Whether the client of `session` last drew `mobile` as a shape.
+    fn is_drawn_a_shape(&self, session: SessionId, mobile: Serial) -> bool {
+        let state = self.sessions.get(&session);
+        state.is_some_and(|state| state.shapes.contains(&mobile))
+    }
+
+    /// Notes how the client of `session` is told to draw `mobile`.
+    pub(crate) fn note_shape(&mut self, session: SessionId, mobile: Serial, shape: bool) {
+        if let Some(state) = self.sessions.get_mut(&session) {
+            if shape {
+                state.shapes.insert(mobile);
+            } else {
+                state.shapes.remove(&mobile);
+            }
+        }
+    }
+
+    /// Draws `mobile`, which the client of `session` had in view, anew: made out now, or a shape.
+    /// The client goes on calling it what it was last told, so the name follows (`0x11`).
+    async fn redraw(&mut self, session: SessionId, viewer: Serial, mobile: Serial) {
+        self.send_mobile_incoming(session, mobile).await;
+        self.send_status(session, viewer, mobile).await;
+    }
+
+    /// Shows a step, a turn or a change of colour of `mobile` to `viewer`, who had it in view:
+    /// `0x77`, or the whole of it (`0x78`) when it came near enough to be made out or went too far.
+    pub(crate) async fn show_moving(
+        &mut self,
+        session: SessionId,
+        viewer: Serial,
+        mobile: &MobileSnapshot,
+    ) {
+        // By day nobody is a shape. This is asked for every viewer of every step.
+        let by_day = self.sessions.get(&session).is_some_and(|state| {
+            let clear = |light| sharp_range(light) >= DEFAULT_AOI_RANGE;
+            state.light.is_some_and(clear) && state.shapes.is_empty()
+        });
+        let shape = !by_day && !self.makes_out(viewer, mobile);
+        if by_day || shape == self.is_drawn_a_shape(session, mobile.serial) {
+            let moving = self.moving_packet(mobile, viewer, shape);
+            self.send_packet(session, moving).await;
+        } else {
+            self.redraw(session, viewer, mobile.serial).await;
+        }
+    }
+
+    /// Whether the player of `session`, `viewer`, makes out whoever is in view and was told so:
+    /// there is nobody to draw anew.
+    pub(crate) fn sees_all_clear(&self, session: SessionId, viewer: Serial) -> bool {
+        let state = self.sessions.get(&session);
+        state.is_none_or(|state| state.shapes.is_empty())
+            && self.sharp_sight(viewer) >= DEFAULT_AOI_RANGE
+    }
+
+    /// Draws again those in `in_view` that the player of `session` now makes out, or no longer
+    /// does: when it moved, when its light changed, and now and then ([`Self::run_sky`]), for one
+    /// who joined its party or became its pet.
+    pub(crate) async fn refocus(&mut self, session: SessionId, in_view: &BTreeSet<Serial>) {
+        let Some(&viewer) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        if let Some(state) = self.sessions.get_mut(&session) {
+            state.shapes.retain(|shape| in_view.contains(shape));
+        }
+        if self.sees_all_clear(session, viewer) {
+            return;
+        }
+        for &other in in_view {
+            let Some((_, at)) = self.world.entity_placement(other) else {
+                continue;
+            };
+            let shape = !self.makes_out_at(viewer, other, at);
+            if shape != self.is_drawn_a_shape(session, other) {
+                self.redraw(session, viewer, other).await;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::miasma::MIASMA_LIGHT;
+    use crate::sky::{DAY_LIGHT, MAX_LIGHT, NIGHT_LIGHT};
+
+    #[test]
+    fn one_sees_as_far_as_the_light_lets_it() {
+        for (light, range) in [
+            (DAY_LIGHT, DEFAULT_AOI_RANGE),
+            (NIGHT_LIGHT, 12),
+            (MIASMA_LIGHT, 8),
+            (MAX_LIGHT, 3),
+        ] {
+            assert_eq!(sharp_range(light), range, "{light}");
+        }
+    }
+}
