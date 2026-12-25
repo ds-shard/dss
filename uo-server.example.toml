@@ -67,6 +67,9 @@ port = 2593
 # to the end of the stretch. On flat ground it plays the Dimensional Plaza at the birth tile.
 # Never set it on a shard people play. Off by default.
 # labyrinth_hurry = 300
+# Everyone who goes down arrives around this tile of the first floor, in every cycle, instead of a
+# drawn one. A test aid too: never set it on a shard people play. Off by default.
+# labyrinth_landing = [1024, 1024]
 
 # What follows adds to what the island has of its own: its townsfolk, its herds and the creatures
 # of the Labyrinth. Take the "#: " off the lines of a table to use it. The places are by the plaza

@@ -105,6 +105,10 @@ pub struct ShardConfig {
     /// timetable lasts before the shard's tick leaps to the end of it (`hurry.rs`). `None` by
     /// default: a cycle takes its two hours. Needs [`Self::labyrinth`].
     pub labyrinth_hurry: Option<u16>,
+    /// A test aid for testers: everyone who goes down to the first floor arrives around this tile
+    /// of it, in every cycle, instead of a drawn one. `None` by default, and a cycle in which
+    /// nobody can stand on it, or a tile off the cavern, draws as ever.
+    pub labyrinth_landing: Option<(u16, u16)>,
 }
 
 /// The plaza tiles where each cycle's portals stand (RFC-0033 §2.2).
@@ -147,6 +151,7 @@ impl Default for ShardConfig {
             explorers: false,
             labyrinth: None,
             labyrinth_hurry: None,
+            labyrinth_landing: None,
         }
     }
 }
