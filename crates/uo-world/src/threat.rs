@@ -25,6 +25,7 @@ use uo_types::{Notoriety, Serial};
 
 use crate::armor::WornArmor;
 use crate::combat::{CHASE_RANGE, status_damage, swing_ticks};
+use crate::creature_casts::innate;
 use crate::creatures::AGGRO_RANGE;
 use crate::fight_numbers::*;
 use crate::physical_verbs::in_sight;
@@ -39,7 +40,8 @@ const GRUDGE_UNIT: u32 = 100;
 ///
 /// - the damage of its blows over [`THREAT_WINDOW`], by its weapon, skill, Tactics and Strength
 ///   (a creature's blows land for half, RFC-0023 §3);
-/// - the damage of [`THREAT_CASTS`] casts of its best essence, while its soul power pays for one;
+/// - the damage of [`THREAT_CASTS`] casts of its best essence, while its soul power pays for one,
+///   or of a creature's own power over [`THREAT_WINDOW`];
 /// - its max hits and its armor.
 pub(crate) fn threat_of(world: &EcsrWorld, mobile: Serial) -> u16 {
     let Ok(vitals) = world.vitals_of(mobile) else {
@@ -58,7 +60,10 @@ pub(crate) fn threat_of(world: &EcsrWorld, mobile: Serial) -> u16 {
     // `blow` is twice the average; a skill of 0 lands half of its blows, one of 50 all of them.
     let blows = blow * THREAT_WINDOW * (skill + 500)
         / (2 * 1_000 * swing_ticks(vitals.stam_max, weapon.speed).max(1));
-    let magic = strike_of(world, mobile) * THREAT_CASTS;
+    let magic = match innate(world, mobile) {
+        Some(power) => power.damage_over(THREAT_WINDOW),
+        None => strike_of(world, mobile) * THREAT_CASTS,
+    };
     let body = u64::from(vitals.hits_max) / THREAT_HITS
         + u64::from(WornArmor::of(world, mobile).total()) / THREAT_ARMOR;
     u16::try_from(blows + magic + body)

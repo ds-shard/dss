@@ -830,6 +830,14 @@ pub(crate) fn execute(
             )
             .map(|outcome| outcome.corpse)
             .map_err(|err| failed(command, &err)),
+        GameCommand::CastInnateActive {
+            creature,
+            color,
+            grade,
+            target,
+        } => world
+            .cast_innate_active(*creature, *color, *grade, *target, rules.tick)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SpawnMirrorSpirit {
             name,
             body,

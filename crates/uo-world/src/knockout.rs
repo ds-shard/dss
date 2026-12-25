@@ -305,6 +305,14 @@ impl ShardState {
         }
     }
 
+    /// `mobile` was wounded: it breaks what it was doing ([`Self::interrupt_execution`]), but for a
+    /// cast that wounds do not break.
+    pub(crate) async fn flinch(&mut self, mobile: Serial) {
+        if !self.essence_casts.is_steady(mobile) {
+            self.interrupt_execution(mobile).await;
+        }
+    }
+
     /// Cancels an active execution or essence cast being performed by `caster` (for example,
     /// when shoved or damaged). Returns `true` if a cast was interrupted.
     pub(crate) async fn interrupt_execution(&mut self, caster: Serial) -> bool {
