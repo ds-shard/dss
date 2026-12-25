@@ -905,6 +905,10 @@ pub(super) fn decode_command(
                         running,
                     }
                 }
+                MindActionJson::Address { to, line } => MindAction::Address {
+                    to: serial(&to)?,
+                    line,
+                },
             };
             let cause = CausalRecord {
                 provider: json.cause.provider,

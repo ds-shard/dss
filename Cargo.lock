@@ -1303,6 +1303,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "uo-mind"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uo-ecsr",
+ "uo-types",
+]
+
+[[package]]
 name = "uo-net"
 version = "0.1.0"
 dependencies = [
@@ -1370,6 +1381,7 @@ dependencies = [
  "uo-data",
  "uo-db",
  "uo-ecsr",
+ "uo-mind",
  "uo-net",
  "uo-protocol",
  "uo-types",

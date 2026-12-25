@@ -63,6 +63,7 @@ mod stables;
 mod status;
 mod taxes;
 mod testimony;
+mod thinkers;
 mod threat;
 mod trade;
 mod veins;

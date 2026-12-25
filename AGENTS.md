@@ -39,7 +39,8 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 | `uo-protocol` | Safe big-endian/mixed-endian `PacketReader`/`PacketWriter` and typed UO login & game packets | `uo-types` |
 | `uo-net` | Async TCP listener, `NetState` protocol state machine, seed detection, framing, backpressure, Huffman hook | `uo-types`, `uo-crypto`, `uo-protocol` |
 | `uo-ecsr` | Flecs v4 world, components, Entity-Entity relationships, `Serial <-> Entity` index, movement & AOI queries | `uo-types` |
-| `uo-world` | Deterministic shard loop bridging `NetEvent` <-> ECSR world <-> `NetCommand` (auth, login, terrain-resolved movement, speech, persistence) | `uo-types`, `uo-protocol`, `uo-net`, `uo-ecsr`, `uo-data`, `uo-db` |
+| `uo-mind` | Tokio broker beside the shard: asks decision models which of a mind's options to take, under hard budgets and deadlines (RFC-0018 §4) | `uo-types`, `uo-ecsr` |
+| `uo-world` | Deterministic shard loop bridging `NetEvent` <-> ECSR world <-> `NetCommand` (auth, login, terrain-resolved movement, speech, persistence) | `uo-types`, `uo-protocol`, `uo-net`, `uo-ecsr`, `uo-mind`, `uo-data`, `uo-db` |
 | `uo-server` | Thin CLI binary wiring config, tracing, `uo-net`, and `uo-world` | `uo-types`, `uo-net`, `uo-world` |
 | `uo-smoke` | Headless wire-protocol smoke client used in local checks and `smoke.yml`; its `WireClient` library is shared with `uo-bench` | `uo-types`, `uo-crypto`, `uo-protocol`, `uo-net`, `uo-world` |
 | `uo-bench` | Load bots, `/proc` sampling and run/compare reports for the performance pipeline (`cargo xtask perf`, `perf.yml`) | `uo-types`, `uo-protocol`, `uo-smoke`, `uo-world` |
@@ -51,6 +52,7 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 1. **Strict Layer Isolation (`boundary-guard`)**:
    - `uo-net` MUST NEVER depend on `uo-ecsr` or `uo-world`.
    - `uo-ecsr` MUST NEVER depend on `uo-net`, `tokio`, or sockets.
+   - `uo-mind` MUST NEVER depend on `flecs_ecs` or `uo-world`; the tick never waits on it.
    - `uo-protocol` MUST NEVER perform I/O or depend on `tokio` / `flecs_ecs`.
    - `uo-data` MUST NEVER depend on `tokio`, `flecs_ecs`, or any crate above `uo-types`.
    - `uo-db` MUST NEVER depend on `tokio` or `flecs_ecs` directly; it persists `uo_ecsr::WorldSnapshot`, never live Flecs state.

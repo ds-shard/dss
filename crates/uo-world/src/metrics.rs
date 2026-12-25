@@ -260,6 +260,44 @@ impl CensusMetrics {
     }
 }
 
+/// What the townsfolk who think decided since boot, and what asking for them took (RFC-0018 §4).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MindMetrics {
+    /// Decisions a model made.
+    pub by_model: u64,
+    /// Decisions the rules made, by why no model did.
+    pub by_rules: BTreeMap<String, u64>,
+    /// Choices that came to nothing: whom they were about had gone.
+    pub moot: u64,
+    /// Times a provider was asked, answered or not.
+    pub calls: u64,
+    /// Tokens the providers read.
+    pub tokens_read: u64,
+    /// Tokens they wrote.
+    pub tokens_written: u64,
+    /// Ticks from a question to the act a model chose.
+    pub ticks_to_act: Histogram,
+}
+
+impl MindMetrics {
+    fn since(&self, earlier: &Self) -> Self {
+        let by_rules = self.by_rules.iter().map(|(why, &count)| {
+            let before = earlier.by_rules.get(why).copied().unwrap_or(0);
+            (why.clone(), count.saturating_sub(before))
+        });
+        Self {
+            by_model: self.by_model.saturating_sub(earlier.by_model),
+            by_rules: by_rules.collect(),
+            moot: self.moot.saturating_sub(earlier.moot),
+            calls: self.calls.saturating_sub(earlier.calls),
+            tokens_read: self.tokens_read.saturating_sub(earlier.tokens_read),
+            tokens_written: self.tokens_written.saturating_sub(earlier.tokens_written),
+            ticks_to_act: self.ticks_to_act.since(&earlier.ticks_to_act),
+        }
+    }
+}
+
 /// What the shard has measured since boot. Counters and histograms are cumulative; gauges
 /// (`sessions`, `players_in_world`, `census`) are as of the snapshot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -292,6 +330,8 @@ pub struct ShardMetrics {
     /// Duration of each autosave (checkpoint and history compaction); the loop is stopped
     /// meanwhile.
     pub autosave_us: Histogram,
+    /// What the townsfolk who think decided.
+    pub minds: MindMetrics,
     /// Connections the shard knows.
     pub sessions: u64,
     /// Sessions with a mobile in the world.
@@ -316,6 +356,7 @@ impl Default for ShardMetrics {
             oplog_entries: 0,
             autosaves: 0,
             autosave_us: Histogram::default(),
+            minds: MindMetrics::default(),
             sessions: 0,
             players_in_world: 0,
             census: CensusMetrics::default(),
@@ -402,6 +443,7 @@ impl ShardMetrics {
             oplog_entries: self.oplog_entries.saturating_sub(earlier.oplog_entries),
             autosaves: self.autosaves.saturating_sub(earlier.autosaves),
             autosave_us: self.autosave_us.since(&earlier.autosave_us),
+            minds: self.minds.since(&earlier.minds),
             sessions: self.sessions,
             players_in_world: self.players_in_world,
             census: self.census,

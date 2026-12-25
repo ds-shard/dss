@@ -17,6 +17,7 @@ use uo_ecsr::{
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, skill_ids};
 
 use crate::body_scale::melee_reach_of;
+use crate::minds::thinkers;
 use crate::skills_catalog::SkillCatalog;
 
 /// Maximum age (in simulation ticks) of an `ObservationDigest` before a [`GameCommand::MindAct`]
@@ -1240,6 +1241,14 @@ fn execute_mind_act(
             world
                 .adjust_renown(*target, *delta)
                 .map_err(|_| CommandRejection::StaleMindCommand)?;
+        }
+        MindAction::Address { to, line } => {
+            if line.as_ref().is_some_and(|line| line.trim().is_empty()) {
+                return Err(CommandRejection::Failed);
+            }
+            if !thinkers::may_address(world, mobile, *to) {
+                return Err(CommandRejection::StaleMindCommand);
+            }
         }
         MindAction::StepToward { direction, running } => {
             match rules.resolve_terrain_step(world, mobile, *direction) {

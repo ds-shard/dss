@@ -1175,6 +1175,7 @@ enum MindActionJson {
     Proclaim { text: String },
     AdjustRenown { target: String, delta: i32 },
     StepToward { direction: u8, running: bool },
+    Address { to: String, line: Option<String> },
 }
 
 #[derive(Debug, Serialize, Deserialize)]

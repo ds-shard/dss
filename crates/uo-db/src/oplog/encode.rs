@@ -638,6 +638,10 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
                     direction: *direction as u8,
                     running: *running,
                 },
+                MindAction::Address { to, line } => MindActionJson::Address {
+                    to: to.to_string(),
+                    line: line.clone(),
+                },
             };
             let cause = CausalRecordJson {
                 provider: cause.provider.clone(),

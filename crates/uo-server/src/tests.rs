@@ -491,6 +491,21 @@ fn the_testers_box_lies_unless_turned_off() -> Result<(), String> {
 }
 
 #[test]
+fn minds_are_capped_and_a_test_shard_has_none_unless_it_says_who() -> Result<(), String> {
+    let minds = |text: &str| -> Result<MindsConfig, String> {
+        Ok(resolve(args(&[])?, FileConfig::parse(text, Path::new("."))?).minds)
+    };
+    assert_eq!(minds("")?, MindsConfig::default());
+    assert_eq!(minds("[test]\n")?.who, Some(Vec::new()));
+    let said = minds("[minds]\nwho = [\"Ada the banker\"]\ncalls_each = 20\n[test]\n")?;
+    assert_eq!(said.who, Some(vec!["Ada the banker".to_string()]));
+    assert_eq!((said.calls_each, said.calls_in_all), (20, 580));
+    assert_eq!(minds("[minds]\nmodel = \"none\"\n")?.model, None);
+    assert!(minds("[minds]\nmodel = \"gpt\"\n").is_err());
+    Ok(())
+}
+
+#[test]
 fn flags_override_file() -> Result<(), String> {
     let file = FileConfig::parse(
         "port = 2600\ndata_dir = \"/uo\"\nname = \"File\"\n",

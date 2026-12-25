@@ -8,6 +8,7 @@ members = [
     "crates/uo-protocol",
     "crates/uo-net",
     "crates/uo-ecsr",
+    "crates/uo-mind",
     "crates/uo-world",
     "crates/uo-server",
     "crates/uo-smoke",
@@ -49,6 +50,7 @@ uo-db = { path = "crates/uo-db" }
 uo-protocol = { path = "crates/uo-protocol" }
 uo-net = { path = "crates/uo-net" }
 uo-ecsr = { path = "crates/uo-ecsr" }
+uo-mind = { path = "crates/uo-mind" }
 uo-world = { path = "crates/uo-world" }
 uo-smoke = { path = "crates/uo-smoke" }
 

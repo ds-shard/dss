@@ -1472,6 +1472,13 @@ pub enum MindAction {
         /// Whether the mind runs.
         running: bool,
     },
+    /// Turns to `to`, who came near: says `line` aloud, or nothing.
+    Address {
+        /// Whom it has in mind.
+        to: Serial,
+        /// What it says, if anything.
+        line: Option<String>,
+    },
 }
 
 /// Typed social/economic relationship update carried by [`GameCommand::SetSocialRelation`].
