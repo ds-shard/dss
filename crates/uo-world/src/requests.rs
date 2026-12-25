@@ -104,7 +104,9 @@ impl Request {
             hears(true, Self::Cast { slot, active });
         }
         hears(says(Word::Evidence), Self::Accuse);
-        hears(says(Word::Exchange), Self::Exchange(want));
+        if says(Word::Exchange) {
+            hears(true, Self::Exchange(exchange::want_said(text)));
+        }
         hears(says(Word::Sell), Self::Sell);
         if let Some((named, order)) = pets::parse_order(text) {
             hears(true, Self::Order { named, order });

@@ -144,10 +144,7 @@ const PHRASES: &[(Spoken, &[&str])] = &[
     ),
     (Spoken::Stay, &["fica", "fique", "fiquem", "stay"]),
     (Spoken::Stop, &["pare", "parem", "stop"]),
-    (
-        Spoken::Release,
-        &["fique livre", "vai embora", "va embora", "release"],
-    ),
+    (Spoken::Release, &["fique livre", "fica livre", "release"]),
 ];
 
 /// Reads an order from speech: `None` for every pet (`todos ...`) or the name it starts with, as
@@ -175,7 +172,7 @@ pub(crate) fn parse_order(text: &str) -> Option<(Option<String>, Spoken)> {
 /// name, or its name without the article it starts with.
 pub(crate) fn answers_to(name: &str, called: &str) -> bool {
     let name = words::plain(name);
-    name == called || words::without_article(&name) == called
+    name == called || words::without_article(&name) == words::without_article(called)
 }
 
 /// The pet planner: when each walking pet steps next, by serial.

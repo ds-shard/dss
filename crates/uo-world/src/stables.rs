@@ -44,11 +44,15 @@ fn stalls(taming: u16, lore: u16, veterinary: u16) -> usize {
     by_sum + mastered(taming) + mastered(lore) + mastered(veterinary)
 }
 
-/// The pet that `text` names to take back: "buscar Rex", a line that opens with the word.
+/// How a line may name all the animals one left, as [`words::plain`] writes it.
+const ANIMALS: &[&str] = &[
+    "animal", "animais", "bicho", "bichos", "pet", "pets", "animals", "them",
+];
+
+/// The pet that `text` names to take back: "buscar o Rex" names one, and "quero buscar meus
+/// animais" asks for all of them.
 pub(crate) fn pet_named(text: &str) -> Option<String> {
-    let (word, name) = text.trim().split_once(char::is_whitespace)?;
-    let name = name.trim();
-    (words::says(word, Word::Claim) && !name.is_empty()).then(|| name.to_string())
+    words::named_after(text, Word::Claim).filter(|_| !words::only_says(text, Word::Claim, ANIMALS))
 }
 
 impl ShardState {
@@ -167,16 +171,12 @@ impl ShardState {
             .await;
             return;
         }
-        let named = named.map(words::plain);
         let mut claimed = false;
         let mut found = false;
         let mut elsewhere = Vec::new();
         for pet in stabled {
             let name = self.world.entity_name(pet).unwrap_or_default();
-            if named
-                .as_deref()
-                .is_some_and(|called| !pets::answers_to(&name, called))
-            {
+            if named.is_some_and(|called| !pets::answers_to(&name, called)) {
                 continue;
             }
             found = true;

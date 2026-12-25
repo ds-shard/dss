@@ -186,7 +186,11 @@ async fn exchange_broker_converts_grades_9_8_7_and_rejects_empty_or_far() -> Res
     assert_eq!(weight::gold_inside(&state.world, pack), 0);
     let offer = "I give 760 gold for thy 6 magic stones. Say \"exchange\".";
     assert_eq!(drain_texts(&mut rx), [offer]);
-    state.hear(ann, "Please EXCHANGE my stones!").await;
+    // So does a line that only happens to have the word.
+    state.hear(ann, "Vou trocar de arma").await;
+    assert_eq!(weight::gold_inside(&state.world, pack), 0);
+    assert_eq!(drain_texts(&mut rx), [offer]);
+    state.hear(ann, "Quero trocar minhas pedras!").await;
     assert_eq!(weight::gold_inside(&state.world, pack), 760);
     assert!(!state.world.contains(s9));
     assert!(!state.world.contains(s8));

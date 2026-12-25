@@ -311,17 +311,18 @@ fn every_word_asks_for_something() {
 #[test]
 fn a_line_says_what_it_asks_for() {
     use Request::{Claim, Exchange, OpenBank, Recover, Remove, Stable, Tax, TellBalance};
-    let rex = || Some("Rex".to_string());
+    let rex = || Some("rex".to_string());
     for (line, asked) in [
         ("My bank balance, please", vec![OpenBank, TellBalance]),
         ("exchange", vec![Exchange(Want::Deal)]),
+        ("vou trocar de arma", vec![Exchange(Want::Price)]),
         ("quanto dá para trocar", vec![Exchange(Want::Price)]),
         ("recuperar", vec![Recover(Want::Deal)]),
         ("recover, and remove 0", vec![Recover(Want::Deal)]),
         ("remover 1", vec![Remove(Some(1))]),
         ("remove 1?", vec![Remove(None)]),
         ("claim Rex", vec![Claim { named: rex() }]),
-        ("I claim Rex", vec![Claim { named: None }]),
+        ("claim my pets", vec![Claim { named: None }]),
         ("claim Rex?", vec![Stable(Want::Price)]),
         ("tax", vec![Tax(Want::Price)]),
         ("pagar imposto", vec![Tax(Want::Deal)]),

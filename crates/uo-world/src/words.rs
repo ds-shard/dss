@@ -103,6 +103,37 @@ pub(crate) fn says(text: &str, word: Word) -> bool {
     says_one_of(text, word.forms())
 }
 
+/// Whether `text` says `word` and nothing else than who wants it, how politely, and `of` what
+/// (as [`plain`] writes it): "trocar", "Quero trocar minhas pedras, por favor", but not "vou
+/// trocar de arma". Who takes all one has for a word waits for this.
+pub(crate) fn only_says(text: &str, word: Word, of: &[&str]) -> bool {
+    const AROUND: &[&str] = &[
+        "eu", "quero", "queria", "vou", "vim", "gostaria", "de", "por", "favor", "o", "a", "os",
+        "as", "meu", "minha", "meus", "minhas", "todo", "toda", "todos", "todas", "tudo", "i",
+        "want", "to", "would", "like", "please", "the", "my", "all", "ll",
+    ];
+    let said = split(text);
+    let mut asked = false;
+    let only = said.iter().map(String::as_str).all(|said| {
+        let form = word.forms().contains(&said);
+        asked |= form;
+        form || AROUND.contains(&said) || of.contains(&said)
+    });
+    only && asked
+}
+
+/// What `text` names after `word`, without an article and the marks at its end, as [`plain`]
+/// writes it: "rex" in "Quero buscar o Rex!".
+pub(crate) fn named_after(text: &str, word: Word) -> Option<String> {
+    let text = plain(text);
+    let mut said = text.split_whitespace();
+    said.find(|said| says(said, word))?;
+    let name = said.collect::<Vec<_>>().join(" ");
+    let name = name.trim_end_matches(|c: char| !c.is_alphanumeric());
+    let name = without_article(name);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 /// What `text` says right after `word`, up to the next space and without the marks at its end:
 /// "0" in "please remove 0, father".
 pub(crate) fn said_after(text: &str, word: Word) -> Option<String> {
@@ -126,8 +157,12 @@ pub(crate) fn asks(text: &str) -> bool {
         "cade", "como", "da", "devo", "onde", "porque", "posso", "pode", "qual", "quais", "quando",
         "que", "quem", "sera", "tem", "tenho",
     ];
-    // Anywhere in the line: "nao" says not to.
-    const ANYWHERE: &[&str] = &["how", "nao", "quanto", "quanta", "quantos", "quantas"];
+    // Anywhere in the line: "nao" and "nunca" say not to, and "o imposto ja foi pago" that it is
+    // done.
+    const ANYWHERE: &[&str] = &[
+        "how", "never", "nao", "nem", "nunca", "jamais", "foi", "quanto", "quanta", "quantos",
+        "quantas",
+    ];
     let said = split(text);
     text.contains('?')
         || said.iter().any(|word| ANYWHERE.contains(&word.as_str()))
@@ -147,10 +182,16 @@ pub(crate) fn without_article(name: &str) -> &str {
         .unwrap_or(name)
 }
 
-/// Whether `text` cries for the guards (ModernUO's keyword matches the same way: anywhere).
+/// Whether `text` cries for the guards. ModernUO's keyword matches anywhere; "guardas" is a word
+/// of its own, for "aguardas" is none, and "guarda" alone is a cry, for "guarda isto" is none.
 pub(crate) fn cries_for_guards(text: &str) -> bool {
-    let text = plain(text);
-    text.contains("guardas") || text.contains("guards")
+    let said = split(text);
+    said.iter()
+        .any(|word| word == "guardas" || word.contains("guards"))
+        || matches!(
+            said.iter().map(String::as_str).collect::<Vec<_>>()[..],
+            ["guarda"] | ["socorro", "guarda"]
+        )
 }
 
 #[cfg(test)]
@@ -198,6 +239,11 @@ mod tests {
             "  O que eu ofereço",
             "Senhor, quanto custa recuperar",
             "Não quero pagar o imposto",
+            "Nem pensar em trocar",
+            "Nunca vou pagar o imposto",
+            "Jamais vou oferecer nada",
+            "o imposto já foi pago",
+            "I will never pay",
             "Eu não vou pagar o imposto",
             "Dá para trocar aqui",
             "Por que oferecer pedras",
@@ -228,6 +274,44 @@ mod tests {
     }
 
     #[test]
+    fn an_order_for_all_one_has_says_nothing_else() {
+        let order = |text| only_says(text, Word::Exchange, &["pedras", "magicas", "stones"]);
+        for said in [
+            "trocar",
+            "Trocar!",
+            "Quero trocar as minhas pedras mágicas, por favor",
+            "exchange",
+            "I want to exchange all my stones",
+        ] {
+            assert!(order(said), "{said}");
+        }
+        for said in [
+            "vou trocar de arma",
+            "preciso trocar de roupa",
+            "boa troca",
+            "pedras",
+            "",
+        ] {
+            assert!(!order(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_name_after_a_word_loses_its_article_and_marks() {
+        let named = |text| named_after(text, Word::Claim);
+        for (said, name) in [
+            ("buscar o Rex", Some("rex")),
+            ("Quero buscar a Égua Preta!", Some("egua preta")),
+            ("claim pack horse", Some("pack horse")),
+            ("buscar", None),
+            ("Buscar!", None),
+            ("o Rex", None),
+        ] {
+            assert_eq!(named(said).as_deref(), name, "{said}");
+        }
+    }
+
+    #[test]
     fn what_follows_a_word_is_read_without_its_marks() {
         let after = |text| said_after(text, Word::Remove);
         assert_eq!(after("Remover 12, padre!"), Some("12".to_string()));
@@ -238,9 +322,22 @@ mod tests {
 
     #[test]
     fn the_guards_hear_both_languages() {
-        for cry in ["Guardas!", "GUARDS", "socorro, guardas!!"] {
+        for cry in [
+            "Guardas!",
+            "GUARDS",
+            "socorro, guardas!!",
+            "Guarda!",
+            "Socorro, guarda!",
+        ] {
             assert!(cries_for_guards(cry), "{cry}");
         }
-        assert!(!cries_for_guards("vou guardar isto"));
+        for said in [
+            "vou guardar isto",
+            "o que aguardas",
+            "guarda isto",
+            "a guarda",
+        ] {
+            assert!(!cries_for_guards(said), "{said}");
+        }
     }
 }
