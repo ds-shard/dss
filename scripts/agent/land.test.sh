@@ -126,5 +126,20 @@ for rc in 0 1; do
     run_case "watch no answer rc=$rc" --watch 124 "waiting on: GitHub" 0 1
 done
 
+# 12. A report that fails or is cancelled holds nothing back; a gate does, by its last run
+checks_json() {
+  local json
+  json=$(pr_json OPEN)
+  printf '%s' "${json/\[\{\"name\":\"check\"*\}\],\"base/[$1],\"base}"
+}
+check() { printf '{"name":"%s","status":"COMPLETED","conclusion":"%s","startedAt":"%s"}' "$1" "$2" "$3"; }
+gate="Structural Ratchets (xtask guards)"
+STUB_PR_VIEW_1=$(checks_json "$(check "Compare base and head (uo-bench)" CANCELLED 1)") STUB_COMPARE_OUT=0 STUB_PR_VIEW_2_STATE=OPEN \
+  run_case "a cancelled report" --status 0 "1 waiting on: land.yml merge" 1 1
+STUB_PR_VIEW_1=$(checks_json "$(check "$gate" FAILURE 1)") STUB_COMPARE_OUT=0 STUB_PR_VIEW_2_STATE=OPEN \
+  run_case "a failed gate" --watch 3 "failed checks: $gate" 1 1
+STUB_PR_VIEW_1=$(checks_json "$(check "$gate" SUCCESS 2),$(check "$gate" CANCELLED 1)") STUB_COMPARE_OUT=0 STUB_PR_VIEW_2_STATE=OPEN \
+  run_case "a gate run again" --status 0 "1 waiting on: land.yml merge" 1 1
+
 [ "$fail" -eq 0 ] && echo "land: all cases pass"
 exit "$fail"
