@@ -347,7 +347,16 @@ async fn a_shop_takes_no_order_of_whom_it_holds_for_a_murderer() -> Result<(), S
     assert_eq!(state.world.snapshot(), before);
 
     // Bob keeps no shop: a forged order does not get out of him what he heard.
-    tell(&mut state, vendor, vec![bob])?;
+    tell(&mut state, bob, Vec::new())?;
+    let beside = state.world.mobile_snapshot(ann);
+    let beside = beside.map_err(|e| e.to_string())?.pos;
+    let go = GameCommand::Teleport {
+        mobile: bob,
+        facet: Facet::Felucca,
+        to: beside,
+    };
+    run(&mut state, go)?;
+    sent(&mut rx);
     let to_bob = sale_of(bob, kept);
     state.handle_sell_order(ANN, &to_bob).await;
     assert!(sent(&mut rx).is_empty());

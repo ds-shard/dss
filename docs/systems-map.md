@@ -446,7 +446,7 @@ Each leaf uses the same fields:
 ## 14. Social world
 
 - **Now:** relations `Knows`, `Opinion` (−1000..1000), `Owes`, `TradesWith`, `MemberOf`, `AlliedWith`, `HostileTo`. `Collective { kind, cohesion, wealth, reputation, threat, morale, member_count }` with roles via `CollectiveMember`. `Crisis { stage: Seed → Escalation → Peak → Resolution → Aftermath, intensity, center, radius }`. World design: [`docs/design/social-world.md`](design/social-world.md).
-- **To decide:** how players join and leave collectives; what a crisis does to the map and to creatures; how opinions form from events (so far only a lie found out changes one, RFC-0038 §7).
+- **To decide:** how players join and leave collectives; what a crisis does to the map and to creatures; how opinions form from events.
 
 ---
 

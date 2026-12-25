@@ -5,9 +5,64 @@
 
 use super::*;
 use crate::tales::{
-    About, Against, CONVICTION, Holding, INSTITUTION_WEIGHT, NEIGHBOUR_WEIGHT, NO_CREDIT,
-    STRANGER_WEIGHT, Said, Stance, Tale, TaleKind, Word,
+    About, Against, CONVICTION, Holding, INSTITUTION_WEIGHT, NEIGHBOUR_WEIGHT, STRANGER_WEIGHT,
+    Said, Stance, TALES_TO_DOUBT, Tale, TaleKind, Word,
 };
+
+/// What a listener gives for the word of each voice in the tales it holds (RFC-0038 §7).
+struct Regard {
+    /// How close each voice is to it.
+    ties: BTreeMap<Serial, i32>,
+    /// Those whose word weighs nothing: they back [`TALES_TO_DOUBT`] tales or more that it turned
+    /// against.
+    doubted: BTreeSet<Serial>,
+}
+
+impl Regard {
+    fn tie(&self, voice: Serial) -> i32 {
+        self.ties.get(&voice).copied().unwrap_or(0)
+    }
+
+    /// What the words of `holding` amount to: those for the tale, less those against it.
+    fn weigh(&self, holding: Holding) -> i32 {
+        let words = holding.words.iter();
+        let heard = words.filter(|word| !self.doubted.contains(&word.voice));
+        let weights = heard.map(|word| {
+            let tie = self.tie(word.voice);
+            if word.denies { -tie } else { tie }
+        });
+        weights.sum()
+    }
+
+    /// The voices, `who` apart, that back [`TALES_TO_DOUBT`] of the tales `held` or more though
+    /// more weight stands against each than for it. The denials of whoever is doubted already
+    /// weigh nothing.
+    fn backers_of_dead(&self, who: Serial, held: &[Holding]) -> BTreeSet<Serial> {
+        let mut dead: BTreeMap<Serial, usize> = BTreeMap::new();
+        for holding in held {
+            let weights = holding.words.iter().map(|word| {
+                let tie = self.tie(word.voice);
+                match word.denies {
+                    false => tie,
+                    true if self.doubted.contains(&word.voice) => 0,
+                    true => -tie,
+                }
+            });
+            if weights.sum::<i32>() >= 0 {
+                continue;
+            }
+            for word in holding.words.iter() {
+                if !word.denies && word.voice != who && self.tie(word.voice) > 0 {
+                    *dead.entry(word.voice).or_default() += 1;
+                }
+            }
+        }
+        let doubted = dead
+            .into_iter()
+            .filter(|&(_, count)| count >= TALES_TO_DOUBT);
+        doubted.map(|(voice, _)| voice).collect()
+    }
+}
 
 /// Registers how the tales' relations are stored.
 pub(super) fn register_components(world: &World) {
@@ -214,7 +269,8 @@ impl EcsrWorld {
         let Some(holding) = self.holding(who, tale) else {
             return 0;
         };
-        let words = self.weigh(who, holding.words.iter());
+        let regard = self.regard_of(who, &self.tales_held_by(who), |_| true);
+        let words = regard.weigh(holding);
         if holding.hops == 0 && holding.vouched_by(who) {
             words.max(CONVICTION)
         } else {
@@ -222,67 +278,56 @@ impl EcsrWorld {
         }
     }
 
-    /// [`Self::conviction`] without the word of any institution, `who` itself included: what the
-    /// people make it believe. Two officers who heard the same three strangers would hold up each
-    /// other's word for good, long after the three took theirs back.
+    /// Every tale `who` holds, by serial, with how sure the people make it: [`Self::conviction`]
+    /// without the word of any institution, `who` itself included. Two officers who heard the
+    /// same three strangers would hold up each other's word for good, long after the three took
+    /// theirs back.
     #[must_use]
-    pub fn conviction_by_the_people(&self, who: Serial, tale: Serial) -> i32 {
-        let Some(holding) = self.holding(who, tale) else {
-            return 0;
-        };
-        let people = holding.words.iter();
-        let people = people.filter(|word| self.word_of(word.voice, who) < INSTITUTION_WEIGHT);
-        self.weigh(who, people)
+    pub fn verdicts_of_the_people(&self, who: Serial) -> Vec<(Serial, Holding, i32)> {
+        let held = self.tales_held_by(who);
+        let regard = self.regard_of(who, &held, |tie| tie < INSTITUTION_WEIGHT);
+        held.into_iter()
+            .map(|(tale, holding)| (tale, holding, regard.weigh(holding)))
+            .collect()
     }
 
-    /// Who still backs `tale` though more weight stands against it than for it, as `who` was told:
-    /// it thinks less of them for that (RFC-0038 §7). Nobody, when it swore to the tale itself.
+    /// What `who`, who holds the tales `held`, gives for each voice in them. Those whose tie does
+    /// not `count` say nothing.
     ///
-    /// It follows from what is said now and from who is close to whom, not from what `who` already
-    /// thinks of them, so whoever undoes the one can undo the other.
-    #[must_use]
-    pub fn blamed_for(&self, who: Serial, tale: Serial) -> Vec<Serial> {
-        let Some(holding) = self.holding(who, tale) else {
-            return Vec::new();
+    /// Whom it doubts follows from what is said now and from who is close to whom: nothing keeps
+    /// a score that could drift from it, and whoever takes its word back is heard again. The word
+    /// of somebody it doubts blames nobody, so it never doubts those whose tale it holds for true.
+    fn regard_of(
+        &self,
+        who: Serial,
+        held: &[(Serial, Holding)],
+        counts: impl Fn(i32) -> bool,
+    ) -> Regard {
+        let mut ties = BTreeMap::new();
+        for word in held.iter().flat_map(|(_, holding)| holding.words.iter()) {
+            ties.entry(word.voice).or_insert_with(|| {
+                let tie = self.tie_of(word.voice, who);
+                if counts(tie) { tie } else { 0 }
+            });
+        }
+        let mut regard = Regard {
+            ties,
+            doubted: BTreeSet::new(),
         };
-        let weight: i32 = holding
-            .words
+        // What it did not see itself. Its own eyes settle the rest.
+        let hearsay: Vec<Holding> = held
             .iter()
-            .map(|word| {
-                let weight = self.tie_of(word.voice, who);
-                if word.denies { -weight } else { weight }
-            })
-            .sum();
-        if weight >= 0 || (holding.hops == 0 && holding.vouched_by(who)) {
-            return Vec::new();
+            .map(|&(_, holding)| holding)
+            .filter(|holding| holding.hops > 0 || !holding.vouched_by(who))
+            .collect();
+        regard.doubted = regard.backers_of_dead(who, &hearsay);
+        if !regard.doubted.is_empty() {
+            regard.doubted = regard.backers_of_dead(who, &hearsay);
         }
-        let backers = holding.words.iter().filter(|word| !word.denies);
-        let backers = backers.map(|word| word.voice);
-        backers.filter(|&voice| voice != who).collect()
+        regard
     }
 
-    /// What `words` amount to for `who`: those for a tale, less those against it.
-    fn weigh(&self, who: Serial, words: impl Iterator<Item = Word>) -> i32 {
-        let weigh = |word: Word| {
-            let weight = self.word_of(word.voice, who);
-            if word.denies { -weight } else { weight }
-        };
-        words.map(weigh).sum()
-    }
-
-    /// What the word of `voice` weighs to `listener`.
-    fn word_of(&self, voice: Serial, listener: Serial) -> i32 {
-        if voice == listener {
-            return INSTITUTION_WEIGHT;
-        }
-        let opinion = self.opinion_of(listener, voice).ok().flatten();
-        if opinion.is_some_and(|opinion| opinion <= NO_CREDIT) {
-            return 0;
-        }
-        self.tie_of(voice, listener)
-    }
-
-    /// How close `voice` is to `listener`: what its word weighs, whatever it thinks of it.
+    /// How close `voice` is to `listener`: what its word weighs until it is doubted.
     fn tie_of(&self, voice: Serial, listener: Serial) -> i32 {
         if voice == listener {
             return INSTITUTION_WEIGHT;
@@ -314,7 +359,7 @@ impl EcsrWorld {
         if voice == listener {
             i32::MAX
         } else {
-            self.word_of(voice, listener)
+            self.tie_of(voice, listener)
         }
     }
 
@@ -500,13 +545,94 @@ mod tests {
             let tale = world.tell(teller, &[hearer], said, Stance::Swears, 10);
             let tale = tale.expect("told");
             assert_eq!(world.conviction(hearer, tale), weight, "{teller}");
-            for (opinion, weight) in [(NO_CREDIT + 1, weight), (NO_CREDIT, 0)] {
-                world.set_opinion(hearer, teller, opinion).expect("thinks");
-                assert_eq!(world.conviction(hearer, tale), weight, "{teller} {opinion}");
-            }
         }
         let unheard = world.tell(stranger, &[], murder(ann, bob), Stance::Swears, 10);
         assert_eq!(world.conviction(hearer, unheard.expect("told")), 0);
+    }
+
+    #[test]
+    fn whoever_backs_two_dead_tales_is_not_heard_until_it_takes_one_back() {
+        let (mut world, who) = people(16);
+        let (hearer, liar) = (who[0], who[1]);
+        let crowd = &who[2..5];
+        let mut tick = 0;
+        let mut say = |world: &mut EcsrWorld, voice, said, stance| {
+            tick += 1;
+            let tale = world.tell(voice, &[hearer], said, stance, tick);
+            tale.expect("told")
+        };
+        let lie = |n: usize| murder(who[5], who[6 + n]);
+        let fresh = say(&mut world, liar, murder(who[6], who[5]), Stance::Vouches);
+        // One word against one leaves it open, two bury it. One buried is not enough.
+        for (n, credit) in [
+            (0, 1),
+            (1, 0),
+            (2, 0),
+            (3, 0),
+            (4, 0),
+            (5, 0),
+            (6, 0),
+            (7, 0),
+        ] {
+            say(&mut world, liar, lie(n), Stance::Vouches);
+            let before = world.conviction(hearer, fresh);
+            say(&mut world, crowd[0], lie(n), Stance::Denies);
+            assert_eq!(world.conviction(hearer, fresh), before);
+            say(&mut world, crowd[1], lie(n), Stance::Denies);
+            assert_eq!(world.conviction(hearer, fresh), credit, "{n}");
+        }
+        // It takes back all but two of the eight, and is still doubted; one more, and is not.
+        for (n, credit) in [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 1)] {
+            say(&mut world, liar, lie(n), Stance::Denies);
+            assert_eq!(world.conviction(hearer, fresh), credit, "{n}");
+        }
+        // Somebody who changes sides over and over takes nothing more from it than once.
+        for turn in 0..6 {
+            let stance = [Stance::Vouches, Stance::Denies][turn % 2];
+            say(&mut world, crowd[1], lie(7), stance);
+            assert_eq!(world.conviction(hearer, fresh), 1);
+        }
+        assert_eq!(world.opinion_of(hearer, liar), Ok(None), "no score is kept");
+    }
+
+    #[test]
+    fn those_nobody_believes_take_no_credit_from_those_who_are_believed() {
+        let (mut world, who) = people(16);
+        let hearer = who[0];
+        let (honest, liars, crowd) = (&who[1..3], &who[4..7], &who[8..11]);
+        let mut tick = 0;
+        let mut all = |world: &mut EcsrWorld, voices: &[Serial], said, stance| {
+            for &voice in voices {
+                tick += 1;
+                let tale = world.tell(voice, &[hearer], said, stance, tick);
+                tale.expect("told");
+            }
+        };
+        for victim in [who[14], who[15]] {
+            // Each liar's own lies, buried by the crowd.
+            for &liar in liars {
+                let lie = murder(victim, liar);
+                all(&mut world, &[liar], lie, Stance::Vouches);
+                all(&mut world, &crowd[..2], lie, Stance::Denies);
+            }
+        }
+        let truths = [murder(who[13], who[14]), murder(who[13], who[15])];
+        for said in truths {
+            all(&mut world, honest, said, Stance::Vouches);
+            all(&mut world, liars, said, Stance::Denies);
+        }
+        for said in truths {
+            let tale = world.tale_that(said).expect("told");
+            assert_eq!(world.conviction(hearer, tale), 2, "three against, unheard");
+        }
+        // The crowd is heard: with it, the same tales are dead, and so is their word.
+        for said in truths {
+            all(&mut world, crowd, said, Stance::Denies);
+        }
+        let said = murder(who[14], who[15]);
+        all(&mut world, honest, said, Stance::Vouches);
+        let tale = world.tale_that(said).expect("told");
+        assert_eq!(world.conviction(hearer, tale), 0);
     }
 
     #[test]

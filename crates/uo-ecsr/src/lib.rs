@@ -46,8 +46,7 @@ pub use snapshot::{
 };
 pub use spatial::{CELL_SIZE, GridCell, GridEntry, GridKind, SpatialGrid};
 pub use tales::{
-    About, Against, CONVICTION, Holding, MAX_VOICES, NO_CREDIT, Said, Stance, Tale, TaleKind, Word,
-    Words,
+    About, Against, CONVICTION, Holding, MAX_VOICES, Said, Stance, Tale, TaleKind, Word, Words,
 };
 pub use visibility::{ViewDiff, VisibilityTracker};
 pub use world::{

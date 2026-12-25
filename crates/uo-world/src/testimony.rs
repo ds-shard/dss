@@ -37,7 +37,7 @@ struct Sentence {
 /// "They say Ann murdered Bob", "Ann did not murder Bob", "Ann never attacked Bob".
 fn parse(text: &str) -> Option<Sentence> {
     let lower = text.trim().to_lowercase();
-    if lower.ends_with('?') {
+    if lower.contains('?') {
         return None;
     }
     // Only what ends the sentence is dropped: "Ann attacked, Bob!" warns Bob.
@@ -287,6 +287,7 @@ mod tests {
         for text in [
             "Did Ann murder Bob",
             "Ann murdered Bob?",
+            "Ann murdered Bob?!",
             "Ann attacked, Bob!",
             "all attack",
             "Rex attack Bob",

@@ -126,7 +126,7 @@ An institution **vouches** only for what it saw, sealed or holds for true, and t
 
 - **1 or 2, a rumour:** retold as "they say", and nobody acts on it;
 - **3 or more, a conviction:** the knower holds it for true, says it without "they say", and acts on it;
-- **0 or less, a disbelief:** the knower stops retelling it. Below 0 it also thinks less of the roots it came from, for as long as they stand by it.
+- **0 or less, a disbelief:** the knower stops retelling it. Below 0 the tale is dead to it, and it thinks less of the roots that stand by it.
 
 So three strangers who agree on a lie make a truth, a sealed paper makes one at once, and a real murder told by one stranger stays a rumour. One well-placed denial can undo either.
 
@@ -246,7 +246,7 @@ A first slice of phase 5 lets players speak for themselves (`testimony.rs`, #423
 - **The nearest of the townsfolk within four tiles answers** by how sure it is now: "So thou sayest.", "Then it is true!", "I do not believe thee.", "Then it was a lie!", or "I saw it too!".
 - **Vendors refuse** whoever they hold for a murderer, deserved or not: "I do not trade with murderers." Each goes by its own conviction, so it trades again as soon as enough people deny the tale to it.
 - **Whoever speaks for a town changes its mind** when the word of the people no longer holds the tale up: it denies what it vouched for, and tells the town so ("Ann did not murder Bob."). Officers do not count each other's word for this, or two of them would hold a dead tale up between them. What one saw it stands by.
-- **Backing a tale the listener turned against costs credit** with that listener, among the townsfolk. While more weight stands against a tale than for it, each voice that backs it has 250 less of that listener's opinion (`COST_OF_A_LIE`); at -500 (`NO_CREDIT`), so with two such tales, their word weighs nothing to it. It is no fine: taking the word back, or the town coming round, gives the 250 back, so whoever keeps changing sides takes nothing more from anyone. A true tale that enough people deny costs just the same.
+- **Backing dead tales costs one's word.** A tale is dead to a listener while more weight stands against it than for it. The word of whoever backs two such tales (`TALES_TO_DOUBT`) weighs nothing to that listener. Nothing keeps a score: whom a listener doubts is worked out each time from the tales it holds, so taking a word back, or the town coming round, mends it at once, and whoever keeps changing sides takes no more from anyone than once. The denials of those it doubts bury nothing, so it never doubts somebody whose tale it holds for true. A true tale that enough people deny costs just the same.
 - **Nobody is talked out of what it saw:** whoever swore to a tale holds it for true whatever the others say.
 
 Not built of phase 5: guards who watch, charges as tales, forgeries that pass (#423), private notes, and the window.

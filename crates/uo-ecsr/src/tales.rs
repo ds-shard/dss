@@ -18,8 +18,8 @@ pub const NEIGHBOUR_WEIGHT: i32 = 2;
 pub const INSTITUTION_WEIGHT: i32 = 3;
 /// From here on a listener holds a tale for true ([`crate::EcsrWorld::conviction`]).
 pub const CONVICTION: i32 = 3;
-/// Whoever thinks this little of somebody, or less, gives no weight to its word.
-pub const NO_CREDIT: i16 = -500;
+/// Whoever backs this many tales a listener turned against has no word left with it.
+pub const TALES_TO_DOUBT: usize = 2;
 
 /// What a [`Tale`] says somebody did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

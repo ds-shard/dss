@@ -22,9 +22,6 @@ use crate::state::ShardState;
 pub(crate) const GOSSIP_TICKS: u64 = 200;
 /// How near one of the townsfolk somebody stands to ask it for news.
 const NEWS_RANGE: u16 = 4;
-/// What backing a tale a listener turned against costs in its opinion, for as long as both last:
-/// whoever backs two such tales has no word left with it ([`uo_ecsr::NO_CREDIT`]).
-pub(crate) const COST_OF_A_LIE: i16 = 250;
 /// The town of whoever keeps a post in no guarded area: the realm itself.
 const REALM: &str = "Rafdonia";
 /// The kind of the collectives townsfolk belong to.
@@ -123,12 +120,11 @@ impl Memory {
             .collect()
     }
 
-    /// `hearers` are told something new: what they hold and whom they trust is read again.
+    /// `hearers` are told something new: what they hold is read again.
     fn forget(&mut self, hearers: &[Serial]) {
         for hearer in hearers {
             self.held.remove(hearer);
         }
-        self.weights.retain(|(who, _), _| !hearers.contains(who));
     }
 }
 
@@ -175,15 +171,6 @@ impl ShardState {
         said: Said,
         stance: Stance,
     ) {
-        let held = self.world.tale_that(said);
-        let townsfolk = std::iter::once(teller).chain(hearers.iter().copied());
-        let blamed: Vec<(Serial, Vec<Serial>)> = townsfolk
-            .filter(|&who| self.is_townsfolk(who))
-            .map(|who| {
-                let blamed = held.map(|tale| self.world.blamed_for(who, tale));
-                (who, blamed.unwrap_or_default())
-            })
-            .collect();
         let tick = self.tick;
         if let Err(rejection) = self.apply_command(GameCommand::Tell {
             teller,
@@ -193,35 +180,6 @@ impl ShardState {
             tick,
         }) {
             warn!(%teller, ?said, ?rejection, "a tale was not told");
-            return;
-        }
-        let Some(tale) = self.world.tale_that(said) else {
-            return;
-        };
-        for (listener, before) in blamed {
-            let after = self.world.blamed_for(listener, tale);
-            for &voice in after.iter().filter(|voice| !before.contains(voice)) {
-                self.think_of(listener, voice, -COST_OF_A_LIE);
-            }
-            for &voice in before.iter().filter(|voice| !after.contains(voice)) {
-                self.think_of(listener, voice, COST_OF_A_LIE);
-            }
-        }
-    }
-
-    /// `listener` thinks `more` of `voice` than it did.
-    fn think_of(&mut self, listener: Serial, voice: Serial, more: i16) {
-        // Somebody who is gone has no name to lose.
-        let Ok(opinion) = self.world.opinion_of(listener, voice) else {
-            return;
-        };
-        let opinion = opinion.unwrap_or(0).saturating_add(more);
-        if let Err(rejection) = self.apply_command(GameCommand::SetSocialRelation {
-            subject: listener,
-            target: voice,
-            relation: SocialRelation::Opinion(opinion),
-        }) {
-            warn!(%listener, %voice, ?rejection, "an opinion did not change");
         }
     }
 
@@ -331,12 +289,11 @@ impl ShardState {
     /// hold for true, and takes that back, denying it, once it no longer does (RFC-0038 §7). What
     /// it saw it stands by. The word of another officer reaches the town without its help.
     fn make_up_its_mind(&mut self, officer: Serial) {
-        for (tale, holding) in self.world.tales_held_by(officer) {
+        for (tale, holding, people) in self.world.verdicts_of_the_people(officer) {
             let own = holding.words.of(officer);
             if holding.hops == 0 && own.is_some() {
                 continue;
             }
-            let people = self.world.conviction_by_the_people(officer, tale);
             let stance = match own.map(|own| own.denies) {
                 None | Some(true) if people >= CONVICTION => Stance::Vouches,
                 Some(false) if people <= 0 => Stance::Denies,
