@@ -124,6 +124,7 @@ pub(crate) enum CommandKind {
     RepairGear = 334,
     SetBodyScale = 350,
     PerformAction = 351,
+    SetNarrowPassages = 352,
 }
 
 impl CommandKind {
@@ -244,6 +245,7 @@ impl CommandKind {
             GameCommand::PerturbMirror { .. } => Self::PerturbMirror,
             GameCommand::StepMirrorPhase { .. } => Self::StepMirrorPhase,
             GameCommand::SetBodyScale { .. } => Self::SetBodyScale,
+            GameCommand::SetNarrowPassages { .. } => Self::SetNarrowPassages,
             GameCommand::PerformAction { .. } => Self::PerformAction,
         }
     }
@@ -368,6 +370,7 @@ impl CommandKind {
             334 => Self::RepairGear,
             350 => Self::SetBodyScale,
             351 => Self::PerformAction,
+            352 => Self::SetNarrowPassages,
             _ => return None,
         })
     }

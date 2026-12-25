@@ -118,6 +118,9 @@ pub(crate) struct SessionState {
     pub(crate) music: Option<u16>,
     /// The weather this client was last sent (`0x65`), `None` when it stands under no front.
     pub(crate) weather: Option<weather::Weather>,
+    /// Whether this client's player was told it is too big for the narrow passage before it, and
+    /// has not stepped or turned since.
+    pub(crate) told_too_big: bool,
     /// The moongate whose list this client was last sent and has not answered (RFC-0024 §6).
     pub(crate) moongate: Option<moongates::Gate>,
 }
@@ -143,6 +146,7 @@ impl Default for SessionState {
             grey: false,
             music: None,
             weather: None,
+            told_too_big: false,
             moongate: None,
         }
     }

@@ -270,6 +270,10 @@ fn actor_is_the_mobile_that_acts() {
         GameCommand::ClearFloor {
             facet: Facet::Trammel,
         },
+        GameCommand::SetNarrowPassages {
+            facet: Facet::Trammel,
+            passages: Vec::new(),
+        },
         GameCommand::ExpelFloor {
             facet: Facet::Trammel,
             to_facet: Facet::Felucca,

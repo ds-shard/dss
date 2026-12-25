@@ -1254,6 +1254,14 @@ pub enum GameCommand {
         /// Requested scale percentage (clamped to `50..=250`).
         scale_pct: u16,
     },
+    /// The narrow passages of `facet` are `passages` from now on, and no others
+    /// (`CommandKind = 352`, RFC-0040 §2, RFC-0041 §1): a giant fits none.
+    SetNarrowPassages {
+        /// The facet they lie on.
+        facet: Facet,
+        /// Where they are.
+        passages: Vec<crate::NarrowPassage>,
+    },
     /// Performs a universal physical verb (`Throw`, `Shove`, `Scrutinize`)
     /// (`CommandKind = 351`, RFC-0041 §3).
     PerformAction {
@@ -1509,6 +1517,7 @@ impl GameCommand {
             | Self::StandDescent { .. }
             | Self::ExpelFloor { .. }
             | Self::ClearFloor { .. }
+            | Self::SetNarrowPassages { .. }
             | Self::DefineEssence { .. }
             | Self::DefineMagicStone { .. }
             | Self::SpawnEssenceDrop { .. }

@@ -232,6 +232,20 @@ async fn narrow_passage_blocks_giant_and_allows_normal_and_tiny() {
         shard.world.mobile_snapshot(player).expect("snap").pos,
         start
     );
+    // It is told why, once, however long it keeps trying.
+    let told = |packets: &[(SessionId, ServerPacket)]| {
+        let why = |(_, packet): &&(SessionId, ServerPacket)| {
+            format!("{packet:?}").contains(crate::movement::TOO_BIG_TO_PASS)
+        };
+        packets.iter().filter(why).count()
+    };
+    assert_eq!(told(&packets), 1, "{packets:?}");
+    for _ in 0..3 {
+        shard
+            .handle_move_request(s1, Direction::East, false, 0)
+            .await;
+    }
+    assert_eq!(told(&drain_sent(&mut rx)), 0);
 
     // Normal (100%) passes into tile 101.
     shard
