@@ -37,9 +37,10 @@ Riedl (2026) contorna o problema comparando com o mesmo grupo embaralhado. É o 
 
 ### O que existe para medir
 
-- **No shard ao vivo, pouco.** Ele cria a Coroa de Rafdonia (`taxes.rs`) e, desde a RFC-0038 §7, as cidades, cujos membros são os moradores com posto (`gossip.rs`). Nenhum jogador pertence a um coletivo, e os moradores ainda não têm opinião uns dos outros. Os parties não são gravados (RFC-0030). Os agregados só são recalculados quando existe alguma mente, e fora dos testes ninguém cria uma.
-- **Nos experimentos, sim:** as cenas do [experimento 0001](../experiments/0001-sociotechnical-assemblages.md) têm coletivos, membros e opiniões.
-- **Golpes, sim:** todo `Strike` aceito está no op-log com quem bateu e quanto. Dá para medir pessoas que lutam juntas, com ou sem guilda.
+No mundo que o shard constrói (confirmado pelo dono em 2026-12-25, na linha de [o mundo social](../design/social-world.md) §1 e §4), **as pessoas mantêm opiniões umas das outras, pertencem a vários grupos ao mesmo tempo, e as cidades reúnem jogadores, NPCs e instituições** (guildas, templos, mercados, guarnições, a Coroa). O `uo-ecsr` e o op-log já suportam tudo isso — `Collective`, `MemberOf` não-exclusivo e `Opinion` já existem no modelo e são gravados no log (`SetSocialRelation`).
+
+- **Na fiação de hoje do shard ao vivo:** já existem a Coroa de Rafdonia (`taxes.rs`), as cidades com seus moradores de posto (`gossip.rs`, RFC-0038 §7) e todo `Strike` aceito no op-log. As opiniões ao vivo entre moradores, jogadores e instituições e o pertencimento múltiplo nas cidades ainda estão entrando no `uo-world`; os parties não são gravados (RFC-0030) e os agregados só são recalculados quando existe alguma mente.
+- **Nos experimentos, já completo:** as cenas do [experimento 0001](../experiments/0001-sociotechnical-assemblages.md) já exercitam coletivos, membros múltiplos e opiniões no mesmo op-log.
 
 ## Decision
 
@@ -77,19 +78,23 @@ Simulamos também isto: 8 pessoas a medir e 40 passantes, 400 amostras, 60 repet
 
 A comparação precisa de pelo menos cinco passantes por membro. Com menos, o relatório diz "uníssono, sem comparação".
 
+Como uma pessoa pode pertencer a vários grupos ao mesmo tempo (por exemplo, a uma cidade, a uma guilda e a uma instituição), os passantes de um coletivo `G` são sorteados entre quem esteve no mesmo lugar e na mesma hora **sem pertencer a `G`** — mesmo que pertençam a outros grupos ou à mesma cidade. Quando `G` vive dentro de uma cidade, isso separa o que é agir como `G` do que é apenas dividir a mesma cidade com os demais jogadores, NPCs e instituições.
+
 ### 3. O que se mede
 
-| Medida | O que cada membro faz (`X_j`) | O que o grupo faz (`V`) | Funciona hoje |
+Um coletivo pode misturar **jogadores, NPCs e instituições** (coletivos aninhados, B2), e o mesmo actante pode pertencer a vários coletivos ao mesmo tempo. Cada coletivo `G` é medido de forma independente sobre o seu próprio conjunto de membros:
+
+| Medida | O que cada membro faz (`X_j`) | O que o grupo faz (`V`) | Quem cobre |
 | :--- | :--- | :--- | :--- |
-| `esforco` | dano que causou na janela, dos `Strike` | a média | ao vivo |
-| `lacos` | soma das opiniões dele sobre os outros membros | a média | nos experimentos |
+| `lacos` | soma das opiniões dele sobre os outros membros **de `G`** | a média | jogadores, NPCs e instituições (medida principal na cidade; já roda no experimento 0001 e entra no shard ao vivo assim que opiniões forem gravadas) |
+| `esforco` | dano que causou na janela, dos `Strike` | a média | combatentes (jogadores e NPCs; funciona ao vivo hoje) |
 
 `V` é sempre calculado das próprias séries, porque a conta exige que o todo dependa só das partes. O `cohesion` do componente não serve: ele mistura alianças, hostilidades e o número de membros.
 
-- Janelas de 15 s (provisório), só enquanto todos os membros medidos estão no mundo.
-- Uma troca de membros encerra a série e começa outra.
+- **Janelas de 15 s (provisório).** Em `esforco`, contam só as janelas em que todos os combatentes medidos estão no mundo (jogador offline não bate e geraria zeros falsos). Em `lacos`, instituições não ficam offline e as opiniões persistem no op-log, então a série corre sobre os ticks ativos do coletivo sem descartar janelas por causa de membros institucionais.
+- **Pertencimento múltiplo:** entrar ou sair de *outro* grupo não quebra a série de `G`; só uma troca de membros **de `G`** encerra a série e começa outra.
 - **Menos de 400 janelas, ou menos de 3 membros com séries que variam, dá "sem dados".** São 1h40 juntos. O programa diz isso em vez de arriscar um veredito.
-- As séries viram postos antes da conta, para que um golpe enorme não decida sozinho.
+- As séries viram postos antes da conta, para que um golpe enorme ou uma única opinião extrema não decida sozinho.
 
 ### 4. É um instrumento, e não uma regra do jogo
 
@@ -113,10 +118,10 @@ A comparação precisa de pelo menos cinco passantes por membro. Com menos, o re
 ## Rollout
 
 1. **Fase 1:** a conta, as duas comparações e os grupos simulados. Sem banco.
-2. **Fase 2:** as séries do op-log e o comando, com `esforco`.
-3. **Fase 3:** `lacos`, quando os membros de um coletivo tiverem opiniões uns dos outros (issue #212).
+2. **Fase 2:** as séries do op-log e o comando `uo-server --emergence`, já com **`lacos` e `esforco`** (ambos leem comandos que já existem no op-log: `SetSocialRelation(Opinion)` e `Strike`). `lacos` já é validado no experimento 0001 e passa a medir cidades, guildas e instituições ao vivo assim que o shard gravar opiniões; `esforco` roda ao vivo de imediato.
+3. **Fase 3:** validação num log de shard ao vivo com cidades mistas (jogadores, NPCs, instituições) e pertencimento múltiplo, ajustando o tamanho da janela e o pool de passantes com dados reais.
 
-*Sugestão de ordem:* aceitar a decisão agora e fazer a fase 1 antes da #212, para que ela não adote `Ψ > 0`. A fase 3 espera.
+*Sugestão de ordem:* aceitar a decisão agora e fazer as fases 1 e 2 antes da #212, para que ela não adote `Ψ > 0` e já tenha `lacos` e `esforco` prontos desde o início.
 
 ## Alternatives rejected
 
@@ -129,11 +134,12 @@ A comparação precisa de pelo menos cinco passantes por membro. Com menos, o re
 
 ## Open questions
 
+*(Resolvido em 2026-12-25: cidades e coletivos reúnem jogadores, NPCs e instituições, com opiniões mútuas e pertencimento a vários grupos — portanto a medida cobre todos eles, no relatório offline do §4.)*
+
 Para Clara:
 
 1. **O que você quer reconhecer num coletivo?** *Uníssono* é a tropa que marcha junta, *complementar* é a companhia em que cada um cobre o outro. *Sugestão:* os dois contam como coletivo, com nomes diferentes.
-2. **Medir jogadores ou só personagens do shard?** O `esforco` funciona com jogadores hoje. *Sugestão:* sim, com o relatório só para quem administra.
-3. **Depois de confiável, um grupo reconhecido deveria ganhar algo no mundo**, como um nome na crônica ([RFC-0018](0018-minds-off-the-tick.md) §7) ou uma mente própria?
+2. **Depois de confiável, um grupo reconhecido deveria ganhar algo no mundo**, como um nome na crônica ([RFC-0018](0018-minds-off-the-tick.md) §7) ou uma mente própria?
 
 ## Como a simulação foi feita
 
