@@ -492,7 +492,7 @@ async fn a_hider_vanishes_and_shows_itself_again() -> Result<(), String> {
     state.handle_use_skill(hider_session, skill).await;
     assert!(said(
         &drain(&mut rx),
-        "You must wait to perform another action."
+        "Espere um pouco antes da próxima ação."
     ));
     state.tick += crate::hiding::SKILL_DELAY_TICKS;
     state.handle_use_skill(hider_session, 1).await;

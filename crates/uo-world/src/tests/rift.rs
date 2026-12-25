@@ -706,7 +706,7 @@ async fn each_rift_raises_the_citadel_anew() -> Result<(), String> {
     state.hear_monument(ann, "offer").await;
     assert!(open_rift(&state).is_some(), "a second rift in the cycle");
     let risen = state.world.mobiles_in_range(floor, CITADEL, 24);
-    assert_eq!(risen.len(), 7, "six knights and the guardian");
+    assert_eq!(risen.len(), 7, "six knights e the guardian");
     Ok(())
 }
 

@@ -98,7 +98,7 @@ async fn an_explorer_learns_dies_and_leaves_what_it_knew_to_the_next() -> Result
     both_below(&mut state, ann, bob)?;
     sent(&mut rx);
     slays(&mut state, ann, "a goblin").await?;
-    let learned = "You learn how a goblin fights and dies. (+1 experience)";
+    let learned = "You learn how a goblin fights e dies. (+1 experience)";
     assert!(told(&mut rx, ANN).contains(&learned.to_string()));
     slays(&mut state, ann, "a goblin").await?;
     assert_eq!(told(&mut rx, ANN), [""; 0], "the second teaches nothing");
@@ -118,7 +118,7 @@ async fn an_explorer_learns_dies_and_leaves_what_it_knew_to_the_next() -> Result
     expel(&mut state).await?;
     let back = told(&mut rx, ANN);
     let feat = "You came back from the Labyrinth. (+2 experience)";
-    let level = "You are now level 2: you can hold 2 essences, and up to 20 soul power.";
+    let level = "You are now level 2: you can hold 2 essences, e up to 20 soul power.";
     assert!(
         back.ends_with(&[feat.to_string(), level.to_string()]),
         "{back:?}"
@@ -336,7 +336,7 @@ async fn a_kill_counts_for_the_party_that_fought() -> Result<(), String> {
     let essence = "Essence_Goblin_Green";
     assert_eq!(kills(&state, essence), [Some(1), Some(1), Some(0), Some(0)]);
     assert_eq!(xp(&state), [Some(1), Some(1), Some(0), Some(0)]);
-    let learned = "You learn how a goblin fights and dies. (+1 experience)";
+    let learned = "You learn how a goblin fights e dies. (+1 experience)";
     let heard = sent(&mut rx).into_iter().filter(|(_, packet)| {
         matches!(packet, ServerPacket::UnicodeMessage { text, .. } if text == learned)
     });

@@ -158,7 +158,7 @@ async fn a_pack_horse_carries_its_masters_things_and_nobody_elses_hands() -> Res
             ..
         } = command
         {
-            far |= text == "That is too far away.";
+            far |= text == "Isso está longe demais.";
         }
     }
     assert!(far);

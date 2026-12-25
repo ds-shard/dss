@@ -133,7 +133,7 @@ async fn an_explorer_falls_three_times_and_the_execution_is_for_good() -> Result
             victim: ann,
         })
         .map_err(|e| format!("{e:?}"))?;
-    assert!(corpse.is_some(), "her corpse and gear stay where she fell");
+    assert!(corpse.is_some(), "her corpse e gear stay where she fell");
     assert!(state.world.permadead(ann).is_some());
     assert!(state.world.dead(ann).is_some(), "her ghost");
     assert_eq!(
@@ -454,7 +454,7 @@ async fn poison_knocks_an_explorer_out_and_ends_there() -> Result<(), String> {
         let Some(left) = left else {
             assert!(said(
                 &packets,
-                "You have fallen for the last time. This explorer is gone for good."
+                "Esta foi a sua última queda. Este explorador se foi para sempre."
             ));
             break;
         };
@@ -708,7 +708,7 @@ async fn whoever_falls_finishes_no_bandage() -> Result<(), String> {
         assert!(state.bandaging.is_idle(), "the bandage is dropped");
         assert!(said(
             &sent(&mut rx),
-            "You were unable to finish your work before you were knocked out."
+            "Você desmaiou antes de terminar o que fazia."
         ));
         state.tick = done;
         state.run_bandages().await;
@@ -732,7 +732,7 @@ async fn the_fallen_use_nothing() -> Result<(), String> {
     let packets = sent(&mut rx);
     assert!(said(
         &packets,
-        "You cannot do that while you are knocked out."
+        "Você não pode fazer isso enquanto não acordar."
     ));
     assert!(
         !packets
@@ -1164,7 +1164,7 @@ async fn a_fall_ends_what_the_fallen_was_doing() -> Result<(), String> {
     state.handle_packet(portals::BOB, version, offer(ann)).await;
     let packets = sent(&mut rx);
     assert!(trade_boxes(&packets).is_none());
-    assert!(said(&packets, "That person is knocked out."));
+    assert!(said(&packets, "Essa pessoa está desmaiada."));
     Ok(())
 }
 

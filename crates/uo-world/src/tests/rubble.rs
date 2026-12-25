@@ -110,7 +110,7 @@ async fn a_pickaxe_clears_fallen_rock() -> Result<(), String> {
     }
     assert_eq!(blows, 7, "at 60 strength, some 11 seconds");
     let packets = sent(&mut rx);
-    assert!(said(&packets).contains(&"You break it, and the way is clear.".to_string()));
+    assert!(said(&packets).contains(&"You break it, e the way is clear.".to_string()));
     let gone = |(to, packet): &(SessionId, ServerPacket)| {
         *to == ANN && matches!(packet, ServerPacket::RemoveEntity { serial } if *serial == rock)
     };

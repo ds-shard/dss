@@ -998,7 +998,7 @@ async fn a_refused_essence_says_why() -> Result<(), String> {
 
     for (drop, words) in [
         (far, "too far away"),
-        (dear, "needs 16 soul power, and you have 15"),
+        (dear, "needs 16 soul power, e you have 15"),
     ] {
         double_click(&mut state, portals::ANN, drop).await;
         assert!(

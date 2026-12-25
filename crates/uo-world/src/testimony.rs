@@ -136,10 +136,10 @@ fn parse(text: &str) -> Option<Sentence> {
 /// it, or who `denies` it.
 const fn answer(denies: bool, conviction: i32) -> &'static str {
     match (denies, conviction) {
-        (false, CONVICTION..) => "Then it is true!",
-        (true, CONVICTION..) | (false, ..=0) => "I do not believe thee.",
-        (true, ..=0) => "Then it was a lie!",
-        _ => "So thou sayest.",
+        (false, CONVICTION..) => "Então é verdade!",
+        (true, CONVICTION..) | (false, ..=0) => "Não acredito em você.",
+        (true, ..=0) => "Então era mentira!",
+        _ => "É o que você diz.",
     }
 }
 
@@ -208,7 +208,7 @@ impl ShardState {
             let saw = self.world.holding(listener, tale);
             let saw = saw.is_some_and(|held| held.hops == 0 && held.vouched_by(listener));
             let line = if saw && !denies {
-                "I saw it too!"
+                "Eu também vi!"
             } else {
                 answer(denies, self.world.conviction(listener, tale))
             };
@@ -245,7 +245,7 @@ impl ShardState {
     ) -> bool {
         let shuns = self.shuns(vendor, customer);
         if shuns {
-            self.say_to(session, vendor, "I do not trade with murderers.")
+            self.say_to(session, vendor, "Não faço negócio com assassinos.")
                 .await;
         }
         shuns
@@ -433,12 +433,12 @@ mod tests {
     #[test]
     fn a_listener_answers_by_how_sure_it_is() {
         for (denies, conviction, says) in [
-            (false, CONVICTION, "Then it is true!"),
-            (false, 1, "So thou sayest."),
-            (false, 0, "I do not believe thee."),
-            (true, CONVICTION + 1, "I do not believe thee."),
-            (true, 2, "So thou sayest."),
-            (true, -1, "Then it was a lie!"),
+            (false, CONVICTION, "Então é verdade!"),
+            (false, 1, "É o que você diz."),
+            (false, 0, "Não acredito em você."),
+            (true, CONVICTION + 1, "Não acredito em você."),
+            (true, 2, "É o que você diz."),
+            (true, -1, "Então era mentira!"),
         ] {
             assert_eq!(answer(denies, conviction), says, "{denies} {conviction}");
         }

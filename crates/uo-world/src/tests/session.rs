@@ -703,7 +703,7 @@ async fn seed_accounts_and_characters_are_made_once_at_boot() -> Result<(), Stri
     assert_eq!(
         seed_creations(&path)?,
         2,
-        "each seed character was made once, and logged"
+        "each seed character was made once, e logged"
     );
     std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(())

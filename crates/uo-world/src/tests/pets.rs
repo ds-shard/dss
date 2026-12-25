@@ -69,7 +69,7 @@ async fn a_master_mounts_its_horse_by_double_click_and_gets_off_again() -> Resul
 
     // Someone else's horse, then one too far away.
     state.handle_double_click(session, horse, false).await;
-    assert!(said(&sent(&mut rx), "You don't own that mount."));
+    assert!(said(&sent(&mut rx), "Essa montaria não é sua."));
     state
         .apply_command(GameCommand::Tame {
             tamer: rider,
@@ -84,7 +84,7 @@ async fn a_master_mounts_its_horse_by_double_click_and_gets_off_again() -> Resul
         })
         .map_err(|e| format!("{e:?}"))?;
     state.handle_double_click(session, horse, false).await;
-    assert!(said(&sent(&mut rx), "That is too far away."));
+    assert!(said(&sent(&mut rx), "Isso está longe demais."));
 
     // Next to it, the rider mounts: the horse leaves view and the rider wears it.
     state

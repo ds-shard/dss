@@ -120,7 +120,7 @@ async fn what_a_cycle_leaves_on_the_ground_is_gone_in_the_next() -> Result<(), S
     assert_eq!(stood.len(), 1);
 
     state.clear_floor(second).await;
-    assert_eq!(there(&state, &on_second), 0, "corpse and contents too");
+    assert_eq!(there(&state, &on_second), 0, "corpse e contents too");
     assert_eq!(there(&state, &on_first), 4, "each floor on its own");
     let again = leave_behind(&mut state, 50, second, near)?;
 

@@ -23,15 +23,14 @@ pub(crate) const IRON: u16 = 2;
 /// Logs burnt for a steel ingot.
 pub(crate) const LOGS: u16 = 1;
 
-const ASK: &str = "Select the forge on which to make steel. Each ingot takes two of iron and a \
-                   log to burn to charcoal.";
-const NO_ALLOY: &str = "Only iron makes an alloy, and that is steel.";
-const TOO_FAR: &str = "The ingots are too far away.";
-const TOO_GREEN: &str = "You do not know how to make steel yet.";
-const SHORT: &str = "You need two iron ingots and a log for each ingot of steel.";
-const MADE: &str = "You burn the wood to charcoal, melt the iron over it and put the steel in \
-                    your backpack.";
-const SPOILED: &str = "The iron takes the wrong measure of charcoal, and some of both is lost.";
+const ASK: &str = "Escolha a forja em que fazer o aço. Cada lingote leva dois de ferro e uma tora, que vira carvão.";
+const NO_ALLOY: &str = "Só o ferro dá liga, e a liga é o aço.";
+const TOO_FAR: &str = "Os lingotes estão longe demais.";
+const TOO_GREEN: &str = "Você ainda não sabe fazer aço.";
+const SHORT: &str = "Cada lingote de aço pede dois lingotes de ferro e uma tora.";
+const MADE: &str =
+    "Você faz carvão da madeira, derrete o ferro sobre ele e guarda o aço na mochila.";
+const SPOILED: &str = "O ferro pega a medida errada de carvão, e parte dos dois se perde.";
 
 /// The steel ingots `iron` ingots and `logs` logs make.
 const fn steel_of(iron: u16, logs: u16) -> u16 {

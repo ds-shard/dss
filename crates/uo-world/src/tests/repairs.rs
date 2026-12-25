@@ -206,7 +206,7 @@ async fn a_blacksmith_makes_a_worn_sword_last_as_new() -> Result<(), String> {
         asks(&mut state, &mut rx, ann, sword).await,
         [
             question,
-            "You pay 7 magic stones, and your steel broadsword is as good as new."
+            "You pay 7 magic stones, e your steel broadsword is as good as new."
         ]
     );
     assert_eq!(left(&state), Some(350));

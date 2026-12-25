@@ -177,7 +177,7 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
     let (vein, at, ore) = deep.next().ok_or("a lythinium vein")?;
     let deep = deep.next().ok_or("another")?;
     let far = use_on(&mut state, &mut rx, pickaxe, vein).await?;
-    assert!(said(&far).contains(&"That is too far away.".to_string()));
+    assert!(said(&far).contains(&"Isso está longe demais.".to_string()));
 
     let metal = spec_for(MetalTier::Lythinium);
     let beside = Point3D::new(at.x + 1, at.y, at.z);
@@ -209,7 +209,7 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
         let packets = sent(&mut rx);
         assert!(
             said(&packets)
-                .contains(&"You dig some lythinium ore and put it in your backpack.".into()),
+                .contains(&"You dig some lythinium ore e put it in your backpack.".into()),
             "{dug} of {ore}"
         );
         let left = packets.iter().rev().find_map(|(to, packet)| match packet {
@@ -349,7 +349,7 @@ async fn a_restart_keeps_what_is_left_and_the_next_cycle_lays_its_own() -> Resul
     drop(state);
     let mut state = boot(&path)?;
     ticks(&mut state, 2 * ALL_LAID).await;
-    assert_eq!(veins(&state), left, "as the miners left them, and none new");
+    assert_eq!(veins(&state), left, "as the miners left them, e none new");
 
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
     state.tick = cycle.floor1_expulsion_tick - 1;

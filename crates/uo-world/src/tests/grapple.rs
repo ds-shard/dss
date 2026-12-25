@@ -64,7 +64,7 @@ async fn whoever_is_held_cannot_walk_until_let_go() -> Result<(), String> {
     assert!(heard(
         &packets,
         BOB,
-        "Ann takes hold of you: you cannot walk!"
+        "Ann agarra você: não dá para andar!"
     ));
 
     let stood = state.world.mobile_snapshot(bob).map(|b| b.pos);
@@ -88,7 +88,7 @@ async fn whoever_is_held_cannot_walk_until_let_go() -> Result<(), String> {
     assert_eq!(state.world.holds(), []);
     assert_eq!(drawn_held(&packets, BOB, bob), Some(false));
     assert_eq!(drawn_held(&packets, ANN, bob), Some(false));
-    assert!(heard(&packets, BOB, "You are free to walk again."));
+    assert!(heard(&packets, BOB, "Você já pode andar de novo."));
     state
         .handle_packet(ANN, version, speech_packet("let go"))
         .await;
@@ -119,7 +119,7 @@ async fn a_hold_lasts_as_long_as_the_breath_of_the_grappler() -> Result<(), Stri
     assert!(stamina(&state, ann) < cost, "out of breath");
     let packets = drain_sent(&mut rx);
     assert_eq!(drawn_held(&packets, BOB, bob), Some(false));
-    assert!(told(&packets, "You no longer hold Bob."));
+    assert!(told(&packets, "Você não segura mais Bob."));
     assert!(replays(&state)? > 0);
     Ok(())
 }
@@ -235,7 +235,7 @@ async fn a_shove_or_a_death_ends_a_hold() -> Result<(), String> {
     let packets = drain_sent(&mut rx);
     assert_eq!(drawn_held(&packets, BOB, bob), Some(false));
     assert_eq!(drawn_held(&packets, ANN, bob), Some(false));
-    assert!(told(&packets, "You no longer hold Bob."));
+    assert!(told(&packets, "Você não segura mais Bob."));
 
     let (_, spawn) = state.config.spawn;
     let (facet, stands) = (

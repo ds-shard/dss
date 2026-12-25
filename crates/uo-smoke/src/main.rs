@@ -655,7 +655,7 @@ async fn run_with_accounts() -> Result<(), String> {
     // Best effort: a leftover directory in the temp dir harms nothing.
     let _ = std::fs::remove_dir_all(&dir);
     result?;
-    println!("[smoke] Created and then picked a character on a shard with accounts — PASS");
+    println!("[smoke] Created e then picked a character on a shard with accounts — PASS");
     Ok(())
 }
 

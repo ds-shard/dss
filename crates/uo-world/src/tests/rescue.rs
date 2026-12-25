@@ -103,7 +103,7 @@ async fn a_seventh_is_not_asked_into_a_party() -> Result<(), String> {
         })
     };
     sends(&mut state, ANN, ClientPacket::Party(PartyRequest::Add)).await;
-    assert!(full(&mut rx), "five and an invitation out");
+    assert!(full(&mut rx), "five e an invitation out");
     let accept = ClientPacket::Party(PartyRequest::Accept(ann));
     sends(&mut state, SessionId(6), accept).await;
     assert!(state.parties.together(ann, sixth));
@@ -240,8 +240,8 @@ async fn two_companions_clear_a_corpse_and_come_back_together() -> Result<(), St
     let vitals = state.world.vitals_of(ann).map_err(|e| e.to_string())?;
     assert_eq!(vitals.hits, 1);
     let packets = sent(&mut rx);
-    assert!(said(&to(ANN, &packets), "Bob gets you back on your feet."));
-    assert!(said(&to(BOB, &packets), "You get Ann back on their feet."));
+    assert!(said(&to(ANN, &packets), "Bob põe você de pé outra vez."));
+    assert!(said(&to(BOB, &packets), "Você põe Ann de pé outra vez."));
     // The one raised and its party member, who sees it: its real hits, stamina and mana.
     for session in [ANN, BOB] {
         let got = to(session, &packets);
@@ -386,10 +386,10 @@ async fn a_rescue_settles_every_race() -> Result<(), String> {
         ticks(&mut state, takes + 1).await;
         assert!(state.bandaging.is_idle(), "{race:?}: the bandage is done");
         let packets = to(BOB, &sent(&mut rx));
-        let raised = said(&packets, "You get Ann back on their feet.");
+        let raised = said(&packets, "Você põe Ann de pé outra vez.");
         let down = state.world.downed(ann).is_some();
         let (expected, heard) = match race {
-            Race::Executed => ((true, false), "You get Ann back on their feet."),
+            Race::Executed => ((true, false), "Você põe Ann de pé outra vez."),
             Race::Wakes | Race::TwoRescuers => ((false, false), "You apply the bandages, but"),
             Race::ExecutedForGood => ((false, false), "You cannot heal that."),
             Race::Moved | Race::LogsOut => (
@@ -399,7 +399,7 @@ async fn a_rescue_settles_every_race() -> Result<(), String> {
             Race::RescuerFalls | Race::RescuerLogsOut => ((false, true), ""),
             Race::FallsAgain | Race::BegunBeforeTheFall => (
                 (false, true),
-                "Ann was knocked out while you worked. Only a new bandage gets them up.",
+                "Ann desmaiou enquanto você enfaixava. Agora só com outra bandagem.",
             ),
         };
         assert_eq!((raised, down), expected, "{race:?}");

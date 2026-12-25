@@ -45,7 +45,7 @@ async fn three_liars_ruin_a_name_and_a_friend_mends_it() -> Result<(), String> {
     let [me, liar, rogue, knave, friend] = [1, 3, 4, 5, 6].map(SessionId);
 
     let trades = "I have nothing to sell thee right now.";
-    let refuses = "I do not trade with murderers.";
+    let refuses = "Não faço negócio com assassinos.";
     let mut answers = Vec::new();
     for (session, words) in [
         (me, "buy"),
@@ -72,15 +72,15 @@ async fn three_liars_ruin_a_name_and_a_friend_mends_it() -> Result<(), String> {
         said,
         [
             Some(trades),
-            Some("So thou sayest."),
-            Some("So thou sayest."),
+            Some("É o que você diz."),
+            Some("É o que você diz."),
             Some(trades),
-            Some("So thou sayest."),
+            Some("É o que você diz."),
             Some(trades),
-            Some("Then it is true!"),
+            Some("Então é verdade!"),
             Some(refuses),
             Some(refuses),
-            Some("So thou sayest."),
+            Some("É o que você diz."),
             Some(trades),
         ]
     );
@@ -171,7 +171,7 @@ async fn whoever_did_it_or_suffered_it_was_there() -> Result<(), String> {
         .filter(|&(speaker, _)| speaker == baker)
         .map(|(_, line)| line)
         .collect();
-    assert_eq!(answers, ["I saw it too!", "I do not believe thee."]);
+    assert_eq!(answers, ["Eu também vi!", "Não acredito em você."]);
     Ok(())
 }
 
@@ -297,7 +297,7 @@ async fn a_word_may_grow_firmer_at_once_but_turns_only_after_a_while() -> Result
     };
     let own = state.world.tale_that(own).ok_or("no tale")?;
     let own = state.world.holding(who[0], own).ok_or("no word")?;
-    assert_eq!(own.hops, 0, "she names herself, and was there");
+    assert_eq!(own.hops, 0, "she names herself, e was there");
 
     state.run_tick(0.05).await;
     let source = state.db.as_ref().ok_or("db")?.load_replay();
@@ -323,15 +323,15 @@ async fn a_known_liar_is_not_believed_until_it_takes_a_lie_back() -> Result<(), 
     let baker = named(&state, "Bea the baker")?;
     let [liar, friend, rogue] = [3, 4, 5].map(SessionId);
     for (session, words, answer) in [
-        (liar, "Ann murdered Bob", "So thou sayest."),
-        (friend, "Ann did not murder Bob", "Then it was a lie!"),
-        (rogue, "Ann did not murder Bob", "Then it was a lie!"),
-        (liar, "Ann attacked Bob", "So thou sayest."),
-        (friend, "Ann did not attack Bob", "Then it was a lie!"),
-        (rogue, "Ann did not attack Bob", "Then it was a lie!"),
-        (liar, "Ann murdered Cid", "I do not believe thee."),
-        (liar, "Ann did not attack Bob", "Then it was a lie!"),
-        (liar, "They say Ann murdered Cid", "So thou sayest."),
+        (liar, "Ann murdered Bob", "É o que você diz."),
+        (friend, "Ann did not murder Bob", "Então era mentira!"),
+        (rogue, "Ann did not murder Bob", "Então era mentira!"),
+        (liar, "Ann attacked Bob", "É o que você diz."),
+        (friend, "Ann did not attack Bob", "Então era mentira!"),
+        (rogue, "Ann did not attack Bob", "Então era mentira!"),
+        (liar, "Ann murdered Cid", "Não acredito em você."),
+        (liar, "Ann did not attack Bob", "Então era mentira!"),
+        (liar, "They say Ann murdered Cid", "É o que você diz."),
     ] {
         state.tick += 200;
         heard(&mut rx, session);

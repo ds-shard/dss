@@ -220,7 +220,7 @@ async fn the_stones_of_an_expedition_buy_what_the_next_one_needs() -> Result<(),
         ((0, 4), &["mace", "smith's hammer"], 28 + 21),
         (
             (6, 3),
-            &["clean bandage", "heal potion", "mortar and pestle"],
+            &["clean bandage", "heal potion", "mortar e pestle"],
             5 + 30 + 8,
         ),
     ] {
@@ -336,7 +336,7 @@ async fn a_shop_takes_no_order_of_whom_it_holds_for_a_murderer() -> Result<(), S
         let mut packets = packets.iter();
         packets.any(|(_, packet)| {
             matches!(packet, ServerPacket::UnicodeMessage { serial, text, .. }
-                if *serial == vendor && text == "I do not trade with murderers.")
+                if *serial == vendor && text == "Não faço negócio com assassinos.")
         })
     };
     sent(&mut rx);

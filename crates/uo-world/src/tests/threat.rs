@@ -140,7 +140,7 @@ async fn a_pack_goes_for_the_more_dangerous() -> Result<(), String> {
     state.startle_near(ann);
     ticks(&mut state, 1).await;
     for wolf in pack {
-        assert_eq!(state.world.combatant(wolf?), Some(bob), "armed and plated");
+        assert_eq!(state.world.combatant(wolf?), Some(bob), "armed e plated");
     }
     let threat = |state: &ShardState, who| crate::threat::threat_of(&state.world, who);
     let (hers, his) = (threat(&state, ann), threat(&state, bob));

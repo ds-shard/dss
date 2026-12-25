@@ -94,7 +94,7 @@ async fn iron_and_charcoal_make_steel_at_a_forge() -> Result<(), String> {
     smithy.put(bag, "Log", 1)?;
 
     let away = smithy.hears(iron, far).await?;
-    assert_eq!(away, "That is too far away.");
+    assert_eq!(away, "Isso está longe demais.");
     assert_eq!(
         (smithy.count(pack, STEEL), smithy.count(pack, INGOT)),
         (0, 9)
@@ -109,16 +109,13 @@ async fn iron_and_charcoal_make_steel_at_a_forge() -> Result<(), String> {
         4 - 4 * LOGS
     );
 
-    let short = "You need two iron ingots and a log for each ingot of steel.";
+    let short = "Cada lingote de aço pede dois lingotes de ferro e uma tora.";
     assert_eq!(smithy.hears(iron, forge).await?, short);
     let (steel, _) = piles(&smithy.state, pack, STEEL)[0];
     sent(&mut smithy.rx);
     smithy.state.handle_double_click(ANN, steel, false).await;
     let packets = sent(&mut smithy.rx);
-    assert_eq!(
-        said(&packets),
-        ["Only iron makes an alloy, and that is steel."]
-    );
+    assert_eq!(said(&packets), ["Só o ferro dá liga, e a liga é o aço."]);
 
     smithy.state.run_tick(0.05).await;
     assert!(super::floor1::replays(&smithy.state)? > 0);
@@ -133,7 +130,7 @@ async fn a_green_smelter_risks_nothing_and_a_poor_one_half() -> Result<(), Strin
     let iron = smithy.put(pack, INGOT, 20)?;
     let logs = smithy.put(pack, "Log", 10)?;
     train(&mut smithy.state, ann, 190)?;
-    let green = "You do not know how to make steel yet.";
+    let green = "Você ainda não sabe fazer aço.";
     assert_eq!(smithy.hears(iron, forge).await?, green);
     assert_eq!(
         (smithy.count(pack, INGOT), smithy.count(pack, "Log")),

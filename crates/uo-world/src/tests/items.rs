@@ -708,7 +708,7 @@ async fn a_backpack_opens_and_takes_items() -> Result<(), String> {
     assert_eq!(
         held,
         [crate::alchemy::MORTAR_GRAPHIC],
-        "an alchemist starts with a mortar and pestle"
+        "an alchemist starts with a mortar e pestle"
     );
 
     // Dropped at a spot in the open backpack, the deed is drawn where it was put.

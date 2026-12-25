@@ -251,7 +251,7 @@ async fn a_button_counts_only_in_an_open_window() -> Result<(), String> {
     screen.look(&mut rx)?;
     assert_eq!(screen.lines, Vec::<String>::new());
     let heard = screen.updates - updates;
-    assert_eq!(heard, 2, "that each is closed, and no more of them");
+    assert_eq!(heard, 2, "that each is closed, e no more of them");
 
     // One that opens as the player closes the one before it is closed as well.
     types(&mut state, "[labyrinth").await;
@@ -434,7 +434,7 @@ async fn the_tales_one_was_told_are_listed_with_who_says_so() -> Result<(), Stri
     let mut screen = Screen::default();
     types(&mut state, "[tales").await;
     screen.look(&mut rx)?;
-    assert_eq!(screen.lines, ["Nobody told you any tale."]);
+    assert_eq!(screen.lines, ["Ninguém contou nada a você."]);
 
     let mut people = Vec::new();
     for (n, name) in (51..).zip(["Bob", "Cid", "Dee", "Eve", "Fay"]) {
@@ -491,7 +491,7 @@ async fn the_tales_one_was_told_are_listed_with_who_says_so() -> Result<(), Stri
         state.run_tick(0.05).await;
     }
     screen.look(&mut rx)?;
-    let bobs = "Bob murdered Cid. | Cid, Dee, Eve and 1 more | Bob";
+    let bobs = "Bob murdered Cid. | Cid, Dee, Eve e 1 more | Bob";
     assert_eq!(screen.reads(TOLD), [head, bobs, eves], "the news first");
 
     let session = state.sessions.get_mut(&ANN).ok_or("a session")?;
@@ -499,7 +499,7 @@ async fn the_tales_one_was_told_are_listed_with_who_says_so() -> Result<(), Stri
     screen.lines.clear();
     types(&mut state, "[tales").await;
     screen.look(&mut rx)?;
-    let bobs = "Bob murdered Cid. Said by Cid, Dee, Eve and 1 more. Denied by Bob.";
+    let bobs = "Bob murdered Cid. Said by Cid, Dee, Eve e 1 more. Denied by Bob.";
     let eves = "Eve attacked Ann. Said by you.";
     assert_eq!(screen.lines, [bobs, eves]);
     Ok(())

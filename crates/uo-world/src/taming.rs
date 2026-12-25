@@ -105,17 +105,16 @@ pub(crate) fn rounds(tamer: Serial, creature: Serial, tick: u64) -> u8 {
 }
 
 /// What the tamer says to a creature called `name` in a round, picked by `seed` (ModernUO's
-/// four taming phrases). The name drops its article: "a horse" is called "horse".
-pub(crate) fn phrase(name: &str, seed: u64) -> String {
-    let name = name
-        .strip_prefix("a ")
-        .or_else(|| name.strip_prefix("an "))
-        .unwrap_or(name);
+/// four taming phrases). Called by its name, it loses the article: "um cavalo" is "cavalo".
+pub(crate) fn phrase(full: &str, seed: u64) -> String {
+    let articles = ["um ", "uma ", "a ", "an "];
+    let name = articles.iter().find_map(|a| full.strip_prefix(a));
+    let name = name.unwrap_or(full);
     match seed % 4 {
-        0 => format!("I always wanted a {name} like you."),
-        1 => format!("Good {name}."),
-        2 => format!("Here {name}."),
-        _ => "I won't hurt you.".to_string(),
+        0 => format!("Eu sempre quis {full} assim."),
+        1 => format!("Isso, {name}."),
+        2 => format!("Aqui, {name}."),
+        _ => "Não vou machucar você.".to_string(),
     }
 }
 
@@ -251,7 +250,7 @@ impl ShardState {
             return;
         }
         if me.facet != it.facet || me.pos.chebyshev_distance(it.pos) > START_RANGE {
-            self.tell(session, "That is too far away.").await;
+            self.tell(session, "Isso está longe demais.").await;
             return;
         }
         if self
@@ -428,6 +427,6 @@ mod tests {
         assert_eq!(phrase("a horse", 0), "I always wanted a horse like you.");
         assert_eq!(phrase("an eagle", 1), "Good eagle.");
         assert_eq!(phrase("Rex", 2), "Here Rex.");
-        assert_eq!(phrase("a horse", 3), "I won't hurt you.");
+        assert_eq!(phrase("a horse", 3), "Não vou machucar você.");
     }
 }

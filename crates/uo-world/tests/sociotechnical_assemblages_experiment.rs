@@ -350,7 +350,7 @@ async fn scenario1_britain_guildhouse_arson_and_counterfactual_archive() {
             a: guild_charter,
             b: charter_wraith,
         })
-        .expect("entangle charter and wraith");
+        .expect("entangle charter e wraith");
 
     // Seed guild cohesion & enforceable wealth ties.
     for (a, b, score) in [

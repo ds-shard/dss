@@ -223,7 +223,7 @@ async fn a_priest_who_is_convinced_convinces_the_town() -> Result<(), String> {
     }
     assert!(
         !state.world.is_true_in(town, tale),
-        "told over and over, it is one woman's word still"
+        "told over e over, it is one woman's word still"
     );
 
     // The cook backs her, the priest takes it for true and says so: now the whole town does.
@@ -408,7 +408,7 @@ async fn two_towns_are_told_apart_by_their_guarded_areas() -> Result<(), String>
             .iter()
             .map(|&(serial, _)| state.world.entity_name(serial))
             .collect();
-        assert_eq!(names, [Some(town.to_string())], "once, and there");
+        assert_eq!(names, [Some(town.to_string())], "once, e there");
     }
     Ok(())
 }
