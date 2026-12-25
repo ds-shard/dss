@@ -14,6 +14,7 @@ use uo_ecsr::MobileSnapshot;
 use uo_ecsr::{EcsrWorld, GameCommand, Temper};
 use uo_types::{Facet, Layer, Point3D, Serial};
 
+use crate::combat::MELEE_REACH;
 use crate::law;
 use crate::state::ShardState;
 
@@ -85,6 +86,20 @@ impl Guards {
     /// `guard` arrived to fight.
     pub(crate) fn arrived(&mut self, guard: Serial) {
         self.on_duty.insert(guard, None);
+    }
+
+    /// Whether a guard is at `target` already: it fights it and has it within its reach. One who
+    /// got away from its guard gets another, which comes onto its tile and strikes at once.
+    fn hold(&self, world: &EcsrWorld, target: Serial) -> bool {
+        let Some((facet, at)) = world.entity_placement(target) else {
+            return false;
+        };
+        self.on_duty.keys().any(|&guard| {
+            world.combatant(guard) == Some(target)
+                && world.entity_placement(guard).is_some_and(|(there, pos)| {
+                    there == facet && pos.chebyshev_distance(at) <= MELEE_REACH
+                })
+        })
     }
 
     /// The guards that leave at `tick`, by serial: each one with no combatant for
@@ -163,7 +178,8 @@ impl ShardState {
 
     /// `caller` shouted "guards" (RFC-0027). Alive and in a guarded area outside the Labyrinth,
     /// it brings a guard onto every guard candidate within [`law::GUARD_CALL_RANGE`] tiles
-    /// ([`Self::guard_candidate`]), by serial.
+    /// ([`Self::guard_candidate`]), by serial, unless one is at it already or it is hidden: a
+    /// guard finds nobody it cannot see, and what the law holds against it stands.
     pub(crate) async fn call_guards(&mut self, caller: Serial) {
         let Ok(me) = self.world.mobile_snapshot(caller) else {
             return;
@@ -179,6 +195,8 @@ impl ShardState {
             .mobiles_in_range(me.facet, me.pos, law::GUARD_CALL_RANGE)
             .into_iter()
             .filter(|&mobile| self.guard_candidate(caller, mobile))
+            .filter(|&mobile| self.world.hidden(mobile).is_none())
+            .filter(|&mobile| !self.guards.hold(&self.world, mobile))
             .collect();
         for target in candidates {
             self.law.called(target);
