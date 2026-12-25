@@ -235,6 +235,9 @@ impl ShardState {
             ClientPacket::StatLockRequest { stat, lock } => {
                 self.handle_stat_lock(session, stat, lock).await;
             }
+            ClientPacket::PropertiesRequest(asked) => {
+                self.handle_properties_request(session, asked).await;
+            }
             ClientPacket::SingleClick { serial } => {
                 self.handle_single_click(session, serial).await;
             }

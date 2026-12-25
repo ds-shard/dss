@@ -101,6 +101,15 @@ A change is a `u8` and: `1` replace, a widget that takes the place of the one wi
 
 `0xD6` / `0xDC` remain the hover surface for every client, generated from components. The client fork may render them through the rich tier (bound tooltip nodes).
 
+> Amended 2026-12-25: the first tooltips are built (`crates/uo-world/src/tooltips.rs`, codec in `crates/uo-protocol/src/properties.rs`). They go out as `0xD6` alone, with no `0xDC` before it, and the client's classic tooltip draws them.
+
+- **What it says is what the player's character could tell.** The lines are written from the world for whoever reads them and kept nowhere: the name as RFC-0041 §2 lets it be made out (a shape is "a shape" and nothing else), crimes only for those who know of them (RFC-0027), what a container holds only for who carries it or has it open, and of a monster only what the bestiary holds (RFC-0045 §1). An essence tells its colour to anyone, and its grade and cost to who knows whose it is. Names that are learned (RFC-0038 §4) will hold here too, since the name comes from the same `name_to`.
+- **It says what to do with a thing.** What using an item does, the word an NPC listens for, whether the player could tame an animal: nobody should have to know these beforehand.
+- **`0x20` in the flags of `0xA9`** turns tooltips on in the client, which from then on asks for one instead of clicking for a name (`0x09`).
+- **Client to server, `0xD6`:** the serials it asks about, up to 64. The client asks again on every frame until it is answered, so the shard answers each one: what the player does not see gets a tooltip with no lines, the same whether it is there or not. The wares of a buy gump (RFC-0026 §4) have tooltips too.
+- **Server to client, `0xD6`:** `u16` 1, serial, `u16` 0, revision `u32`, then for each line a cliloc number `u32`, its length in bytes `u16` and that many bytes of UTF-16 little-endian, then `u32` 0. The first line is the name. The number is always 1042971 (`~1_NOTHING~`), whose text is its argument, so the shard's own words need no client file.
+- **The revision** is a hash of the lines. The shard keeps, for each client, the last 32 things it asked about with the revision it was sent, looks at them once a second, and sends again what changed: a wound, a stack that shrank, a sword that wore. It forgets what the player no longer sees, as the client does.
+
 ### 4. Map authoring with CentrED#
 
 - `uo-server` gains an optional **CentrED#-compatible authoring listener** (separate port, off by default, admin accounts only). It serves blocks of base + authored + projection, and turns CentrED# edits into **authored-layer commands**: logged, attributable, undoable through the op-log (RFC-0009 §1).
@@ -147,7 +156,7 @@ Superseded by RFC-0017 §7, which keeps these items and adds raised limits and T
 
 ## Rollout
 
-1. `0xB1` decoder, UI tree model and legacy lowering, `0xD6` / `0xDC`, and a first non-OSI window (body temperature) on vanilla clients.
+1. `0xB1` decoder, UI tree model and legacy lowering, ~~`0xD6` / `0xDC`~~ (§3), and a first non-OSI window (body temperature) on vanilla clients.
 2. Capability packet and the client fork's UI tree renderer with bindings. The same window, rich tier.
 3. CentrED# authoring listener (read-only first: block serving; then edits as commands).
 4. Client-data patch fetching, then terrain field streaming.

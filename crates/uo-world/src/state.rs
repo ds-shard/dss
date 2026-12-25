@@ -126,6 +126,9 @@ pub(crate) struct SessionState {
     pub(crate) told_too_big: bool,
     /// The windows of the shard's this client has open, as it was last told (RFC-0010 §2).
     pub(crate) windows: BTreeMap<Window, Shown>,
+    /// The things whose tooltip this client asked for last, the newest at the end, each with the
+    /// version it was sent (RFC-0010 §3).
+    pub(crate) tooltips: Vec<(Serial, u32)>,
 }
 
 impl Default for SessionState {
@@ -152,6 +155,7 @@ impl Default for SessionState {
             weather: None,
             told_too_big: false,
             windows: BTreeMap::new(),
+            tooltips: Vec::new(),
         }
     }
 }

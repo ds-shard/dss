@@ -64,6 +64,7 @@ mod status;
 mod taxes;
 mod testimony;
 mod threat;
+mod tooltips;
 mod trade;
 mod veins;
 mod windows;

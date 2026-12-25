@@ -142,4 +142,4 @@ Depends on: fronts 3, 4 and 8. Designed in RFC-0028.
 
 ## Outside the minimum
 
-Houses and boats, guilds, Age of Shadows item properties and tooltips (`0xD6`), context menus, special moves, bulletin boards, and anything that only emulates an OSI system the shard replaces (RFC-0017 §4).
+Houses and boats, guilds, Age of Shadows item properties (tooltips themselves are in, with the shard's own words: RFC-0010 §3), context menus, special moves, bulletin boards, and anything that only emulates an OSI system the shard replaces (RFC-0017 §4).

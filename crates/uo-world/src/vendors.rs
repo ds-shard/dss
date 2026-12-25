@@ -173,6 +173,18 @@ impl ShardState {
         Some((graphic, hue, name))
     }
 
+    /// The item type a serial of a buy gump stands for.
+    pub(crate) fn ware_shown(&self, serial: Serial) -> Option<&str> {
+        let index = usize::try_from(serial.0.checked_sub(DISPLAY_SERIALS)? / 0x100).ok()?;
+        let ware = self
+            .config
+            .npcs
+            .get(index)?
+            .sells
+            .get(ware_of(index, serial)?)?;
+        Some(&ware.item_type)
+    }
+
     /// "buy" near a vendor within [`VENDOR_RANGE`]: the nearest one opens its buy gump.
     pub(crate) async fn hear_buyer(&mut self, session: SessionId, mobile: Serial, text: &str) {
         if !npcs::says(text, "buy") || self.world.dead(mobile).is_some() {

@@ -35,8 +35,9 @@ pub(crate) const SHARD_CAPABILITIES: Capabilities = Capabilities::SKILLS_EXT
     .union(Capabilities::MIASMA_GREY)
     .union(Capabilities::UI_TREE);
 
-/// Standard character list flags sent in `0xA9`.
-pub(crate) const CHARACTER_LIST_FLAGS: u32 = 0x0000_0010;
+/// Character list flags sent in `0xA9`: `0x10`, as many slots as the list shows, and `0x20`,
+/// tooltips (`0xD6`, `tooltips.rs`), which the client asks for only when it is told of them.
+pub(crate) const CHARACTER_LIST_FLAGS: u32 = 0x0000_0030;
 
 /// A text the client has and that says nothing. For a number it does not have it shows an error.
 const EMPTY_CLILOC: u32 = 1_005_008;

@@ -76,7 +76,7 @@ It is short on purpose: it must fit a name label above a head. Its words come fr
 
 The paperdoll (`0x88`) shows the same label. When the viewer knows several names for the person, a second line reads `também conhecido como …`.
 
-**Every packet that carries a mobile's name** uses the label: the click label (`0x09` → `0xAE`), the speaker name in speech (`0x1C` / `0xAE` headers; overheard strangers appear in the journal as `Elfo desconhecido: …`), the status bar (`0x11`), the paperdoll (`0x88`), the all-names request (`0x98`), object property tooltips (`0xD6`) once they exist, and corpse names. When a label changes (a new introduction, a profile change in view), the shard re-sends the name-carrying packets the client caches. `wire-verifier` checks which packets ClassicUO caches names from before phase 1 lands. Speech becomes one packet build per listener for the name field. RFC-0022's `town` scenario measures that cost.
+**Every packet that carries a mobile's name** uses the label: the click label (`0x09` → `0xAE`), the tooltip (`0xD6`, RFC-0010 §3), the speaker name in speech (`0x1C` / `0xAE` headers; overheard strangers appear in the journal as `Elfo desconhecido: …`), the status bar (`0x11`), the paperdoll (`0x88`), the all-names request (`0x98`), object property tooltips (`0xD6`) once they exist, and corpse names. When a label changes (a new introduction, a profile change in view), the shard re-sends the name-carrying packets the client caches. `wire-verifier` checks which packets ClassicUO caches names from before phase 1 lands. Speech becomes one packet build per listener for the name field. RFC-0022's `town` scenario measures that cost.
 
 ### 5. Learning who someone is
 

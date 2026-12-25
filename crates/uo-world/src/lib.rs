@@ -109,6 +109,7 @@ mod testimony;
 mod tests;
 mod threat;
 mod tick;
+mod tooltips;
 mod trade;
 mod uses;
 mod veins;

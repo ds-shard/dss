@@ -4,10 +4,12 @@
 
 pub mod codec;
 mod effects;
+mod gump_answers;
 mod live_map;
 pub mod packets;
 mod party;
 mod pet_names;
+mod properties;
 mod shard_ext;
 mod skills_ext;
 mod ui_tree;
@@ -28,6 +30,7 @@ pub use packets::{
 };
 pub use party::{PARTY_SUBCOMMAND, PartyRequest};
 pub use pet_names::RenameRequest;
+pub use properties::{PROPERTIES_MAX_ASKED, Properties};
 pub use skills_ext::{
     SkillsExtClient, SkillsExtServer, WIRE_SKILL_STATE_BYTES, WireSkillAttr, WireSkillDef,
     WireSkillDefault, WireSkillDifficulty, WireSkillDomain, WireSkillKind, WireSkillLayer,
