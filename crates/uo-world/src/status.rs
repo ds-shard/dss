@@ -199,7 +199,7 @@ impl ShardState {
             };
             ServerPacket::MobileStatus {
                 serial: target,
-                name: seen.name,
+                name: self.name_to(own, &seen),
                 hits,
                 hits_max,
                 can_rename: self.world.controlled_by(target) == Some(own),
@@ -221,7 +221,7 @@ impl ShardState {
                 .map(|name| (self.world.item_graphic(serial).unwrap_or(0), name))
         } else {
             self.visible_to(session, serial)
-                .map(|(_, seen)| (seen.body, seen.name))
+                .map(|(own, seen)| (seen.body, self.name_to(own, &seen)))
         };
         let Some((graphic, name)) = seen else {
             debug!(?session, %serial, "0x09 click on nothing in view ignored");
@@ -233,9 +233,7 @@ impl ShardState {
                 serial,
                 graphic,
                 msg_type: LABEL_MESSAGE,
-                hue: notoriety_hue(
-                    self.notoriety_for(self.session_to_serial.get(&session).copied(), serial),
-                ),
+                hue: notoriety_hue(self.notoriety_made_out(session, serial)),
                 font: 3,
                 lang: "ENU".to_string(),
                 name: name.clone(),

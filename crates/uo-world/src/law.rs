@@ -591,7 +591,7 @@ impl ShardState {
 
     /// Redraws each of `mobiles` (`0x77`) for everyone who sees it, its own player included,
     /// after its notoriety may have changed (RFC-0027).
-    pub(crate) async fn refresh_notoriety(&self, mobiles: &BTreeSet<Serial>) {
+    pub(crate) async fn refresh_notoriety(&mut self, mobiles: &BTreeSet<Serial>) {
         // A pet looks like its master (RFC-0032 §1), so it is redrawn with it.
         let mobiles: BTreeSet<Serial> = mobiles
             .iter()
@@ -608,15 +608,15 @@ impl ShardState {
                 if let Some(&session) = self.serial_to_session.get(&seer)
                     && self.sees(seer, &snapshot)
                 {
-                    let moving = self.moving_packet(&snapshot, seer);
-                    self.send_packet(session, moving).await;
+                    self.show_moving(session, seer, &snapshot).await;
                 }
             }
         }
     }
 
     /// The people who see `doer` now (RFC-0038 §6), `doer` left out: awake, within
-    /// [`WITNESS_RANGE`] tiles, with nothing in the way, and it not hidden. The `victim` is one
+    /// [`WITNESS_RANGE`] tiles, near enough in the light there is to make out who it is
+    /// (`senses.rs`), with nothing in the way, and it not hidden. The `victim` is one
     /// even knocked out or dead: it knows who struck it.
     fn witnesses(&self, doer: Serial, victim: Option<Serial>) -> BTreeSet<Serial> {
         let Ok(at) = self.world.mobile_snapshot(doer) else {
@@ -625,7 +625,7 @@ impl ShardState {
         self.world
             .mobiles_in_range(at.facet, at.pos, WITNESS_RANGE)
             .into_iter()
-            .filter(|&witness| self.is_awake_somebody(witness))
+            .filter(|&witness| self.is_awake_somebody(witness) && self.makes_out(witness, &at))
             .chain(victim.filter(|&victim| is_person(&self.world, victim)))
             .filter(|&witness| witness != doer && self.watches(witness, doer))
             .collect()

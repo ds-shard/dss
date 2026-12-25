@@ -170,9 +170,14 @@ impl ShardState {
         if state.light == Some(level) {
             return;
         }
-        state.light = Some(level);
+        // One with no light yet is entering the world, and is shown who is there after this.
+        let in_the_world = state.light.replace(level).is_some();
         self.send_packet(session, ServerPacket::GlobalLight { level })
             .await;
+        if in_the_world {
+            let in_view = self.others_in_view(snapshot);
+            self.refocus(session, &in_view).await;
+        }
     }
 }
 

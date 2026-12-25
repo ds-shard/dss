@@ -43,12 +43,17 @@ Este documento fixa três contratos transversais entre servidor (`ds-shard/dss`)
 O servidor é a única fonte de verdade do que cada ator (jogador ou mente IA) percebe:
 
 * **Visão dividida:** `Senses` separa Alcance ($R_{\max}$) de Nitidez ($R_{\text{sharp}}$). Entre $R_{\text{sharp}}$ e $R_{\max}$, o servidor projeta **silhuetas mascaradas** — nunca enviando detalhes reais para clientes modificados esconderem ou filtrarem depois.
+  * Provisório (2026-12-25): a nitidez vem da luz que se tem (`crates/uo-world/src/senses.rs`). De dia ela cobre os 18 tiles da visão; à noite, 12; no cinza do miasma, 8, a menos que se esteja protegido dele. Ainda não há `Senses` por raça ou essência.
+  * De uma silhueta vê-se onde está, para onde anda, o corpo, o tamanho, o quanto está ferida e a montaria, tudo em preto. O nome (lê-se "a shape"), a roupa, as armas, a cor da lei e o paperdoll o servidor não manda, nem quem fala quando ela fala.
+  * Cada um sempre reconhece a si mesmo, os do seu grupo e os seus bichos.
+  * Quem só viu a silhueta de quem cometeu um crime não sabe quem foi (RFC-0038 §6). A vítima sabe.
+  * Limite conhecido: o `Serial` da silhueta é o mesmo de sempre, e um cliente modificado liga a silhueta a quem já viu de perto.
 * **Audição (`NoiseImpulse`):** acopla marcha (`Sneak`/`Walk`/`Run`), peso carregado e `BodyScale` à propagação acústica.
   * Provisório (2026-12-24): quem anda é ouvido a 4 tiles e quem corre ou salta, a 10. Carga cheia soma até 4. O total é multiplicado por `BodyScale` e não passa de 16. Quem dá passos furtivos não faz barulho, nem um fantasma.
   * Sem linha reta até quem ouve, o som dá a volta pelo grafo da RFC-0040 §2, e a distância cai para a parte que a passagem deixa: a acústica da sala (`acoustics_permille`), quando os dois estão nela; a do túnel, da porta ou da grade (`sound_transmission_permille`), quando há uma só passagem entre eles; o produto das duas, entre dois túneis que se cruzam ou dão na mesma sala. Mais longe que isso, é rocha, e nada se ouve.
   * Provisório: uma pilha que fecha a passagem de lado a lado corta pela metade o que ela deixa passar, esteja ou não na linha reta entre os dois. Aberta uma trilha por ela, o som volta a passar inteiro. Onde não há planta (cidades, campo), qualquer obstáculo corta a distância pela metade.
   * Provisório: uma criatura agressiva sem luta que ouve alguém que não vê anda até de onde veio o som, a até 16 tiles do seu território, e ataca quem encontrar (RFC-0020 §5). Ela atende a um som por segundo.
-* **Condições sensoriais anti-tédio (`SensoryCondition`):**
+* **Condições sensoriais anti-tédio (`SensoryCondition`):** `Blinded` e `Deafened` são efeitos muito raros, só de magias ou habilidades de nível alto (decisão do dono, 2026-12-25).
   * `Blinded`: bloqueia projeção visual, mas ativa *pings* acústicos diegéticos.
   * `Deafened`: suprime pacotes de som (`0x54`) e fala acima de `3` tiles, preservando gestos/fala próxima em `≤ 3` tiles.
   * `Dazzled`, `Disoriented` e `Concussed`: degradam temporariamente nitidez, orientação ou estabilidade tática.

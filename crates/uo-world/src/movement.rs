@@ -231,8 +231,7 @@ impl ShardState {
                 if let Some(other_session) = other_session
                     && self.sees(other, &snapshot)
                 {
-                    let moving = self.moving_packet(&snapshot, other);
-                    self.send_packet(other_session, moving).await;
+                    self.show_moving(other_session, other, &snapshot).await;
                 }
             } else {
                 if let Some(own_session) = own_session {
@@ -252,6 +251,9 @@ impl ShardState {
                 self.send_packet(other_session, ServerPacket::RemoveEntity { serial: mobile })
                     .await;
             }
+        }
+        if let Some(own_session) = own_session {
+            self.refocus(own_session, &in_view).await;
         }
         self.startle_near(mobile);
     }
