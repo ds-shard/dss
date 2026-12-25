@@ -160,7 +160,7 @@ pub(crate) fn parse_order(text: &str) -> Option<(Option<String>, Spoken)> {
         .flat_map(|&(spoken, phrases)| phrases.iter().map(move |&phrase| (phrase, spoken)))
         .filter_map(|(phrase, spoken)| {
             let head = said.strip_suffix(phrase)?;
-            (head.is_empty() || head.ends_with(' ')).then(|| (phrase.len(), head, spoken))
+            (head.is_empty() || head.ends_with(' ')).then_some((phrase.len(), head, spoken))
         })
         .max_by_key(|&(length, _, _)| length)?;
     // "Rex, venha" calls Rex.
