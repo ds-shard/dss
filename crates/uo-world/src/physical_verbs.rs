@@ -710,7 +710,6 @@ impl ShardState {
         ) {
             // `send_draw_game_player` sends `0x20` and resets `expected_move_seq` to `0`.
             self.send_draw_game_player(target_session, &snapshot).await;
-            self.send_light(target_session, &snapshot).await;
             self.announce_move(target, in_view_before).await;
             self.close_bank_if_far(target_session, target).await;
             self.refresh_items_in_view(target_session, items_before, &snapshot)

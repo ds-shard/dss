@@ -448,10 +448,12 @@ impl ShardState {
     pub(crate) async fn announce_poison(&self, victim: &MobileSnapshot, level: u8) {
         let own = self.serial_to_session.get(&victim.serial).copied();
         for session in self.sessions_seeing(victim) {
+            let viewer = self.session_to_serial.get(&session);
+            let name = viewer.map_or_else(String::new, |&viewer| self.name_to(viewer, victim));
             let text = if Some(session) == own {
                 felt_by_victim(level).to_string()
             } else {
-                seen_by_others(level, &victim.name)
+                seen_by_others(level, &name)
             };
             self.send_packet(
                 session,
@@ -462,7 +464,7 @@ impl ShardState {
                     hue: POISON_HUE,
                     font: 3,
                     lang: "ENU".to_string(),
-                    name: victim.name.clone(),
+                    name,
                     text,
                 },
             )

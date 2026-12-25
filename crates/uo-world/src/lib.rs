@@ -87,6 +87,7 @@ mod repairs;
 mod replay;
 mod rift;
 mod rubble;
+mod senses;
 mod session;
 mod sheets;
 pub mod skills_catalog;

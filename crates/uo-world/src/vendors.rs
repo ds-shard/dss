@@ -726,20 +726,20 @@ impl ShardState {
         let Ok(snapshot) = self.world.mobile_snapshot(npc) else {
             return;
         };
-        self.send_packet(
-            session,
-            ServerPacket::UnicodeMessage {
-                serial: npc,
-                graphic: snapshot.body,
-                msg_type: 0x00,
-                hue: 0x03B2,
-                font: 3,
-                lang: "ENU".to_string(),
-                name: snapshot.name,
-                text: text.to_string(),
-            },
-        )
-        .await;
+        let mut message = ServerPacket::UnicodeMessage {
+            serial: npc,
+            graphic: snapshot.body,
+            msg_type: 0x00,
+            hue: 0x03B2,
+            font: 3,
+            lang: "ENU".to_string(),
+            name: snapshot.name.clone(),
+            text: text.to_string(),
+        };
+        if let Some(&listener) = self.session_to_serial.get(&session) {
+            self.name_speaker(&mut message, listener, &snapshot);
+        }
+        self.send_packet(session, message).await;
     }
 }
 

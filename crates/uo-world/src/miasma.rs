@@ -21,8 +21,9 @@ pub(crate) use uo_data::rafdonia::MIASMA_GREY_THRESHOLD;
 use uo_ecsr::{EcsrWorld, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
-use uo_types::{Capabilities, Facet, Point3D};
+use uo_types::{Capabilities, Facet, Point3D, Serial};
 
+use crate::alchemy::is_shielded;
 use crate::config::ShardConfig;
 use crate::state::ShardState;
 
@@ -38,6 +39,18 @@ pub(crate) fn grey_at(config: &ShardConfig, world: &EcsrWorld, facet: Facet, pos
             && island.cell_miasma(BlockPos::of_tile(pos.x, pos.y)) >= MIASMA_GREY_THRESHOLD
     });
     on_the_island || world.is_flooded(facet, pos)
+}
+
+/// Whether the grey dims what `who` sees, standing at `pos` of `facet`: it does not when an
+/// antidote shields it.
+pub(crate) fn greys(
+    config: &ShardConfig,
+    world: &EcsrWorld,
+    tick: u64,
+    who: Serial,
+    (facet, pos): (Facet, Point3D),
+) -> bool {
+    !is_shielded(world, who, tick) && grey_at(config, world, facet, pos)
 }
 
 /// The global light a player sees: `level` dimmed to at least [`MIASMA_LIGHT`] in the grey.
@@ -56,8 +69,13 @@ impl ShardState {
         session: SessionId,
         snapshot: &MobileSnapshot,
     ) -> bool {
-        let protected = self.has_miasma_protection(snapshot.serial, self.tick);
-        let grey = !protected && grey_at(&self.config, &self.world, snapshot.facet, snapshot.pos);
+        let grey = greys(
+            &self.config,
+            &self.world,
+            self.tick,
+            snapshot.serial,
+            (snapshot.facet, snapshot.pos),
+        );
         let Some(state) = self.sessions.get_mut(&session) else {
             return grey;
         };

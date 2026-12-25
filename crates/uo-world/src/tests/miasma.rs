@@ -433,9 +433,9 @@ fn drinker(state: &mut ShardState, account: u64, bottles: u16) -> Result<(Serial
 
 /// Whether an antidote works on `mobile` now and stops exactly at tick `expected`.
 fn shielded_until(state: &ShardState, mobile: Serial, expected: u64) -> bool {
-    state.has_miasma_protection(mobile, state.tick)
-        && state.has_miasma_protection(mobile, expected - 1)
-        && !state.has_miasma_protection(mobile, expected)
+    crate::alchemy::is_shielded(&state.world, mobile, state.tick)
+        && crate::alchemy::is_shielded(&state.world, mobile, expected - 1)
+        && !crate::alchemy::is_shielded(&state.world, mobile, expected)
 }
 
 /// An antidote works for all of its five minutes across a crash and across a saved world, and a
