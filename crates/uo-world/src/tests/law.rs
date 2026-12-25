@@ -779,13 +779,11 @@ async fn guards_do_not_answer_in_the_labyrinth() -> Result<(), String> {
     let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
     let bob = spawn_player(&mut state, 2, "Bob", SessionId(2))?;
     let floor1 = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    for _ in 0..uo_ecsr::MURDERER_COUNT {
-        let count = GameCommand::CountMurder {
-            murderer: bob,
-            victim: ann,
-        };
-        state.apply_command(count).map_err(|e| format!("{e:?}"))?;
-    }
+    let count = GameCommand::CountMurder {
+        murderer: bob,
+        victim: ann,
+    };
+    state.apply_command(count).map_err(|e| format!("{e:?}"))?;
     let knows = SocialRelation::KnownMurders(1);
     let ann_knows = state.world.set_social_relation(ann, bob, knows);
     ann_knows.map_err(|e| e.to_string())?;

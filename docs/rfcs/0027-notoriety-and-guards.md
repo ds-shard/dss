@@ -20,7 +20,7 @@ The rules follow ModernUO's pre-AOS ones (`NotorietyHandlers.MobileNotoriety`, `
 
 How a mobile looks depends on who looks: someone who attacked you is gray to you alone. So the shard no longer reads `WarMode.notoriety` for those bytes (it still holds the `Invulnerable` base of a person the shard plays, RFC-0026 §1); every packet with a notoriety byte or a name color is built for its viewer by `Law::notoriety(world, viewer, target, tick)`, in this order:
 
-1. **Murderer (red):** a person with 5 murders or more (`MURDERER_COUNT`), or an aggressive creature (RFC-0020), as OSI shows evil monsters.
+1. **Murderer (red):** a person with 5 murders or more, or an aggressive creature (RFC-0020), as OSI shows evil monsters.
 2. **Criminal (gray):** a mobile whose crime is fresh (§3).
 3. **Attackable (gray):** a creature whose body is not human (animals, monsters).
 4. **Attackable (gray), to this viewer only:** the target attacked the viewer, or the viewer attacked the target without crime, and that attack has not run out (§3).
