@@ -7,6 +7,7 @@
 
 pub mod bot;
 pub mod compare;
+mod hunt;
 pub mod procstat;
 pub mod report;
 pub mod run;

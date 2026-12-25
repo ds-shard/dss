@@ -72,8 +72,16 @@ impl Drop for ShardHandle {
 /// A missing or malformed `tiledata.mul`, or a seed whose layout leaves a district (see [`RafdoniaTerrain::new`]) or a chamber of the first floor cut off, reported as
 /// [`io::ErrorKind::InvalidData`].
 pub fn open_rafdonia(dir: &Path, seed: u64) -> io::Result<(Arc<ClientData>, Arc<RafdoniaTerrain>)> {
+    let data = ClientData::open(dir, &[]).map_err(|err| invalid_data(err.to_string()))?;
+    grow(data, seed)
+}
+
+/// Mounts on `data` the land a shard on Rafdonia plays on, grown from `seed` ([`open_rafdonia`]).
+pub(crate) fn grow(
+    mut data: ClientData,
+    seed: u64,
+) -> io::Result<(Arc<ClientData>, Arc<RafdoniaTerrain>)> {
     let invalid = |err: uo_data::DataError| invalid_data(err.to_string());
-    let mut data = ClientData::open(dir, &[]).map_err(invalid)?;
     let (width, height) = Facet::Felucca.dimensions();
     let island = Arc::new(RafdoniaTerrain::new(seed, width, height).map_err(invalid)?);
     data.mount(Facet::Felucca, island.clone())

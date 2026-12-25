@@ -27,6 +27,7 @@ use crate::state::ShardState;
 use crate::{floor1, npcs, pets};
 use uo_data::ClientData;
 use uo_ecsr::{Creature, CreatureStats, EcsrWorld, GameCommand, Temper};
+use uo_net::SessionId;
 use uo_types::{Direction, Facet, Point3D, Serial};
 
 /// A spawn rule: keep `count` creatures of one kind wandering within `range` tiles of `home`. On
@@ -132,6 +133,18 @@ pub(crate) struct Wander {
     heard: BTreeMap<Serial, Point3D>,
     /// The tick from which each creature that went after a sound heeds another.
     listens: BTreeMap<Serial, u64>,
+}
+
+/// Whether a creature at `pos` is played: one of the `players` in the game is within
+/// [`WAKE_RANGE`] of it.
+pub(crate) fn is_awake(
+    world: &EcsrWorld,
+    players: &BTreeMap<Serial, SessionId>,
+    facet: Facet,
+    pos: Point3D,
+) -> bool {
+    let near = world.mobiles_in_range(facet, pos, WAKE_RANGE);
+    near.iter().any(|mobile| players.contains_key(mobile))
 }
 
 impl Wander {
@@ -826,10 +839,7 @@ impl ShardState {
             let sessions = &self.serial_to_session;
             self.wander
                 .due_steps(world, terrain.as_deref(), tick, |facet, pos| {
-                    world
-                        .mobiles_in_range(facet, pos, WAKE_RANGE)
-                        .iter()
-                        .any(|mobile| sessions.contains_key(mobile))
+                    is_awake(world, sessions, facet, pos)
                 })
         };
         for step in due {

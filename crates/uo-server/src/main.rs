@@ -20,7 +20,7 @@ use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Layer, Point3D};
 use uo_world::{
-    Branch, CreatureFile, CreatureSpawn, GuardedArea, ItemPlacement, ItemType, MAX_WARES,
+    Branch, CreatureFile, CreatureSpawn, GuardedArea, ItemPlacement, ItemType, Landing, MAX_WARES,
     MetricsLine, NpcRole, NpcSpawn, Purchase, Retention, Season, SeedAccount, ShardConfig,
     ShardMetrics, SkyConfig, TimelineStart, Ware, WornLook, add_account, branches, default_outfit,
     is_shards_own_type, is_valid_prefab_name, lay_map_edits, open_rafdonia, replay_op_log,
@@ -53,6 +53,9 @@ struct FileConfig {
     /// The seed the island of Rafdonia grows from (RFC-0033 §1), on the tile data of `data_dir`:
     /// [`DEFAULT_RAFDONIA_SEED`] unless said.
     rafdonia_seed: Option<u64>,
+    /// A test aid: grows that land without a `data_dir`, on tile data made up in memory
+    /// ([`uo_world::stand_in_rafdonia`]).
+    stand_in_land: Option<bool>,
     /// World project of GUO's editor whose map edits are laid over the land.
     map_edits: Option<PathBuf>,
     /// Days of whole op-log history to keep; older history keeps one world per day.
@@ -107,8 +110,31 @@ struct FileConfig {
     /// stretch of its timetable to this many ticks ([`ShardConfig::labyrinth_hurry`]).
     labyrinth_hurry: Option<u16>,
     /// A test aid: the `[x, y]` of the Labyrinth's first floor everyone arrives around, in every
-    /// cycle ([`ShardConfig::labyrinth_landing`]).
-    labyrinth_landing: Option<(u16, u16)>,
+    /// cycle, or `"nests"` for the creatures' nests ([`ShardConfig::labyrinth_landing`]).
+    labyrinth_landing: Option<LandingFile>,
+}
+
+/// `labyrinth_landing` as a config file writes it.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(untagged, expecting = "a tile, [x, y], or \"nests\"")]
+enum LandingFile {
+    Tile(u16, u16),
+    Place(LandingPlace),
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum LandingPlace {
+    Nests,
+}
+
+impl From<LandingFile> for Landing {
+    fn from(file: LandingFile) -> Self {
+        match file {
+            LandingFile::Tile(x, y) => Self::Tile(x, y),
+            LandingFile::Place(LandingPlace::Nests) => Self::Nests,
+        }
+    }
 }
 
 /// The `[test]` table: a test shard for automated testers. It binds only to loopback, starts
@@ -598,6 +624,8 @@ struct CliOptions {
     db_path: Option<PathBuf>,
     /// The seed of Rafdonia (RFC-0033 §1). `None` on flat ground.
     rafdonia_seed: Option<u64>,
+    /// Whether that land grows without `data_dir`, a test aid.
+    stand_in_land: bool,
     /// World project of GUO's editor whose map edits are laid over the land.
     map_edits: Option<PathBuf>,
     /// Replay the op-log of `db_path` and exit instead of serving.
@@ -639,7 +667,7 @@ struct CliOptions {
     /// Most ticks each stretch of the Labyrinth's timetable lasts, a test aid.
     labyrinth_hurry: Option<u16>,
     /// Where everyone arrives on the Labyrinth's first floor, a test aid.
-    labyrinth_landing: Option<(u16, u16)>,
+    labyrinth_landing: Option<Landing>,
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -778,7 +806,8 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
     } else {
         (file.rafdonia_seed, file.map_edits)
     };
-    let any = data_dir.is_some().then_some(DEFAULT_RAFDONIA_SEED);
+    let stand_in_land = !cli.flat && file.stand_in_land.unwrap_or(false);
+    let any = (data_dir.is_some() || stand_in_land).then_some(DEFAULT_RAFDONIA_SEED);
     let rafdonia_seed = cli.rafdonia_seed.or(file_seed).or(any);
     let map_edits = cli.map_edits.or(file_edits);
     CliOptions {
@@ -790,6 +819,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         data_dir,
         db_path: cli.db_path.or(file.db_path),
         rafdonia_seed,
+        stand_in_land,
         // No client has the island in its own files.
         live_map: file.live_map.unwrap_or(rafdonia_seed.is_some()),
         map_edits,
@@ -819,7 +849,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         // A test shard lays no box unless it asks, so testers find only what is theirs.
         tester_box: file.tester_box.unwrap_or(file.test.is_none()),
         labyrinth_hurry: file.labyrinth_hurry,
-        labyrinth_landing: file.labyrinth_landing,
+        labyrinth_landing: file.labyrinth_landing.map(Landing::from),
         test_accounts: file.test.map(|test| {
             test.accounts
                 .into_iter()
@@ -1040,8 +1070,20 @@ async fn main() -> ExitCode {
     if opts.branches {
         return run_branches(&config);
     }
-    match (&opts.data_dir, opts.rafdonia_seed) {
-        (Some(dir), Some(seed)) => match open_rafdonia(dir, seed) {
+    let land = match (&opts.data_dir, opts.rafdonia_seed) {
+        (Some(dir), Some(seed)) => Some((seed, open_rafdonia(dir, seed))),
+        (None, Some(seed)) if opts.stand_in_land => {
+            warn!("stand_in_land: a test aid that plays on made-up tile data");
+            Some((seed, uo_world::stand_in_rafdonia(seed)))
+        }
+        (None, Some(_)) => {
+            eprintln!("error: Rafdonia needs --data-dir for its tile data");
+            return ExitCode::FAILURE;
+        }
+        (_, None) => None,
+    };
+    if let Some((seed, land)) = land {
+        match land {
             Ok((terrain, island)) => {
                 let plaza = island.plaza();
                 config.spawn = (Facet::Felucca, plaza);
@@ -1056,15 +1098,10 @@ async fn main() -> ExitCode {
                 uo_world::play_rafdonia_plaza(&mut config, plaza);
             }
             Err(err) => {
-                error!(dir = %dir.display(), seed, %err, "failed to grow Rafdonia");
+                error!(dir = ?opts.data_dir, seed, %err, "failed to grow Rafdonia");
                 return ExitCode::FAILURE;
             }
-        },
-        (None, Some(_)) => {
-            eprintln!("error: Rafdonia needs --data-dir for its tile data");
-            return ExitCode::FAILURE;
         }
-        (_, None) => {}
     }
     if let Some(ticks) = opts.labyrinth_hurry {
         hurry_labyrinth(&mut config, ticks);
@@ -1073,11 +1110,11 @@ async fn main() -> ExitCode {
             "labyrinth_hurry: a test aid that makes the shard's clock leap"
         );
     }
-    if let Some((x, y)) = opts.labyrinth_landing {
-        config.labyrinth_landing = Some((x, y));
+    if let Some(landing) = opts.labyrinth_landing {
+        config.labyrinth_landing = Some(landing);
         warn!(
-            x,
-            y, "labyrinth_landing: a test aid that takes everyone to one tile"
+            ?landing,
+            "labyrinth_landing: a test aid that says where everyone arrives"
         );
     }
     if let Some(dir) = &opts.map_edits {

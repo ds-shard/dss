@@ -24,6 +24,9 @@ pub struct Scenario {
     /// The Labyrinth's portals the bots go through, on a shard that plays them.
     #[serde(default)]
     pub portals: Option<PortalSection>,
+    /// The bots go down to the Labyrinth's first floor once and hunt its creatures.
+    #[serde(default)]
+    pub hunt: Option<HuntSection>,
     /// How the shard is started.
     #[serde(default)]
     pub server: ServerSection,
@@ -157,6 +160,40 @@ impl PortalSection {
     }
 }
 
+/// `[hunt]`: every bot waits where it is born until all are in the world, goes down through one
+/// portal while it stands open, and fights the creatures of the first floor, the nearest first,
+/// with the sword a swordsman is born with. The warm-up starts as they go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HuntSection {
+    /// The tile of the portal they go down through.
+    pub portal: (u16, u16),
+    /// Fewest creatures that must be fighting, on average over the window: a run with fewer
+    /// measured a floor asleep, whatever its figures say.
+    pub min_fighting: u32,
+}
+
+impl HuntSection {
+    /// Why a window with `hunters` of `bots` on the floor all along and `fighting` creatures
+    /// in a fight on average did not play the scenario, or `None` when it did.
+    #[must_use]
+    pub fn shortfall(&self, hunters: u32, bots: u32, fighting: Option<f64>) -> Option<String> {
+        if hunters < bots {
+            return Some(format!(
+                "{hunters} of {bots} bots were on the first floor for the whole window"
+            ));
+        }
+        match fighting {
+            None => Some("the server does not tell how many creatures fight".to_string()),
+            Some(fighting) if fighting < f64::from(self.min_fighting) => Some(format!(
+                "{fighting:.1} creatures were fighting on average, at least {} needed",
+                self.min_fighting
+            )),
+            Some(_) => None,
+        }
+    }
+}
+
 /// `[server]`: how the shard is started.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -166,6 +203,9 @@ pub struct ServerSection {
     pub config: Option<PathBuf>,
     /// Whether the shard runs with a database (accounts, op-log, autosave).
     pub database: Option<bool>,
+    /// Whether the shard may have land of its own, if its config asks for it. Otherwise it is
+    /// started on flat ground, whatever the config says.
+    pub land: bool,
 }
 
 impl ServerSection {
@@ -270,6 +310,14 @@ impl Scenario {
                 return Err("portals.min_crossings must be at least 1".to_string());
             }
         }
+        if let Some(hunt) = &self.hunt {
+            if self.portals.is_some() {
+                return Err("[hunt] and [portals] are two scenarios".to_string());
+            }
+            if hunt.min_fighting == 0 {
+                return Err("hunt.min_fighting must be at least 1".to_string());
+            }
+        }
         Ok(())
     }
 }
@@ -357,6 +405,24 @@ mod tests {
         assert_eq!(portals.shortfall(40, 41), None);
         assert!(portals.shortfall(100, 39).is_some());
         assert!(portals.shortfall(0, 100).is_some());
+    }
+
+    #[test]
+    fn a_hunt_needs_every_bot_and_a_fight() {
+        let hunt = HuntSection {
+            portal: (1, 2),
+            min_fighting: 30,
+        };
+        assert_eq!(hunt.shortfall(100, 100, Some(30.0)), None);
+        assert!(hunt.shortfall(99, 100, Some(90.0)).is_some());
+        assert!(hunt.shortfall(100, 100, Some(29.9)).is_some());
+        assert!(hunt.shortfall(100, 100, None).is_some());
+        let parse = |min: u32| {
+            let text = format!("[hunt]\nportal = [1, 2]\nmin_fighting = {min}\n");
+            Scenario::parse(&text, Path::new("hunt.toml"))
+        };
+        assert!(parse(1).is_ok());
+        assert!(parse(0).is_err(), "nothing to prove");
     }
 
     #[test]

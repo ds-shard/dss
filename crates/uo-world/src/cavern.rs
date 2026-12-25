@@ -169,6 +169,30 @@ pub(crate) fn landing(
         .unwrap_or(FLOOR1_HOME)
 }
 
+/// Where the party `leader` stands for arrives when everyone is taken to the nests
+/// ([`crate::config::Landing::Nests`]): somewhere in one of them, by its serial, so that a crowd
+/// is spread over all of them. `None` where no draw finds ground.
+pub(crate) fn landing_in_a_nest(
+    start_tick: u64,
+    leader: Serial,
+    ground: impl Fn(u16, u16) -> Option<i8>,
+) -> Option<Point3D> {
+    let nests = &PLACES.nests;
+    let nth = usize::try_from(leader.raw()).ok()?.checked_rem(nests.len());
+    let (_, Chamber { middle, reach }) = nests.get(nth?)?;
+    let reach = u64::from(*reach);
+    let seed = mix(mix(start_tick ^ LANDING_SALT) ^ u64::from(leader.raw()));
+    let along = |middle: u16, roll: u64| {
+        let at = (u64::from(middle) + roll % (2 * reach + 1)).checked_sub(reach)?;
+        u16::try_from(at).ok()
+    };
+    (0..LANDING_DRAWS).find_map(|draw| {
+        let roll = mix(seed ^ draw);
+        let (x, y) = (along(middle.x, roll)?, along(middle.y, roll >> 32)?);
+        Some(Point3D::new(x, y, ground(x, y)?))
+    })
+}
+
 /// The chamber the `nth` vein of the cycle that started at `start_tick` lies in. No two of them
 /// share one until every chamber has its own.
 pub(crate) fn lode_chamber(start_tick: u64, nth: u64) -> Option<Chamber> {
@@ -242,6 +266,20 @@ mod tests {
         }
         assert_eq!(sixteenths.len(), 16, "all over the floor");
         assert_ne!(flat(7, 3), flat(8, 3));
+        let mut shared = [0; 16];
+        for leader in 0..160 {
+            let at = landing_in_a_nest(7, Serial::new(leader), |_, _| Some(0));
+            let at = at.unwrap_or(FLOOR1_HOME);
+            let nests = PLACES.nests.iter();
+            let mut own = nests.zip(&mut shared).filter(|((_, nest), _)| {
+                nest.middle.chebyshev_distance(at) <= u16::from(nest.reach)
+            });
+            if let Some((_, count)) = own.next() {
+                *count += 1;
+            }
+        }
+        assert_eq!(shared, [10; 16], "the same crowd in every nest");
+        assert!(landing_in_a_nest(7, Serial::new(3), |_, _| None).is_none());
         let nowhere = landing(7, Serial::new(3), |_, _| None);
         assert_eq!(nowhere, FLOOR1_HOME);
         for start in 0..20 {

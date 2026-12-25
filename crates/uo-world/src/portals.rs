@@ -12,6 +12,7 @@ use uo_protocol::ServerPacket;
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::cavern;
+use crate::config::Landing;
 use crate::creatures::mix;
 use crate::floor1::FLOOR1_HOME;
 use crate::rift::{CITADEL, CITADEL_SPREAD};
@@ -209,9 +210,13 @@ impl ShardState {
             Some(floor) => self.free_ground(floor, Point3D::new(x, y, FLOOR1_HOME.z)),
             None => Some(FLOOR1_HOME.z),
         };
-        let asked = self.config.labyrinth_landing;
-        let asked = asked.filter(|&(x, y)| cavern::is_on_the_plan(x, y));
-        let asked = asked.and_then(|(x, y)| Some(Point3D::new(x, y, ground(x, y)?)));
+        let asked = match self.config.labyrinth_landing {
+            Some(Landing::Tile(x, y)) if cavern::is_on_the_plan(x, y) => {
+                ground(x, y).map(|z| Point3D::new(x, y, z))
+            }
+            Some(Landing::Nests) => cavern::landing_in_a_nest(start_tick, leader, ground),
+            Some(Landing::Tile(..)) | None => None,
+        };
         asked.unwrap_or_else(|| cavern::landing(start_tick, leader, ground))
     }
 
