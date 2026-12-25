@@ -65,7 +65,7 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0045](0045-labyrinth-floor-size-nests-and-exits.md) | The Size of Floors 1 and 2, the Cavern's Nests and the Way Out of the Labyrinth (pt-BR) | Accepted |
 | [0046](0046-original-skills-catalog.md) | Catálogo Próprio de Skills em 2 Camadas (262 Skills, GURPS + D&S + UO + KCDII + DCC + Abiotic Factor) (pt-BR) | Accepted |
 | [0047](0047-headless-client-core-and-dynamapper-renderer.md) | Core Headless em Rust (`anima-client`) e Integração de `UODynamapper` sem Descarte do `dss-client` (pt-BR) | Proposed |
-| 0048 | O Cronista Acha Histórias: Padrões Incrementais sobre o Op-Log (pt-BR) | Reserved (PR #377) |
+| [0048](0048-story-sifting-for-the-chronicler.md) | O Cronista Acha Histórias: Padrões Incrementais sobre o Op-Log (pt-BR) | Proposed |
 | [0049](0049-seeded-crash-simulation.md) | Quedas Simuladas com Semente para o Op-Log (pt-BR) | Proposed |
-| 0050 | Medir se um Coletivo Age como Um (pt-BR) | Reserved (PR #379) |
+| [0050](0050-measuring-collective-emergence.md) | Medir se um Coletivo Age como Um (pt-BR) | Proposed |
 | [0051](0051-threat-and-how-creatures-fight.md) | Ameaça e Como as Criaturas Lutam (pt-BR) | Proposed |
