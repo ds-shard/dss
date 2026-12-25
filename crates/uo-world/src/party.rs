@@ -50,9 +50,11 @@ struct Party {
 }
 
 /// An invitation waiting for its answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Invite {
     leader: Serial,
+    /// What the leader calls the invited, as it saw it then.
+    called: String,
     expires: u64,
 }
 
@@ -253,10 +255,12 @@ impl ShardState {
             self.system_message(session, refusal).await;
             return;
         }
+        let called = self.name_as_seen(leader, target);
         self.parties.invites.insert(
             target,
             Invite {
                 leader,
+                called,
                 expires: self.tick.saturating_add(INVITE_TICKS),
             },
         );
@@ -392,21 +396,15 @@ impl ShardState {
 
     /// `mobile` declines `leader`'s invitation, or lets it run out.
     async fn decline_invite(&mut self, mobile: Serial, leader: Serial) {
-        if self
-            .parties
-            .invites
-            .get(&mobile)
-            .map(|invite| invite.leader)
-            != Some(leader)
-        {
+        let invites = &mut self.parties.invites;
+        if invites.get(&mobile).map(|invite| invite.leader) != Some(leader) {
             return;
         }
-        self.parties.invites.remove(&mobile);
+        let Some(invite) = invites.remove(&mobile) else {
+            return;
+        };
         if let Some(&to) = self.serial_to_session.get(&leader) {
-            let text = format!(
-                "{} : Does not wish to join the party.",
-                self.name_as_seen(leader, mobile)
-            );
+            let text = format!("{} : Does not wish to join the party.", invite.called);
             self.system_message(to, &text).await;
         }
         if let Some(&to) = self.serial_to_session.get(&mobile) {
@@ -544,6 +542,7 @@ mod tests {
             cid,
             Invite {
                 leader: ann,
+                called: "Cid".to_string(),
                 expires: 10,
             },
         );

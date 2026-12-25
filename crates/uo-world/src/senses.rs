@@ -87,7 +87,8 @@ impl ShardState {
     }
 
     /// How far `viewer` makes out who is there: by the light its client shows, or, when it has
-    /// none, by the light where it stands.
+    /// none, by the light where it stands. So whoever changes a client's light tells it before it
+    /// shows it anybody (`announce_move`).
     fn sharp_sight(&self, viewer: Serial) -> u16 {
         let session = self.serial_to_session.get(&viewer);
         let shown = session.and_then(|session| self.sessions.get(session)?.light);

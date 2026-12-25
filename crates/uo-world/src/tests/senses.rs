@@ -170,7 +170,10 @@ async fn nothing_tells_what_a_shape_wears() -> Result<(), String> {
 async fn the_light_changes_who_is_made_out() -> Result<(), String> {
     let (mut state, mut rx, ann, bob) = two_apart(DAY_LIGHT, 18).await?;
     for (light, shape) in [(NIGHT_LIGHT, true), (DAY_LIGHT, false)] {
+        let seen = state.world.mobile_snapshot(bob);
+        let seen = seen.map_err(|e| e.to_string())?;
         state.config.sky.fixed_light = Some(light);
+        assert_eq!(state.makes_out(ann, &seen), shape, "as the screen shows");
         let me = state.world.mobile_snapshot(ann);
         let me = me.map_err(|e| e.to_string())?;
         state.send_light(ANN, &me).await;
@@ -179,6 +182,26 @@ async fn the_light_changes_who_is_made_out() -> Result<(), String> {
         state.send_light(ANN, &me).await;
         assert_eq!(drawn(&sent(&mut rx), ANN, bob), None, "once is enough");
     }
+    Ok(())
+}
+
+/// Whoever comes from the light into the dark is told of the dark first, so nobody it finds there
+/// is drawn as it is and then as a shape.
+#[tokio::test]
+async fn the_light_comes_before_the_picture() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = two_apart(DAY_LIGHT, 60).await?;
+    state.config.sky.fixed_light = Some(NIGHT_LIGHT);
+    walk(&mut state, ann, 60 - 13).await?;
+    let mut packets = sent(&mut rx);
+    packets.retain(|(to, _)| *to == ANN);
+    let mut told = packets.iter().filter_map(|(_, packet)| match packet {
+        ServerPacket::GlobalLight { level } => Some(u16::from(*level)),
+        ServerPacket::MobileIncoming { serial, hue, .. } if *serial == bob => Some(*hue),
+        _ => None,
+    });
+    let first = [told.next(), told.next(), told.next()];
+    let night = u16::from(NIGHT_LIGHT);
+    assert_eq!(first, [Some(night), Some(SHAPE_HUE), None], "{packets:?}");
     Ok(())
 }
 
@@ -246,6 +269,8 @@ async fn an_invitation_nobody_answers_names_no_one() -> Result<(), String> {
     let (mut state, mut rx, ann, bob) = two_apart(NIGHT_LIGHT, 13).await?;
     rescue::sends(&mut state, ANN, ClientPacket::Party(PartyRequest::Add)).await;
     rescue::picks(&mut state, ANN, bob).await;
+    // Day breaks before it runs out: she still knows no more than she did when she asked.
+    state.config.sky.fixed_light = Some(DAY_LIGHT);
     state.tick += INVITE_TICKS + 1;
     state.run_parties().await;
     state.say_to(ANN, bob, "Greetings.").await;

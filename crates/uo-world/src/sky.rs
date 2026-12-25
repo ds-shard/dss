@@ -163,25 +163,36 @@ impl ShardState {
 
     /// Sends `session` the global light `0x4F` of where `snapshot` stands, dimmed in the
     /// miasma's grey (RFC-0033 §1), unless it was the last level that client got.
+    /// Then draws again whom its player makes out otherwise in it.
     pub(crate) async fn send_light(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
+        if self.tell_light(session, snapshot).await {
+            let in_view = self.others_in_view(snapshot);
+            self.refocus(session, &in_view).await;
+        }
+    }
+
+    /// [`Self::send_light`] for one who is about to be shown who is there. Returns whether the
+    /// light of one in the world changed.
+    pub(crate) async fn tell_light(
+        &mut self,
+        session: SessionId,
+        snapshot: &MobileSnapshot,
+    ) -> bool {
         let grey = self.note_miasma(session, snapshot).await;
         let (facet, pos) = (snapshot.facet, snapshot.pos);
         let light = global_light(self.config.sky, self.tick, facet, pos);
         let level = miasma::dim(light, grey);
         let Some(state) = self.sessions.get_mut(&session) else {
-            return;
+            return false;
         };
         if state.light == Some(level) {
-            return;
+            return false;
         }
-        // One with no light yet is entering the world, and is shown who is there after this.
+        // One with no light yet is entering the world.
         let in_the_world = state.light.replace(level).is_some();
         self.send_packet(session, ServerPacket::GlobalLight { level })
             .await;
-        if in_the_world {
-            let in_view = self.others_in_view(snapshot);
-            self.refocus(session, &in_view).await;
-        }
+        in_the_world
     }
 }
 

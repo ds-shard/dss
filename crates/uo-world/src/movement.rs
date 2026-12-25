@@ -142,7 +142,6 @@ impl ShardState {
                 if let Some(before) = pos_before {
                     self.warn_murderer_entering(serial, before, &snapshot).await;
                 }
-                self.send_light(session, &snapshot).await;
                 self.resurrect_near_ankh(serial).await;
             }
             Err(err) => {
@@ -200,7 +199,6 @@ impl ShardState {
         if let Some(before) = from {
             self.warn_murderer_entering(serial, before, &snapshot).await;
         }
-        self.send_light(session, &snapshot).await;
         self.send_weather(session, &snapshot).await;
         self.resurrect_near_ankh(serial).await;
         true
@@ -209,7 +207,8 @@ impl ShardState {
     /// Shows a turn or a step of `mobile` to everyone it concerns (RFC-0014). `in_view_before`
     /// is [`Self::others_in_view`] from before the move. Who stayed in view sees the step
     /// (`0x77`); who came into view, mover and other each see the other arrive (`0x78`); who
-    /// left view, each sees the other removed (`0x1D`). A mobile with no session (a creature,
+    /// left view, each sees the other removed (`0x1D`). The mover is told the light where it
+    /// stands now, if it changed. A mobile with no session (a creature,
     /// RFC-0019) is only shown, never sent anything.
     pub(crate) async fn announce_move(
         &mut self,
@@ -224,6 +223,10 @@ impl ShardState {
             }
         };
         let own_session = self.serial_to_session.get(&mobile).copied();
+        if let Some(own_session) = own_session {
+            // First of all: by its light it makes out whoever it is shown.
+            self.tell_light(own_session, &snapshot).await;
+        }
         let in_view = self.others_in_view(&snapshot);
         for &other in &in_view {
             let other_session = self.serial_to_session.get(&other).copied();
