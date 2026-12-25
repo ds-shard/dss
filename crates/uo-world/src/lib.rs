@@ -91,6 +91,7 @@ mod senses;
 mod session;
 mod sheets;
 pub mod skills_catalog;
+mod skills_ext;
 mod sky;
 mod smelting;
 mod speech;

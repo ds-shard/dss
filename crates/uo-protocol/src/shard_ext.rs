@@ -6,10 +6,54 @@
 use uo_types::packet_table::{
     BODY_SCALE_PAYLOAD_LENGTH, BODY_SCALE_SUBCOMMAND, CAPABILITIES_PAYLOAD_LENGTH,
     CAPABILITIES_SUBCOMMAND, MIASMA_GREY_PAYLOAD_LENGTH, MIASMA_GREY_SUBCOMMAND,
+    SKILLS_EXT_SUBCOMMAND,
 };
 use uo_types::{BODY_SCALE_MAX, BODY_SCALE_MIN, Capabilities, Serial};
 
 use crate::codec::{PacketReader, PacketWriter, ProtocolError};
+use crate::skills_ext::{read_skills_ext_client, read_skills_ext_server};
+use crate::{ClientPacket, ServerPacket};
+
+/// Decodes shard-extension C→S `0xBF` subcommands (`0x4E54`, `0x4E57`).
+pub(crate) fn decode_client_0xbf(
+    len: u16,
+    subcommand: u16,
+    r: &mut PacketReader<'_>,
+) -> Result<Option<ClientPacket>, ProtocolError> {
+    match subcommand {
+        CAPABILITIES_SUBCOMMAND => Ok(Some(ClientPacket::Capabilities {
+            announced: read_capabilities(r)?,
+        })),
+        SKILLS_EXT_SUBCOMMAND => Ok(Some(ClientPacket::SkillsExt(read_skills_ext_client(
+            len, r,
+        )?))),
+        _ => Ok(None),
+    }
+}
+
+/// Decodes shard-extension S→C `0xBF` subcommands (`0x4E54`..=`0x4E57`).
+pub(crate) fn decode_server_0xbf(
+    len: u16,
+    subcommand: u16,
+    r: &mut PacketReader<'_>,
+) -> Result<Option<ServerPacket>, ProtocolError> {
+    match subcommand {
+        CAPABILITIES_SUBCOMMAND => Ok(Some(ServerPacket::CapabilitiesAccepted {
+            accepted: read_capabilities(r)?,
+        })),
+        BODY_SCALE_SUBCOMMAND => {
+            let (serial, scale_pct) = read_body_scale(len, r)?;
+            Ok(Some(ServerPacket::BodyScale { serial, scale_pct }))
+        }
+        MIASMA_GREY_SUBCOMMAND => Ok(Some(ServerPacket::MiasmaGrey {
+            grey: read_miasma_grey(len, r)?,
+        })),
+        SKILLS_EXT_SUBCOMMAND => Ok(Some(ServerPacket::SkillsExt(read_skills_ext_server(
+            len, r,
+        )?))),
+        _ => Ok(None),
+    }
+}
 
 /// Reads the capability bitset that follows the `0xBF` `0x4E54` subcommand. The payload is
 /// exactly [`CAPABILITIES_PAYLOAD_LENGTH`] bytes; anything longer is malformed, not a newer
