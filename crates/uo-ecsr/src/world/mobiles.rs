@@ -304,8 +304,8 @@ impl EcsrWorld {
     }
 
     /// The tile one step towards `direction` takes `serial` to, whatever way it faces, or what
-    /// keeps its body from it: it lies knocked out, somebody holds it, or it is a giant before a
-    /// narrow passage. The terrain is not asked: `uo-ecsr` does not know it.
+    /// keeps its body from it: it lies knocked out, somebody holds it, a barrier stands there, or it
+    /// is a giant before a narrow passage. The terrain is not asked: `uo-ecsr` does not know it.
     pub fn step_target(&self, serial: Serial, direction: Direction) -> Result<Point3D, EcsrError> {
         let id = self.require_mobile(serial)?;
         if self.downed(serial).is_some() {
@@ -322,6 +322,9 @@ impl EcsrWorld {
             && !self.is_narrow_passage(facet, from)
         {
             return Err(EcsrError::NarrowPassageBlocked(serial));
+        }
+        if self.barrier_at(facet, tile.x, tile.y).is_some() {
+            return Err(EcsrError::Barred(serial));
         }
         if self.grappled_by(serial).is_some() {
             return Err(EcsrError::Grappled(serial));

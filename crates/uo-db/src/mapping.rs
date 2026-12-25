@@ -37,7 +37,7 @@ mod mirror;
 mod relations;
 
 use body_scale::{BodyScaleJson, NarrowPassageJson};
-use conditions::{HungerJson, MiasmaProtectionJson, PoisonedJson, WildNameJson};
+use conditions::{BarrierJson, HungerJson, MiasmaProtectionJson, PoisonedJson, WildNameJson};
 use essences::{EssenceDropJson, FragmentStoneJson, MagicStoneJson};
 pub(crate) use essences::{EssencePropsJson, essence_color_from_name, essence_color_name};
 use explorers::{
@@ -1344,6 +1344,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::WildName(value) => encode::<WildNameJson>(value),
         SnapshotComponent::Poisoned(value) => encode::<PoisonedJson>(value),
         SnapshotComponent::MiasmaProtection(v) => encode::<MiasmaProtectionJson>(v),
+        SnapshotComponent::Barrier(v) => encode::<BarrierJson>(v),
         SnapshotComponent::ExplorerProgress(v) => encode::<ExplorerProgressJson>(v),
         SnapshotComponent::Downed(v) => encode::<DownedJson>(v),
         SnapshotComponent::Permadead(v) => encode::<PermadeadJson>(v),
@@ -1422,6 +1423,7 @@ pub(crate) fn decode_component(
         "PetOrder" => decode::<PetOrderJson>(json, context).map(SnapshotComponent::PetOrder),
         "WildName" => decode::<WildNameJson>(json, context).map(SnapshotComponent::WildName),
         "Poisoned" => decode::<PoisonedJson>(json, context).map(SnapshotComponent::Poisoned),
+        "Barrier" => decode::<BarrierJson>(json, context).map(SnapshotComponent::Barrier),
         "MiasmaProtection" => {
             decode::<MiasmaProtectionJson>(json, context).map(SnapshotComponent::MiasmaProtection)
         }
@@ -1803,6 +1805,7 @@ mod tests {
                 "WildName",
                 "Poisoned",
                 "MiasmaProtection",
+                "Barrier",
                 "Position",
                 "ExplorerProgress",
                 "Downed",

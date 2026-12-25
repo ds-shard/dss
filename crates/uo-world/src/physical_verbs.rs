@@ -347,7 +347,7 @@ fn resolve_shove_terrain(
 
 fn map_err(actor: Serial, action: PhysicalAction, err: &EcsrError) -> CommandRejection {
     match err {
-        EcsrError::NarrowPassageBlocked(_) => CommandRejection::Blocked,
+        EcsrError::NarrowPassageBlocked(_) | EcsrError::Barred(_) => CommandRejection::Blocked,
         _ => {
             warn!(%actor, ?action, %err, "physical verb rejected");
             CommandRejection::Failed

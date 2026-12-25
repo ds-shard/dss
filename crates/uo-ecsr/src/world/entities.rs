@@ -589,6 +589,7 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
         ComponentKind::Hidden => remove_owned!(Hidden),
         ComponentKind::Poisoned => remove_owned!(Poisoned),
         ComponentKind::MiasmaProtection => remove_owned!(MiasmaProtection),
+        ComponentKind::Barrier => remove_owned!(Barrier),
         ComponentKind::ExplorerProgress => remove_owned!(ExplorerProgress),
         ComponentKind::Downed => remove_owned!(Downed),
         ComponentKind::Permadead => remove_owned!(Permadead),

@@ -131,6 +131,7 @@ pub(crate) fn execute(
                     .and_then(|snap| world.set_mobile_position(*mobile, snap.facet, position))
                     .map_err(|err| match err {
                         uo_ecsr::EcsrError::NarrowPassageBlocked(_)
+                        | uo_ecsr::EcsrError::Barred(_)
                         | uo_ecsr::EcsrError::Grappled(_) => CommandRejection::Blocked,
                         _ => failed(command, &err),
                     })?,
@@ -139,6 +140,7 @@ pub(crate) fn execute(
                         .move_mobile(*mobile, *direction, *running)
                         .map_err(|err| match err {
                             uo_ecsr::EcsrError::NarrowPassageBlocked(_)
+                            | uo_ecsr::EcsrError::Barred(_)
                             | uo_ecsr::EcsrError::Grappled(_) => CommandRejection::Blocked,
                             _ => failed(command, &err),
                         })?;
@@ -414,6 +416,14 @@ pub(crate) fn execute(
         GameCommand::SetNarrowPassages { facet, passages } => world
             .set_narrow_passages(*facet, passages)
             .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::RaiseBarrier {
+            item_type,
+            facet,
+            tiles,
+        } => world
+            .raise_barrier(item_type, *facet, tiles)
+            .map(|_| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::PerformAction { actor, action } => {
             crate::physical_verbs::execute_perform_action(world, rules, *actor, *action)

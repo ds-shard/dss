@@ -234,6 +234,10 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(Hidden);
     owned!(Poisoned);
     owned!(MiasmaProtection);
+    // A tag: there is no value to read.
+    if view.owns(Barrier::id()) {
+        out.push(SnapshotComponent::Barrier(Barrier));
+    }
     owned!(ExplorerProgress);
     owned!(Downed);
     owned!(Permadead);
@@ -362,6 +366,9 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
             }
             SnapshotComponent::MiasmaProtection(c) => {
                 view.set(c);
+            }
+            SnapshotComponent::Barrier(Barrier) => {
+                view.add(Barrier::id());
             }
             SnapshotComponent::ExplorerProgress(c) => {
                 view.set(c);
