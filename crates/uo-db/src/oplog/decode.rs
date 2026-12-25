@@ -977,7 +977,8 @@ pub(super) fn decode_command(
         | CommandKind::OpenRift
         | CommandKind::CloseRift
         | CommandKind::OpenRiftExit
-        | CommandKind::StandDescent) => labyrinth::decode(kind, payload, context)?,
+        | CommandKind::StandDescent
+        | CommandKind::ClearFloor) => labyrinth::decode(kind, payload, context)?,
         kind @ (CommandKind::DefineEssence
         | CommandKind::DefineMagicStone
         | CommandKind::SpawnEssenceDrop

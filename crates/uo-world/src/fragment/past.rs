@@ -374,8 +374,9 @@ impl Past {
                     self.fell(tick, Verb::Died, serial);
                 }
             }
-            // What decays lies on the ground, and so does all that was in it.
-            Fact::Despawn { serial } if caused && self.decays() => {
+            // What decays, or goes with its floor, lies on the ground, and so does all that was
+            // in it.
+            Fact::Despawn { serial } if caused && self.clears_the_ground() => {
                 let homes = self.homes.entry(serial).or_default();
                 if homes.is_empty() {
                     homes.push((0, Home::Ground));
@@ -391,10 +392,13 @@ impl Past {
             if *mobile == serial)
     }
 
-    /// Whether the command being read is the decay of something.
-    fn decays(&self) -> bool {
+    /// Whether the command being read takes things off the ground, with all they hold.
+    fn clears_the_ground(&self) -> bool {
         let command = self.cause.as_ref().map(|cause| &cause.command);
-        matches!(command, Some(GameCommand::DecayCorpse { .. }))
+        matches!(
+            command,
+            Some(GameCommand::DecayCorpse { .. } | GameCommand::ClearFloor { .. })
+        )
     }
 
     /// `serial` walked to `pos`, on the facet it was on. One not placed before stood a step

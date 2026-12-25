@@ -341,6 +341,11 @@ impl Combat {
         self.decay.insert((tick, corpse));
     }
 
+    /// `corpses` are gone before their time: they do not decay.
+    pub(crate) fn corpses_gone(&mut self, corpses: &BTreeSet<Serial>) {
+        self.decay.retain(|(_, queued)| !corpses.contains(queued));
+    }
+
     /// The corpses that decay at `tick`, by serial. The first call gives every corpse already in
     /// the world a full [`CORPSE_DECAY`] from `tick`, since the decay clock is never saved.
     pub(crate) fn decayed(&mut self, world: &EcsrWorld, tick: u64) -> Vec<Serial> {
