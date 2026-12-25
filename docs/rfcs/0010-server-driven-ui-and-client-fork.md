@@ -49,6 +49,51 @@ Every UI is authored once, as a UI tree. A lowering step turns the tree into a l
 - **Server model:** an open UI is an entity with `(ShownTo, player)` and `(Displays, subject)`. Its tree is a pure function of displayed components. The server diffs the new tree against the last one sent and emits patches.
 - **Authoring:** UI trees come from data files (RON first; Flecs Script templates are an option once the `flecs_ecs` 4.2 upgrade lands), hot-reloaded in dev. The client fork shows a **designer overlay** in dev builds: node outlines, ids and bindings, plus live reload, so a window is designed against the running shard.
 
+> Amended 2026-12-25 (#407): the first wire version, below, is what a client is written from. It has six kinds of widget, no `(serial, property)` bindings, no separate value updates, and two events, neither with a payload. Where the bullets above, §3, or a rollout list here or in RFC-0017 §7 promise more, that comes with the first window that needs it.
+
+#### The wire, first version
+
+In `crates/uo-protocol/src/ui_tree.rs`. It may still change until `dss-client` announces `ui_tree`. After that, a new kind of widget, change or event takes a capability bit of its own, because each end refuses what it does not know.
+
+Everything rides in `0xBF`, numbers big-endian. A *text* is its length in bytes (`u16`) and that many bytes of UTF-8. A *widget* is its number (`u16`), its kind (`u8`) and what the kind holds:
+
+| Kind | Widget | Holds |
+| :--- | :--- | :--- |
+| 1 | column | count `u16`, then that many widgets |
+| 2 | row | count `u16`, then that many widgets |
+| 3 | text | a text |
+| 4 | bar | value `u32`, max `u32` (not 0, no less than the value) |
+| 5 | countdown | seconds left `u32`; the client counts down by itself |
+| 6 | button | a text |
+
+**`0x4E58` ("NX"), server to client:** op `u8`, window `u32`, then by op:
+
+| Op | Meaning | Holds |
+| :--- | :--- | :--- |
+| 1 | opens a window, in place of an open one with that number | title (a text), then the outermost widget |
+| 2 | changes it | count `u16`, then that many changes, applied in order |
+| 3 | closes it | nothing |
+
+A change is a `u8` and: `1` replace, a widget that takes the place of the one with its number; `2` insert, parent `u16`, how many come before it `u16`, a widget; `3` remove, number `u16`.
+
+**`0x4E59` ("NY"), client to server:** op `u8`, window `u32`, then: `1` closed, nothing; `2` pressed, the button's number `u16`.
+
+**What a change does.**
+
+- A widget that is replaced or removed takes all it holds with it, and their numbers are free again, from the next change on.
+- The shard sends only changes that fit the window as the changes before them left it: every number they name is in it, `insert` names a row or column that holds at least as many widgets as are to come before the new one, and the outermost widget is never removed.
+- A value that changes is a `replace` of the one widget that shows it. It costs the bytes a value update would, so the client needs no table of bindings.
+- A client that gets a change that does not fit closes that window and answers `closed`, so both ends forget it. One for a window it does not have it ignores: it said `closed` already, and a second one could reach the shard after that window opened again.
+
+**What a client answers.**
+
+- `closed` when the player closes a window; not after op 3, nor when another takes its place.
+- `pressed` leaves the window as it is: what follows is the shard's to say.
+- The shard ignores an event about a window or a button that is not there: it may have gone while the event was on its way.
+- Windows end with the connection.
+
+**Limits.** 512 widgets in a window, 8 deep with the outermost, 512 bytes a text, 256 changes a packet, and the 65,535 bytes of any packet: a window too big for one goes as an `open` and the rest as inserts. A number is not 0 and comes once in a window. The shard keeps the window that results from a change to these. The codec, on either end, sees only one packet: it refuses an outermost or inserted widget that breaks them by itself, and any packet with bytes left over.
+
 ### 3. Property lists
 
 `0xD6` / `0xDC` remain the hover surface for every client, generated from components. The client fork may render them through the rich tier (bound tooltip nodes).
