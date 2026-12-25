@@ -117,11 +117,13 @@ pub enum ComponentKind {
     Space,
     /// What joins a floor's chambers (RFC-0040 §1).
     Opening,
+    /// Something people say (RFC-0038 §7).
+    Tale,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 53] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -174,6 +176,7 @@ impl ComponentKind {
         Self::NarrowPassage,
         Self::Space,
         Self::Opening,
+        Self::Tale,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -232,6 +235,7 @@ impl ComponentKind {
             Self::NarrowPassage => "NarrowPassage",
             Self::Space => "Space",
             Self::Opening => "Opening",
+            Self::Tale => "Tale",
         }
     }
 
@@ -370,6 +374,7 @@ impl SnapshotComponent {
             Self::NarrowPassage(_) => ComponentKind::NarrowPassage,
             Self::Space(_) => ComponentKind::Space,
             Self::Opening(_) => ComponentKind::Opening,
+            Self::Tale(_) => ComponentKind::Tale,
         }
     }
 }

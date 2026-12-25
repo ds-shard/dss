@@ -18,6 +18,7 @@ mod physical_verbs;
 mod poison;
 mod skills;
 mod social;
+mod tales;
 mod trade;
 mod travel;
 mod vendors;
@@ -61,6 +62,7 @@ pub(super) fn every_case() -> Vec<Case> {
         essences::cases(),
         body_scale::cases(),
         physical_verbs::cases(),
+        tales::cases(),
     ]
     .into_iter()
     .flatten()

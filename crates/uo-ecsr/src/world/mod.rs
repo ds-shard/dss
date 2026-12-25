@@ -31,6 +31,7 @@ mod skills;
 mod social;
 mod stables;
 mod systems;
+mod tales;
 mod taxes;
 use entities::{
     TAG_RELATIONS, add_relation_with_data, has_relation, relation_target, remove_owned_component,
@@ -698,7 +699,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 32] = [
+const INSTANCE_ONLY: [ComponentKind; 33] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -731,6 +732,7 @@ const INSTANCE_ONLY: [ComponentKind; 32] = [
     ComponentKind::NarrowPassage,
     ComponentKind::Space,
     ComponentKind::Opening,
+    ComponentKind::Tale,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021), and the grade of a magic
@@ -860,6 +862,7 @@ impl EcsrWorld {
             .add(flecs::DontFragment);
         explorers::register_components(&world);
         essences::register_components(&world);
+        tales::register_components(&world);
 
         // Create facet entities so `(InFacet, facet_entity)` is a real Entity-Entity pair.
         let mut facets = BTreeMap::new();

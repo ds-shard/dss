@@ -8,6 +8,7 @@ pub mod components;
 pub mod fact;
 pub mod snapshot;
 pub mod spatial;
+pub mod tales;
 pub mod visibility;
 pub mod world;
 
@@ -44,6 +45,9 @@ pub use snapshot::{
     SerialCursors, SnapshotComponent, SnapshotEntity, SnapshotRelation, WorldSnapshot,
 };
 pub use spatial::{CELL_SIZE, GridCell, GridEntry, GridKind, SpatialGrid};
+pub use tales::{
+    About, Against, CONVICTION, Holding, MAX_VOICES, Said, Stance, Tale, TaleKind, Word, Words,
+};
 pub use visibility::{ViewDiff, VisibilityTracker};
 pub use world::{
     BASE_MOBILE_WEIGHT, BLUE_PORTAL_HUE, CORPSE_GRAPHIC, CORPSE_NAME_PREFIX, ClaimControl,

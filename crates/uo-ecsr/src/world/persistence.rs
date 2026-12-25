@@ -6,6 +6,7 @@ use crate::components::{
     ExplorerProgress, FloorRule, FragmentStone, LabyrinthCycle, MagicStone, MiasmaProtection,
     NarrowPassage, Opening, Permadead, PortalGate, Space, SpeciesKills,
 };
+use crate::tales::{Holding, Tale};
 
 impl EcsrWorld {
     /// Exports the whole world as a deterministic, lossless [`WorldSnapshot`].
@@ -86,6 +87,9 @@ impl EcsrWorld {
             &mut relations,
             |known| RelationData::KnownMurders(known.0),
         );
+        self.collect_pair_relations::<Holding, _>(RelationKind::Holds, &mut relations, |holding| {
+            RelationData::Holds(*holding)
+        });
         relations.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         relations.dedup();
 
@@ -255,6 +259,7 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(NarrowPassage);
     owned!(Space);
     owned!(Opening);
+    owned!(Tale);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(Clone::clone)
     {
@@ -382,6 +387,9 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
                 view.set(c);
             }
             SnapshotComponent::Epitaph(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Tale(c) => {
                 view.set(c);
             }
             SnapshotComponent::ExecuteCooldown(c) => {
