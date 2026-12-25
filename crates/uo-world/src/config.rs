@@ -107,7 +107,7 @@ pub struct ShardConfig {
     pub labyrinth_hurry: Option<u16>,
     /// A test aid for testers: everyone who goes down to the first floor arrives around this tile
     /// of it, in every cycle, instead of a drawn one. `None` by default, and a cycle in which
-    /// nobody can stand on it draws as ever.
+    /// nobody can stand on it, or a tile off the cavern, draws as ever.
     pub labyrinth_landing: Option<(u16, u16)>,
 }
 

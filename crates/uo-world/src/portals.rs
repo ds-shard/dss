@@ -210,6 +210,7 @@ impl ShardState {
             None => Some(FLOOR1_HOME.z),
         };
         let asked = self.config.labyrinth_landing;
+        let asked = asked.filter(|&(x, y)| cavern::is_on_the_plan(x, y));
         let asked = asked.and_then(|(x, y)| Some(Point3D::new(x, y, ground(x, y)?)));
         asked.unwrap_or_else(|| cavern::landing(start_tick, leader, ground))
     }

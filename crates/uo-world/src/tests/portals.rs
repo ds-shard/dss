@@ -415,6 +415,8 @@ async fn a_tester_says_where_everyone_lands() -> Result<(), String> {
     };
     run(&mut state, raise)?;
     assert_eq!(state.landing(7, ann), drawn, "drawn as ever");
+    state.config.labyrinth_landing = Some((2328, 1016));
+    assert_eq!(state.landing(7, ann), drawn, "past the cavern's edge");
     Ok(())
 }
 
