@@ -5,7 +5,7 @@ use super::leap_and_taunt::{Pick, asks};
 use super::portals::{ANN, plaza, run};
 use super::*;
 use crate::creatures::{LISTEN_PERIOD, STEP_PERIOD};
-use uo_ecsr::{FloorPlan, Opening, Space};
+use uo_ecsr::{FloorPlan, Opening, Space, StimulusKind};
 use uo_types::TileRect;
 
 const HERE: Facet = Facet::Felucca;
@@ -260,7 +260,7 @@ async fn a_creature_heeds_one_sound_a_second() -> Result<(), String> {
 
 /// Where a floor has a plan, a sound goes round by its openings (RFC-0040 §1): a run, heard ten
 /// tiles off in the open, is heard as far as the one round the ridge lets it, and not at all
-/// through rock. A heap in the way leaves half of that.
+/// through rock. A heap that shuts it leaves half of that, until somebody breaks a way through.
 #[tokio::test]
 async fn an_opening_tells_how_much_of_a_sound_goes_through() -> Result<(), String> {
     let (mut state, _rx, ann, near) = across_a_ridge().await?;
@@ -321,9 +321,36 @@ async fn an_opening_tells_how_much_of_a_sound_goes_through() -> Result<(), Strin
     let heap = GameCommand::RaiseBarrier {
         item_type: "FallenRock".to_string(),
         facet: HERE,
-        tiles: vec![(Point3D::new(14, 10, 0), 0x134F)],
+        tiles: (14..=20)
+            .map(|y| (Point3D::new(12, y, 0), 0x134F))
+            .collect(),
     };
     run(&mut state, heap)?;
     assert_eq!(heard(&mut state), [near], "past a heap");
+    let middle = Point3D::new(12, 17, 0);
+    let mut pieces = state.world.items_in_range(HERE, middle, 0).into_iter();
+    let piece = pieces.find(|&it| state.world.is_barrier(it));
+    let blow = GameCommand::ApplyStimulus {
+        facet: HERE,
+        at: middle,
+        radius: 0,
+        target: piece,
+        kind: StimulusKind::Kinetic,
+        intensity: 1_000,
+        tick: state.tick,
+    };
+    for _ in 0..10 {
+        if piece.is_some_and(|it| state.world.contains(it)) {
+            run(&mut state, blow.clone())?;
+        }
+    }
+    assert_eq!(state.world.barriers(HERE).len(), 6, "one piece is gone");
+    assert_eq!(
+        heard(&mut state),
+        [near, further, furthest],
+        "a way through"
+    );
+    state.run_tick(0.05).await;
+    assert!(replays(&state)? > 0);
     Ok(())
 }

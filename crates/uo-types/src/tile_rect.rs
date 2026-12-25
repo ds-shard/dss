@@ -58,6 +58,30 @@ impl TileRect {
         let along = gap(self.min_y, self.max_y, other.min_y, other.max_y);
         across + along <= 1
     }
+
+    /// What is left of it without `hole`, in four pieces at most.
+    pub fn without(self, hole: Self) -> impl Iterator<Item = Self> {
+        let Self {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+        } = self;
+        let across = hole.min_x <= max_x && hole.max_x >= min_x;
+        let along = hole.min_y <= max_y && hole.max_y >= min_y;
+        let pieces = if across && along {
+            let (north, south) = (hole.min_y.max(min_y), hole.max_y.min(max_y));
+            [
+                (hole.min_y > min_y).then(|| Self::new(min_x, min_y, max_x, hole.min_y - 1)),
+                (hole.max_y < max_y).then(|| Self::new(min_x, hole.max_y + 1, max_x, max_y)),
+                (hole.min_x > min_x).then(|| Self::new(min_x, north, hole.min_x - 1, south)),
+                (hole.max_x < max_x).then(|| Self::new(hole.max_x + 1, north, max_x, south)),
+            ]
+        } else {
+            [Some(self), None, None, None]
+        };
+        pieces.into_iter().flatten()
+    }
 }
 
 /// The steps from the span `a_min..=a_max` to `b_min..=b_max`; 0 where they overlap.
@@ -95,5 +119,22 @@ mod tests {
         assert!(!touches(21, 31, 40, 40), "across a corner");
         assert!(touches(0, 0, u16::MAX, u16::MAX));
         assert!(!touches(u16::MAX, u16::MAX, u16::MAX, u16::MAX));
+    }
+
+    /// Whatever the hole, each tile outside it is left once and none inside it.
+    #[test]
+    fn a_hole_leaves_every_other_tile_once() {
+        let room = TileRect::new(3, 3, 6, 7);
+        for (x1, y1) in (0..10).flat_map(|x| (0..10).map(move |y| (x, y))) {
+            for (x2, y2) in (x1..10).flat_map(|x| (y1..10).map(move |y| (x, y))) {
+                let hole = TileRect::new(x1, y1, x2, y2);
+                let left: Vec<_> = room.without(hole).collect();
+                for (x, y) in (0..10).flat_map(|x| (0..10).map(move |y| (x, y))) {
+                    let times = left.iter().filter(|it| it.contains(x, y)).count();
+                    let stays = room.contains(x, y) && !hole.contains(x, y);
+                    assert_eq!(times, usize::from(stays), "({x}, {y}) without {hole:?}");
+                }
+            }
+        }
     }
 }

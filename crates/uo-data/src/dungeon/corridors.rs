@@ -466,7 +466,7 @@ fn primary_segment_rect(segments: &[CarvedRect]) -> Option<(u16, u16, u16, u16)>
             let h = u32::from(seg.y1 - seg.y0 + 1);
             w.max(h)
         })
-        .map(CarvedRect::bounds)
+        .map(|seg| (seg.x0, seg.y0, seg.x1, seg.y1))
 }
 
 /// How many tiles of a collapsed tunnel's length fell in.

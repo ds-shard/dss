@@ -91,7 +91,7 @@ synthesize(manifest, cycle_seed, echo_summary) -> TerrainSource
 * Em runtime, o `uo-ecsr` mantém o grafo semântico (`Space`, `Opening`/`Boundary`, `ConnectedVia`) vivo para `uo-mind`, `NoiseImpulse` e destruição física/química.
   * Quando o ciclo começa, o shard registra a planta do andar (`SetFloorPlan`, código 354): cada sala e cada túnel, com o nome, o chão e quanto deixa passar de um som. Os atalhos e tocas que a gramática abre entram também, com a transmissão padrão (500‰).
   * `(Space, ConnectedVia, Opening)` sai do próprio chão: um túnel liga todas as salas em que se entra a partir dele, mesmo as que o manifesto não cita.
-  * O som já usa o grafo (RFC-0041 §2). A planta diz que túnel alagou, mas não qual desabou, e as mentes ainda não a leem.
+  * O som já usa o grafo (RFC-0041 §2). Se um túnel está fechado não se guarda: sai das peças que ainda o barram, então quebrar uma trilha o reabre na hora. As mentes ainda não leem a planta.
 
 #### Reprodutibilidade Funcional (modelo Nix)
 
