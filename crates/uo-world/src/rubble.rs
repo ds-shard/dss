@@ -2,7 +2,7 @@
 //!
 //! Each tile of a fall has a piece of its own, an item made of something: rock, or what is left of
 //! a wooden door. Whatever breaks matter clears the way: a stone thrown at it, fire where it is of
-//! wood, or a digging tool, whose blows go on until the piece breaks or the player walks off.
+//! wood, or a pickaxe or an axe, whose blows go on until the piece breaks or the player walks off.
 //! Every number here is provisional.
 
 use uo_data::ClientData;

@@ -41,6 +41,20 @@ fn raise(state: &mut ShardState, item_type: &str, at: &[Point3D]) -> Result<(), 
     run(state, command).map(|_| ())
 }
 
+/// Bars floor 1's tunnels as the cycle that digs it from `seed` does, and none of another's.
+pub(super) fn raise_falls(state: &mut ShardState, seed: u64) -> Result<(), String> {
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    run(state, GameCommand::ClearFloor { facet: floor })?;
+    let plan = crate::cavern::plan().map_err(|e| e.to_string())?;
+    let echo = uo_data::dungeon::CycleEchoSummary::default();
+    let dungeon = uo_data::dungeon::synthesize(&plan, seed, &echo);
+    let dungeon = dungeon.map_err(|e| e.to_string())?;
+    let heaps = crate::rubble::heaps(&dungeon, (0, 0)).collect();
+    state.raise_heaps(floor, heaps);
+    assert!(!state.world.barriers(floor).is_empty(), "seed {seed}");
+    Ok(())
+}
+
 fn lying(state: &ShardState, at: Point3D) -> Option<Serial> {
     let items = state.world.items_in_range(HERE, at, 0);
     items.into_iter().find(|&item| state.world.is_barrier(item))
@@ -60,6 +74,21 @@ fn step_east(state: &mut ShardState, mobile: Serial) -> Result<(), String> {
     };
     run(state, step.clone())?;
     run(state, step).map(|_| ())
+}
+
+fn wolf(state: &mut ShardState, at: Point3D) -> Result<Serial, String> {
+    let wolf = GameCommand::SpawnCreature {
+        name: "a wolf".to_string(),
+        body: 0x00E1,
+        hue: 0,
+        facet: HERE,
+        at,
+        home: at,
+        range: 0,
+        temper: Temper::Aggressive,
+        stats: None,
+    };
+    run(state, wolf)?.ok_or_else(|| "a wolf".to_string())
 }
 
 #[tokio::test]
@@ -195,12 +224,22 @@ async fn a_piece_hides_what_is_behind_and_stops_a_throw() -> Result<(), String> 
         };
         let thrown = state.perform_action(ann, throw).await;
         thrown.map_err(|e| format!("{e:?}"))?;
-        let lies = state.world.ground_item(stone).map(|item| item.pos);
-        if let Ok(at) = lies {
-            assert_eq!((at.x, at.y), (PIECE_AT.x, PIECE_AT.y));
-        }
+        let lies = state.world.ground_item(stone).map_err(|e| e.to_string())?;
+        assert_eq!((lies.pos.x, lies.pos.y), (PIECE_AT.x, PIECE_AT.y));
         assert!(integrity(&state, rock) < whole, "the throw wore it");
     }
+    Ok(())
+}
+
+/// A piece muffles a run: nine tiles off, only the wolf with nothing in between hears it.
+#[tokio::test]
+async fn a_piece_muffles_steps() -> Result<(), String> {
+    let (mut state, _rx, ann, _) = before_a_fall("FallenRock").await?;
+    let behind = wolf(&mut state, Point3D::new(19, 20, 0))?;
+    let open = wolf(&mut state, Point3D::new(10, 29, 0))?;
+    state.step_is_heard(ann, true);
+    assert!(state.wander.has_heard(open));
+    assert!(!state.wander.has_heard(behind));
     Ok(())
 }
 
@@ -237,19 +276,7 @@ async fn a_creature_goes_round_fallen_rock() -> Result<(), String> {
     let (mut state, _rx, ann, _) = before_a_fall("FallenRock").await?;
     let row: Vec<_> = (15..=26).map(|y| Point3D::new(13, y, 0)).collect();
     raise(&mut state, "FallenRock", &row)?;
-    let den = Point3D::new(16, 20, 0);
-    let wolf = GameCommand::SpawnCreature {
-        name: "a wolf".to_string(),
-        body: 0x00E1,
-        hue: 0,
-        facet: HERE,
-        at: den,
-        home: den,
-        range: 0,
-        temper: Temper::Aggressive,
-        stats: None,
-    };
-    let wolf = run(&mut state, wolf)?.ok_or("a wolf")?;
+    let wolf = wolf(&mut state, Point3D::new(16, 20, 0))?;
     let target = Some(ann);
     let attack = GameCommand::Attack {
         mobile: wolf,

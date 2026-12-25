@@ -477,6 +477,48 @@ pub(super) fn arrivals(
     Ok((drawn, stuck))
 }
 
+/// Nobody arrives on a piece of a barrier: not where a party lands, though its tile is drawn, nor
+/// around it, though one could walk off from the edge of a fall.
+#[tokio::test]
+async fn nobody_arrives_on_a_barrier() -> Result<(), String> {
+    use crate::portals::ARRIVAL_SPREAD;
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let (mut state, _rx, ann, _) = plaza().await?;
+    state.config.terrain = Some(floor_lands()?.swap_remove(0));
+    assert!(state.ensure_builtin_type("FallenRock"));
+    for leader in 0..20 {
+        let leader = Serial::new(leader);
+        run(&mut state, GameCommand::ClearFloor { facet: floor })?;
+        let drawn = state.landing(7, leader);
+        // A row of rock over where the party would land, each piece with open floor beside it.
+        let row = (drawn.y - 4..=drawn.y + 4).map(|y| (Point3D::new(drawn.x, y, drawn.z), 0x134F));
+        let raise = GameCommand::RaiseBarrier {
+            item_type: "FallenRock".to_string(),
+            facet: floor,
+            tiles: row.collect(),
+        };
+        run(&mut state, raise)?;
+        let landing = state.landing(7, leader);
+        assert_ne!(landing, drawn);
+        assert!(
+            state
+                .world
+                .barrier_at(floor, landing.x, landing.y)
+                .is_none()
+        );
+        for tick in 0..20 {
+            state.tick = tick;
+            let beside = Point3D::new(drawn.x + 1, drawn.y, drawn.z);
+            let at = state.arrival(ann, floor, beside, ARRIVAL_SPREAD);
+            assert!(
+                state.world.barrier_at(floor, at.x, at.y).is_none(),
+                "{at:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Wherever a portal of the plaza leads, companions can walk to each other and none is by a nest
 /// (RFC-0045 §3, #257). Tunnels, where the next one may be a few tiles away, and chambers are
 /// tried alike.
@@ -486,8 +528,10 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let plan = cavern::plan().map_err(|e| e.to_string())?;
     let (mut state, _rx, ann, bob) = plaza().await?;
-    for terrain in floor_lands()? {
+    for (terrain, seed) in floor_lands()?.into_iter().zip(FLOOR_SEEDS) {
         state.config.terrain = Some(Arc::clone(&terrain));
+        super::rubble::raise_falls(&mut state, seed)?;
+        let barriers = state.world.barriers(floor);
         let mut tried = [0; 2];
         for leader in 0..200 {
             let landing = state.landing(7, Serial::new(leader));
@@ -503,7 +547,8 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
                 continue;
             }
             let way = |from, to, nodes| {
-                let path = terrain.find_path(floor, from, to, nodes);
+                let barred = |x, y| barriers.contains(&(x, y));
+                let path = terrain.find_path_around(floor, from, to, nodes, barred);
                 path.map(|way| way.is_some()).map_err(|e| e.to_string())
             };
             for tick in 0..4 {
@@ -511,6 +556,7 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
                 let [hers, his] =
                     [ann, bob].map(|who| state.arrival(who, floor, landing, ARRIVAL_SPREAD));
                 for at in [hers, his] {
+                    assert!(!barriers.contains(&(at.x, at.y)), "on a rock at {at:?}");
                     assert!(at.chebyshev_distance(landing) <= ARRIVAL_SPREAD);
                     assert!(
                         !cavern::by_a_nest(at.x, at.y, cavern::CLEAR_OF_NESTS),
@@ -532,7 +578,9 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
 async fn no_arrival_on_the_first_floor_is_cut_off() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let (mut state, _rx, _, _) = plaza().await?;
-    for terrain in floor_lands()? {
+    for (terrain, seed) in floor_lands()?.into_iter().zip(FLOOR_SEEDS) {
+        super::rubble::raise_falls(&mut state, seed)?;
+        let barriers = state.world.barriers(floor);
         let mut walked = std::collections::BTreeSet::from([(FLOOR1_HOME.x, FLOOR1_HOME.y)]);
         let mut ends = vec![FLOOR1_HOME];
         while let Some(from) = ends.pop() {
@@ -545,6 +593,7 @@ async fn no_arrival_on_the_first_floor_is_cut_off() -> Result<(), String> {
                 let step = terrain.resolve_step(floor, from, way);
                 if let uo_data::StepOutcome::Stepped { position, .. } =
                     step.map_err(|e| e.to_string())?
+                    && !barriers.contains(&(position.x, position.y))
                     && walked.insert((position.x, position.y))
                 {
                     ends.push(position);

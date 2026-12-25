@@ -263,6 +263,10 @@ fn clamp_throw_dest(
     };
     let facet = actor_snap.facet;
     let struck = |x, y| world.barrier_at(facet, x, y);
+    let max_range = world.max_throw_range(actor);
+    if actor_snap.pos.chebyshev_distance(dest) > max_range {
+        return Err(CommandRejection::Failed);
+    }
     let Some(terrain) = terrain else {
         let mut before = actor_snap.pos;
         for (x, y) in actor_snap.pos.line_to(dest) {
@@ -278,10 +282,6 @@ fn clamp_throw_dest(
         .dimensions(facet)
         .unwrap_or_else(|| facet.dimensions());
     if dest.x >= width || dest.y >= height {
-        return Err(CommandRejection::Failed);
-    }
-    let max_range = world.max_throw_range(actor);
-    if actor_snap.pos.chebyshev_distance(dest) > max_range {
         return Err(CommandRejection::Failed);
     }
     let mut last_clear = actor_snap.pos;

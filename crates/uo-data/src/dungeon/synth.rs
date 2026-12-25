@@ -17,7 +17,7 @@
 //! `DefaultHasher`). Randomness comes solely from SplitMix64 (`procgen::mix64` / `procgen::hash`)
 //! seeded from `(manifest.manifest_hash(), cycle_seed, echo.echo_hash())`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
@@ -345,7 +345,7 @@ impl SynthesizedDungeon {
         self.narrow_passage_rects.clone()
     }
 
-    /// Where each collapsed opening fell in, in the order of the manifest.
+    /// Where each collapsed opening fell in, in the order of the manifest. No tile comes twice.
     #[must_use]
     pub fn falls(&self) -> Vec<Fall> {
         let fell = |opening: &&ResolvedOpening| opening.state == TunnelState::Collapsed;
@@ -366,7 +366,14 @@ impl SynthesizedDungeon {
             }
         };
         let falls = self.resolved_openings.iter().filter(fell).map(fall);
-        falls.collect()
+        // Where two cross, the tiles they share are of the first.
+        let mut taken = BTreeSet::new();
+        let mut falls: Vec<Fall> = falls.collect();
+        for fall in &mut falls {
+            fall.tiles.retain(|&(x, y, _)| taken.insert((x, y)));
+        }
+        falls.retain(|fall| !fall.tiles.is_empty());
+        falls
     }
 
     /// Active portal coordinates selected for each declared portal zone.

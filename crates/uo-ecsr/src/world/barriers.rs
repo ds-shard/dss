@@ -11,8 +11,8 @@ impl EcsrWorld {
     /// nobody passes over them or sees past them. Returns their serials.
     ///
     /// # Errors
-    /// No tile, a tile off the facet, an unknown item type, or one that is made of nothing and so
-    /// could never be cleared: all before anything changes.
+    /// No tile, a tile off the facet, named twice or barred already, an unknown item type, or one
+    /// that is made of nothing and so could never be cleared: all before anything changes.
     pub fn raise_barrier(
         &mut self,
         item_type: &str,
@@ -30,8 +30,13 @@ impl EcsrWorld {
                 tiles.len()
             )));
         }
+        let mut barred = self.barriers(facet);
         for &(at, _) in tiles {
             self.facet_entity(facet, at)?;
+            if !barred.insert((at.x, at.y)) {
+                let why = format!("{at:?} has a barrier already");
+                return Err(EcsrError::InvalidFact(why));
+            }
         }
         let mut raised = Vec::with_capacity(tiles.len());
         for &(at, graphic) in tiles {
@@ -74,6 +79,10 @@ impl EcsrWorld {
     /// Whether a barrier stands between `from` and `to`, neither of them included.
     #[must_use]
     pub fn barred_between(&self, facet: Facet, from: Point3D, to: Point3D) -> bool {
+        // Asked of every sight line, and most lands have none.
+        if !self.queries.barriers.is_true() {
+            return false;
+        }
         let ends = [(from.x, from.y), (to.x, to.y)];
         let line = from.line_to(to).into_iter();
         let mut between = line.filter(|tile| !ends.contains(tile));
@@ -150,6 +159,7 @@ mod tests {
         for (item_type, tiles) in [
             ("stone_pillar", vec![]),
             ("stone_pillar", vec![(AT, GRAPHIC), (off, GRAPHIC)]),
+            ("stone_pillar", vec![(AT, GRAPHIC), (AT, GRAPHIC)]),
             ("NoSuchThing", vec![(AT, GRAPHIC)]),
             ("Human", vec![(AT, GRAPHIC)]),
         ] {
@@ -157,5 +167,37 @@ mod tests {
             assert!(raised.is_err(), "{item_type} {tiles:?}");
         }
         assert_eq!(world.snapshot(), before);
+        let pillar = |world: &mut EcsrWorld| {
+            world.raise_barrier("stone_pillar", Facet::Felucca, &[(AT, GRAPHIC)])
+        };
+        assert!(pillar(&mut world).is_ok());
+        assert!(pillar(&mut world).is_err(), "one stands there");
+    }
+
+    /// Nobody is pushed or thrown onto a piece either.
+    #[test]
+    fn nobody_is_put_on_a_barrier_by_force() {
+        let mut world = EcsrWorld::new();
+        let ann = walker(&mut world);
+        world.set_body_scale(ann, 250).expect("a giant");
+        let strong = Stats {
+            str_val: 500,
+            ..Stats::default()
+        };
+        world.set_stats(ann, strong).expect("strong");
+        let between = Point3D::new(100, 101, 0);
+        let bob = world.spawn_mobile("Bob", Some("Human"), Facet::Felucca, between, None);
+        let bob = bob.expect("a mobile");
+        world.set_body_scale(bob, 50).expect("a small one");
+        let behind = Point3D::new(100, 102, 0);
+        let shoved = |world: &EcsrWorld| world.validate_shove(ann, bob, Direction::South);
+        assert!(shoved(&world).is_ok(), "{:?}", shoved(&world));
+        let raised = world.raise_barrier("stone_pillar", Facet::Felucca, &[(behind, GRAPHIC)]);
+        raised.expect("raised");
+        assert!(matches!(shoved(&world), Err(EcsrError::Barred(who)) if who == bob));
+        let thrown = world.throw_target(ann, bob, behind, 1);
+        assert!(matches!(thrown, Err(EcsrError::Barred(who)) if who == bob));
+        let aside = Point3D::new(102, 101, 0);
+        assert!(world.throw_target(ann, bob, aside, 1).is_ok());
     }
 }
