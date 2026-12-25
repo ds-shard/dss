@@ -46,7 +46,7 @@ fn stalls(taming: u16, lore: u16, veterinary: u16) -> usize {
 
 /// How a line may name all the animals one left, as [`words::plain`] writes it.
 const ANIMALS: &[&str] = &[
-    "animal", "animais", "bicho", "bichos", "pet", "pets", "animals", "them",
+    "animal", "animais", "bicho", "bichos", "pet", "pets", "animals", "them", "back",
 ];
 
 /// The pet that `text` names to take back: "buscar o Rex" names one, and "quero buscar meus

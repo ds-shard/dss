@@ -86,55 +86,72 @@ impl Request {
     /// What a line said aloud asks for: often nothing, now and then two things.
     pub(crate) fn said(text: &str) -> Vec<Self> {
         let says = |word| words::says(text, word);
-        let want = if words::asks(text) {
-            Want::Price
-        } else {
-            Want::Deal
+        let asks = words::asks(text);
+        // Whoever takes stones for a word tells its price at all but the plain order.
+        let want = |word, of| match words::orders(text, word, of) {
+            true => Want::Deal,
+            false => Want::Price,
         };
         let mut asked = Vec::new();
-        let mut hears = |said: bool, request: Self| {
-            if said {
-                asked.push(request);
-            }
-        };
-        hears(says(Word::Bank), Self::OpenBank);
-        hears(says(Word::Balance), Self::TellBalance);
-        hears(says(Word::Buy), Self::Buy);
+        if says(Word::Bank) {
+            asked.push(Self::OpenBank);
+        }
+        if says(Word::Balance) {
+            asked.push(Self::TellBalance);
+        }
+        if says(Word::Buy) {
+            asked.push(Self::Buy);
+        }
         if let Some((slot, active)) = essences::parse_essence_speech(text) {
-            hears(true, Self::Cast { slot, active });
+            asked.push(Self::Cast { slot, active });
         }
-        hears(says(Word::Evidence), Self::Accuse);
+        if says(Word::Evidence) {
+            asked.push(Self::Accuse);
+        }
         if says(Word::Exchange) {
-            hears(true, Self::Exchange(exchange::want_said(text)));
+            asked.push(Self::Exchange(want(Word::Exchange, exchange::STONES)));
         }
-        hears(says(Word::Sell), Self::Sell);
+        if says(Word::Sell) {
+            asked.push(Self::Sell);
+        }
         if let Some((named, order)) = pets::parse_order(text) {
-            hears(true, Self::Order { named, order });
+            asked.push(Self::Order { named, order });
         }
         if let Some(verb) = physical_verbs::parse_speech(text) {
-            hears(true, Self::Perform(verb));
+            asked.push(Self::Perform(verb));
         }
         if says(Word::Recover) {
-            hears(true, Self::Recover(want));
+            asked.push(Self::Recover(want(Word::Recover, inn_temple::SOUL)));
         } else if says(Word::Remove) {
-            let slot = inn_temple::slot_said(text).filter(|_| want == Want::Deal);
-            hears(true, Self::Remove(slot));
+            let slot = inn_temple::slot_said(text).filter(|_| !asks);
+            asked.push(Self::Remove(slot));
         }
-        hears(says(Word::Repair), Self::Repair);
-        if says(Word::Stable) || (says(Word::Claim) && want == Want::Price) {
-            hears(true, Self::Stable(want));
+        if says(Word::Repair) {
+            asked.push(Self::Repair);
+        }
+        if asks && (says(Word::Stable) || says(Word::Claim)) {
+            asked.push(Self::Stable(Want::Price));
+        } else if says(Word::Stable) {
+            asked.push(Self::Stable(Want::Deal));
         } else if says(Word::Claim) {
             let named = stables::pet_named(text);
-            hears(true, Self::Claim { named });
+            asked.push(Self::Claim { named });
         }
-        hears(says(Word::Rest), Self::Rest);
+        if says(Word::Rest) {
+            asked.push(Self::Rest);
+        }
         if says(Word::Tax) {
-            let pays = says(Word::Pay) && want == Want::Deal;
-            hears(true, Self::Tax(if pays { Want::Deal } else { Want::Price }));
+            asked.push(Self::Tax(want(Word::Pay, taxes::DUES)));
         }
-        hears(says(Word::Offer), Self::Offer(want));
-        hears(says(Word::News), Self::News);
-        hears(says(Word::Help), Self::Help);
+        if says(Word::Offer) {
+            asked.push(Self::Offer(want(Word::Offer, rift::OFFERED)));
+        }
+        if says(Word::News) {
+            asked.push(Self::News);
+        }
+        if says(Word::Help) {
+            asked.push(Self::Help);
+        }
         asked
     }
 

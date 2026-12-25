@@ -33,6 +33,17 @@ use crate::state::ShardState;
 
 /// Magic stones the monument takes to open a rift.
 pub(crate) const OFFERING: u32 = 200;
+/// What an order to offer may name, as `words::plain` writes it.
+pub(crate) const OFFERED: &[&str] = &[
+    "pedra",
+    "pedras",
+    "magicas",
+    "stone",
+    "stones",
+    "magic",
+    "ao",
+    "monumento",
+];
 /// Where the citadel lies on the first floor, and how far from it its visitors arrive (how far
 /// its creatures roam is their `range` in the catalog).
 pub(crate) const CITADEL: Point3D = Point3D::new(2336, 1024, 0);

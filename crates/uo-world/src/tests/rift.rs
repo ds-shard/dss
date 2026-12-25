@@ -97,7 +97,15 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
         .map_err(|e| e.to_string())?;
     state.hear(ann, "What do I offer").await;
     assert_eq!(rift(&state), None, "a question is no offering");
-    state.hear(ann, "I offer my stones").await;
+    for talk in [
+        "A oferenda são 200 pedras",
+        "Vamos esperar o grupo antes da oferenda",
+        "Eu tenho as pedras da oferenda",
+    ] {
+        state.hear(ann, talk).await;
+        assert_eq!(rift(&state), None, "{talk}");
+    }
+    state.hear(ann, "Ofereço minhas pedras!").await;
     let portal = rift(&state).ok_or("the offering opened a rift")?;
     assert_eq!(state.world.item_stack(stones).map(|s| s.amount), Ok(50));
     let citadel = |state: &ShardState, name: &str| {

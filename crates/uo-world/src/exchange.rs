@@ -20,7 +20,6 @@ use crate::loot::{GOLD, gold_coin};
 use crate::requests::Want;
 use crate::state::ShardState;
 use crate::weight;
-use crate::words::{self, Word};
 
 /// How near an `ExchangeBroker` a player must stand to exchange stones.
 pub(crate) const EXCHANGE_RANGE: u16 = 4;
@@ -71,20 +70,10 @@ pub(crate) fn gold_stacks(mut gold: u32, at: Point3D) -> Vec<NewStack> {
     stacks
 }
 
-/// How an order to exchange may name what is exchanged, as [`words::plain`] writes it.
-const STONES: &[&str] = &[
+/// How an order to exchange may name what is exchanged, as `words::plain` writes it.
+pub(crate) const STONES: &[&str] = &[
     "pedra", "pedras", "magica", "magicas", "ouro", "stone", "stones", "magic", "gold", "for",
 ];
-
-/// Whether a line that names the exchange orders it, or only asks. The broker takes every stone at
-/// once: only a line that says nothing else is the order for it.
-pub(crate) fn want_said(text: &str) -> Want {
-    if words::asks(text) || !words::only_says(text, Word::Exchange, STONES) {
-        Want::Price
-    } else {
-        Want::Deal
-    }
-}
 
 impl ShardState {
     /// `broker` converts the exchangeable `MagicStone` stacks in the backpack of `mobile` into gold

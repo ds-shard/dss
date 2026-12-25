@@ -19,6 +19,10 @@ pub(crate) const YEAR_CYCLES: u32 = 360;
 pub(crate) const CROWN: &str = "the Crown of Rafdonia";
 /// How near the collector an explorer must be.
 pub(crate) const COLLECTOR_RANGE: u16 = 4;
+/// What an order to pay may name, as `words::plain` writes it.
+pub(crate) const DUES: &[&str] = &[
+    "imposto", "impostos", "tax", "taxes", "coroa", "da", "crown",
+];
 
 impl ShardState {
     /// The Crown's collective, made the first time it is needed.

@@ -21,6 +21,8 @@ use crate::words::{self, Word};
 pub(crate) const INN_REST_TICKS: u64 = 144_000;
 /// How near the innkeeper or the priest an explorer must be.
 pub(crate) const INN_TEMPLE_RANGE: u16 = 4;
+/// What an order to recover may name, as `words::plain` writes it.
+pub(crate) const SOUL: &[&str] = &["alma", "soul"];
 
 /// The rests being taken: by explorer, the innkeeper and the tick it began.
 #[derive(Debug, Default)]

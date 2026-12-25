@@ -103,14 +103,20 @@ pub(crate) fn says(text: &str, word: Word) -> bool {
     says_one_of(text, word.forms())
 }
 
-/// Whether `text` says `word` and nothing else than who wants it, how politely, and `of` what
-/// (as [`plain`] writes it): "trocar", "Quero trocar minhas pedras, por favor", but not "vou
-/// trocar de arma". Who takes all one has for a word waits for this.
+/// Whether `text` is the order to do `word`, to `of` (as [`plain`] writes it), and nothing more:
+/// "trocar", "Quero trocar minhas pedras, por favor", but not "vou trocar de arma" nor "trocar?".
+/// Whoever takes stones for a word waits for this, and tells its price at anything else.
+pub(crate) fn orders(text: &str, word: Word, of: &[&str]) -> bool {
+    only_says(text, word, of) && !asks(text)
+}
+
+/// Whether `text` says `word` and nothing else than who wants it, how politely, and `of` what.
 pub(crate) fn only_says(text: &str, word: Word, of: &[&str]) -> bool {
     const AROUND: &[&str] = &[
-        "eu", "quero", "queria", "vou", "vim", "gostaria", "de", "por", "favor", "o", "a", "os",
-        "as", "meu", "minha", "meus", "minhas", "todo", "toda", "todos", "todas", "tudo", "i",
-        "want", "to", "would", "like", "please", "the", "my", "all", "ll",
+        "eu", "quero", "queria", "vou", "vim", "gostaria", "preciso", "de", "por", "favor", "o",
+        "a", "os", "as", "me", "meu", "minha", "meus", "minhas", "todo", "toda", "todos", "todas",
+        "tudo", "agora", "i", "want", "need", "to", "would", "like", "please", "the", "my", "all",
+        "ll", "now",
     ];
     let said = split(text);
     let mut asked = false;
@@ -122,15 +128,27 @@ pub(crate) fn only_says(text: &str, word: Word, of: &[&str]) -> bool {
     only && asked
 }
 
-/// What `text` names after `word`, without an article and the marks at its end, as [`plain`]
-/// writes it: "rex" in "Quero buscar o Rex!".
+/// What `text` names after `word`, without what stands before a name and after it, as [`plain`]
+/// writes it: "rex" in "Quero buscar o meu Rex, por favor!".
 pub(crate) fn named_after(text: &str, word: Word) -> Option<String> {
     let text = plain(text);
     let mut said = text.split_whitespace();
     said.find(|said| says(said, word))?;
     let name = said.collect::<Vec<_>>().join(" ");
-    let name = name.trim_end_matches(|c: char| !c.is_alphanumeric());
+    let marks = |c: char| !c.is_alphanumeric();
+    let mut name = name.trim_end_matches(marks);
+    while let Some(shorter) = ["por favor", "please", "agora", "now"]
+        .iter()
+        .find_map(|polite| name.strip_suffix(polite))
+        .filter(|shorter| shorter.is_empty() || shorter.ends_with(marks))
+    {
+        name = shorter.trim_end_matches(marks);
+    }
     let name = without_article(name);
+    let name = ["meu ", "minha ", "my "]
+        .iter()
+        .find_map(|mine| name.strip_prefix(mine))
+        .unwrap_or(name);
     (!name.is_empty()).then(|| name.to_string())
 }
 
@@ -275,7 +293,7 @@ mod tests {
 
     #[test]
     fn an_order_for_all_one_has_says_nothing_else() {
-        let order = |text| only_says(text, Word::Exchange, &["pedras", "magicas", "stones"]);
+        let order = |text| orders(text, Word::Exchange, &["pedras", "magicas", "stones"]);
         for said in [
             "trocar",
             "Trocar!",
@@ -289,6 +307,8 @@ mod tests {
             "vou trocar de arma",
             "preciso trocar de roupa",
             "boa troca",
+            "trocar?",
+            "nunca trocar",
             "pedras",
             "",
         ] {
@@ -301,6 +321,10 @@ mod tests {
         let named = |text| named_after(text, Word::Claim);
         for (said, name) in [
             ("buscar o Rex", Some("rex")),
+            ("Buscar o Rex, por favor!", Some("rex")),
+            ("buscar a minha égua agora", Some("egua")),
+            ("buscar a Lagora", Some("lagora")),
+            ("buscar, por favor", None),
             ("Quero buscar a Égua Preta!", Some("egua preta")),
             ("claim pack horse", Some("pack horse")),
             ("buscar", None),
