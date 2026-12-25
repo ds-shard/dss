@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
 - **Amends:** [RFC-0019](0019-creatures-that-wander.md) §3 (a spawn rule may name the poison its creatures carry)
-- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (no built-in creatures), [RFC-0036](0036-clients-served.md) §1 (the shard serves clients from 7.0.18, so poison is shown only with `0x17`), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§2: poison knocks an explorer out, as a blow does)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (no built-in creatures), [RFC-0036](0036-clients-served.md) §1 (the shard serves clients from 7.0.18, so poison is shown only with `0x17`), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§2: poison knocks an explorer out, as a blow does), [RFC-0053](0053-a-name-is-only-text.md) §6 (§5: a potion's strength goes by its item type)
 - **Owner:** `uo-world` (the poison planner, potions, bars and flags in packets), `uo-ecsr` (`Poisoned`, `Poison`, `PoisonDamage`, `CurePoison`), `uo-db` (storage, `CommandKind` 270 to 272), `uo-protocol` (`0x17`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0023 (combat, death, regeneration), RFC-0027 (the law)
 
@@ -55,6 +55,8 @@ Clients before `7.0.0.0` read poison from mobile flag `0x04` (`MobileFlags::with
 ### 5. Poison and cure potions
 
 Both kinds share one graphic across strengths (cure `0x0F07`, poison `0x0F0A`), so the strength goes by the first word of the item's name, as the client shows it: "lesser", "greater", "deadly", or none for the regular one. Drinking needs a free hand, like the other potions.
+
+> Amended by [RFC-0053](0053-a-name-is-only-text.md) §6: the strength goes by what the item type starts with (`Lesser`, `Greater`, `Deadly`), never by the name.
 
 - A poison potion is drunk and poisons its drinker at its strength (lesser 0, regular 1, greater 2, deadly 3), through `Poison` with the drinker as actor. The bottle is used even when a stronger poison refuses it.
 - A cure potion is refused with "You are not poisoned." when there is nothing to cure. Otherwise the bottle is used and it cures by ModernUO's chances, rolled before the command: "You feel cured of poison!" and sound `0x1E0`, or "That potion was not strong enough to cure your ailment!".

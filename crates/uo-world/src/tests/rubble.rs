@@ -79,6 +79,7 @@ fn step_east(state: &mut ShardState, mobile: Serial) -> Result<(), String> {
 fn wolf(state: &mut ShardState, at: Point3D) -> Result<Serial, String> {
     let wolf = GameCommand::SpawnCreature {
         name: "a wolf".to_string(),
+        key: Some(RuleKey::of("wolf")),
         body: 0x00E1,
         hue: 0,
         facet: HERE,

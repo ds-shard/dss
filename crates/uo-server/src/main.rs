@@ -4,6 +4,7 @@
 //! The config file is `--config <file>` or, when present, `uo-server.toml` in the working
 //! directory (see `uo-server.example.toml`). Relative paths in it resolve against its directory.
 
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::io::{self, BufRead};
@@ -21,10 +22,10 @@ use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Layer, Point3D};
 use uo_world::{
     Branch, CreatureFile, CreatureSpawn, GuardedArea, ItemPlacement, ItemType, MAX_WARES,
-    MetricsLine, NpcRole, NpcSpawn, Purchase, Retention, Season, SeedAccount, ShardConfig,
+    MetricsLine, NpcRole, NpcSpawn, Purchase, Retention, RuleKey, Season, SeedAccount, ShardConfig,
     ShardMetrics, SkyConfig, TimelineStart, Ware, WornLook, add_account, branches, default_outfit,
     is_shards_own_type, is_valid_prefab_name, lay_map_edits, open_rafdonia, replay_op_log,
-    replay_op_log_from, reset_password, spawn_shard, world_at_tick,
+    replay_op_log_from, required_rule_key, reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -255,6 +256,8 @@ impl GroundItems {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GuardedFile {
+    /// What the shard knows the town by (RFC-0053). Areas of one town share it.
+    key: Option<String>,
     name: String,
     /// Map id (`0` Felucca to `5` Ter Mur).
     #[serde(default)]
@@ -279,6 +282,7 @@ impl GuardedFile {
             ));
         }
         Ok(GuardedArea {
+            key: required_rule_key("guarded", &self.name, self.key.as_deref())?,
             name: self.name,
             facet,
             x1: self.x1,
@@ -293,6 +297,8 @@ impl GuardedFile {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NpcFile {
+    /// What the shard knows whoever keeps the post by (RFC-0053).
+    key: Option<String>,
     name: String,
     /// Shown after the name; defaults to the role's (`"the banker"`).
     title: Option<String>,
@@ -377,6 +383,7 @@ const fn two() -> u8 {
 
 impl NpcFile {
     fn into_spawn(self) -> Result<NpcSpawn, String> {
+        let key = required_rule_key("npcs", &self.name, self.key.as_deref())?;
         let facet = Facet::from_id(self.facet)
             .ok_or_else(|| format!("npcs {:?}: unknown facet {}", self.name, self.facet))?;
         let (width, height) = facet.dimensions();
@@ -487,6 +494,7 @@ impl NpcFile {
         };
         Ok(NpcSpawn {
             name,
+            key,
             role,
             body: self.body,
             hue: self.hue,
@@ -500,6 +508,24 @@ impl NpcFile {
     }
 }
 
+/// Fails when two entries of `table` share their key, facet and tile: the shard could not tell
+/// whose is whose.
+fn apart<'a>(
+    table: &str,
+    entries: impl Iterator<Item = (&'a RuleKey, Facet, Point3D)>,
+) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    for (key, facet, at) in entries {
+        if !seen.insert((key, facet.id(), at.x, at.y)) {
+            return Err(format!(
+                "{table}: two with the key \"{key}\" at ({}, {}); give each its own",
+                at.x, at.y
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl FileConfig {
     fn parse(text: &str, base_dir: &Path) -> Result<Self, String> {
         let mut cfg: Self = toml::from_str(text).map_err(|e| e.to_string())?;
@@ -510,6 +536,8 @@ impl FileConfig {
             .into_iter()
             .map(CreatureFile::into_spawn)
             .collect::<Result<_, _>>()?;
+        let homes = cfg.creature_spawns.iter();
+        apart("creatures", homes.map(|it| (&it.key, it.facet, it.home)))?;
         cfg.guarded_areas = std::mem::take(&mut cfg.guarded)
             .into_iter()
             .map(GuardedFile::into_area)
@@ -518,6 +546,8 @@ impl FileConfig {
             .into_iter()
             .map(NpcFile::into_spawn)
             .collect::<Result<_, _>>()?;
+        let posts = cfg.npc_spawns.iter();
+        apart("npcs", posts.map(|it| (&it.key, it.facet, it.home)))?;
         cfg.ground_items = GroundItems::parse(
             std::mem::take(&mut cfg.item_types),
             std::mem::take(&mut cfg.items),

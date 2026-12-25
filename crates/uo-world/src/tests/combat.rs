@@ -166,6 +166,7 @@ async fn a_healer_resurrects_a_ghost_nearby() -> Result<(), String> {
     let (facet, spawn) = config.spawn;
     config.npcs = vec![NpcSpawn {
         name: "Hal the healer".to_string(),
+        key: RuleKey::of("hal_the_healer"),
         role: Some(NpcRole::Healer),
         body: 0x0190,
         hue: 0x83EA,

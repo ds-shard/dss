@@ -21,7 +21,7 @@
 //! ([`crate::catalog`]), which marks what is still a placeholder. The citadel's hall is
 //! `data/floors/bloody_citadel.toml`, laid by `floor1::map`.
 
-use uo_ecsr::{Creature, FIXED_WEIGHT, GameCommand, MobileSnapshot, PortalKind};
+use uo_ecsr::{Creature, FIXED_WEIGHT, GameCommand, MobileSnapshot, PortalKind, RuleKey};
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::catalog::{Place, catalog};
@@ -55,11 +55,11 @@ const MONUMENT_RANGE: u16 = 3;
 /// Item type and art of the monument.
 pub(crate) const MONUMENT: &str = "RiftMonument";
 const MONUMENT_GRAPHIC: u16 = 0x1184;
-/// The citadel's creatures, by the names the catalog gives them: the knights and the guardian,
+/// The citadel's creatures, by the keys the catalog gives them: the knights and the guardian,
 /// whose death closes the rift. Every one of them rises on the tick its rift opens (the catalog
 /// refuses a citadel larger than a tick raises).
-pub(crate) const KNIGHT: &str = "a blood knight";
-pub(crate) const GUARDIAN: &str = "the Bloody Castellan";
+pub(crate) const KNIGHT: &str = "blood_knight";
+pub(crate) const GUARDIAN: &str = "bloody_castellan";
 /// The guardian's essence, defined in the catalog. Its corpse holds the only mithril of
 /// Rafdonia, which no vein holds ([`crate::veins`]).
 pub(crate) const GUARDIAN_ESSENCE: &str = "Essence_Castellan_Red";
@@ -229,14 +229,15 @@ impl ShardState {
         fallen: &MobileSnapshot,
         learners: &[Serial],
     ) {
-        if !of_the_citadel(creature) || fallen.name != GUARDIAN {
+        let guardian = fallen.rule_key.as_ref().map(RuleKey::as_str) == Some(GUARDIAN);
+        if !of_the_citadel(creature) || !guardian {
             return;
         }
         if let Some(kind) = catalog().essence(GUARDIAN_ESSENCE) {
             if self.world.prefab_definition(GUARDIAN_ESSENCE).is_none() {
                 let _ = self.apply_command(kind.define());
             }
-            self.count_kills(learners, GUARDIAN, GUARDIAN_ESSENCE, kind.props.grade)
+            self.count_kills(learners, &fallen.name, GUARDIAN_ESSENCE, kind.props.grade)
                 .await;
         }
         if let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {

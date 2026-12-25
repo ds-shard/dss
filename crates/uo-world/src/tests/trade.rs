@@ -867,6 +867,7 @@ async fn a_banker_keeps_the_gold_of_a_player_in_its_bank_box() -> Result<(), Str
     }];
     cfg.npcs = vec![NpcSpawn {
         name: "Ada the banker".to_string(),
+        key: RuleKey::of("ada_the_banker"),
         role: Some(NpcRole::Banker),
         body: 0x0191,
         hue: 0x83EA,
@@ -1043,6 +1044,7 @@ async fn a_vendor_sells_its_stock_for_gold_from_the_backpack() -> Result<(), Str
     };
     cfg.npcs = vec![NpcSpawn {
         name: "Bram the provisioner".to_string(),
+        key: RuleKey::of("bram_the_provisioner"),
         role: Some(NpcRole::Vendor),
         body: 0x0190,
         hue: 0x83EA,

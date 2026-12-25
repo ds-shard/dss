@@ -182,6 +182,7 @@ async fn two_companions_clear_a_corpse_and_come_back_together() -> Result<(), St
         .ok_or("the goblin rule")?;
     let spawn = GameCommand::SpawnCreature {
         name: rule.name,
+        key: Some(rule.key),
         body: rule.body,
         hue: rule.hue,
         facet: here.facet,
@@ -436,6 +437,7 @@ async fn whoever_wakes_by_itself_is_seen_to_get_up() -> Result<(), String> {
             let (facet, at) = state.config.spawn;
             let horse = GameCommand::SpawnCreature {
                 name: "a horse".to_string(),
+                key: Some(RuleKey::of("horse")),
                 body: 0x00C8,
                 hue: 0,
                 facet,
@@ -498,6 +500,7 @@ async fn a_party_loots_whoever_lets_it() -> Result<(), String> {
         &mut state,
         GameCommand::SpawnCreature {
             name: "a rabbit".to_string(),
+            key: Some(RuleKey::of("rabbit")),
             body: 0x00CD,
             hue: 0,
             facet,

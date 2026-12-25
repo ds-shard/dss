@@ -4,11 +4,11 @@
 //!
 //! An NPC is a creature that wanders like a calm one, spawned by [`GameCommand::SpawnNpc`]
 //! with yellow notoriety. What it does for players (its [`NpcRole`]) is the shard's config, not
-//! world state: the shard finds an NPC's rule by its name, facet and home tile, the way the
-//! creature spawner counts its creatures.
+//! world state: the shard finds an NPC's rule by its key, facet and home tile (RFC-0053), the way
+//! the creature spawner counts its creatures.
 
 use uo_data::ClientData;
-use uo_ecsr::{EcsrWorld, GameCommand, WornLook};
+use uo_ecsr::{Creature, EcsrWorld, GameCommand, MobileSnapshot, RuleKey, WornLook};
 use uo_types::{Facet, Layer, Notoriety, Point3D, Serial};
 
 use crate::creatures::snapped;
@@ -87,8 +87,11 @@ impl NpcRole {
 /// A person the shard keeps at its post.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NpcSpawn {
-    /// Name, title included (`"Ada the banker"`).
+    /// Name, title included (`"Ada the banker"`). Text only: no rule reads it.
     pub name: String,
+    /// What the shard knows whoever keeps this post by (RFC-0053). Two posts may share one, unless
+    /// they share their tile too.
+    pub key: RuleKey,
     /// What it does for players; `None` for a townsperson who only stands around.
     pub role: Option<NpcRole>,
     /// Body graphic (`0x0190` a man, `0x0191` a woman).
@@ -147,7 +150,7 @@ pub fn default_outfit(body: u16) -> Vec<WornLook> {
 }
 
 /// The [`GameCommand::SpawnNpc`]s that bring back every person missing from its post: one
-/// whose name, facet and home tile no living NPC has. A post with no place to stand spawns
+/// whose key, facet and home tile no living NPC has. A post with no place to stand spawns
 /// nobody.
 pub(crate) fn spawn_commands(
     world: &EcsrWorld,
@@ -165,6 +168,7 @@ pub(crate) fn spawn_commands(
             let home = snapped(terrain, npc.facet, npc.home);
             GameCommand::SpawnNpc {
                 name: npc.name.clone(),
+                key: Some(npc.key.clone()),
                 body: npc.body,
                 hue: npc.hue,
                 facet: npc.facet,
@@ -177,20 +181,31 @@ pub(crate) fn spawn_commands(
         .collect()
 }
 
+impl NpcSpawn {
+    /// Whether `mobile`, a `creature`, is a person of the shard with this post.
+    pub(crate) fn is_the_post_of(&self, creature: &Creature, mobile: &MobileSnapshot) -> bool {
+        mobile.notoriety == Notoriety::Invulnerable
+            && (creature.home.x, creature.home.y) == (self.home.x, self.home.y)
+            && mobile.facet == self.facet
+    }
+
+    /// Whether `mobile`, a `creature`, is the one who keeps this post, whatever it is called.
+    fn is_kept_by(&self, creature: &Creature, mobile: &MobileSnapshot) -> bool {
+        self.is_the_post_of(creature, mobile) && mobile.rule_key.as_ref() == Some(&self.key)
+    }
+}
+
 /// The living NPC that keeps `npc`'s post, if any.
 fn at_post(world: &EcsrWorld, npc: &NpcSpawn) -> Option<Serial> {
-    world
-        .creatures()
-        .into_iter()
-        .find(|&(serial, creature)| {
-            (creature.home.x, creature.home.y) == (npc.home.x, npc.home.y)
-                && world.mobile_snapshot(serial).is_ok_and(|snapshot| {
-                    snapshot.notoriety == Notoriety::Invulnerable
-                        && snapshot.facet == npc.facet
-                        && snapshot.name == npc.name
-                })
-        })
-        .map(|(serial, _)| serial)
+    let mut creatures = world.creatures().into_iter();
+    let keeper = creatures.find(|(serial, creature)| {
+        // Most creatures have their home elsewhere, and a look at each of them costs more.
+        (creature.home.x, creature.home.y) == (npc.home.x, npc.home.y)
+            && world
+                .mobile_snapshot(*serial)
+                .is_ok_and(|mobile| npc.is_kept_by(creature, &mobile))
+    });
+    keeper.map(|(serial, _)| serial)
 }
 
 /// The rule of `mobile` among `npcs`, when it is an NPC at one of their posts.
@@ -219,14 +234,8 @@ pub(crate) fn at_their_posts(world: &EcsrWorld, npcs: &[NpcSpawn]) -> Vec<(Seria
 pub(crate) fn index_of(world: &EcsrWorld, npcs: &[NpcSpawn], mobile: Serial) -> Option<usize> {
     let creature = world.creature(mobile)?;
     let snapshot = world.mobile_snapshot(mobile).ok()?;
-    if snapshot.notoriety != Notoriety::Invulnerable {
-        return None;
-    }
-    npcs.iter().position(|npc| {
-        (npc.home.x, npc.home.y) == (creature.home.x, creature.home.y)
-            && npc.facet == snapshot.facet
-            && npc.name == snapshot.name
-    })
+    npcs.iter()
+        .position(|npc| npc.is_kept_by(&creature, &snapshot))
 }
 
 /// The NPCs with `role` within `range` tiles of `pos`, nearest first.

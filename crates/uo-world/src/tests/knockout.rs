@@ -78,6 +78,7 @@ fn spawn(state: &mut ShardState, name: &str, at: Point3D) -> Result<Serial, Stri
     state
         .apply_command(GameCommand::SpawnCreature {
             name: name.to_string(),
+            key: Some(key_of(name)),
             body: 0x0190,
             hue: 0,
             facet: Facet::Felucca,
@@ -331,6 +332,7 @@ async fn floor_one_creatures_leave_magic_stones() -> Result<(), String> {
     let goblin = state
         .apply_command(GameCommand::SpawnCreature {
             name: rule.name.clone(),
+            key: Some(rule.key.clone()),
             body: rule.body,
             hue: rule.hue,
             facet: rule.facet,
@@ -836,6 +838,7 @@ async fn the_fallen_do_nothing_of_their_own_will() -> Result<(), String> {
         &mut state,
         GameCommand::SpawnCreature {
             name: "a horse".to_string(),
+            key: Some(RuleKey::of("horse")),
             body: 0x00C8,
             hue: 0,
             facet,
@@ -1232,6 +1235,7 @@ async fn the_fallen_do_not_load_their_pack_animal() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let horse = GameCommand::SpawnCreature {
         name: "a pack horse".to_string(),
+        key: Some(RuleKey::of("pack_horse")),
         body: 0x0123,
         hue: 0,
         facet: here.facet,

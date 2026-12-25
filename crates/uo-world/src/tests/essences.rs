@@ -30,6 +30,7 @@ async fn essences_replay_without_divergence() -> Result<(), String> {
         &mut state,
         GameCommand::SpawnCreature {
             name: "an explorer".to_string(),
+            key: None,
             body: 0x0190,
             hue: 0,
             facet: Facet::Felucca,
@@ -183,6 +184,7 @@ async fn floor1_essence_combat_loop_casts_effects_interrupts_and_replays() -> Re
     let gob = state
         .apply_command(GameCommand::SpawnCreature {
             name: "a goblin".to_string(),
+            key: Some(RuleKey::of("goblin")),
             body: 0x0011,
             hue: 0,
             facet: floor1,
@@ -526,6 +528,7 @@ async fn killing_a_players_pet_with_one_cast_is_a_crime() -> Result<(), String> 
         &mut state,
         GameCommand::SpawnCreature {
             name: "a dog".to_string(),
+            key: Some(RuleKey::of("dog")),
             body: 0x00D9,
             hue: 0,
             facet,
@@ -614,6 +617,7 @@ async fn whoever_an_essence_strikes_recovers_and_a_creature_fights_back() -> Res
     let gob = state
         .apply_command(GameCommand::SpawnCreature {
             name: "a goblin".to_string(),
+            key: Some(RuleKey::of("goblin")),
             body: 0x0011,
             hue: 0,
             facet,
@@ -818,6 +822,7 @@ fn goblin(state: &mut ShardState, hits: u16) -> Result<Serial, String> {
     let at = Point3D::new(home.x + 1, home.y, home.z);
     let spawn = GameCommand::SpawnCreature {
         name: "a goblin".to_string(),
+        key: Some(RuleKey::of("goblin")),
         body: 0x0011,
         hue: 0,
         facet: uo_ecsr::floor_facet(1).ok_or("floor 1")?,
@@ -1683,6 +1688,7 @@ async fn corpses_leave_stones_of_a_grade() -> Result<(), String> {
     let stands = state.world.mobile_snapshot(first);
     let stands = stands.map_err(|e| e.to_string())?;
     state.config.creatures = vec![crate::CreatureSpawn {
+        key: key_of(&stands.name),
         name: stands.name,
         body: stands.body,
         hue: 0,

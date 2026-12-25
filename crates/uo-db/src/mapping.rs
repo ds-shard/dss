@@ -35,6 +35,7 @@ mod explorers;
 mod labyrinth;
 mod mirror;
 mod relations;
+mod rule_keys;
 mod tales;
 
 use body_scale::{BodyScaleJson, NarrowPassageJson, OpeningJson, SpaceJson};
@@ -51,6 +52,8 @@ pub(crate) use relations::{
     decode_relation_data, decode_relation_payload_text, encode_relation_data,
     encode_relation_payload_text,
 };
+use rule_keys::RuleKeyJson;
+pub(crate) use rule_keys::parse as parse_rule_key;
 use tales::TaleJson;
 
 /// Defines both directions of a `uo-types` enum's storage names.
@@ -1344,6 +1347,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Hidden(value) => encode::<HiddenJson>(value),
         SnapshotComponent::PetOrder(value) => encode::<PetOrderJson>(value),
         SnapshotComponent::WildName(value) => encode::<WildNameJson>(value),
+        SnapshotComponent::RuleKey(value) => encode::<RuleKeyJson>(value),
         SnapshotComponent::Poisoned(value) => encode::<PoisonedJson>(value),
         SnapshotComponent::MiasmaProtection(v) => encode::<MiasmaProtectionJson>(v),
         SnapshotComponent::Barrier(v) => encode::<BarrierJson>(v),
@@ -1427,6 +1431,7 @@ pub(crate) fn decode_component(
         "Hidden" => decode::<HiddenJson>(json, context).map(SnapshotComponent::Hidden),
         "PetOrder" => decode::<PetOrderJson>(json, context).map(SnapshotComponent::PetOrder),
         "WildName" => decode::<WildNameJson>(json, context).map(SnapshotComponent::WildName),
+        "RuleKey" => decode::<RuleKeyJson>(json, context).map(SnapshotComponent::RuleKey),
         "Poisoned" => decode::<PoisonedJson>(json, context).map(SnapshotComponent::Poisoned),
         "Barrier" => decode::<BarrierJson>(json, context).map(SnapshotComponent::Barrier),
         "Space" => decode::<SpaceJson>(json, context).map(SnapshotComponent::Space),

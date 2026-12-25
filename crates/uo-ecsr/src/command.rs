@@ -12,7 +12,7 @@ use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
 use crate::components::{
     CollectiveRole, CreatureStats, CrisisStage, EssenceColor, EssenceProps, MarkKind,
-    MaterialProps, MindTier, PetOrder, Stats, StimulusKind, Temper,
+    MaterialProps, MindTier, PetOrder, RuleKey, Stats, StimulusKind, Temper,
 };
 use crate::snapshot::RelationKind;
 
@@ -256,6 +256,8 @@ pub enum GameCommand {
     SpawnCreature {
         /// Name shown when the creature is clicked.
         name: String,
+        /// What the shard's rules know it by (`"goblin"`, RFC-0053). `None` for a town guard, and for creatures logged before.
+        key: Option<RuleKey>,
         /// Body graphic.
         body: u16,
         /// Body hue.
@@ -280,6 +282,8 @@ pub enum GameCommand {
     SpawnNpc {
         /// Name shown when the person is clicked, title included (`"Ada the banker"`).
         name: String,
+        /// What the shard's rules know it by (`"banker"`, RFC-0053). `None` for people logged before.
+        key: Option<RuleKey>,
         /// Body graphic (`0x0190` a man, `0x0191` a woman).
         body: u16,
         /// Skin hue.
@@ -1245,6 +1249,14 @@ pub enum GameCommand {
         /// Source op-log row id (`ops.id`).
         source_op_id: i64,
     },
+    /// The shard's rules know `entity` by `key` from now on (`CommandKind = 370`, RFC-0053): a
+    /// collective the shard just made, or whoever a save from before the keys holds.
+    SetRuleKey {
+        /// A creature, a townsperson or a collective.
+        entity: Serial,
+        /// What the rules know it by.
+        key: RuleKey,
+    },
     /// Sets a mobile's [`BodyScale`](crate::BodyScale) percentage, clamped to `50..=250`
     /// (`CommandKind = 350`, RFC-0041 §1).
     SetBodyScale {
@@ -1552,6 +1564,7 @@ impl GameCommand {
             | Self::SetNarrowPassages { .. }
             | Self::RaiseBarrier { .. }
             | Self::SetFloorPlan { .. }
+            | Self::SetRuleKey { .. }
             | Self::DefineEssence { .. }
             | Self::DefineMagicStone { .. }
             | Self::SpawnEssenceDrop { .. }

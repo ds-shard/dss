@@ -324,6 +324,7 @@ async fn ones_pet_is_known_in_the_dark() -> Result<(), String> {
     let at = Point3D::new(PLAZA.x, PLAZA.y + 13, PLAZA.z);
     let horse = GameCommand::SpawnCreature {
         name: "a horse".to_string(),
+        key: Some(RuleKey::of("horse")),
         body: 0x00C8,
         hue: 0,
         facet: Facet::Felucca,

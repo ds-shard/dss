@@ -637,6 +637,7 @@ fn keeper(state: &ShardState, name: &str, role: NpcRole, dy: u16) -> NpcSpawn {
     let (facet, at) = state.config.spawn;
     NpcSpawn {
         name: name.to_string(),
+        key: key_of(name),
         role: Some(role),
         body: 0x0190,
         hue: 0x83EA,
@@ -805,6 +806,7 @@ async fn an_essence_a_kill_leaves_is_shown() -> Result<(), String> {
             &mut state,
             GameCommand::SpawnCreature {
                 name: "a goblin".to_string(),
+                key: Some(RuleKey::of("goblin")),
                 body: 0x0004,
                 hue: 0,
                 facet: floor,
@@ -878,6 +880,7 @@ async fn following_pets_go_through_the_portal_and_come_back() -> Result<(), Stri
         state
             .apply_command(GameCommand::SpawnCreature {
                 name: name.to_string(),
+                key: Some(key_of(name)),
                 body: 0x00C8,
                 hue: 0,
                 facet,
@@ -974,6 +977,7 @@ pub(super) fn pet_left_at(
 ) -> Result<Serial, String> {
     let horse = GameCommand::SpawnCreature {
         name: "a horse".to_string(),
+        key: Some(RuleKey::of("horse")),
         body: 0x00C8,
         hue: 0,
         facet,

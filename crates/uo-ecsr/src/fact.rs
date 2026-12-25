@@ -15,6 +15,8 @@ use crate::snapshot::{SnapshotComponent, SnapshotRelation};
 pub enum ComponentKind {
     /// Display name.
     Name,
+    /// What the shard's rules know it by (RFC-0053).
+    RuleKey,
     /// 3D tile position.
     Position,
     /// Facing direction and running state.
@@ -123,8 +125,9 @@ pub enum ComponentKind {
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 54] = [
         Self::Name,
+        Self::RuleKey,
         Self::Position,
         Self::Facing,
         Self::Body,
@@ -184,6 +187,7 @@ impl ComponentKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Name => "Name",
+            Self::RuleKey => "RuleKey",
             Self::Position => "Position",
             Self::Facing => "Facing",
             Self::Body => "Body",
@@ -323,6 +327,7 @@ impl SnapshotComponent {
     pub const fn kind(&self) -> ComponentKind {
         match self {
             Self::Name(_) => ComponentKind::Name,
+            Self::RuleKey(_) => ComponentKind::RuleKey,
             Self::Position(_) => ComponentKind::Position,
             Self::Facing(_) => ComponentKind::Facing,
             Self::Body(_) => ComponentKind::Body,

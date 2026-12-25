@@ -5,7 +5,7 @@
 //! real day for 30 days. A player who stays away owes nothing more. The tax is Clara's (250
 //! stones, 2026-12-21); the grace month and what happens to a debt left unpaid come later.
 
-use uo_ecsr::GameCommand;
+use uo_ecsr::{GameCommand, RuleKey};
 use uo_types::Serial;
 
 use crate::npcs::{self, NpcRole};
@@ -15,26 +15,21 @@ use crate::state::ShardState;
 pub(crate) const ANNUAL_TAX: u32 = 250;
 /// Cycles entered that make a residence year.
 pub(crate) const YEAR_CYCLES: u32 = 360;
-/// Name of the polity that taxes.
+/// The kind of the collective that taxes, and its name.
+pub(crate) const POLITY: &str = "polity";
 pub(crate) const CROWN: &str = "the Crown of Rafdonia";
+/// What the rules know the Crown by (RFC-0053).
+pub(crate) fn crown_key() -> RuleKey {
+    RuleKey::of("crown")
+}
+
 /// How near the collector an explorer must be.
 const COLLECTOR_RANGE: u16 = 4;
 
 impl ShardState {
     /// The Crown's collective, made the first time it is needed.
     pub(crate) fn crown(&mut self) -> Option<Serial> {
-        let found = self.world.collectives().into_iter().find(|(serial, c)| {
-            c.kind == "polity" && self.world.entity_name(*serial).as_deref() == Some(CROWN)
-        });
-        if let Some((serial, _)) = found {
-            return Some(serial);
-        }
-        self.apply_command(GameCommand::SpawnCollective {
-            name: CROWN.to_string(),
-            kind: "polity".to_string(),
-        })
-        .ok()
-        .flatten()
+        self.collective_of(POLITY, crown_key(), CROWN)
     }
 
     /// After `explorer` went into a cycle: a residence year over, the Crown assesses its tax.

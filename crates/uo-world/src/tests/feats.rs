@@ -40,6 +40,7 @@ async fn slays(state: &mut ShardState, killer: Serial, name: &str) -> Result<(),
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let spawn = GameCommand::SpawnCreature {
         name: name.to_string(),
+        key: Some(key_of(name)),
         body: 0x0011,
         hue: 0,
         facet: floor,
@@ -61,6 +62,7 @@ pub(super) fn fells(state: &mut ShardState, mobile: Serial, name: &str) -> Resul
     let (facet, at) = state.world.entity_placement(mobile).ok_or("a place")?;
     let spawn = GameCommand::SpawnCreature {
         name: name.to_string(),
+        key: Some(key_of(name)),
         body: 0x0099,
         hue: 0,
         facet,
@@ -264,6 +266,7 @@ async fn the_castellan_and_a_tenth_kill_are_worth_experience() -> Result<(), Str
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let spawn = GameCommand::SpawnCreature {
         name: crate::rift::GUARDIAN.to_string(),
+        key: Some(RuleKey::of(crate::rift::GUARDIAN)),
         body: 0x0018,
         hue: 0,
         facet: floor,
@@ -302,6 +305,7 @@ async fn a_kill_counts_for_the_party_that_fought() -> Result<(), String> {
     let raise = |state: &mut ShardState, name: &str| {
         let spawn = GameCommand::SpawnCreature {
             name: name.to_string(),
+            key: Some(key_of(name)),
             body: 0x0011,
             hue: 0,
             facet: floor,

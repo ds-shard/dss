@@ -1,11 +1,12 @@
 //! What the townsfolk tell each other and the players (RFC-0038 §7).
 
 use uo_db::WorldDb;
-use uo_ecsr::{CONVICTION, CollectiveRole, GameCommand, Said, Stance, TaleKind};
+use uo_ecsr::{CONVICTION, CollectiveRole, GameCommand, RuleKey, Said, Stance, TaleKind};
 use uo_net::{NetCommand, SessionId};
 use uo_protocol::ServerPacket;
 use uo_types::{Facet, Notoriety, Point3D, Serial};
 
+use super::key_of;
 use super::law::{PLAZA, law_shard, spawn_player};
 use crate::command::CommandRules;
 use crate::gossip::GOSSIP_TICKS;
@@ -30,6 +31,7 @@ pub(super) fn town_of(
         .iter()
         .map(|&(name, role, home)| NpcSpawn {
             name: name.to_string(),
+            key: key_of(name),
             role,
             body: 0x0190,
             hue: 0x83EA,
@@ -372,6 +374,7 @@ async fn two_towns_are_told_apart_by_their_guarded_areas() -> Result<(), String>
     )?;
     state.config.guarded = vec![GuardedArea {
         name: "Northgate".to_string(),
+        key: RuleKey::of("northgate"),
         facet: Facet::Felucca,
         x1: there.x - 5,
         y1: there.y - 5,

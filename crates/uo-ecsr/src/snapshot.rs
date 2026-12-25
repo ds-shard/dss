@@ -15,8 +15,8 @@ use crate::components::{
     EssenceDrop, EssenceProps, ExecuteCooldown, ExplorerProgress, Facing, FloorRule, FragmentStone,
     Hidden, Hue, Hunger, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState,
     MiasmaProtection, Mind, MirrorSpirit, Murders, Name, NarrowPassage, Opening, Permadead,
-    PetOrder, PlayerCharacter, Poisoned, PortalGate, Position, Skills, Space, StatLocks, Stats,
-    TerrainMark, Vitals, WarMode, Weight, WildName,
+    PetOrder, PlayerCharacter, Poisoned, PortalGate, Position, RuleKey, Skills, Space, StatLocks,
+    Stats, TerrainMark, Vitals, WarMode, Weight, WildName,
 };
 use crate::tales::{Holding, Tale};
 
@@ -28,6 +28,8 @@ pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
 pub enum SnapshotComponent {
     /// Display name.
     Name(Name),
+    /// What the shard's rules know it by (RFC-0053).
+    RuleKey(RuleKey),
     /// 3D tile position.
     Position(Position),
     /// Facing direction and running state.
