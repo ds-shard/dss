@@ -118,7 +118,8 @@ impl ShardState {
                 let terrain = self.config.terrain.as_deref();
                 let ground = |(at, graphic)| (snapped(terrain, facet, at), graphic);
                 let tiles = tiles.into_iter().map(ground).collect();
-                // Refused only without a tile, or with one off the facet.
+                // Refused only without a tile, or with one off the facet or barred already: the
+                // floor was cleared, and no two heaps share a tile.
                 let _ = self.apply_command(GameCommand::RaiseBarrier {
                     item_type: item_type.to_string(),
                     facet,
