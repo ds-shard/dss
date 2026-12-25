@@ -771,6 +771,7 @@ fn step(
             let opening = Opening {
                 corridor,
                 sound_permille,
+                flooded: sound_permille == 300,
             };
             let plan = FloorPlan {
                 spaces: vec![("hall".to_string(), space)],

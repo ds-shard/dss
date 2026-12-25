@@ -40,14 +40,17 @@ struct RaiseBarrierJson {
 }
 
 /// `{"facet": 1, "spaces": [["hall", [10, 10, 19, 19], 700]], "openings": [["grate", [[20, 14, 23,
-/// 15]], 900]], "result": "ok"}`: the name, the floor (each piece's west, north, east and south
-/// edge) and what is left of a sound there, per mille.
+/// 15]], 900]], "flooded": [0], "result": "ok"}`: the name, the floor (each piece's west, north,
+/// east and south edge) and what is left of a sound there, per mille; and which openings miasma
+/// fills, counted from 0, if any.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetFloorPlanJson {
     facet: u8,
     spaces: Vec<(String, [u16; 4], u16)>,
     openings: Vec<(String, Vec<[u16; 4]>, u16)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    flooded: Vec<usize>,
     result: String,
 }
 
@@ -87,10 +90,13 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
                 let corridor = it.corridor.iter().map(|piece| piece.edges());
                 (name.clone(), corridor.collect(), it.sound_permille)
             };
+            let flooded = plan.openings.iter().enumerate();
+            let flooded = flooded.filter(|(_, (_, it))| it.flooded);
             serde_json::to_vec(&SetFloorPlanJson {
                 facet: facet.id(),
                 spaces: plan.spaces.iter().map(space).collect(),
                 openings: plan.openings.iter().map(opening).collect(),
+                flooded: flooded.map(|(nth, _)| nth).collect(),
                 result,
             })
         }
@@ -164,16 +170,24 @@ pub(super) fn decode(
                     Opening {
                         corridor,
                         sound_permille,
+                        flooded: false,
                     },
                 ))
             };
             let spaces = json.spaces.into_iter().map(space);
             let openings = json.openings.into_iter().map(opening);
+            let mut openings = openings.collect::<Result<Vec<_>, DbError>>()?;
+            for nth in json.flooded {
+                let (_, opening) = openings
+                    .get_mut(nth)
+                    .ok_or_else(|| context.error(format_args!("no opening {nth} to flood")))?;
+                opening.flooded = true;
+            }
             let command = GameCommand::SetFloorPlan {
                 facet: facet(json.facet)?,
                 plan: FloorPlan {
                     spaces: spaces.collect::<Result<_, DbError>>()?,
-                    openings: openings.collect::<Result<_, DbError>>()?,
+                    openings,
                 },
             };
             (command, json.result)

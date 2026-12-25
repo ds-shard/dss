@@ -84,13 +84,14 @@ synthesize(manifest, cycle_seed, echo_summary) -> TerrainSource
   * A peça segue o `material` da abertura: madeira vira destroços de porta, que queimam; o resto vira pedra, que não queima. Não há regra por item: quem quebra é a química (`chemistry.rs`).
   * Provisório: uma picareta ou um machado golpeia a peça a cada 1,6 s, com intensidade `300 + 4 × Strength`, até quebrá-la ou o jogador se afastar. Com 60 de força, uma pedra leva uns 11 s. Cada golpe é ouvido a 12 tiles (RFC-0041 §2).
   * Um mundo salvo no meio de um ciclo por uma versão anterior fica com esses túneis abertos até o próximo.
+* **Túnel alagado (`flooded_miasma`):** quem anda nele está no cinza do miasma, com o mesmo efeito do perímetro da ilha (RFC-0033 §1): a vista escurece e perde a cor, e o antídoto protege. O miasma não entra nas salas nem nos túneis que cruzam o alagado. Provisório: é só isso, sem dano.
 * **Validação automática (*clash detection* BIM-lite) antes de abrir o Portal Azul:**
   * Conectividade por BFS sobre o grafo `ConnectedVia` entre ponto de spawn, `monument_hall` e todos os `portal_slots` ativos (nenhum `Space` isolado).
   * Consistência de luz base, `walk Z` (rampas, degraus, folga vertical) e `los.rs`.
 * Em runtime, o `uo-ecsr` mantém o grafo semântico (`Space`, `Opening`/`Boundary`, `ConnectedVia`) vivo para `uo-mind`, `NoiseImpulse` e destruição física/química.
   * Quando o ciclo começa, o shard registra a planta do andar (`SetFloorPlan`, código 354): cada sala e cada túnel, com o nome, o chão e quanto deixa passar de um som. Os atalhos e tocas que a gramática abre entram também, com a transmissão padrão (500‰).
   * `(Space, ConnectedVia, Opening)` sai do próprio chão: um túnel liga todas as salas em que se entra a partir dele, mesmo as que o manifesto não cita.
-  * O som já usa o grafo (RFC-0041 §2). A planta ainda não diz às mentes onde elas estão, nem que túnel desabou ou alagou.
+  * O som já usa o grafo (RFC-0041 §2). A planta diz que túnel alagou, mas não qual desabou, e as mentes ainda não a leem.
 
 #### Reprodutibilidade Funcional (modelo Nix)
 

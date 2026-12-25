@@ -61,6 +61,7 @@ pub(super) fn cases() -> Vec<Case> {
                             Opening {
                                 corridor: vec![TileRect::new(20, 14, 23, 15)],
                                 sound_permille: 900,
+                                flooded: false,
                             },
                         )],
                     },
@@ -69,6 +70,33 @@ pub(super) fn cases() -> Vec<Case> {
             ),
             kind: 354,
             payload: r#"{"facet":1,"spaces":[["hall",[10,10,19,19],700]],"openings":[["grate",[[20,14,23,15]],900]],"result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::SetFloorPlan {
+                    facet: Facet::Trammel,
+                    plan: FloorPlan {
+                        spaces: vec![(
+                            "hall".to_string(),
+                            Space {
+                                area: TileRect::new(10, 10, 19, 19),
+                                sound_permille: 700,
+                            },
+                        )],
+                        openings: vec![(
+                            "grate".to_string(),
+                            Opening {
+                                corridor: vec![TileRect::new(20, 14, 23, 15)],
+                                sound_permille: 900,
+                                flooded: true,
+                            },
+                        )],
+                    },
+                },
+                Ok(()),
+            ),
+            kind: 354,
+            payload: r#"{"facet":1,"spaces":[["hall",[10,10,19,19],700]],"openings":[["grate",[[20,14,23,15]],900]],"flooded":[0],"result":"ok"}"#,
         },
     ]
 }

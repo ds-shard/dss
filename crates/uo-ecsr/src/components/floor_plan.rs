@@ -21,6 +21,8 @@ pub struct Opening {
     pub corridor: Vec<TileRect>,
     /// What is left of a sound that goes through it, per mille.
     pub sound_permille: u16,
+    /// Whether miasma fills it.
+    pub flooded: bool,
 }
 
 /// `(Space, ConnectedVia, Opening)`: one steps from the chamber into the opening.

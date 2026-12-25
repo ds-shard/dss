@@ -569,3 +569,56 @@ async fn entering_the_world_again_tells_only_what_changed() -> Result<(), String
     assert_eq!(told(&mut rx), [false], "and now out of it");
     Ok(())
 }
+
+/// In a flooded tunnel of the first floor (RFC-0040 §2) the view is grey as on the island, tile
+/// for tile where the floor shows it, and no longer once one walks out.
+#[tokio::test]
+async fn a_flooded_tunnel_is_grey() -> Result<(), String> {
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let (mut cfg, _, clear) = on_the_island()?;
+    cfg.live_map = true;
+    let (mut state, mut rx, ann) = shard_with_ann(cfg, clear).await?;
+    played_by(&mut state, ann, Capabilities::MIASMA_GREY);
+    let opened = floor_lands()?.swap_remove(0);
+    state.opened_land = Some(opened);
+    let next = state.next_floor1(1);
+    let land = next.land.ok_or("a floor")?;
+    state.config.terrain = Some(Arc::clone(&land));
+    state.build_floor1(next.built);
+
+    let plan = state.world.floor_plan(floor);
+    let flooded: Vec<_> = plan.openings.iter().filter(|(_, it)| it.flooded).collect();
+    assert!(!flooded.is_empty(), "this floor has some");
+    let mut grey = 0;
+    let mut deep = None;
+    for piece in flooded.iter().flat_map(|(_, it)| &it.corridor) {
+        for y in piece.min_y..=piece.max_y {
+            for x in piece.min_x..=piece.max_x {
+                let at = Point3D::new(x, y, 0);
+                let shown = land.land(floor, x, y).map_err(|e| e.to_string())?;
+                let wet = (0x03E9..=0x03EC).contains(&shown.id);
+                assert_eq!(state.world.is_flooded(floor, at), wet, "at {at:?}");
+                if wet {
+                    grey += 1;
+                    deep = Some(at);
+                }
+            }
+        }
+    }
+    assert!(grey > 100, "{grey} tiles");
+
+    let nobody = BTreeSet::new();
+    let deep = deep.ok_or("a flooded tile")?;
+    let (_, hall) = plan.spaces.first().ok_or("a chamber")?;
+    let hall = Point3D::new(hall.area.min_x, hall.area.min_y, 0);
+    let mut go = async |state: &mut ShardState, to| {
+        state
+            .move_player(ANN, ann, floor, to, &nobody, &nobody)
+            .await;
+        told(&mut rx)
+    };
+    assert!(go(&mut state, hall).await.is_empty());
+    assert_eq!(go(&mut state, deep).await, [true]);
+    assert_eq!(go(&mut state, hall).await, [false]);
+    Ok(())
+}
