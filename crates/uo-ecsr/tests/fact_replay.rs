@@ -709,6 +709,20 @@ fn step(
                     origin.x.saturating_add(w_span),
                     origin.y.saturating_add(h_span),
                 );
+                if rng.below(4) == 0 {
+                    // All those of a facet at once. The same again changes nothing.
+                    let before = w.narrow_passages();
+                    let ok = w.set_narrow_passages(facet, &[passage]).is_ok();
+                    let now = w.narrow_passages();
+                    let gone = |s: &Serial| {
+                        let was = before.iter().any(|(serial, ..)| serial == s);
+                        was && !now.iter().any(|(serial, ..)| serial == s)
+                    };
+                    socials.retain(|s| !gone(s));
+                    let new = now.iter().filter(|new| !before.contains(new));
+                    socials.extend(new.map(|&(serial, ..)| serial));
+                    return ok && now != before;
+                }
                 match w.mark_narrow_passage(facet, passage) {
                     Ok(serial) => {
                         socials.push(serial);

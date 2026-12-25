@@ -75,7 +75,7 @@ Felucca, Trammel, Ilshenar, Malas e os outros não existem no jogo: ele terá um
 * Ninguém sabe de antemão onde vai surgir, nem quem estará por perto: até cerca de 6 min correndo separam alguém do Monumento, e o Vermelho, 50 min depois, encontra um andar grande o bastante para não cair em cima dos pioneiros.
 * Limpar o andar rende cerca de 600 Pedras Mágicas, seis vezes mais que antes dos ninhos. O imposto (250), o Templo (100, 200, 400…) e a oferenda da fenda (200) ficaram como estavam, então pesam menos.
 * Quem desce não volta para vender o saque: carregar peso e guardar suprimentos até a expulsão do 2º andar (`x + 3h00`) viram decisão.
-* A checagem de conectividade da síntese passou a consultar um índice de retângulos por área. O resultado é idêntico (`SYNTH_SCHEMA_VERSION` não muda), e a síntese do andar leva cerca de 25 ms em release.
+* A checagem de conectividade da síntese passou a consultar um índice de retângulos por área. O resultado é idêntico (`SYNTH_SCHEMA_VERSION` não muda), e a síntese do andar leva cerca de 25 ms em release. (Desde então a versão mudou por outro motivo: RFC-0040 §2.)
 
 ## Alternatives rejected
 

@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use tracing::{debug, warn};
-use uo_ecsr::GameCommand;
+use uo_ecsr::{EcsrError, GameCommand};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::{Direction, Facet, MoveSequence, Point3D, Serial};
@@ -16,6 +16,8 @@ use crate::{creatures, moongates, teleporters, weight};
 /// What a player who carries too much and has no stamina left reads (ModernUO cliloc 500109).
 pub(crate) const TOO_HEAVY_TO_MOVE: &str =
     "You are too fatigued to move, because you are carrying too much weight!";
+/// What a giant before a narrow passage reads (RFC-0041 §1).
+pub(crate) const TOO_BIG_TO_PASS: &str = "You are too big to pass through here.";
 
 impl ShardState {
     pub(crate) async fn handle_move_request(
@@ -82,6 +84,13 @@ impl ShardState {
         });
         if moved.is_err() {
             self.reject_move(session, serial, sequence).await;
+            if let Err(EcsrError::NarrowPassageBlocked(_)) =
+                self.world.step_target(serial, direction)
+                && let Some(state) = self.sessions.get_mut(&session)
+                && !std::mem::replace(&mut state.told_too_big, true)
+            {
+                self.system_message(session, TOO_BIG_TO_PASS).await;
+            }
             return;
         }
         if let Some(stam) = tire
@@ -97,7 +106,9 @@ impl ShardState {
 
         match self.world.mobile_snapshot(serial) {
             Ok(snapshot) => {
-                self.sessions.entry(session).or_default().expected_move_seq = expected.next();
+                let state = self.sessions.entry(session).or_default();
+                state.expected_move_seq = expected.next();
+                state.told_too_big = false;
 
                 self.send_packet(
                     session,

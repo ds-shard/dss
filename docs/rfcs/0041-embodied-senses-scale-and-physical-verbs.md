@@ -20,6 +20,7 @@ Este documento fixa três contratos transversais entre servidor (`ds-shard/dss`)
 * **Projeção de rede (capability-gated):** a negociação de capacidade permanece em `0xBF 0x4E54` (bit **8**, `BODY_SCALE`, RFC-0017); as atualizações por móbile trafegam em **`0xBF 0x4E55`** (`BODY_SCALE_SUBCOMMAND`, 11 bytes BE: `serial: 4B`, `scale_pct: 2B`). Clientes clássicos sem o bit continuam funcionando sem alteração.
 * **Cliente (`dss-client`):** escala o corpo do móbile e todos os layers vestíveis a partir do **pivô nos pés**, usando shader *sharp bilinear* em escalas fracionárias.
 * **Regras autoritativas no servidor:** o peso do corpo cresce com o quadrado de `BodyScale` e o ruído (§2), em proporção direta. O alcance corpo a corpo e a `NarrowPassage` (1–2 tiles, RFC-0040) dependem da categoria abaixo. Além do tile vizinho, o golpe só alcança quem está à vista: um braço longo não atravessa parede. Quem cresce dentro de uma passagem estreita continua a andar nela e consegue sair.
+* **Onde há passagens:** a cada ciclo, o 1º andar marca as suas (`SetNarrowPassages`, código 352, logo depois de `StartLabyrinthCycle`), que valem até o ciclo seguinte. O gigante que esbarra numa delas lê uma vez que é grande demais para passar. Um mundo salvo no meio de um ciclo por uma versão anterior só as tem a partir do próximo.
 * **Categorias de tamanho (decisão do dono de 2026-12-24: várias; os limites são provisórios):**
 
   | Categoria (`SizeCategory`) | `BodyScale` | Alcance corpo a corpo | Passa por `NarrowPassage` |

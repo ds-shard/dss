@@ -77,7 +77,8 @@ synthesize(manifest, cycle_seed, echo_summary) -> TerrainSource
 ```
 
 * Dada a mesma tupla `(manifest_hash, cycle_seed, echo_summary)`, gera blocos `8×8` **bit-idênticos** em qualquer plataforma ou ordem de consulta, evitando gravar milhões de tiles no op-log (RFC-0008).
-* Materializa os corredores em torno das salas-âncora e anota metadados `NarrowPassage` para corredores de largura `1..=2`.
+* Materializa os corredores em torno das salas-âncora e dá as `NarrowPassage` do andar: os tiles aos quais só corredores de largura `1..=2` levam. Onde um deles cruza uma sala ou um túnel mais largo, não há passagem estreita.
+* **Um gigante não fica preso (`SYNTH_SCHEMA_VERSION = 3`):** ninguém sobe do andar antes da hora, e um gigante não passa por uma `NarrowPassage` (RFC-0041 §1). Se o sorteio desabou o último caminho largo até uma sala, a síntese reabre um túnel largo que o manifesto declare entre ela e o resto. Uma sala que o manifesto só liga por passagens estreitas fica como está: é um lugar aonde gigantes não vão.
 * **Validação automática (*clash detection* BIM-lite) antes de abrir o Portal Azul:**
   * Conectividade por BFS sobre o grafo `ConnectedVia` entre ponto de spawn, `monument_hall` e todos os `portal_slots` ativos (nenhum `Space` isolado).
   * Consistência de luz base, `walk Z` (rampas, degraus, folga vertical) e `los.rs`.

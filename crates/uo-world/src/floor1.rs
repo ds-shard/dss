@@ -21,7 +21,7 @@
 //! reads any other terrain, and digs it again from the seed the command that starts a cycle
 //! carries ([`land_of`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::{Arc, LazyLock};
 
@@ -30,7 +30,7 @@ use uo_data::dungeon::{
     CycleEchoSummary, DungeonFacet, DungeonManifest, ManifestError, synthesize,
 };
 use uo_data::{BlockPos, ClientData};
-use uo_ecsr::{EcsrWorld, GameCommand, LabyrinthCycle, MobileSnapshot};
+use uo_ecsr::{EcsrWorld, GameCommand, LabyrinthCycle, MobileSnapshot, NarrowPassage};
 use uo_types::{Facet, Notoriety, Point3D, Serial};
 
 use crate::catalog::{CatalogCreature, Place, catalog};
@@ -64,8 +64,16 @@ const FLOOR1: Facet = Facet::Trammel;
 /// thousand tried by hand none was refused.
 const TRIES: u64 = 8;
 
-/// The land of facet 1: the cavern from its north-west corner on, the citadel apart to the east,
-/// and void around both.
+/// Facet 1 as a seed digs it.
+struct Floor {
+    /// The cavern from its north-west corner on, the citadel apart to the east, and void around
+    /// both.
+    land: DungeonFacet,
+    /// Its narrow passages (RFC-0041 §1).
+    narrow: Vec<NarrowPassage>,
+}
+
+/// Digs the first floor from `seed`.
 ///
 /// The chambers stand where they do for every `seed`; which tunnels join them, and which of
 /// those fell in, is the seed's (RFC-0040 §2-3).
@@ -73,32 +81,59 @@ const TRIES: u64 = 8;
 /// # Errors
 /// The seed's cavern has a chamber nobody can reach, reported as
 /// [`io::ErrorKind::InvalidData`].
-pub(crate) fn map(seed: u64) -> io::Result<DungeonFacet> {
+fn dig(seed: u64) -> io::Result<Floor> {
     let invalid = |err: &dyn std::fmt::Display| {
         io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}"))
     };
-    let dig = |plan: Result<DungeonManifest, ManifestError>| {
+    let build = |plan: Result<DungeonManifest, ManifestError>| {
         let plan = plan.map_err(|err| invalid(&err))?;
         synthesize(&plan, seed, &CycleEchoSummary::default()).map_err(|err| invalid(&err))
     };
-    let cavern = dig(cavern::plan())?;
-    let citadel = dig(DungeonManifest::from_toml(CITADEL))?;
     let (width, height) = FLOOR1.dimensions();
-    DungeonFacet::new(width, height)
-        .place(BlockPos::new(0, 0), cavern)
-        .and_then(|floor| floor.place(CITADEL_BLOCK, citadel))
-        .map_err(|err| invalid(&err))
+    let mut land = DungeonFacet::new(width, height);
+    let mut narrow = Vec::new();
+    for (at, plan) in [
+        (BlockPos::new(0, 0), cavern::plan()),
+        (CITADEL_BLOCK, DungeonManifest::from_toml(CITADEL)),
+    ] {
+        let dungeon = build(plan)?;
+        let (west, north) = at.origin();
+        let passages = dungeon.narrow_passage_rects().into_iter();
+        narrow.extend(passages.map(|(x0, y0, x1, y1)| {
+            NarrowPassage::rect(west + x0, north + y0, west + x1, north + y1)
+        }));
+        land = land.place(at, dungeon).map_err(|err| invalid(&err))?;
+    }
+    Ok(Floor { land, narrow })
 }
 
-/// `terrain` with the first floor dug from `seed`.
+/// The land of facet 1, dug from `seed`.
 ///
 /// # Errors
-/// As [`map`].
-fn dug(terrain: &ClientData, seed: u64) -> io::Result<Arc<ClientData>> {
-    let floor = Arc::new(map(seed)?);
-    let land = terrain.with_land(FLOOR1, floor);
-    land.map(Arc::new)
+/// As [`dig`].
+pub(crate) fn map(seed: u64) -> io::Result<DungeonFacet> {
+    dig(seed).map(|floor| floor.land)
+}
+
+/// `terrain` with the first floor dug from `seed`, and the floor's narrow passages.
+///
+/// # Errors
+/// As [`dig`].
+fn dug(terrain: &ClientData, seed: u64) -> io::Result<(Arc<ClientData>, Vec<NarrowPassage>)> {
+    let Floor { land, narrow } = dig(seed)?;
+    let land = terrain.with_land(FLOOR1, Arc::new(land));
+    land.map(|land| (Arc::new(land), narrow))
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}")))
+}
+
+/// The first floor of a cycle that opens.
+pub(crate) struct NextFloor {
+    /// What it is dug from; 0 where it is as the shard opened it.
+    pub(crate) seed: u64,
+    /// The shard's land with it.
+    pub(crate) land: Option<Arc<ClientData>>,
+    /// Its narrow passages.
+    pub(crate) narrow: Vec<NarrowPassage>,
 }
 
 /// What the last cycle's floor was dug from ([`uo_ecsr::LabyrinthCycle::floor1_seed`]); 0
@@ -122,17 +157,17 @@ pub(crate) fn land_of(
 ) -> io::Result<Option<Arc<ClientData>>> {
     match (last_seed(world), opened) {
         (0, _) | (_, None) => Ok(None),
-        (seed, Some(opened)) => dug(opened, seed).map(Some),
+        (seed, Some(opened)) => dug(opened, seed).map(|(land, _)| Some(land)),
     }
 }
 
 impl ShardState {
-    /// The first floor of cycle `cycle_id`: what it is dug from, and the shard's land with it.
-    /// It has a shape of its own if clients are sent the shard's land; else it is as the shard
-    /// opened it, for they walk on the map files they were given.
+    /// The first floor of cycle `cycle_id`. It has a shape of its own if clients are sent the
+    /// shard's land; else it is as the shard opened it, for they walk on the map files they were
+    /// given.
     ///
     /// A cavern is some 2000 tiles across and takes under a tick to dig, once every two hours.
-    pub(crate) fn next_floor1(&self, cycle_id: u64) -> (u64, Option<Arc<ClientData>>) {
+    pub(crate) fn next_floor1(&self, cycle_id: u64) -> NextFloor {
         let config = &self.config;
         if let (true, Some(island), Some(opened)) =
             (config.live_map, &config.rafdonia, &self.opened_land)
@@ -141,12 +176,40 @@ impl ShardState {
             for nth in 0..TRIES {
                 let seed = mix(shard ^ nth).max(1);
                 match dug(opened, seed) {
-                    Ok(land) => return (seed, Some(land)),
+                    Ok((land, narrow)) => {
+                        return NextFloor {
+                            seed,
+                            land: Some(land),
+                            narrow,
+                        };
+                    }
                     Err(err) => warn!(cycle_id, seed, %err, "a shape of the first floor refused"),
                 }
             }
         }
-        (0, self.opened_land.clone())
+        let land = self.opened_land.clone();
+        let island = config.rafdonia.as_ref().filter(|_| land.is_some());
+        let opened = island.and_then(|island| dig(island.seed()).ok());
+        NextFloor {
+            seed: 0,
+            land,
+            narrow: opened.map_or_else(Vec::new, |floor| floor.narrow),
+        }
+    }
+
+    /// The narrow passages of the first floor are `narrow` until the next cycle (a logged
+    /// `SetNarrowPassages`): no giant goes through one.
+    pub(crate) fn mark_narrow1(&mut self, narrow: Vec<NarrowPassage>) {
+        let standing = self.world.narrow_passages().into_iter();
+        let standing = standing.filter(|&(_, facet, _)| facet == FLOOR1);
+        let standing: BTreeSet<NarrowPassage> = standing.map(|(.., passage)| passage).collect();
+        if standing != narrow.iter().copied().collect() {
+            // Refused only if one lies off the facet, which `dig` would have refused.
+            let _ = self.apply_command(GameCommand::SetNarrowPassages {
+                facet: FLOOR1,
+                passages: narrow,
+            });
+        }
     }
 
     /// The shard stands on `land` from now on, in which only the first floor may be new.

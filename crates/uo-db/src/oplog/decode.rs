@@ -998,7 +998,9 @@ pub(super) fn decode_command(
         | CommandKind::SeverEntanglement
         | CommandKind::PerturbMirror
         | CommandKind::StepMirrorPhase) => mirror::decode(kind, payload, context)?,
-        CommandKind::SetBodyScale => body_scale::decode(payload, context)?,
+        CommandKind::SetBodyScale | CommandKind::SetNarrowPassages => {
+            body_scale::decode(kind, payload, context)?
+        }
         CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })
 }
