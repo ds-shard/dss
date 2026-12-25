@@ -71,9 +71,16 @@ impl HoldingPayloadJson {
             }
             Ok(voices)
         };
+        let (roots, denied_by) = (voices(self.roots)?, voices(self.denied_by)?);
+        if let Some(both) = roots.iter().find(|&voice| denied_by.contains(voice)) {
+            return Err(DbError::invalid(
+                context,
+                format_args!("{both} both vouches for a tale and denies it"),
+            ));
+        }
         Ok(Holding {
-            roots: voices(self.roots)?,
-            denied_by: voices(self.denied_by)?,
+            roots,
+            denied_by,
             hops: self.hops,
             since_tick: self.since_tick,
         })

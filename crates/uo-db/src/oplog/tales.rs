@@ -8,7 +8,7 @@ use crate::error::DbError;
 use crate::mapping::parse_serial;
 
 /// `{"teller": "0x00000001", "hearers": ["0x00000002"], "kind": "murder", "about": "0x00000003",
-/// "against": "0x00000004", "stance": "vouches", "tick": 100, "result": "ok"}`
+/// "against": "0x00000004", "stance": "swears", "tick": 100, "result": "ok"}`
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TellJson {

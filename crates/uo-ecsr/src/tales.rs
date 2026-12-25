@@ -2,6 +2,8 @@
 //! names no deed, so nothing can check it; what a listener makes of one follows from whose word
 //! it goes back to.
 
+use std::cmp::Reverse;
+
 use flecs_ecs::prelude::*;
 use uo_types::Serial;
 
@@ -62,7 +64,9 @@ pub struct Said {
 pub enum Stance {
     /// Passes on what it was told, with the word of whoever it goes back to.
     Repeats,
-    /// Gives its own word for it: it saw it, or says so.
+    /// Gives its own word that it saw it, true or not.
+    Swears,
+    /// Gives its own word for what it heard, or read.
     Vouches,
     /// Gives its own word against it.
     Denies,
@@ -70,13 +74,14 @@ pub enum Stance {
 
 impl Stance {
     /// Every stance, in declaration order.
-    pub const ALL: [Self; 3] = [Self::Repeats, Self::Vouches, Self::Denies];
+    pub const ALL: [Self; 4] = [Self::Repeats, Self::Swears, Self::Vouches, Self::Denies];
 
     /// Stable storage name.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Repeats => "repeats",
+            Self::Swears => "swears",
             Self::Vouches => "vouches",
             Self::Denies => "denies",
         }
@@ -126,11 +131,17 @@ impl Voices {
         true
     }
 
-    /// Adds `voice`, in the place of the last one when there is no room: whoever speaks for
-    /// itself always counts to itself.
-    pub fn insist(&mut self, voice: Serial) {
-        if !self.contains(voice) && !self.add(voice) {
-            self.0[MAX_VOICES - 1] = None;
+    /// Adds `voice`, and when there is no room keeps those with the greatest `weight`, of equal
+    /// ones the lowest serials: whoever comes first or last, the same ones stay.
+    pub fn weigh_in(&mut self, voice: Serial, weight: impl Fn(Serial) -> i32) {
+        if self.contains(voice) || self.add(voice) {
+            return;
+        }
+        let rank = |voice: Serial| (weight(voice), Reverse(voice));
+        if let Some(least) = self.iter().min_by_key(|&voice| rank(voice))
+            && rank(voice) > rank(least)
+        {
+            self.remove(least);
             self.add(voice);
         }
     }
@@ -165,9 +176,9 @@ pub struct Holding {
     pub roots: Voices,
     /// Those who gave their word against it.
     pub denied_by: Voices,
-    /// How many mouths it went through to get here; 0 for a first teller.
+    /// How many mouths it went through to get here; 0 for who says it saw it.
     pub hops: u8,
-    /// When it was first heard here.
+    /// When it was first heard here, or when its holder last gave its own word on it.
     pub since_tick: u64,
 }
 
@@ -184,15 +195,23 @@ mod tests {
         let kept: Vec<u32> = voices.iter().map(Serial::raw).collect();
         assert_eq!(kept, [1, 3, 5, 9]);
         assert!(!voices.add(Serial::new(2)), "no room");
-        voices.insist(Serial::new(2));
-        let kept: Vec<u32> = voices.iter().map(Serial::raw).collect();
-        assert_eq!(kept, [1, 2, 3, 5]);
-        voices.remove(Serial::new(2));
-        voices.add(Serial::new(9));
         voices.remove(Serial::new(3));
         assert!(voices.add(Serial::new(2)));
         let kept: Vec<u32> = voices.iter().map(Serial::raw).collect();
         assert_eq!(kept, [1, 2, 5, 9]);
+    }
+
+    #[test]
+    fn the_voices_that_weigh_most_stay_in_whatever_order_they_come() {
+        let weight = |voice: Serial| if voice.raw() == 9 { 3 } else { 1 };
+        for order in [[1, 2, 3, 4, 5, 9], [9, 5, 4, 3, 2, 1], [5, 9, 1, 4, 2, 3]] {
+            let mut voices = Voices::default();
+            for raw in order {
+                voices.weigh_in(Serial::new(raw), weight);
+            }
+            let kept: Vec<u32> = voices.iter().map(Serial::raw).collect();
+            assert_eq!(kept, [1, 2, 3, 9], "{order:?}");
+        }
     }
 
     #[test]

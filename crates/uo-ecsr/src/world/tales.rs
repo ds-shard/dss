@@ -35,7 +35,8 @@ impl EcsrWorld {
     /// # Errors
     /// [`EcsrError::InvalidRelation`] when `teller` repeats what it never heard, or tells
     /// itself; [`EcsrError::UnknownSerial`] or [`EcsrError::NotAMobile`] for whoever is not a
-    /// mobile of this world. Nobody hears anything then.
+    /// mobile of this world; [`EcsrError::AlreadyMounted`] or [`EcsrError::Stabled`] for a
+    /// teller or a hearer that is put away. Nobody hears anything then.
     pub fn tell(
         &mut self,
         teller: Serial,
@@ -45,6 +46,7 @@ impl EcsrWorld {
         tick: u64,
     ) -> Result<Serial, EcsrError> {
         let teller_id = self.require_mobile(teller)?;
+        self.require_out(teller)?;
         let about = self.require_mobile(said.about)?;
         let against = self.require_mobile(said.against)?;
         let mut listening = Vec::with_capacity(hearers.len());
@@ -53,6 +55,7 @@ impl EcsrWorld {
                 return Err(EcsrError::InvalidRelation(format!("{teller} tells itself")));
             }
             listening.push((hearer, self.require_mobile(hearer)?));
+            self.require_out(hearer)?;
         }
         let known = self.tale_that(said);
         let held = known.and_then(|tale| self.holding(teller, tale));
@@ -68,15 +71,24 @@ impl EcsrWorld {
                 ..Holding::default()
             },
         };
+        let own = |voice| self.weight_to(teller, voice);
         match stance {
             Stance::Repeats => {}
-            Stance::Vouches => {
+            Stance::Swears | Stance::Vouches => {
                 word.denied_by.remove(teller);
-                word.roots.insist(teller);
+                word.roots.weigh_in(teller, own);
+                word.since_tick = tick;
+                match (stance, held) {
+                    (Stance::Swears, _) => word.hops = 0,
+                    // What it goes by came from outside: a paper, a seal.
+                    (_, None) => word.hops = 1,
+                    (_, Some(_)) => {}
+                }
             }
             Stance::Denies => {
                 word.roots.remove(teller);
-                word.denied_by.insist(teller);
+                word.denied_by.weigh_in(teller, own);
+                word.since_tick = tick;
             }
         }
 
@@ -101,7 +113,7 @@ impl EcsrWorld {
         }
         for (hearer, id) in listening {
             let before = self.holding(hearer, tale);
-            let after = heard(hearer, before, teller, word, tick);
+            let after = self.heard(hearer, before, teller, word, tick);
             if before != Some(after) {
                 self.hold(hearer, id, tale_id, after);
             }
@@ -139,6 +151,27 @@ impl EcsrWorld {
             about: who(view.target(About::id(), 0))?,
             against: who(view.target(Against::id(), 0))?,
         })
+    }
+
+    /// Whether anybody ever told anything.
+    #[must_use]
+    pub fn has_tales(&self) -> bool {
+        let mut any = false;
+        self.queries.tales.each(|_| any = true);
+        any
+    }
+
+    /// Whether `hearer` would learn something if `teller` repeated `tale` to it: the word of
+    /// somebody it has not heard of, for it or against it.
+    #[must_use]
+    pub fn is_news_to(&self, hearer: Serial, teller: Serial, tale: Serial) -> bool {
+        let Some(word) = self.holding(teller, tale).filter(|_| hearer != teller) else {
+            return false;
+        };
+        let before = self.holding(hearer, tale);
+        let after = self.heard(hearer, before, teller, word, word.since_tick);
+        before
+            .is_none_or(|before| (before.roots, before.denied_by) != (after.roots, after.denied_by))
     }
 
     /// When `tale` was first told.
@@ -217,6 +250,50 @@ impl EcsrWorld {
         })
     }
 
+    /// What the word of `voice` weighs to `listener` when it has no room for everyone's: its own
+    /// before any other.
+    fn weight_to(&self, listener: Serial, voice: Serial) -> i32 {
+        if voice == listener {
+            i32::MAX
+        } else {
+            self.word_of(voice, listener)
+        }
+    }
+
+    /// What `hearer`, who held `before`, holds after `teller`, who holds `word`, told it at
+    /// `tick`. Of more first tellers than it has room for, those who weigh most to it stay.
+    fn heard(
+        &self,
+        hearer: Serial,
+        before: Option<Holding>,
+        teller: Serial,
+        word: Holding,
+        tick: u64,
+    ) -> Holding {
+        let hops = word.hops.saturating_add(1);
+        let mut after = before.unwrap_or(Holding {
+            hops,
+            since_tick: tick,
+            ..Holding::default()
+        });
+        after.hops = after.hops.min(hops);
+        let weight = |voice| self.weight_to(hearer, voice);
+        if word.roots.contains(teller) {
+            after.denied_by.remove(teller);
+        }
+        // Nobody else says what the hearer's own word is.
+        for voice in word.denied_by.iter().filter(|&voice| voice != hearer) {
+            after.roots.remove(voice);
+            after.denied_by.weigh_in(voice, weight);
+        }
+        for voice in word.roots.iter().filter(|&voice| voice != hearer) {
+            if !after.denied_by.contains(voice) {
+                after.roots.weigh_in(voice, weight);
+            }
+        }
+        after
+    }
+
     /// The collectives `member` belongs to and its role in each, by serial.
     #[must_use]
     pub fn collectives_of(&self, member: Serial) -> Vec<(Serial, CollectiveRole)> {
@@ -237,11 +314,13 @@ impl EcsrWorld {
         out
     }
 
-    /// Whether `tale` is the truth in `collective`: more than half of its members hold it for
-    /// true (RFC-0038 §7). Another collective may hold the opposite, and nothing settles it.
+    /// Whether `tale` is the truth in `collective`: more than half of the mobiles that belong to
+    /// it hold it for true (RFC-0038 §7). Another collective may hold the opposite, and nothing
+    /// settles it.
     #[must_use]
     pub fn is_true_in(&self, collective: Serial, tale: Serial) -> bool {
-        let members = self.collective_members(collective).unwrap_or_default();
+        let mut members = self.collective_members(collective).unwrap_or_default();
+        members.retain(|&(member, _)| member.is_mobile());
         let convinced = members
             .iter()
             .filter(|&&(member, _)| self.conviction(member, tale) >= CONVICTION)
@@ -250,40 +329,11 @@ impl EcsrWorld {
     }
 }
 
-/// What `hearer`, who held `before`, holds after `teller`, who holds `word`, told it at `tick`.
-fn heard(
-    hearer: Serial,
-    before: Option<Holding>,
-    teller: Serial,
-    word: Holding,
-    tick: u64,
-) -> Holding {
-    let hops = word.hops.saturating_add(1);
-    let mut after = before.unwrap_or(Holding {
-        hops,
-        since_tick: tick,
-        ..Holding::default()
-    });
-    after.hops = after.hops.min(hops);
-    if word.roots.contains(teller) {
-        after.denied_by.remove(teller);
-    }
-    // Nobody else says what the hearer's own word is.
-    for voice in word.denied_by.iter().filter(|&voice| voice != hearer) {
-        after.roots.remove(voice);
-        after.denied_by.add(voice);
-    }
-    for voice in word.roots.iter().filter(|&voice| voice != hearer) {
-        if !after.denied_by.contains(voice) {
-            after.roots.add(voice);
-        }
-    }
-    after
-}
-
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::tales::MAX_VOICES;
     use uo_types::Facet;
 
     /// A world with `n` people in it.
@@ -323,7 +373,7 @@ mod tests {
         let said = murder(ann, bob);
         let tellers = &who[4..];
         let tale = world
-            .tell(liar, tellers, said, Stance::Vouches, 10)
+            .tell(liar, tellers, said, Stance::Swears, 10)
             .expect("told");
         for &teller in tellers {
             let again = world.tell(teller, &[last], said, Stance::Repeats, 20);
@@ -352,7 +402,7 @@ mod tests {
         for (told, liar) in [one, two, three].into_iter().enumerate() {
             let before = tale.map_or(0, |tale| world.conviction(hearer, tale));
             assert_eq!(usize::try_from(before), Ok(told));
-            let told = world.tell(liar, &[hearer], said, Stance::Vouches, 10);
+            let told = world.tell(liar, &[hearer], said, Stance::Swears, 10);
             tale = Some(told.expect("told"));
         }
         let tale = tale.expect("a tale");
@@ -377,7 +427,7 @@ mod tests {
         // The first one swears to it again: heard from others that changes nothing, and from
         // its own mouth it does. Nobody else says what its own word is.
         world
-            .tell(one, &[three], said, Stance::Vouches, 50)
+            .tell(one, &[three], said, Stance::Swears, 50)
             .expect("told");
         world
             .tell(three, &[hearer], said, Stance::Repeats, 60)
@@ -389,7 +439,7 @@ mod tests {
         let own = world.holding(one, tale).expect("holds it");
         assert!(own.roots.contains(one) && !own.denied_by.contains(one));
         world
-            .tell(one, &[hearer], said, Stance::Vouches, 80)
+            .tell(one, &[hearer], said, Stance::Swears, 80)
             .expect("told");
         assert_eq!(world.conviction(hearer, tale), 1, "one and three, less two");
     }
@@ -412,11 +462,11 @@ mod tests {
             (priest, INSTITUTION_WEIGHT),
         ] {
             let said = murder(ann, teller);
-            let tale = world.tell(teller, &[hearer], said, Stance::Vouches, 10);
+            let tale = world.tell(teller, &[hearer], said, Stance::Swears, 10);
             let tale = tale.expect("told");
             assert_eq!(world.conviction(hearer, tale), weight, "{teller}");
         }
-        let unheard = world.tell(stranger, &[], murder(ann, bob), Stance::Vouches, 10);
+        let unheard = world.tell(stranger, &[], murder(ann, bob), Stance::Swears, 10);
         assert_eq!(world.conviction(hearer, unheard.expect("told")), 0);
     }
 
@@ -429,11 +479,11 @@ mod tests {
         let village = town(&mut world, "The next village", there);
         let said = murder(ann, bob);
         let tale = world
-            .tell(here[0], &here[1..], said, Stance::Vouches, 10)
+            .tell(here[0], &here[1..], said, Stance::Swears, 10)
             .expect("told");
         assert!(!world.is_true_in(rafdonia, tale), "one word is not enough");
         world
-            .tell(here[1], &here[2..], said, Stance::Vouches, 20)
+            .tell(here[1], &here[2..], said, Stance::Swears, 20)
             .expect("told");
         assert!(world.is_true_in(rafdonia, tale));
 
@@ -458,14 +508,109 @@ mod tests {
         let said = murder(ann, bob);
         for (hearers, said, stance) in [
             (vec![hearer], said, Stance::Repeats),
-            (vec![hearer, teller], said, Stance::Vouches),
-            (vec![village], said, Stance::Vouches),
-            (vec![hearer], murder(village, bob), Stance::Vouches),
+            (vec![hearer, teller], said, Stance::Swears),
+            (vec![village], said, Stance::Swears),
+            (vec![hearer], murder(village, bob), Stance::Swears),
         ] {
             assert!(world.tell(teller, &hearers, said, stance, 10).is_err());
         }
         assert_eq!(world.tale_that(said), None, "nothing was told");
         assert!(world.tales_held_by(hearer).is_empty());
+    }
+
+    #[test]
+    fn whoever_vouches_for_what_it_heard_was_not_there() {
+        let (mut world, who) = people(5);
+        let &[ann, bob, saw, priest, hearer] = who.as_slice() else {
+            panic!("five people");
+        };
+        let said = murder(ann, bob);
+        let hops = |world: &EcsrWorld, who, tale| world.holding(who, tale).map(|held| held.hops);
+        let tale = world.tell(saw, &[priest], said, Stance::Swears, 10);
+        let tale = tale.expect("told");
+        world
+            .tell(priest, &[hearer], said, Stance::Vouches, 20)
+            .expect("told");
+        assert_eq!(hops(&world, saw, tale), Some(0));
+        assert_eq!(hops(&world, priest, tale), Some(1));
+        assert_eq!(hops(&world, hearer, tale), Some(2));
+        assert_eq!(world.conviction(hearer, tale), 2, "two who stand by it");
+        // Whoever sees it later was there after all, and a sealed paper is no pair of eyes.
+        world
+            .tell(hearer, &[], said, Stance::Swears, 30)
+            .expect("told");
+        assert_eq!(hops(&world, hearer, tale), Some(0));
+        let read = world.tell(priest, &[], murder(bob, ann), Stance::Vouches, 40);
+        assert_eq!(hops(&world, priest, read.expect("told")), Some(1));
+    }
+
+    #[test]
+    fn a_word_that_weighs_more_finds_room_and_gossip_comes_to_rest() {
+        let (mut world, who) = people(12);
+        let (ann, bob, hearer) = (who[0], who[1], who[2]);
+        let (strangers, priest) = (&who[3..11], who[11]);
+        let village = town(&mut world, "Rafdonia", &[hearer]);
+        world
+            .join_collective(priest, village, CollectiveRole::Officer)
+            .expect("joins");
+        let said = murder(ann, bob);
+        let mut tale = None;
+        for &stranger in strangers.iter().chain([&priest]) {
+            let told = world.tell(stranger, &[hearer], said, Stance::Swears, 10);
+            tale = Some(told.expect("told"));
+        }
+        let tale = tale.expect("a tale");
+        let held = world.holding(hearer, tale).expect("holds it");
+        assert_eq!(held.roots.iter().count(), MAX_VOICES);
+        assert!(held.roots.contains(priest));
+        assert_eq!(world.conviction(hearer, tale), 3 + INSTITUTION_WEIGHT);
+        for &teller in strangers.iter().chain([&priest]) {
+            assert!(!world.is_news_to(hearer, teller, tale), "{teller}");
+        }
+        // Its own word always has a place.
+        world
+            .tell(hearer, &[], said, Stance::Swears, 20)
+            .expect("told");
+        assert!(
+            world
+                .holding(hearer, tale)
+                .is_some_and(|held| held.roots.contains(hearer))
+        );
+    }
+
+    #[test]
+    fn only_people_count_for_a_towns_truth_and_the_gone_are_forgotten() {
+        let (mut world, who) = people(5);
+        let &[ann, bob, one, two, passer] = who.as_slice() else {
+            panic!("five people");
+        };
+        let village = town(&mut world, "Rafdonia", &[one, two]);
+        let guild = town(&mut world, "A guild of the town", &[]);
+        world
+            .join_collective(guild, village, CollectiveRole::Member)
+            .expect("joins");
+        let said = murder(ann, bob);
+        let tale = world
+            .tell(one, &[two], said, Stance::Swears, 10)
+            .expect("told");
+        world
+            .tell(two, &[], said, Stance::Swears, 10)
+            .expect("told");
+        assert!(world.is_true_in(village, tale));
+
+        world.despawn(one).expect("a holder goes");
+        assert!(world.is_true_in(village, tale));
+        world.despawn(ann).expect("and who it is about");
+        assert_eq!(world.said(tale), None);
+        assert_eq!(world.tale_that(said), None);
+        assert!(
+            world
+                .tell(two, &[passer], said, Stance::Repeats, 20)
+                .is_err()
+        );
+        let saved = world.snapshot();
+        let loaded = EcsrWorld::from_snapshot(&saved).expect("loads");
+        assert_eq!(loaded.snapshot(), saved);
     }
 
     #[test]
@@ -475,7 +620,7 @@ mod tests {
             panic!("five people");
         };
         let said = murder(ann, bob);
-        let tale = world.tell(one, &[hearer], said, Stance::Vouches, 10);
+        let tale = world.tell(one, &[hearer], said, Stance::Swears, 10);
         let tale = tale.expect("told");
         world
             .tell(two, &[hearer], said, Stance::Denies, 20)
@@ -486,7 +631,7 @@ mod tests {
         assert_eq!(loaded.said(tale), Some(said));
         assert_eq!(loaded.holding(hearer, tale), world.holding(hearer, tale));
         assert_eq!(
-            loaded.tell(one, &[two], said, Stance::Vouches, 30),
+            loaded.tell(one, &[two], said, Stance::Swears, 30),
             Ok(tale),
             "the same tale is found again"
         );
