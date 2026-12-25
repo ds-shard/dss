@@ -304,8 +304,8 @@ impl EcsrWorld {
     }
 
     /// The tile one step towards `direction` takes `serial` to, whatever way it faces, or what
-    /// keeps its body from it: it lies knocked out, somebody holds it, or it is a giant before a
-    /// narrow passage. The terrain is not asked: `uo-ecsr` does not know it.
+    /// keeps its body from it: it lies knocked out, somebody holds it, a barrier stands there, or it
+    /// is a giant before a narrow passage. The terrain is not asked: `uo-ecsr` does not know it.
     pub fn step_target(&self, serial: Serial, direction: Direction) -> Result<Point3D, EcsrError> {
         let id = self.require_mobile(serial)?;
         if self.downed(serial).is_some() {
@@ -316,8 +316,15 @@ impl EcsrWorld {
         let from = self.world.entity_from_id(id);
         let from = from.try_get::<&Position>(|p| p.0).unwrap_or_default();
         let tile = from.stepped(direction, width, height);
-        if self.body_scale(serial).is_giant() && self.is_narrow_passage(facet, tile) {
+        // Whoever grew inside a passage can still walk out of it.
+        if self.body_scale(serial).is_giant()
+            && self.is_narrow_passage(facet, tile)
+            && !self.is_narrow_passage(facet, from)
+        {
             return Err(EcsrError::NarrowPassageBlocked(serial));
+        }
+        if self.barrier_at(facet, tile.x, tile.y).is_some() {
+            return Err(EcsrError::Barred(serial));
         }
         if self.grappled_by(serial).is_some() {
             return Err(EcsrError::Grappled(serial));
@@ -378,7 +385,7 @@ impl EcsrWorld {
                 self.hidden(s),
                 self.poison_of(s),
                 self.miasma_protection(s),
-                self.skills_of(s).map(|skills| skills.0.to_vec()),
+                self.skills_of(s),
                 self.worn_items(s),
                 self.equipped_items(s),
                 self.items_in_container(s),

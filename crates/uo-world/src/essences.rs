@@ -11,13 +11,15 @@ use std::collections::BTreeMap;
 
 use uo_ecsr::{
     ClaimControl, DungeonRefusal, ESSENCE_CAST_COOLDOWN_TICKS, ESSENCE_CAST_TAMING_GAIN, EcsrError,
-    EssenceColor, GameCommand, MobileSnapshot, essence_active_is_utility, essence_cast_soul_cost,
+    EcsrWorld, EssenceColor, GameCommand, MobileSnapshot, essence_active_is_utility,
+    essence_cast_soul_cost,
 };
 use uo_net::SessionId;
 use uo_protocol::{EffectKind, LiftRejectReason, ServerPacket, VisualEffect};
 use uo_types::{Point3D, Serial};
 
 use crate::combat::retaliation;
+use crate::death::Cause;
 use crate::physical_verbs::in_sight;
 use crate::state::ShardState;
 
@@ -33,17 +35,41 @@ const NO_SIGHT: &str = "You cannot see your target.";
 const FIXED_EFFECT_SPEED: u8 = 5;
 /// The glow around a caster, and how long its animation is in the client's 50 ms: 16 frames.
 const GLOW: (u16, u8) = (0x373A, 16);
+/// The smoke of a creature's cast that comes to nothing, and its sound (ModernUO `DoFizzle`).
+const FIZZLE: (u16, u8) = (0x3735, 30);
+const FIZZLE_SOUND: u16 = 0x005C;
 /// The recoil of an untamed essence: 15 frames.
 const RECOIL: (u16, u8) = (0x374A, 15);
 /// How long a mending essence's graphic (`0x376A`) plays: 16 frames of twice the time.
 const MENDING_DURATION: u8 = 32;
 
+/// Where the power of a cast comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct PendingCast {
-    essence: Serial,
-    active_slot: u8,
-    target: Option<Serial>,
-    due_tick: u64,
+pub(crate) enum Power {
+    /// An active of an essence the caster absorbed.
+    Held {
+        /// The essence.
+        essence: Serial,
+        /// Which of its actives.
+        active_slot: u8,
+    },
+    /// What a creature's own kind is made of (`creature_casts.rs`).
+    Innate {
+        /// The color of the essence its kind leaves.
+        color: EssenceColor,
+        /// The grade of that essence.
+        grade: u8,
+        /// Whether wounds do not break it.
+        steady: bool,
+    },
+}
+
+/// A cast on its way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PendingCast {
+    pub power: Power,
+    pub target: Option<Serial>,
+    pub due_tick: u64,
 }
 
 /// Ephemeral essence cast cooldowns and in-flight wind-ups (never saved or logged).
@@ -51,6 +77,44 @@ struct PendingCast {
 pub(crate) struct EssenceCasts {
     ready_at: BTreeMap<Serial, u64>,
     pending: BTreeMap<Serial, PendingCast>,
+}
+
+impl EssenceCasts {
+    /// `caster` winds up `cast`.
+    pub(crate) fn begin(&mut self, caster: Serial, cast: PendingCast) {
+        self.pending.insert(caster, cast);
+    }
+
+    /// `caster` casts nothing more before the tick `until`.
+    pub(crate) fn recharge(&mut self, caster: Serial, until: u64) {
+        self.ready_at.insert(caster, until);
+    }
+
+    /// Whether `caster` may begin a cast at `tick`.
+    pub(crate) fn is_ready(&self, caster: Serial, tick: u64) -> bool {
+        !self.is_casting(caster) && self.ready_at.get(&caster).is_none_or(|&at| tick >= at)
+    }
+
+    /// Whether `caster` winds up a cast.
+    pub(crate) fn is_casting(&self, caster: Serial) -> bool {
+        self.pending.contains_key(&caster)
+    }
+
+    /// Whether `caster` winds up a cast that wounds do not break.
+    pub(crate) fn is_steady(&self, caster: Serial) -> bool {
+        let steady = |cast: &PendingCast| matches!(cast.power, Power::Innate { steady: true, .. });
+        self.pending.get(&caster).is_some_and(steady)
+    }
+
+    /// How many living creatures wind up a cast at `foe`.
+    pub(crate) fn creatures_at(&self, world: &EcsrWorld, foe: Serial) -> usize {
+        let at_foe = self.pending.iter().filter(|(caster, cast)| {
+            matches!(cast.power, Power::Innate { .. })
+                && cast.target == Some(foe)
+                && world.contains(**caster)
+        });
+        at_foe.count()
+    }
 }
 
 /// Parses `essence <idx> [active_slot]` or `[essence <idx> [active_slot]` (case-insensitive).
@@ -188,6 +252,7 @@ impl ShardState {
         self.send_status(session, own, own).await;
         let absorbed = self.absorbed_message(own, essence);
         self.tell(session, absorbed).await;
+        self.change_size(own).await;
     }
 
     /// What `own` hears of the `essence` it absorbed: its colour and how to call on it.
@@ -314,8 +379,10 @@ impl ShardState {
         self.essence_casts.pending.insert(
             explorer,
             PendingCast {
-                essence,
-                active_slot,
+                power: Power::Held {
+                    essence,
+                    active_slot,
+                },
                 target,
                 due_tick: self.tick.saturating_add(ESSENCE_CAST_WINDUP_TICKS),
             },
@@ -339,12 +406,54 @@ impl ShardState {
     /// Cancels an in-flight essence cast wind-up on `caster` (called from `interrupt_execution`
     /// on `Shove`, `Throw`, or damage).
     pub(crate) async fn interrupt_essence_cast(&mut self, caster: Serial) -> bool {
-        if self.essence_casts.pending.remove(&caster).is_some() {
-            self.tell_mobile(caster, "Your essence cast is interrupted.")
-                .await;
-            true
-        } else {
-            false
+        let Some(cast) = self.essence_casts.pending.remove(&caster) else {
+            return false;
+        };
+        match cast.power {
+            Power::Held { .. } => {
+                self.tell_mobile(caster, "Your essence cast is interrupted.")
+                    .await;
+            }
+            Power::Innate { .. } => self.show_fizzle(caster).await,
+        }
+        true
+    }
+
+    /// The cast of the creature `caster` comes to nothing, for whoever watches it.
+    async fn show_fizzle(&self, caster: Serial) {
+        if let Ok(caster) = self.world.mobile_snapshot(caster) {
+            self.show_effect_on(&caster, FIZZLE).await;
+            self.play_sound(&caster, FIZZLE_SOUND).await;
+        }
+    }
+
+    /// The glow of the creature `caster` in the hue of the `color` it winds up for `ticks`.
+    pub(crate) async fn show_windup(
+        &self,
+        caster: &MobileSnapshot,
+        color: EssenceColor,
+        ticks: u64,
+    ) {
+        let (hue, _) = effect_look(color, 0);
+        let packet = ServerPacket::HuedEffect {
+            effect: VisualEffect {
+                kind: EffectKind::FixedTarget,
+                source: caster.serial,
+                target: caster.serial,
+                item_id: GLOW.0,
+                from: caster.pos,
+                to: caster.pos,
+                speed: FIXED_EFFECT_SPEED,
+                // The client counts it in 50 ms, which is a tick.
+                duration: u8::try_from(ticks).unwrap_or(u8::MAX),
+                fixed_direction: true,
+                explode: false,
+            },
+            hue,
+            render_mode: 0,
+        };
+        for session in self.sessions_seeing(caster) {
+            self.send_packet(session, packet.clone()).await;
         }
     }
 
@@ -356,6 +465,8 @@ impl ShardState {
 
     /// Finishes essence cast wind-ups due at `self.tick`.
     pub(crate) async fn run_essence_casts(&mut self) {
+        let tick = self.tick;
+        self.essence_casts.ready_at.retain(|_, &mut at| tick < at);
         let due: Vec<(Serial, PendingCast)> = self
             .essence_casts
             .pending
@@ -374,7 +485,8 @@ impl ShardState {
     /// bandages, breaks casts, provokes a creature and starts the clocks of what it left
     /// (regeneration, poison).
     async fn finish_essence_cast(&mut self, explorer: Serial, cast: PendingCast) {
-        if !self.serial_to_session.contains_key(&explorer)
+        let held = matches!(cast.power, Power::Held { .. });
+        if (held && !self.serial_to_session.contains_key(&explorer))
             || self.world.dead(explorer).is_some()
             || self.world.downed(explorer).is_some()
         {
@@ -385,14 +497,24 @@ impl ShardState {
         };
         // It got behind something during the wind-up, or the caster made peace: nothing leaves
         // the caster, and there was no attack.
-        if let Some(target) = cast.target
-            && self.world.contains(target)
-            && let Some(refusal) = self.no_strike(explorer, target)
-        {
-            self.tell_mobile(explorer, refusal).await;
-            return;
+        if let Some(target) = cast.target {
+            match cast.power {
+                Power::Held { .. } => {
+                    if self.world.contains(target)
+                        && let Some(refusal) = self.no_strike(explorer, target)
+                    {
+                        self.tell_mobile(explorer, refusal).await;
+                        return;
+                    }
+                }
+                Power::Innate { color, grade, .. } => {
+                    if !self.creature_strikes(explorer, color, grade, target) {
+                        self.show_fizzle(explorer).await;
+                        return;
+                    }
+                }
+            }
         }
-        let props = self.world.essence_props(cast.essence);
         let caster_hits_before = self.world.vitals_of(explorer).map(|v| v.hits).unwrap_or(0);
         let caster_stam_before = self.world.vitals_of(explorer).map(|v| v.stam).unwrap_or(0);
         let target_before = cast.target.and_then(|t| self.world.mobile_snapshot(t).ok());
@@ -405,7 +527,16 @@ impl ShardState {
         let target_ridden = cast
             .target
             .and_then(|t| self.mount_item_of(t).zip(self.world.mount_of(t)));
-        let color = props.map_or(EssenceColor::Red, |p| p.color);
+        let (color, active_slot) = match cast.power {
+            Power::Held {
+                essence,
+                active_slot,
+            } => {
+                let props = self.world.essence_props(essence);
+                (props.map_or(EssenceColor::Red, |p| p.color), active_slot)
+            }
+            Power::Innate { color, .. } => (color, 0),
+        };
         // A bolt falls on the one struck, any other effect leaves the caster. Who sees it is
         // taken before it lands: the living do not see the ghost it may leave.
         let origin = match (color, target_before.as_ref()) {
@@ -417,35 +548,58 @@ impl ShardState {
         // Weighed before it lands, as a swing is: a creature struck dead is gone, and its
         // master's loss with it. A cast about to be refused (its essence taken out during the
         // wind-up, its target out of range) is no attack.
+        let (lands, command) = match (cast.power, cast.target) {
+            (Power::Innate { color, grade, .. }, Some(target)) => (
+                true,
+                GameCommand::CastInnateActive {
+                    creature: explorer,
+                    color,
+                    grade,
+                    target,
+                },
+            ),
+            (Power::Innate { .. }, None) => return,
+            (
+                Power::Held {
+                    essence,
+                    active_slot,
+                },
+                target,
+            ) => (
+                self.world
+                    .check_essence_cast(explorer, essence, active_slot, target)
+                    .is_ok(),
+                GameCommand::CastEssenceActive {
+                    explorer,
+                    essence,
+                    active_slot,
+                    target,
+                    taming_delta: ESSENCE_CAST_TAMING_GAIN,
+                },
+            ),
+        };
         if let Some(target) = cast.target
-            && self
-                .world
-                .check_essence_cast(explorer, cast.essence, cast.active_slot, cast.target)
-                .is_ok()
+            && lands
         {
             self.harm(explorer, target).await;
         }
-        let result = self.apply_command(GameCommand::CastEssenceActive {
-            explorer,
-            essence: cast.essence,
-            active_slot: cast.active_slot,
-            target: cast.target,
-            taming_delta: ESSENCE_CAST_TAMING_GAIN,
-        });
+        let result = self.apply_command(command);
         let Ok(corpse) = result else {
             self.tell_mobile(explorer, "Your essence power fails to take hold.")
                 .await;
             return;
         };
-        self.essence_casts.ready_at.insert(
-            explorer,
-            self.tick.saturating_add(ESSENCE_CAST_COOLDOWN_TICKS),
-        );
+        // A creature's was spent as it began.
+        if held {
+            let ready = self.tick.saturating_add(ESSENCE_CAST_COOLDOWN_TICKS);
+            self.essence_casts.recharge(explorer, ready);
+        }
         for side in cast.target.into_iter().chain([explorer]) {
             self.regen.watch(side);
         }
+        self.threats.cast(explorer, self.tick);
 
-        let (hue, item_id) = effect_look(color, cast.active_slot);
+        let (hue, item_id) = effect_look(color, active_slot);
         let dest_serial = cast.target.unwrap_or(explorer);
         let dest_pos: Point3D = target_before
             .as_ref()
@@ -466,7 +620,7 @@ impl ShardState {
                 explode: false,
             }
         } else {
-            let (kind, speed, duration) = if essence_active_is_utility(color, cast.active_slot) {
+            let (kind, speed, duration) = if essence_active_is_utility(color, active_slot) {
                 let kind = EffectKind::FixedTarget;
                 (kind, FIXED_EFFECT_SPEED, MENDING_DURATION)
             } else {
@@ -507,6 +661,7 @@ impl ShardState {
         if let (Some(target), Some(struck)) = (cast.target, target_before.as_ref()) {
             let target_hits_after = self.world.vitals_of(target).map(|v| v.hits).unwrap_or(0);
             let damage = target_hits_before.saturating_sub(target_hits_after);
+            self.wounded(target, explorer, damage);
             if damage > 0 {
                 for side in [explorer, target] {
                     if let Some(&session) = self.serial_to_session.get(&side) {
@@ -527,7 +682,7 @@ impl ShardState {
                     target_creature,
                     corpse_serial,
                     target_ridden,
-                    Some(explorer),
+                    Cause::Blow(explorer),
                 )
                 .await;
                 self.tell_if_dead_for_good(target).await;
@@ -537,7 +692,7 @@ impl ShardState {
                 if damage > 0 {
                     self.announce_hits(struck).await;
                     self.slip_bandage(target).await;
-                    let _ = self.interrupt_execution(target).await;
+                    self.flinch(target).await;
                 }
                 if target_poison_before.is_none()
                     && let Some(level) = self.world.poison_of(target)
@@ -568,6 +723,9 @@ impl ShardState {
                 .await;
         }
 
+        let Power::Held { essence, .. } = cast.power else {
+            return;
+        };
         let progress = self.world.explorer_progress(explorer).ok();
         let taming = self
             .world
@@ -575,7 +733,7 @@ impl ShardState {
             .ok()
             .and_then(|held| {
                 held.into_iter()
-                    .find(|(s, _)| *s == cast.essence)
+                    .find(|(s, _)| *s == essence)
                     .map(|(_, a)| a.taming_progress)
             })
             .unwrap_or(0);

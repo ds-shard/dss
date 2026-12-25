@@ -4,13 +4,17 @@
 //! computes a canonical, serialization-order-independent [`DungeonManifest::manifest_hash`].
 //! Stage 2 ([`synthesize`]) materializes a bit-deterministic [`SynthesizedDungeon`] implementing
 //! [`crate::TerrainSource`] with automatic BFS, walk-Z, and LOS validation. [`DungeonFacet`] lays
-//! floors on a facet of the client's size.
+//! floors on a facet of the client's size. Floors under the open sky have a manifest and a
+//! generator of their own ([`OpenManifest`], [`OpenFloor`]).
 
 mod carving;
 mod corridors;
 mod facet;
 mod heights;
 pub mod manifest;
+mod open;
+#[cfg(test)]
+mod open_tests;
 mod reach;
 pub mod synth;
 
@@ -20,7 +24,8 @@ pub use manifest::{
     DungeonManifest, MAX_BASE_LIGHT, MAX_NARROW_WIDTH, MAX_PERMILLE, ManifestError, OpeningKind,
     OpeningSpec, PortalSlot, ResetMode, SpaceSpec, TunnelState,
 };
+pub use open::{Ground, OpenFloor, OpenManifest, RegionSpec, TrailSpec};
 pub use synth::{
-    CycleEchoSummary, ResolvedOpening, SYNTH_SCHEMA_VERSION, SynthError, SynthesizedDungeon,
-    synthesize,
+    Corridor, CycleEchoSummary, Fall, ResolvedOpening, SYNTH_SCHEMA_VERSION, SynthError,
+    SynthesizedDungeon, synthesize,
 };

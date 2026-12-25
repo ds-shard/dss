@@ -1,11 +1,16 @@
 //! Flecs v4 components and Entity-Entity relationship markers for `notatree-uo`.
 
+use std::collections::BTreeMap;
+
 use flecs_ecs::prelude::*;
 use uo_types::{
-    BODY_SCALE_DEFAULT, BODY_SCALE_GIANT_THRESHOLD, BODY_SCALE_MAX, BODY_SCALE_MIN,
-    BODY_SCALE_TINY_THRESHOLD, Direction, Facet, Layer, Notoriety, Point3D, SKILL_CAP, SKILL_COUNT,
-    SKILL_TOTAL_CAP, STAT_CAP, STAT_FLOOR, STAT_MAX, Serial, SkillLock, Stat,
+    BODY_SCALE_DEFAULT, BODY_SCALE_MAX, BODY_SCALE_MIN, Direction, Facet, Layer, Notoriety,
+    Point3D, SKILL_CAP, SKILL_DECAY_FLOOR, STAT_CAP, STAT_FLOOR, STAT_MAX, Serial, SizeCategory,
+    SkillLock, Stat, TileRect,
 };
+
+mod floor_plan;
+pub use floor_plan::{ConnectedVia, FloorPlan, Opening, Space};
 
 /// Per-mobile visual and physical scale percentage (`50..=250`, default `100`; RFC-0041 §1).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -34,22 +39,22 @@ impl BodyScale {
         self.0
     }
 
-    /// Whether this mobile counts as a giant (`> 135%`).
+    /// The size category the percentage falls in.
+    #[must_use]
+    pub const fn category(self) -> SizeCategory {
+        SizeCategory::of(self.0)
+    }
+
+    /// Whether a narrow passage stops this mobile (`> 135%`).
     #[must_use]
     pub const fn is_giant(self) -> bool {
-        self.0 > BODY_SCALE_GIANT_THRESHOLD
+        !self.category().fits_narrow_passages()
     }
 
-    /// Whether this mobile counts as tiny (`< 75%`).
+    /// Authoritative melee reach in Chebyshev tiles, by category.
     #[must_use]
-    pub const fn is_tiny(self) -> bool {
-        self.0 < BODY_SCALE_TINY_THRESHOLD
-    }
-
-    /// Authoritative melee reach in Chebyshev tiles (`2` for giants, `1` otherwise).
-    #[must_use]
-    pub const fn melee_reach(self) -> i32 {
-        if self.is_giant() { 2 } else { 1 }
+    pub const fn melee_reach(self) -> u16 {
+        self.category().melee_reach()
     }
 
     /// Deterministic movement noise multiplier in basis points (`10_000` = `1.00x`).
@@ -70,48 +75,33 @@ impl Default for BodyScale {
 /// `BodyScale > 135` (RFC-0040, RFC-0041 §1). Stored on a non-wire entity (`SpawnSocial`) with an
 /// `(InFacet, _)` pair so it never appears in `items_in_range`.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct NarrowPassage {
-    /// Westernmost X coordinate (inclusive).
-    pub min_x: u16,
-    /// Northernmost Y coordinate (inclusive).
-    pub min_y: u16,
-    /// Easternmost X coordinate (inclusive).
-    pub max_x: u16,
-    /// Southernmost Y coordinate (inclusive).
-    pub max_y: u16,
-}
+pub struct NarrowPassage(pub TileRect);
 
 impl NarrowPassage {
     /// Single-tile narrow passage at `(x, y)`.
     #[must_use]
     pub const fn tile(x: u16, y: u16) -> Self {
-        Self {
-            min_x: x,
-            min_y: y,
-            max_x: x,
-            max_y: y,
-        }
+        Self::rect(x, y, x, y)
     }
 
-    /// Rectangular narrow passage spanning both corners (normalized so `min <= max`).
+    /// Rectangular narrow passage spanning both corners, whichever they are.
     #[must_use]
     pub const fn rect(x1: u16, y1: u16, x2: u16, y2: u16) -> Self {
-        let (min_x, max_x) = if x1 <= x2 { (x1, x2) } else { (x2, x1) };
-        let (min_y, max_y) = if y1 <= y2 { (y1, y2) } else { (y2, y1) };
-        Self {
-            min_x,
-            min_y,
-            max_x,
-            max_y,
-        }
+        Self(TileRect::new(x1, y1, x2, y2))
     }
 
     /// Whether tile `(x, y)` lies inside this narrow passage.
     #[must_use]
     pub const fn contains(self, x: u16, y: u16) -> bool {
-        x >= self.min_x && x <= self.max_x && y >= self.min_y && y <= self.max_y
+        self.0.contains(x, y)
     }
 }
+
+/// Marks an item that stands in the way where it lies (RFC-0040 §1): fallen rock, a barricade.
+/// Nobody passes over it or sees past it, and nobody lifts it. It is gone once its
+/// [`MaterialState`] has no integrity left. Instance-only.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Barrier;
 
 /// Marker tag identifying a Mobile entity.
 #[derive(Component, Debug, Default, Clone, Copy)]
@@ -263,6 +253,12 @@ impl Owes {
         self.0
     }
 }
+
+/// Non-fragmenting relationship `(Knower, KnownMurders, Murderer)`: how many murders of the
+/// target's the subject saw (RFC-0038 §8), never what it was told, and not how many there were:
+/// those are the target's [`Murders`].
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct KnownMurders(pub u16);
 
 /// Non-fragmenting commercial tie tag relationship: `(TradesWith, PartnerEntity)`.
 #[derive(Component, Debug, Default, Clone, Copy)]
@@ -517,13 +513,39 @@ pub struct WarMode {
     pub notoriety: Notoriety,
 }
 
-/// One skill of a mobile: its base value and which way it may move.
+/// One skill of a mobile: its base value, lock arrow, and mastery-decay metadata (RFC-0046).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SkillValue {
     /// Base value in tenths (`505` is `50.5`), at most [`uo_types::SKILL_CAP`].
     pub base: u16,
     /// Which way the skill may move.
     pub lock: SkillLock,
+    /// Highest base reached above the decay floor (speeds re-learning after decay).
+    pub peak_base: u16,
+    /// Last tick on which the skill was gained or stepped down by decay (`0` if untracked).
+    pub last_used_tick: u64,
+}
+
+impl SkillValue {
+    /// Creates a skill entry with `base` and `lock`, without mastery-decay metadata.
+    #[must_use]
+    pub const fn new(base: u16, lock: SkillLock) -> Self {
+        Self {
+            base,
+            lock,
+            peak_base: 0,
+            last_used_tick: 0,
+        }
+    }
+
+    /// Whether this entry equals the default (`0.0`, `Up`, no peak or timestamp).
+    #[must_use]
+    pub const fn is_default(self) -> bool {
+        self.base == 0
+            && matches!(self.lock, SkillLock::Up)
+            && self.peak_base == 0
+            && self.last_used_tick == 0
+    }
 }
 
 /// The arrows beside Str, Dex and Int in a player's status gump (RFC-0015 §5). A mobile
@@ -546,62 +568,112 @@ impl StatLocks {
     }
 }
 
-/// A mobile's skills, indexed by zero-based skill id (RFC-0015). A mobile without its own
-/// `Skills` has every skill at `0.0`, free to rise.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Skills(pub [SkillValue; SKILL_COUNT]);
-
-impl Default for Skills {
-    fn default() -> Self {
-        Self([SkillValue::default(); SKILL_COUNT])
-    }
-}
+/// A mobile's sparse skills map, keyed by `u16` catalog id (RFC-0046: `data/skills.toml`, read
+/// by `uo-world`, which refuses commands for an id the catalog does not hold).
+///
+/// Default entries (`0.0`, `Up`, no peak or timestamp) are omitted so RAM and SQLite size
+/// scale with what a mobile actually trained rather than the catalog size.
+#[derive(Component, Debug, Clone, Default, PartialEq, Eq)]
+pub struct Skills(pub BTreeMap<u16, SkillValue>);
 
 impl Skills {
-    /// The skill with zero-based id `skill`, or `None` past the last skill.
+    /// The skill with zero-based id `skill` (default `0.0`/`Up` when absent).
     #[must_use]
-    pub fn get(&self, skill: u8) -> Option<SkillValue> {
-        self.0.get(usize::from(skill)).copied()
+    pub fn get(&self, skill: u16) -> SkillValue {
+        self.0.get(&skill).copied().unwrap_or_default()
+    }
+
+    /// Sets `skill` to `value`, removing default entries to keep storage canonical.
+    pub fn set(&mut self, skill: u16, value: SkillValue) {
+        if value.is_default() {
+            self.0.remove(&skill);
+        } else {
+            self.0.insert(skill, value);
+        }
+    }
+
+    /// The base value of `skill`, in tenths.
+    #[must_use]
+    pub fn base(&self, skill: u16) -> u16 {
+        self.get(skill).base
+    }
+
+    /// The skills kept, by ascending id: every one that is not the default.
+    pub fn iter(&self) -> impl Iterator<Item = (u16, SkillValue)> + '_ {
+        self.0.iter().map(|(&skill, &value)| (skill, value))
+    }
+
+    /// Sets only the base value of `skill`, preserving lock and decay metadata.
+    pub fn set_base(&mut self, skill: u16, base: u16) {
+        let mut entry = self.get(skill);
+        entry.base = base;
+        self.set(skill, entry);
+    }
+
+    /// Sets only the lock arrow of `skill`, preserving base and decay metadata.
+    pub fn set_lock(&mut self, skill: u16, lock: SkillLock) {
+        let mut entry = self.get(skill);
+        entry.lock = lock;
+        self.set(skill, entry);
     }
 
     /// Sum of every base value, in tenths.
     #[must_use]
     pub fn total(&self) -> u32 {
-        self.0.iter().map(|s| u32::from(s.base)).sum()
+        self.0.values().map(|s| u32::from(s.base)).sum()
     }
 
-    /// The skills after `skill` gains `amount` tenths from use (RFC-0015 phase 2), or `None`
-    /// when nothing would change.
+    /// The skills after `skill` gains `amount` tenths from use (RFC-0046), or `None` when
+    /// nothing would change.
     ///
-    /// ModernUO's rule: only a skill set to rise and below [`SKILL_CAP`] gains. With `lower`,
-    /// the first other skill set to fall that holds at least `amount` gives it up first. The
-    /// skill then rises, never past [`SKILL_CAP`], while the total is below
-    /// [`SKILL_TOTAL_CAP`]; so at the total cap a skill rises only as far as another falls.
+    /// No global `SKILL_TOTAL_CAP` is enforced; only a skill set to rise and below [`SKILL_CAP`]
+    /// gains. Legacy `lower: true` logs still lower the first other `Down` skill holding at
+    /// least `amount`. Records `peak_base` above [`SKILL_DECAY_FLOOR`] and `last_used_tick`
+    /// when `tick > 0`.
     #[must_use]
-    pub fn gain(&self, skill: u8, amount: u16, lower: bool) -> Option<Self> {
-        let index = usize::from(skill);
-        let value = self.0.get(index)?;
+    pub fn gain(&self, skill: u16, amount: u16, lower: bool, tick: u64) -> Option<Self> {
+        let value = self.get(skill);
         if value.lock != SkillLock::Up || value.base >= SKILL_CAP || amount == 0 {
             return None;
         }
-        let mut next = *self;
+        let mut next = self.clone();
         if lower
-            && let Some(fall) = next
-                .0
-                .iter_mut()
-                .enumerate()
-                .find(|(i, other)| {
-                    *i != index && other.lock == SkillLock::Down && other.base >= amount
-                })
-                .map(|(_, other)| other)
+            && let Some((&other_id, &other)) = next.0.iter().find(|&(other_id, other)| {
+                *other_id != skill && other.lock == SkillLock::Down && other.base >= amount
+            })
         {
-            fall.base -= amount;
+            let mut falling = other;
+            falling.base -= amount;
+            next.set(other_id, falling);
         }
-        if next.total() < SKILL_TOTAL_CAP
-            && let Some(rising) = next.0.get_mut(index)
-        {
-            rising.base = rising.base.saturating_add(amount).min(SKILL_CAP);
+        let mut rising = value;
+        rising.base = value.base.saturating_add(amount).min(SKILL_CAP);
+        if rising.base > SKILL_DECAY_FLOOR || rising.peak_base > 0 {
+            rising.peak_base = rising.peak_base.max(rising.base);
         }
+        if tick > 0 {
+            rising.last_used_tick = tick;
+        }
+        next.set(skill, rising);
+        (next != *self).then_some(next)
+    }
+
+    /// The skills after unused mastery in `skill` softens by up to `amount` tenths down to
+    /// `floor` (RFC-0046), or `None` when nothing would change.
+    #[must_use]
+    pub fn decay(&self, skill: u16, amount: u16, floor: u16, tick: u64) -> Option<Self> {
+        let value = self.get(skill);
+        if amount == 0 || value.base <= floor {
+            return None;
+        }
+        let mut next = self.clone();
+        let mut updated = value;
+        updated.peak_base = updated.peak_base.max(value.base);
+        updated.base = value.base.saturating_sub(amount).max(floor);
+        if tick > 0 {
+            updated.last_used_tick = tick;
+        }
+        next.set(skill, updated);
         (next != *self).then_some(next)
     }
 }
@@ -616,17 +688,14 @@ pub struct Dead {
     pub hue: u16,
 }
 
-/// How many murders a mobile was reported for (RFC-0027 §4). Five or more make it a murderer,
-/// whose name shows red. Saved, logged and rewound with the mobile; a mobile with none has no
+/// How many murders a mobile did (RFC-0027 §4). It alone knows: anyone else sees its name red for
+/// the murders they know of (RFC-0038 §8). Saved, logged and rewound with the mobile; a mobile with none has no
 /// such component.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Murders {
     /// Murders reported.
     pub count: u16,
 }
-
-/// Murders that make a mobile a murderer (red), as ModernUO's `Mobile.Murderer` (`Kills >= 5`).
-pub const MURDERER_COUNT: u16 = 5;
 
 /// The most a mobile can eat: it is full (ModernUO `Mobile.Hunger`).
 pub const HUNGER_MAX: u8 = 20;
@@ -762,8 +831,9 @@ pub struct CreatureStats {
     pub stats: Stats,
     /// The damage of its blows.
     pub damage: DamageRange,
-    /// Base values in tenths by zero-based skill id, sorted by id; skills left out are `0.0`.
-    pub skills: Vec<(u8, u16)>,
+    /// Base values in tenths by catalog skill id (RFC-0046), sorted by id; skills left out are
+    /// `0.0`.
+    pub skills: Vec<(u16, u16)>,
 }
 
 /// How a creature reacts to a player coming near (RFC-0020): its reflex, a rule with no model
@@ -1652,10 +1722,20 @@ pub struct CycleEntry {
 
 /// Most taming progress an absorbed essence reaches (RFC-0033 §3.1).
 pub const ESSENCE_TAMING_MAX: u16 = 1000;
-/// Highest essence and stone grade (9 is the lowest).
+/// Highest grade of a creature, its essence and its stones.
 pub const GRADE_HIGHEST: u8 = 1;
-/// Lowest essence and stone grade.
-pub const GRADE_LOWEST: u8 = 9;
+/// Lowest grade of a creature, its essence and its stones.
+pub const GRADE_LOWEST: u8 = 10;
+
+/// What a grade is worth, more the higher it is: 9 for grade 1, 1 for grade 9. Grade 10 is worth
+/// the same 1, provisionally: nothing in the game has it yet.
+#[must_use]
+pub const fn grade_rank(grade: u8) -> u8 {
+    match GRADE_LOWEST.saturating_sub(grade) {
+        0 => 1,
+        rank => rank,
+    }
+}
 
 /// The colour of an essence (RFC-0033 §3.1): what kind of power it carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1681,7 +1761,7 @@ pub enum EssenceColor {
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 #[flecs(traits((OnInstantiate, Inherit)))]
 pub struct EssenceProps {
-    /// Grade, from [`GRADE_LOWEST`] (9) to [`GRADE_HIGHEST`] (1).
+    /// Grade, from [`GRADE_LOWEST`] to [`GRADE_HIGHEST`].
     pub grade: u8,
     /// Its colour.
     pub color: EssenceColor,

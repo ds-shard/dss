@@ -142,7 +142,8 @@ async fn starting_skills_and_their_locks_reach_the_skill_window() -> Result<(), 
     let shard = spawn_shard(cfg.clone()).await.map_err(|e| e.to_string())?;
     let ver = ClientVersion::DEFAULT_CLASSIC_UO;
 
-    // `creation` picks skills 0 and 1 at 50 each.
+    // `creation` picks skills 0 and 1 at 50 each: Alchemy and Anatomy, which the catalog's
+    // `alquimia_agua_magica` and `diagnostico_medico` stand for (RFC-0046).
     let (mut sam, serial, _) = login_as(shard.local_addr, "Sam", "pw", ver).await?;
     let skills = request_skills(&mut sam, serial).await?;
     assert_eq!(skills.len(), SKILL_COUNT);
@@ -437,7 +438,7 @@ async fn a_hider_vanishes_and_shows_itself_again() -> Result<(), String> {
         .get(&watcher_session)
         .ok_or("the watcher is in the world")?;
     let mut skills = state.world.skills_of(hider).map_err(|e| e.to_string())?;
-    skills.0[usize::from(crate::hiding::HIDING)].base = 1000;
+    skills.set_base(crate::hiding::HIDING, 1000);
     state
         .world
         .set_skills(hider, skills)
@@ -560,9 +561,15 @@ async fn show_change_colors_each_viewer_s_0x77_for_that_viewer() -> Result<(), S
         .session_to_serial
         .get(&rogue_session)
         .ok_or("the rogue is in the world")?;
-    for _ in 0..uo_ecsr::MURDERER_COUNT {
-        state.world.count_murder(rogue).map_err(|e| e.to_string())?;
-    }
+    let watcher = *state
+        .session_to_serial
+        .get(&watcher_session)
+        .ok_or("the lookout is in the world")?;
+    let saw_a_murder = uo_ecsr::SocialRelation::KnownMurders(1);
+    state
+        .world
+        .set_social_relation(watcher, rogue, saw_a_murder)
+        .map_err(|e| e.to_string())?;
     let before = state
         .world
         .mobile_snapshot(rogue)

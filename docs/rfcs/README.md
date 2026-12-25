@@ -68,3 +68,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | 0048 | O Cronista Acha Histórias: Padrões Incrementais sobre o Op-Log (pt-BR) | Reserved (PR #377) |
 | 0049 | Quedas Simuladas com Semente para o Op-Log (pt-BR) | Reserved (PR #378) |
 | [0050](0050-measuring-collective-emergence.md) | Medir se um Coletivo Age como Um (pt-BR) | Proposed |
+| [0051](0051-threat-and-how-creatures-fight.md) | Ameaça e Como as Criaturas Lutam (pt-BR) | Proposed |

@@ -32,6 +32,14 @@ pub struct LandCell {
 impl LandCell {
     /// A cell with no texture at height zero.
     pub const ZERO: Self = Self { id: 0, z: 0 };
+
+    /// Whether there is no land here, only the black the client leaves undrawn: nobody stands on
+    /// it and it stops nobody. The ids are the client's own (`Pathfinder.cs`); the flags in
+    /// `tiledata.mul` do not tell.
+    #[must_use]
+    pub const fn is_void(self) -> bool {
+        matches!(self.id, 0x0002 | 0x01AE..=0x01B5 | 0x01DB)
+    }
 }
 
 /// A decoded 8x8 land block.

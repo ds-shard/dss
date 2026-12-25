@@ -232,6 +232,24 @@ impl EcsrWorld {
         Ok(self.read_pair_data::<Owes>(d_id, c_id).map(Owes::amount))
     }
 
+    /// How many of `murderer`'s murders `knower` saw (`(KnownMurders, murderer)`,
+    /// RFC-0038 §8); 0 for a serial of no one.
+    #[must_use]
+    pub fn known_murders(&self, knower: Serial, murderer: Serial) -> u16 {
+        let (Ok(k_id), Ok(m_id)) = (self.lookup_id(knower), self.lookup_id(murderer)) else {
+            return 0;
+        };
+        if !self
+            .world
+            .entity_from_id(k_id)
+            .has((KnownMurders::id(), m_id))
+        {
+            return 0;
+        }
+        self.read_pair_data::<KnownMurders>(k_id, m_id)
+            .map_or(0, |known| known.0)
+    }
+
     /// Adds a non-fragmenting `(TradesWith, partner)` commercial tie.
     pub fn set_trades_with(&mut self, subject: Serial, partner: Serial) -> Result<(), EcsrError> {
         self.set_social_relation(subject, partner, SocialRelation::TradesWith)
@@ -333,6 +351,10 @@ impl EcsrWorld {
             ),
             SocialRelation::HostileTo => (RelationKind::HostileTo, None),
             SocialRelation::AlliedWith => (RelationKind::AlliedWith, None),
+            SocialRelation::KnownMurders(count) => (
+                RelationKind::KnownMurders,
+                Some(RelationData::KnownMurders(count)),
+            ),
         };
         self.relate_with_data(subject, s_id, kind, t_id, data);
         Ok(())
@@ -356,6 +378,7 @@ impl EcsrWorld {
                 | RelationKind::CollectiveMember
                 | RelationKind::HostileTo
                 | RelationKind::AlliedWith
+                | RelationKind::KnownMurders
         ) {
             return Err(EcsrError::InvalidRelation(format!(
                 "{} is not a social relation",

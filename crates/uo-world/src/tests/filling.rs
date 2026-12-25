@@ -12,7 +12,7 @@ use tokio::sync::watch;
 /// More than the queue of a connection holds (`NetConfig::outbound_queue_capacity`).
 const CROWD: u16 = 5000;
 
-/// Far from any door, gate or teleporter.
+/// Two places out of sight of each other.
 const MEADOW: Point3D = Point3D::new(3000, 3000, 0);
 const ELSEWHERE: Point3D = Point3D::new(3100, 3000, 0);
 
@@ -314,7 +314,7 @@ async fn a_login_shows_the_nearest_first_and_the_rest_later() -> Result<(), Stri
     Ok(())
 }
 
-/// Teleporters, moongates and whatever else moves a player at once, there and back: the items
+/// Portals and whatever else moves a player at once, there and back: the items
 /// left behind on the same map are as many packets as those that came.
 #[tokio::test]
 async fn a_teleport_into_a_crowd_and_out_of_it() -> Result<(), String> {
@@ -385,7 +385,7 @@ async fn a_portal_and_the_expulsion() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let cycle = crowded.state.world.active_cycle();
     let (_, cycle) = cycle.ok_or("a cycle")?;
-    let landing = crate::cavern::landing(cycle.start_tick, ann);
+    let landing = crowded.state.landing(cycle.start_tick, ann);
     crowded.crowd(floor, landing, CROWD)?;
     let (_, at) = crowded.state.config.spawn;
     let blue_at = Point3D::new(at.x + 3, at.y, at.z);
@@ -467,31 +467,6 @@ async fn an_item_that_changes_while_it_waits() -> Result<(), String> {
     crowded.bob_lifts(split, 1).await;
     crowded.settle().await?;
     assert!(crowded.screen.items.contains_key(&taken));
-    Ok(())
-}
-
-/// A door that swings while it waits is shown, so it is taken away when she leaves.
-#[tokio::test]
-async fn a_door_that_swings_while_it_waits() -> Result<(), String> {
-    let mut crowded = Crowded::new().await?;
-    let door = &crate::doors::DOORS[0];
-    let beside = Point3D::new(door.at.x + 17, door.at.y, 0);
-    crowded.crowd(door.facet, beside, CROWD)?;
-    let there = GameCommand::Teleport {
-        mobile: crowded.bob,
-        facet: door.facet,
-        to: door.at,
-    };
-    run(&mut crowded.state, there)?;
-    crowded.goes_to(door.facet, beside).await?;
-    crowded.tick().await?;
-    let shown = crate::doors::serial_of(0);
-    assert!(!crowded.screen.items.contains_key(&shown), "it waits");
-    crowded.state.use_door(BOB, 0).await;
-    crowded.heard();
-    assert!(crowded.screen.items.contains_key(&shown), "it swings");
-    crowded.goes_to(Facet::Felucca, ELSEWHERE).await?;
-    crowded.settle().await?;
     Ok(())
 }
 

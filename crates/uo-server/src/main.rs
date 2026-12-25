@@ -4,7 +4,6 @@
 //! The config file is `--config <file>` or, when present, `uo-server.toml` in the working
 //! directory (see `uo-server.example.toml`). Relative paths in it resolve against its directory.
 
-use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io::{self, BufRead};
@@ -15,26 +14,25 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-mod defaults;
 mod export;
-use defaults::default_creatures;
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
-use uo_types::{ClientVersion, Facet, Layer, Point3D, SKILL_CAP, skill_id};
+use uo_types::{ClientVersion, Facet, Layer, Point3D};
 use uo_world::{
-    Branch, CreatureSpawn, CreatureStats, DamageRange, GuardedArea, ItemPlacement, ItemType, Loot,
-    MAX_WARES, MetricsLine, NpcRole, NpcSpawn, Purchase, Retention, Season, SeedAccount,
-    ShardConfig, ShardMetrics, SkyConfig, Stats, Temper, TimelineStart, Ware, WornLook,
-    add_account, branches, default_outfit, is_shards_own_type, is_valid_prefab_name, lay_map_edits,
-    open_client_data, open_rafdonia, replay_op_log, replay_op_log_from, reset_password,
-    spawn_shard, world_at_tick,
+    Branch, CreatureFile, CreatureSpawn, GuardedArea, ItemPlacement, ItemType, MAX_WARES,
+    MetricsLine, NpcRole, NpcSpawn, Purchase, Retention, Season, SeedAccount, ShardConfig,
+    ShardMetrics, SkyConfig, TimelineStart, Ware, WornLook, add_account, branches, default_outfit,
+    is_shards_own_type, is_valid_prefab_name, lay_map_edits, open_rafdonia, replay_op_log,
+    replay_op_log_from, reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const DEFAULT_PORT: u16 = 2593;
 const DEFAULT_SHARD_NAME: &str = "NotATree UO";
 const DEFAULT_CONFIG_FILE: &str = "uo-server.toml";
+/// The island a shard grows when it is told no other.
+const DEFAULT_RAFDONIA_SEED: u64 = 24301;
 /// Environment variable naming a file the shard's measurements are appended to, one JSON line
 /// a second (RFC-0022). An environment variable, not a flag: an older binary run by the
 /// performance pipeline ignores it instead of refusing to start.
@@ -52,8 +50,8 @@ struct FileConfig {
     port: Option<u16>,
     data_dir: Option<PathBuf>,
     db_path: Option<PathBuf>,
-    /// Grow the island of Rafdonia from this seed as facet 0 (RFC-0033 §1), on the tile data
-    /// of `data_dir`.
+    /// The seed the island of Rafdonia grows from (RFC-0033 §1), on the tile data of `data_dir`:
+    /// [`DEFAULT_RAFDONIA_SEED`] unless said.
     rafdonia_seed: Option<u64>,
     /// World project of GUO's editor whose map edits are laid over the land.
     map_edits: Option<PathBuf>,
@@ -61,18 +59,18 @@ struct FileConfig {
     history_days: Option<u16>,
     /// Whether a login with an unknown account name creates the account (default `true`).
     auto_create_accounts: Option<bool>,
-    /// `[[creatures]]` spawn rules (RFC-0019); without the key a shard gets
-    /// [`default_creatures`], and `creatures = []` keeps the world empty.
-    creatures: Option<Vec<CreatureFile>>,
-    /// `creatures`, checked by [`FileConfig::parse`]; `None` when the key is absent.
+    /// `[[creatures]]` spawn rules (RFC-0019), besides those the land has of its own.
+    #[serde(default)]
+    creatures: Vec<CreatureFile>,
+    /// `creatures`, checked by [`FileConfig::parse`].
     #[serde(skip)]
-    creature_spawns: Option<Vec<CreatureSpawn>>,
-    /// `[[guarded]]` areas (RFC-0027); without the key a shard guards Britain
-    /// ([`GuardedArea::britain`]), and `guarded = []` guards nowhere.
-    guarded: Option<Vec<GuardedFile>>,
-    /// `guarded`, checked by [`FileConfig::parse`]; `None` when the key is absent.
+    creature_spawns: Vec<CreatureSpawn>,
+    /// `[[guarded]]` areas (RFC-0027).
+    #[serde(default)]
+    guarded: Vec<GuardedFile>,
+    /// `guarded`, checked by [`FileConfig::parse`].
     #[serde(skip)]
-    guarded_areas: Option<Vec<GuardedArea>>,
+    guarded_areas: Vec<GuardedArea>,
     /// `[[item_types]]` (RFC-0021).
     #[serde(default)]
     item_types: Vec<ItemTypeFile>,
@@ -103,7 +101,7 @@ struct FileConfig {
     /// unless `false`, except on a `[test]` shard.
     tester_box: Option<bool>,
     /// Whether clients are sent the land their own map files have otherwise
-    /// ([`ShardConfig::live_map`]): unless said, when the shard grows or edits any.
+    /// ([`ShardConfig::live_map`]): unless said, when the shard grows any.
     live_map: Option<bool>,
     /// A test aid: plays the Labyrinth's plaza at the birth tile, on any land, and cuts each
     /// stretch of its timetable to this many ticks ([`ShardConfig::labyrinth_hurry`]).
@@ -250,57 +248,6 @@ impl GroundItems {
     }
 }
 
-/// One `[[creatures]]` table: a spawn rule of creatures the shard plays by itself.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CreatureFile {
-    name: String,
-    body: u16,
-    #[serde(default)]
-    hue: u16,
-    /// Map id (`0` Felucca to `5` Ter Mur).
-    #[serde(default)]
-    facet: u8,
-    x: u16,
-    y: u16,
-    /// Used as is on a flat world; with terrain each creature's Z is snapped to its tile.
-    #[serde(default)]
-    z: i8,
-    range: u8,
-    count: u16,
-    /// `"calm"` (the default), `"timid"` (runs from players, RFC-0020) or `"aggressive"`
-    /// (attacks a player who comes near, RFC-0020 §5).
-    #[serde(default)]
-    temper: Option<String>,
-    /// Hits each one is born with and its max (RFC-0023 §11). Defaults to its Strength.
-    #[serde(default)]
-    hits: Option<u16>,
-    /// Strength, Dexterity and Intelligence. Each defaults to 50. Stamina is as much as
-    /// Dexterity and mana as much as Intelligence.
-    #[serde(default, rename = "str")]
-    str_val: Option<u16>,
-    #[serde(default, rename = "dex")]
-    dex_val: Option<u16>,
-    #[serde(default, rename = "int")]
-    int_val: Option<u16>,
-    /// `[min, max]` hits a swing does before Tactics and Strength. Defaults to fists, `[1, 8]`.
-    #[serde(default)]
-    damage: Option<[u16; 2]>,
-    /// Skill name to value in points, `{ wrestling = 7.5, tactics = 7.5 }`.
-    #[serde(default)]
-    skills: BTreeMap<String, f64>,
-    /// What a corpse of one of them holds (RFC-0023 §8).
-    #[serde(default)]
-    loot: Vec<LootFile>,
-    /// The poison its blows carry, `"lesser"`, `"regular"`, `"greater"`, `"deadly"` or
-    /// `"lethal"`: half the blows that land poison the one struck (RFC-0029 §6).
-    #[serde(default)]
-    poison: Option<String>,
-}
-
-/// The poison levels a `[[creatures]]` table may name, from lesser (`0`) to lethal (`4`).
-const POISON_LEVELS: [&str; 5] = ["lesser", "regular", "greater", "deadly", "lethal"];
-
 /// One `[[guarded]]` table: a rectangle where guards answer a call (RFC-0027).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -336,162 +283,6 @@ impl GuardedFile {
             x2: self.x2,
             y2: self.y2,
         })
-    }
-}
-
-/// One line of a `[[creatures]]` table's `loot`: `{ type = "GoldCoin", min = 10, max = 25 }`.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LootFile {
-    /// An item type; `"GoldCoin"` is built in when the config does not define it.
-    #[serde(rename = "type")]
-    item_type: String,
-    /// Chance in percent, `1` to `100` (the default).
-    #[serde(default = "always")]
-    chance: u8,
-    /// Fewest units in the stack, at least `1` (the default).
-    #[serde(default = "one")]
-    min: u16,
-    /// Most units in the stack, at least `min` (the default).
-    max: Option<u16>,
-}
-
-const fn always() -> u8 {
-    100
-}
-
-impl LootFile {
-    fn into_loot(self, creature: &str) -> Result<Loot, String> {
-        let max = self.max.unwrap_or(self.min);
-        if !(1..=100).contains(&self.chance) || self.min == 0 || max < self.min {
-            return Err(format!(
-                "creatures {creature:?}: loot {:?} needs a chance of 1 to 100 and 1 <= min <= max",
-                self.item_type
-            ));
-        }
-        Ok(Loot {
-            item_type: self.item_type,
-            chance: self.chance,
-            min: self.min,
-            max,
-        })
-    }
-}
-
-impl CreatureFile {
-    fn into_spawn(self) -> Result<CreatureSpawn, String> {
-        let facet = Facet::from_id(self.facet)
-            .ok_or_else(|| format!("creatures {:?}: unknown facet {}", self.name, self.facet))?;
-        let (width, height) = facet.dimensions();
-        if self.x >= width || self.y >= height {
-            return Err(format!(
-                "creatures {:?}: home ({}, {}) is off the {facet:?} map",
-                self.name, self.x, self.y
-            ));
-        }
-        let temper = match self.temper.as_deref() {
-            None => Temper::Calm,
-            // Guards come only when called (RFC-0027).
-            Some(name) => Temper::from_name(name)
-                .filter(|&temper| temper != Temper::Guard)
-                .ok_or_else(|| {
-                    format!(
-                        "creatures {:?}: unknown temper {name:?} (calm, timid or aggressive)",
-                        self.name
-                    )
-                })?,
-        };
-        let stats = self.stats()?;
-        let poison = match self.poison.as_deref() {
-            None => None,
-            Some(name) => Some(
-                POISON_LEVELS
-                    .iter()
-                    .position(|&level| level == name)
-                    .and_then(|level| u8::try_from(level).ok())
-                    .ok_or_else(|| {
-                        format!(
-                            "creatures {:?}: unknown poison {name:?} (lesser, regular, greater, \
-                             deadly or lethal)",
-                            self.name
-                        )
-                    })?,
-            ),
-        };
-        let loot = self
-            .loot
-            .into_iter()
-            .map(|line| line.into_loot(&self.name))
-            .collect::<Result<_, _>>()?;
-        Ok(CreatureSpawn {
-            name: self.name,
-            body: self.body,
-            hue: self.hue,
-            temper,
-            facet,
-            home: Point3D::new(self.x, self.y, self.z),
-            range: self.range,
-            count: self.count,
-            stats,
-            loot,
-            poison,
-        })
-    }
-
-    /// What each creature of the rule is made of, or `None` when the rule names none of it.
-    fn stats(&self) -> Result<Option<CreatureStats>, String> {
-        if self.hits.is_none()
-            && self.str_val.is_none()
-            && self.dex_val.is_none()
-            && self.int_val.is_none()
-            && self.damage.is_none()
-            && self.skills.is_empty()
-        {
-            return Ok(None);
-        }
-        let defaults = Stats::default();
-        let stats = Stats {
-            str_val: self.str_val.unwrap_or(defaults.str_val),
-            dex_val: self.dex_val.unwrap_or(defaults.dex_val),
-            int_val: self.int_val.unwrap_or(defaults.int_val),
-        };
-        let hits = self.hits.unwrap_or(stats.str_val);
-        if hits == 0 {
-            return Err(format!(
-                "creatures {:?}: hits must be at least 1",
-                self.name
-            ));
-        }
-        let [min, max] = self.damage.unwrap_or([1, 8]);
-        if min > max {
-            return Err(format!(
-                "creatures {:?}: damage [{min}, {max}] is upside down",
-                self.name
-            ));
-        }
-        let mut skills = Vec::with_capacity(self.skills.len());
-        for (name, &points) in &self.skills {
-            let skill = skill_id(name)
-                .ok_or_else(|| format!("creatures {:?}: unknown skill {name:?}", self.name))?;
-            let tenths = (points * 10.0).round();
-            if !(0.0..=f64::from(SKILL_CAP)).contains(&tenths) {
-                return Err(format!(
-                    "creatures {:?}: {name} {points} is out of 0 to {}",
-                    self.name,
-                    SKILL_CAP / 10
-                ));
-            }
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            skills.push((skill, tenths as u16));
-        }
-        skills.sort_unstable();
-        skills.dedup_by_key(|(skill, _)| *skill);
-        Ok(Some(CreatureStats {
-            hits,
-            stats,
-            damage: DamageRange { min, max },
-            skills,
-        }))
     }
 }
 
@@ -712,26 +503,14 @@ impl FileConfig {
         cfg.data_dir = cfg.data_dir.map(|p| base_dir.join(p));
         cfg.map_edits = cfg.map_edits.map(|p| base_dir.join(p));
         cfg.db_path = cfg.db_path.map(|p| base_dir.join(p));
-        cfg.creature_spawns = cfg
-            .creatures
-            .take()
-            .map(|rules| {
-                rules
-                    .into_iter()
-                    .map(CreatureFile::into_spawn)
-                    .collect::<Result<_, _>>()
-            })
-            .transpose()?;
-        cfg.guarded_areas = cfg
-            .guarded
-            .take()
-            .map(|areas| {
-                areas
-                    .into_iter()
-                    .map(GuardedFile::into_area)
-                    .collect::<Result<_, _>>()
-            })
-            .transpose()?;
+        cfg.creature_spawns = std::mem::take(&mut cfg.creatures)
+            .into_iter()
+            .map(CreatureFile::into_spawn)
+            .collect::<Result<_, _>>()?;
+        cfg.guarded_areas = std::mem::take(&mut cfg.guarded)
+            .into_iter()
+            .map(GuardedFile::into_area)
+            .collect::<Result<_, _>>()?;
         cfg.npc_spawns = std::mem::take(&mut cfg.npcs)
             .into_iter()
             .map(NpcFile::into_spawn)
@@ -814,7 +593,7 @@ struct CliOptions {
     shard_name: String,
     data_dir: Option<PathBuf>,
     db_path: Option<PathBuf>,
-    /// The seed of Rafdonia, when it is facet 0 (RFC-0033 §1).
+    /// The seed of Rafdonia (RFC-0033 §1). `None` on flat ground.
     rafdonia_seed: Option<u64>,
     /// World project of GUO's editor whose map edits are laid over the land.
     map_edits: Option<PathBuf>,
@@ -994,8 +773,8 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
     } else {
         (file.rafdonia_seed, file.map_edits)
     };
-    let rafdonia_seed = cli.rafdonia_seed.or(file_seed);
-    let rafdonia = rafdonia_seed.is_some();
+    let any = data_dir.is_some().then_some(DEFAULT_RAFDONIA_SEED);
+    let rafdonia_seed = cli.rafdonia_seed.or(file_seed).or(any);
     let map_edits = cli.map_edits.or(file_edits);
     CliOptions {
         bind_addr: cli.bind.unwrap_or(SocketAddr::new(ip, port)),
@@ -1006,8 +785,8 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         data_dir,
         db_path: cli.db_path.or(file.db_path),
         rafdonia_seed,
-        // Clients have every other land in their own files.
-        live_map: file.live_map.unwrap_or(rafdonia || map_edits.is_some()),
+        // No client has the island in its own files.
+        live_map: file.live_map.unwrap_or(rafdonia_seed.is_some()),
         map_edits,
         replay: cli.replay,
         replay_from: cli.replay_from,
@@ -1027,27 +806,12 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         auto_create_accounts: file.auto_create_accounts.unwrap_or(true),
         account: cli.account,
         export_maps: cli.export_maps,
-        // A test shard starts empty unless it asks for creatures, so testers see only theirs;
-        // so does Rafdonia, where the built-in creatures' Britain is open sea.
-        creatures: file.creature_spawns.unwrap_or_else(|| {
-            if file.test.is_some() || rafdonia {
-                Vec::new()
-            } else {
-                default_creatures()
-            }
-        }),
+        creatures: file.creature_spawns,
         ground_items: file.ground_items,
-        // A test shard guards nowhere unless it asks, like its creatures, and nor does Rafdonia.
-        guarded: file.guarded_areas.unwrap_or_else(|| {
-            if file.test.is_some() || rafdonia {
-                Vec::new()
-            } else {
-                GuardedArea::britain()
-            }
-        }),
+        guarded: file.guarded_areas,
         npcs: file.npc_spawns,
         sky: file.sky,
-        // A test shard lays no box unless it asks, like its creatures.
+        // A test shard lays no box unless it asks, so testers find only what is theirs.
         tester_box: file.tester_box.unwrap_or(file.test.is_none()),
         labyrinth_hurry: file.labyrinth_hurry,
         test_accounts: file.test.map(|test| {
@@ -1061,6 +825,17 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
                 .collect()
         }),
     }
+}
+
+/// Hurries the Labyrinth, a test aid ([`ShardConfig::labyrinth_hurry`]): each stretch
+/// of its timetable lasts at most `ticks`. A shard on flat ground plays the plaza at the birth
+/// tile, so a load run needs no client data.
+fn hurry_labyrinth(config: &mut ShardConfig, ticks: u16) {
+    if config.labyrinth.is_none() {
+        let (_, birth) = config.spawn;
+        uo_world::play_rafdonia_plaza(config, birth);
+    }
+    config.labyrinth_hurry = Some(ticks);
 }
 
 /// Makes `config` a test shard: loopback only, a fresh database (a new temporary one when none
@@ -1131,13 +906,15 @@ fn print_usage() {
     println!("        --port <port>         TCP port to bind (default: {DEFAULT_PORT})");
     println!("    -b, --bind <ip:port>      Shorthand for --ip and --port");
     println!("        --name <shard-name>   Shard display name (default: {DEFAULT_SHARD_NAME})");
-    println!("        --data-dir <path>     UO client data dir (map0, statics0, tiledata);");
-    println!("                              enables terrain Z and walkability (default: flat)");
-    println!("        --flat                Run a flat world: ignore the data_dir of the config,");
+    println!("        --data-dir <path>     UO client data dir, for its tiledata: grows the");
+    println!("                              island of Rafdonia as facet 0 and the Labyrinth's");
+    println!("                              floors as facets 1 and 2 (default: flat ground)");
+    println!(
+        "        --flat                Run on flat ground: ignore the data_dir of the config,"
+    );
     println!("                              and the land it sets on it");
-    println!("        --rafdonia <seed>     Grow the island of Rafdonia from <seed> as facet 0");
-    println!("                              and the Labyrinth's first floor as facet 1, on");
-    println!("                              the tiledata and Ilshenar map of --data-dir");
+    println!("        --rafdonia <seed>     The seed that land grows from");
+    println!("                              (default: {DEFAULT_RAFDONIA_SEED})");
     println!("        --map-edits <dir>     Lay the map edits of GUO's editor (a world project)");
     println!("                              over that land; clients need its --export-maps");
     println!("        --db-path <file>      SQLite world database: loaded at boot, autosaved,");
@@ -1170,8 +947,8 @@ fn print_usage() {
     println!("                              Replace an account's password, read from stdin, and");
     println!("                              exit. The shard must be stopped");
     println!("        --export-maps <dir>   Write the map files a client needs to play on the");
-    println!("                              land the shard grows (Rafdonia) or --map-edits");
-    println!("                              changes into <dir>, with the");
+    println!("                              land the shard grows, with --map-edits laid,");
+    println!("                              into <dir>, with the");
     println!(
         "                              {} that names them, and",
         export::OVERRIDE_FILE
@@ -1212,7 +989,7 @@ async fn main() -> ExitCode {
     if let Some(dir) = &opts.export_maps {
         let land = export::Land {
             data_dir: opts.data_dir.as_deref(),
-            rafdonia_seed: opts.rafdonia_seed,
+            rafdonia_seed: opts.rafdonia_seed.unwrap_or(DEFAULT_RAFDONIA_SEED),
             map_edits: opts.map_edits.as_deref(),
         };
         return export::run(dir, &land);
@@ -1270,7 +1047,7 @@ async fn main() -> ExitCode {
                 });
                 config.terrain = Some(terrain);
                 config.rafdonia = Some(island);
-                defaults::play_rafdonia_plaza(&mut config, plaza);
+                uo_world::play_rafdonia_plaza(&mut config, plaza);
             }
             Err(err) => {
                 error!(dir = %dir.display(), seed, %err, "failed to grow Rafdonia");
@@ -1281,17 +1058,10 @@ async fn main() -> ExitCode {
             eprintln!("error: Rafdonia needs --data-dir for its tile data");
             return ExitCode::FAILURE;
         }
-        (Some(dir), None) => match open_client_data(dir) {
-            Ok(terrain) => config.terrain = Some(terrain),
-            Err(err) => {
-                error!(dir = %dir.display(), %err, "failed to load UO client data");
-                return ExitCode::FAILURE;
-            }
-        },
-        (None, None) => {}
+        (_, None) => {}
     }
     if let Some(ticks) = opts.labyrinth_hurry {
-        defaults::hurry_labyrinth(&mut config, ticks);
+        hurry_labyrinth(&mut config, ticks);
         warn!(
             ticks,
             "labyrinth_hurry: a test aid that makes the shard's clock leap"
@@ -1329,12 +1099,9 @@ async fn main() -> ExitCode {
             }
         }
     }
-    let terrain = if config.rafdonia.is_some() {
-        "rafdonia"
-    } else if config.terrain.is_some() {
-        "client-data"
-    } else {
-        "flat"
+    let terrain = match opts.rafdonia_seed {
+        Some(seed) => format!("rafdonia from seed {seed}"),
+        None => "flat".to_string(),
     };
     let persistence = if config.db_path.is_some() {
         "sqlite"

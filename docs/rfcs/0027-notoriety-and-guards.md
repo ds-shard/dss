@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-17)
 - **Amends:** [RFC-0016](0016-names-paperdolls-status.md) §2 (a clicked mobile's name color is computed for its viewer), [RFC-0020](0020-reflexes.md) §1 (a fourth temper, `Guard`)
-- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 and invariant 5 (guards and automatic notoriety only in Rafdonia), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§3: a party loots without crime a member who lets it)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 and invariant 5 (guards and automatic notoriety only in Rafdonia), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§3: a party loots without crime a member who lets it), [RFC-0038](0038-knowledge-gossip-and-names.md) §6 and §8 (§1, §3, §4, §6 and invariant 1: a crime is known only to those who saw it)
 - **Owner:** `uo-world` (the law planner, guards, per-viewer notoriety in packets), `uo-ecsr` (`Murders`, `Temper::Guard`, `CountMurder`, `DespawnCreature`), `uo-db` (storage, `CommandKind` 200 and 201), `uo-server` (`[[guarded]]`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0019 (creatures), RFC-0020 (tempers, the planner pattern), RFC-0023 (combat and death)
 
@@ -16,9 +16,11 @@ The rules follow ModernUO's pre-AOS ones (`NotorietyHandlers.MobileNotoriety`, `
 
 ### 1. Notoriety is computed per viewer
 
+> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) §8: steps 1 and 2 read what the viewer saw, not what happened nor what it was told. A person is red to whoever saw one murder by them, and gray to whoever saw their crime.
+
 How a mobile looks depends on who looks: someone who attacked you is gray to you alone. So the shard no longer reads `WarMode.notoriety` for those bytes (it still holds the `Invulnerable` base of a person the shard plays, RFC-0026 §1); every packet with a notoriety byte or a name color is built for its viewer by `Law::notoriety(world, viewer, target, tick)`, in this order:
 
-1. **Murderer (red):** a person with 5 murders or more (`MURDERER_COUNT`), or an aggressive creature (RFC-0020), as OSI shows evil monsters.
+1. **Murderer (red):** a person with 5 murders or more, or an aggressive creature (RFC-0020), as OSI shows evil monsters.
 2. **Criminal (gray):** a mobile whose crime is fresh (§3).
 3. **Attackable (gray):** a creature whose body is not human (animals, monsters).
 4. **Attackable (gray), to this viewer only:** the target attacked the viewer, or the viewer attacked the target without crime, and that attack has not run out (§3).
@@ -35,6 +37,8 @@ Everything else in this RFC is planner state, like RFC-0023's swing clocks: neve
 ### 3. The law planner
 
 > Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) invariant 5: a crime on a labyrinth floor makes nobody criminal in Rafdonia without physical proof (a claim record, a witness or a Fragment Stone's reading).
+>
+> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) §8: a claim record charges its subject, and makes nobody a criminal in anyone's eyes. The planner keeps who saw each crime, and a corpse is free to loot for whoever saw a crime or a murder by its owner.
 
 `law::Law` keeps, by serial:
 
@@ -54,17 +58,21 @@ A crime makes its doer a criminal (`You've committed a criminal act!!` the first
 
 ### 4. Murders are counted at death
 
+> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) §6 and *Built so far*: the count is world truth and colors nobody. Whoever saw the murder remembers it, and the murderer reads `You have committed murder!`.
+
 When a person dies, every person whose criminal attack on the victim had not run out gets a `CountMurder`, as if the victim reported them all (ModernUO asks the victim with a gump; the gump is a follow-up). The murderer reads `You have been reported for murder!`, and at the fifth `You are now known as a murderer!`. The victim's fights end with its death, and the corpse remembers whether its owner died innocent and who was fighting it.
 
 ### 5. Guarded areas
 
-> Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (front 11): guards and notoriety work only in Rafdonia; no guard answers on the labyrinth floors. Until RFC-0033's phase 1 lands, the areas below are guarded as described.
+> Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (front 11): guards and notoriety work only in Rafdonia; no guard answers on the labyrinth floors. The areas are those the config lists: with no key a shard guards nowhere, for Britain is not played (RFC-0033 §1).
 
-`ShardConfig::guarded` lists rectangles of a facet (`GuardedArea`, `x2` and `y2` excluded, as ModernUO's regions). `uo-server` reads them from `[[guarded]]` tables; with no key it guards Britain on Felucca as ModernUO's `regions.json` draws it (`GuardedArea::britain`, six rectangles, the graveyard outside), `guarded = []` guards nowhere, and a `[test]` shard guards nowhere unless it asks.
+`ShardConfig::guarded` lists rectangles of a facet (`GuardedArea`, `x2` and `y2` excluded, as ModernUO's regions). `uo-server` reads them from `[[guarded]]` tables; with none it guards nowhere.
 
 A crime committed while the doer or the victim stands in a guarded area opens the doer's guard window (`Guards can now be called on you!`, renewed by each crime) and its end says `Guards can no longer be called on you.`. A murderer who walks into a guarded area reads `Guards can now be called on you!` too.
 
 ### 6. "guards"
+
+> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) §8: the caller must have seen the crime or the murder, or the law must hold a charge against its doer.
 
 A living player inside a guarded area whose speech carries keyword `0x0007` (ClassicUO sends it for "guards") or the word itself calls the guards. Every mobile within 14 tiles of the caller (`GUARD_CALL_RANGE`) is a candidate when it is alive, not a guard, and either a criminal whose guard window is open, or, standing in a guarded area, a murderer or an aggressive creature. The caller can be one: a criminal who shouts "guards" gets its guard. Each candidate's window closes and a guard comes for it.
 
@@ -81,6 +89,8 @@ In the combat planner a guard's swing never misses and its damage is every hit i
 `guards::Guards` dismisses a guard 10 seconds (`GUARD_LINGER`) after it last had a combatant, with `GameCommand::DespawnCreature { mobile }` (`CommandKind` 201): the creature and all it wears leave the world, with no corpse; it is refused for anything that is not a creature. At boot every guard already in the world gets a full linger. A guard that dies leaves a corpse that decays at once, so its plate is never loot. Spawn rules may not use the guard temper.
 
 ## Invariants
+
+> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) *Built so far*, invariant 1: the law also changes the world through `SetSocialRelation`, to remember a murder (`KnownMurders`).
 
 1. The law changes the world only through `CountMurder`, and guards only through `SpawnCreature`, `GiveWornItem`, `Attack`, `Strike` and `DespawnCreature`, all applied by `apply_command` and replayed by the command replay.
 2. The law planner's work each tick is proportional to the criminals, fights, corpses and guard windows it holds, never to the mobiles in the world; it walks the mobiles near a caller only when someone calls the guards.

@@ -157,7 +157,7 @@ impl ShardState {
     }
 
     /// The graphic, hue and name of `item_type`, if it is an item type.
-    fn look_of(&self, item_type: &str) -> Option<(u16, u16, String)> {
+    pub(crate) fn look_of(&self, item_type: &str) -> Option<(u16, u16, String)> {
         if !self.world.is_spawnable_item(item_type) {
             return None;
         }
@@ -192,7 +192,9 @@ impl ShardState {
         .first() else {
             return;
         };
-        self.open_buy_gump(session, vendor).await;
+        if !self.refuses_to_trade(session, vendor, mobile).await {
+            self.open_buy_gump(session, vendor).await;
+        }
     }
 
     /// Shows `vendor`'s wares to `session`'s player: its shop containers (`0x2E`), the wares in
@@ -202,6 +204,10 @@ impl ShardState {
         let Some(index) = npcs::index_of(&self.world, &self.config.npcs, vendor) else {
             return;
         };
+        // A ware of the shard's own (iron gear, bandages, potions) may be the first of its type.
+        for ware in self.config.npcs[index].sells.clone() {
+            self.ensure_builtin_type(&ware.item_type);
+        }
         let left = self.stock_of(index).left.clone();
         let mut shown = Vec::new();
         for (i, (ware, &units)) in self.config.npcs[index].sells.iter().zip(&left).enumerate() {
@@ -305,7 +311,11 @@ impl ShardState {
             }
             _ => false,
         };
-        if !near || self.world.dead(buyer).is_some() || order.is_empty() {
+        if !near
+            || self.world.dead(buyer).is_some()
+            || order.is_empty()
+            || self.refuses_to_trade(session, vendor, buyer).await
+        {
             self.send_packet(session, ServerPacket::EndVendorBuy { vendor })
                 .await;
             return;
@@ -505,6 +515,9 @@ impl ShardState {
         }) else {
             return;
         };
+        if self.refuses_to_trade(session, vendor, mobile).await {
+            return;
+        }
         let offers = self.sell_offers(mobile, vendor);
         if offers.is_empty() {
             self.say_to(
@@ -595,6 +608,10 @@ impl ShardState {
             return;
         }
         let offers = self.sell_offers(seller, vendor);
+        // Whoever keeps no shop has nothing to refuse, and says nothing of what it holds.
+        if offers.is_empty() || self.refuses_to_trade(session, vendor, seller).await {
+            return;
+        }
         let mut sold: Vec<UnitsTaken> = Vec::new();
         let mut gold: u32 = 0;
         for (item, amount) in sale {
@@ -705,7 +722,7 @@ impl ShardState {
     }
 
     /// `0xAE` from `npc` to `session`'s player alone (ModernUO `SayTo`).
-    async fn say_to(&self, session: SessionId, npc: Serial, text: &str) {
+    pub(crate) async fn say_to(&self, session: SessionId, npc: Serial, text: &str) {
         let Ok(snapshot) = self.world.mobile_snapshot(npc) else {
             return;
         };

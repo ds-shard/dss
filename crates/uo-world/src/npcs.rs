@@ -202,6 +202,19 @@ pub(crate) fn rule_of<'a>(
     index_of(world, npcs, mobile).map(|index| &npcs[index])
 }
 
+/// Everyone who keeps one of the posts of `npcs` and where its rule stands there, by serial.
+pub(crate) fn at_their_posts(world: &EcsrWorld, npcs: &[NpcSpawn]) -> Vec<(Serial, usize)> {
+    let mut kept = world.creatures();
+    // Most creatures have their home elsewhere, and a look at each of them costs more.
+    kept.retain(|(_, creature)| {
+        let home = (creature.home.x, creature.home.y);
+        npcs.iter().any(|npc| (npc.home.x, npc.home.y) == home)
+    });
+    kept.into_iter()
+        .filter_map(|(serial, _)| Some((serial, index_of(world, npcs, serial)?)))
+        .collect()
+}
+
 /// Where the rule of `mobile` stands in `npcs`, when it is an NPC at one of their posts.
 pub(crate) fn index_of(world: &EcsrWorld, npcs: &[NpcSpawn], mobile: Serial) -> Option<usize> {
     let creature = world.creature(mobile)?;

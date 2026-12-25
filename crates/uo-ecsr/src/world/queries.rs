@@ -15,12 +15,13 @@
 //! still sorts what it collects (RFC-0008 invariant 4).
 
 use crate::components::{
-    AbsorbedEssence, Body, ChronicleEntry, ClaimRecord, Collective, ContainedIn, ControlledBy,
-    Creature, Crisis, Downed, Epitaph, EquipSlot, EquippedBy, EssenceDrop, FloorRule, GrappledBy,
-    HeldBy, ItemTag, LabyrinthCycle, MaterialState, Mind, MirrorSpirit, MobileTag, NarrowPassage,
-    PlayerCharacter, Poisoned, PortalGate, Position, SerialComponent, Targeting, TerrainMark,
-    Vitals,
+    AbsorbedEssence, Barrier, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveMember,
+    ContainedIn, ControlledBy, Creature, Crisis, Downed, Epitaph, EquipSlot, EquippedBy,
+    EssenceDrop, FloorRule, GrappledBy, HeldBy, ItemTag, LabyrinthCycle, MaterialState, Mind,
+    MirrorSpirit, MobileTag, NarrowPassage, Opening, PlayerCharacter, Poisoned, PortalGate,
+    Position, SerialComponent, Space, Targeting, TerrainMark, Vitals,
 };
+use crate::tales::{Holding, Tale};
 use flecs_ecs::prelude::*;
 
 /// A query over `(serial, T)` for every entity carrying `T`.
@@ -82,6 +83,12 @@ pub(crate) struct CachedQueries {
     pub(crate) floor_rules: Each<FloorRule>,
     /// Narrow-passage regions blocking giant mobiles (RFC-0040, RFC-0041 §1).
     pub(crate) narrow_passages: Each<NarrowPassage>,
+    /// Chambers of the floors (RFC-0040 §1).
+    pub(crate) spaces: Each<Space>,
+    /// What joins them (RFC-0040 §1).
+    pub(crate) openings: Each<Opening>,
+    /// Pieces of barriers, with where they lie (RFC-0040 §1).
+    pub(crate) barriers: Each<Position>,
     /// Items with their graphic, for corpse decay (RFC-0023 §6).
     pub(crate) item_bodies: Each<Body>,
     /// Mobiles with their pools, for regeneration (RFC-0023 §7).
@@ -100,6 +107,8 @@ pub(crate) struct CachedQueries {
     pub(crate) claim_records: Each<ClaimRecord>,
     /// What is left of explorers dead for good (RFC-0033 §6.3).
     pub(crate) epitaphs: Each<Epitaph>,
+    /// What people say (RFC-0038 §7).
+    pub(crate) tales: Each<Tale>,
     /// Chronicle entries (RFC-0018).
     pub(crate) chronicle_entries: Each<ChronicleEntry>,
     /// Entities with dynamic material state (RFC-0006 B1): the chemistry step.
@@ -120,6 +129,10 @@ pub(crate) struct CachedQueries {
     pub(crate) held_by: Related<&'static SerialComponent>,
     /// The pairs `(AbsorbedEssence, *)` of `$target` (RFC-0033 §3.1): every blow asks for them.
     pub(crate) essences_held_by: PairsOf,
+    /// The pairs `(Holding, *)` of `$target`: the tales it holds (RFC-0038 §7).
+    pub(crate) tales_held_by: PairsOf,
+    /// The pairs `(CollectiveMember, *)` of `$target`: what it belongs to.
+    pub(crate) collectives_of: PairsOf,
 }
 
 impl CachedQueries {
@@ -149,6 +162,9 @@ impl CachedQueries {
             portal_gates: world.query().with(ItemTag::id()).set_cached().build(),
             floor_rules: world.query().set_cached().build(),
             narrow_passages: world.query().set_cached().build(),
+            spaces: world.query().set_cached().build(),
+            openings: world.query().set_cached().build(),
+            barriers: world.query().with(Barrier::id()).set_cached().build(),
             item_bodies: world.query().with(ItemTag::id()).set_cached().build(),
             mobile_vitals: world.query().with(MobileTag::id()).set_cached().build(),
             characters: world.query().set_cached().build(),
@@ -158,6 +174,7 @@ impl CachedQueries {
             mirror_spirits: world.query().set_cached().build(),
             claim_records: world.query().set_cached().build(),
             epitaphs: world.query().set_cached().build(),
+            tales: world.query().set_cached().build(),
             chronicle_entries: world.query().set_cached().build(),
             active_chemistry: world.query().set_cached().build(),
             terrain_marks: world.query().set_cached().build(),
@@ -166,6 +183,8 @@ impl CachedQueries {
             equipped_by: related::<(&SerialComponent, &EquipSlot)>(world, EquippedBy::id()),
             held_by: related::<&SerialComponent>(world, HeldBy::id()),
             essences_held_by: pairs_of(world, (AbsorbedEssence::id(), flecs::Wildcard::ID)),
+            tales_held_by: pairs_of(world, (Holding::id(), flecs::Wildcard::ID)),
+            collectives_of: pairs_of(world, (CollectiveMember::id(), flecs::Wildcard::ID)),
         }
     }
 }

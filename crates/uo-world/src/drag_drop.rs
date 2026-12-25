@@ -10,7 +10,7 @@ use uo_types::{Layer, Point3D, Serial};
 
 use crate::chemistry::Place;
 use crate::state::ShardState;
-use crate::{DEFAULT_AOI_RANGE, ITEM_REACH, doors, moongates, weight};
+use crate::{DEFAULT_AOI_RANGE, ITEM_REACH, weight};
 
 /// What a player reads when a drop would put more in a backpack than it holds (cliloc 1080016).
 pub(crate) const CONTAINER_TOO_HEAVY: &str = "That container cannot hold more weight.";
@@ -224,12 +224,8 @@ impl ShardState {
     /// refusal came, or an item that burned or that a ghost let go of. A `0x27` then would take
     /// off the client's cursor whatever the player has lifted since, which the shard holds.
     pub(crate) async fn show_where_it_is(&mut self, session: SessionId, item: Serial) {
-        // The doors and gates of the map are no items of the world and stay where they are, and
-        // so does what another player offers in a trade window.
-        if doors::index_of(item).is_some()
-            || moongates::gate_of(item).is_some()
-            || self.trades.offered_by(item).is_some()
-        {
+        // What another player offers in a trade window stays where it is.
+        if self.trades.offered_by(item).is_some() {
             return;
         }
         let shown = match self

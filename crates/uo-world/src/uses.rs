@@ -27,7 +27,6 @@ use crate::items::ItemType;
 use crate::status::has_paperdoll;
 use crate::targeting::{Picked, Purpose};
 use crate::{alchemy, crafting, gains, harvest, smelting, state::ShardState, weapons};
-use crate::{doors, moongates};
 
 /// How far, in tiles, an item on the ground may be from the player who uses it (ModernUO
 /// `Bandage.Range` before Age of Shadows).
@@ -59,6 +58,8 @@ pub(crate) enum ItemUse {
     Craft(crafting::Craft),
     /// Ore: asks for the forge to smelt it at (RFC-0028 §4).
     Ore,
+    /// Ingots: iron asks for the forge to make steel at (RFC-0044 §7).
+    Ingots,
 }
 
 /// What an item of `graphic` named `name` does when used, if anything.
@@ -70,6 +71,7 @@ pub(crate) fn use_of(graphic: u16, name: &str) -> Option<ItemUse> {
             crafting::Craft::of_tool(graphic).map(ItemUse::Craft)
         }
         _ if smelting::is_ore(graphic) => Some(ItemUse::Ore),
+        _ if smelting::is_ingot(graphic) => Some(ItemUse::Ingots),
         _ => match harvest::tool_of(graphic) {
             Some(resource) => Some(ItemUse::Harvest(resource)),
             None => other_use_of(graphic, name),
@@ -207,6 +209,7 @@ impl ShardState {
             }
             ItemUse::Craft(craft) => self.use_craft_tool(session, own, item, craft).await,
             ItemUse::Ore => self.use_ore(session, own, item).await,
+            ItemUse::Ingots => self.use_ingots(session, own, item).await,
         }
         true
     }
@@ -629,7 +632,7 @@ impl ShardState {
                 (healing::VETERINARY, healing::ANIMAL_LORE)
             };
             let skills = self.world.skills_of(healer).unwrap_or_default();
-            let base = |skill: u8| skills.get(skill).map_or(0, |value| value.base);
+            let base = |skill: u16| gains::effective_in(&skills, skill);
             let difficulty = gains::Difficulty::Range {
                 min: 0,
                 max: SKILL_CAP + SKILL_CAP / 5,
@@ -677,6 +680,8 @@ impl ShardState {
                         })
                         .is_ok()
                     {
+                        self.threats
+                            .healed(&self.world, healer, work.patient, hits, tick);
                         if let Some(session) = session {
                             let text = if barely {
                                 "You apply the bandages, but they barely help."
@@ -794,18 +799,8 @@ impl ShardState {
         paperdoll: bool,
     ) {
         let own = self.session_to_serial.get(&session).copied();
-        let deed = doors::index_of(serial).is_some()
-            || moongates::gate_of(serial).is_some()
-            || own.is_some_and(|own| self.rides_or_gets_off(own, serial));
+        let deed = own.is_some_and(|own| self.rides_or_gets_off(own, serial));
         if !paperdoll && deed && self.refuse_the_fallen(session).await {
-            return;
-        }
-        if !paperdoll && let Some(door) = doors::index_of(serial) {
-            self.use_door(session, door).await;
-            return;
-        }
-        if !paperdoll && let Some(gate) = moongates::gate_of(serial) {
-            self.use_moongate(session, gate).await;
             return;
         }
         if !paperdoll && serial.is_item() {

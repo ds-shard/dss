@@ -9,11 +9,12 @@
 use std::collections::BTreeSet;
 
 use uo_ecsr::{
-    Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, EcsrWorld, Fact,
-    Hue, MindTier, Name, NarrowPassage, PetOrder, RelationKind, SkillValue, Skills,
-    SnapshotComponent, SocialRelation, Stats, Temper, Weight,
+    Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, EcsrWorld,
+    EssenceColor, Fact, FloorPlan, Hue, MindTier, Name, NarrowPassage, Opening, PetOrder,
+    RelationKind, Said, SkillValue, Skills, SnapshotComponent, SocialRelation, Space, Stance,
+    Stats, TaleKind, Temper, Weight,
 };
-use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
+use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat, TileRect};
 
 /// Small deterministic generator (64-bit LCG); no `rand` dependency, same walk on every run.
 struct Lcg(u64);
@@ -82,7 +83,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(68) {
+    match rng.below(70) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -190,8 +191,8 @@ fn step(
             w.set_character_online(mobile, online).is_ok() && changes
         }
         18 => {
-            // Skill ids past the last skill (57) are refused.
-            let skill = u8::try_from(rng.below(60)).unwrap_or(0);
+            // Skill ids past the catalog (261) are refused.
+            let skill = u16::try_from(rng.below(264)).unwrap_or(0);
             let lock = rng.pick(&SkillLock::ALL);
             w.set_skill_lock(mobile, skill, lock).is_ok()
         }
@@ -364,11 +365,14 @@ fn step(
         }
         39 => {
             let mut skills = Skills::default();
-            let id = rng.below(skills.0.len());
-            skills.0[id] = SkillValue {
-                base: u16::try_from(rng.below(1000)).unwrap_or(0),
-                lock: rng.pick(&SkillLock::ALL),
-            };
+            let id = u16::try_from(rng.below(262)).unwrap_or(0);
+            skills.set(
+                id,
+                SkillValue::new(
+                    u16::try_from(rng.below(1000)).unwrap_or(0),
+                    rng.pick(&SkillLock::ALL),
+                ),
+            );
             w.set_skills(mobile, skills).is_ok()
         }
         40 => {
@@ -455,12 +459,16 @@ fn step(
             w.resurrect(mobile, hits).is_ok()
         }
         51 => {
-            // Skill ids past the last skill (57) are refused; a gain the rules turn down
+            // Skill ids past the catalog (261) are refused; a gain the rules turn down
             // (locked, capped) changes nothing (RFC-0015 phase 2).
-            let skill = u8::try_from(rng.below(60)).unwrap_or(0);
+            let skill = u16::try_from(rng.below(264)).unwrap_or(0);
             let amount = rng.pick(&[1u16, 4]);
             let lower = rng.below(2) == 0;
-            matches!(w.gain_skill(mobile, skill, amount, lower), Ok(true))
+            if rng.below(4) == 0 {
+                matches!(w.decay_skill(mobile, skill, amount, 700, 10), Ok(true))
+            } else {
+                matches!(w.gain_skill(mobile, skill, amount, lower, 10), Ok(true))
+            }
         }
         52 => {
             // A stat at its max or the sum at its cap changes nothing (RFC-0015 phase 2).
@@ -601,7 +609,7 @@ fn step(
                 .ok()
                 .and_then(|held| held.first().map(|(essence, _)| *essence))
                 .unwrap_or(item);
-            match rng.below(8) {
+            match rng.below(9) {
                 0 => {
                     // Defining the same kind again changes nothing and records nothing.
                     let before = w.prefab_definition("Essence_Goblin");
@@ -621,6 +629,13 @@ fn step(
                     .cast_essence_active(mobile, held, 0, Some(mobile2), 50, now)
                     .is_ok(),
                 6 => w.fade_essence(lying, now).is_ok(),
+                7 => {
+                    let creatures = w.creatures();
+                    let creature = creatures.first().map_or(mobile, |&(creature, _)| creature);
+                    let color = rng.pick(&[EssenceColor::Green, EssenceColor::Black]);
+                    w.cast_innate_active(creature, color, 9, mobile2, now)
+                        .is_ok()
+                }
                 _ => {
                     let stone = uo_ecsr::FragmentStone {
                         charges: rng.pick(&[0u8, 3]),
@@ -665,7 +680,13 @@ fn step(
             }
         }
         50 => {
-            let ok = w.decay_corpse(item).is_ok();
+            // A corpse decays, or a floor of the Labyrinth starts anew (RFC-0033 §1): one with
+            // nothing loose on it is as it was.
+            let floor = rng.pick(&FACETS);
+            let ok = match rng.below(8) {
+                0 => !w.loose_on(floor).is_empty() && w.clear_floor(floor).is_ok(),
+                _ => w.decay_corpse(item).is_ok(),
+            };
             if ok {
                 items.retain(|s| w.contains(*s));
             }
@@ -689,6 +710,20 @@ fn step(
                     origin.x.saturating_add(w_span),
                     origin.y.saturating_add(h_span),
                 );
+                if rng.below(4) == 0 {
+                    // All those of a facet at once. The same again changes nothing.
+                    let before = w.narrow_passages();
+                    let ok = w.set_narrow_passages(facet, &[passage]).is_ok();
+                    let now = w.narrow_passages();
+                    let gone = |s: &Serial| {
+                        let was = before.iter().any(|(serial, ..)| serial == s);
+                        was && !now.iter().any(|(serial, ..)| serial == s)
+                    };
+                    socials.retain(|s| !gone(s));
+                    let new = now.iter().filter(|new| !before.contains(new));
+                    socials.extend(new.map(|&(serial, ..)| serial));
+                    return ok && now != before;
+                }
                 match w.mark_narrow_passage(facet, passage) {
                     Ok(serial) => {
                         socials.push(serial);
@@ -709,6 +744,40 @@ fn step(
                 }
                 ok
             }
+        }
+        68 => {
+            // A piece in the way is an item like others, but that nobody takes it.
+            let facet = rng.pick(&FACETS);
+            let tiles = [(tile(rng), 0x1352)];
+            match w.raise_barrier("stone_pillar", facet, &tiles) {
+                Ok(raised) => {
+                    items.extend(raised);
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+        69 => {
+            // A floor gets another plan (RFC-0040 §1): a hall and what leads out of it.
+            let facet = rng.pick(&FACETS);
+            let (hall, end) = (tile(rng), tile(rng));
+            let area = TileRect::new(hall.x, hall.y, 20, 20);
+            let sound_permille = rng.pick(&[0u16, 300, 1_000, 1_001]);
+            let corridor = vec![TileRect::new(hall.x, hall.y, end.x, end.y)];
+            let space = Space {
+                area,
+                sound_permille,
+            };
+            let opening = Opening {
+                corridor,
+                sound_permille,
+                flooded: sound_permille == 300,
+            };
+            let plan = FloorPlan {
+                spaces: vec![("hall".to_string(), space)],
+                openings: vec![("tunnel".to_string(), opening)],
+            };
+            w.set_floor_plan(facet, &plan).is_ok()
         }
         67 => {
             // An antidote is used up, and never shortens the last one (RFC-0033 §7).
@@ -1062,14 +1131,15 @@ fn skills_and_their_locks_replay() {
     );
 
     let mut skills = uo_ecsr::Skills::default();
-    skills.0[1].base = 500;
-    skills.0[25].base = 300;
+    skills.set_base(1, 500);
+    skills.set_base(25, 300);
+    skills.set_base(250, 820);
     w.set_skills(hero, skills).expect("skills");
     w.set_skill_lock(hero, 25, SkillLock::Locked).expect("lock");
     w.set_skill_lock(hero, 40, SkillLock::Down).expect("lock");
     assert!(
-        w.set_skill_lock(hero, 58, SkillLock::Up).is_err(),
-        "no skill 58"
+        w.set_skill_lock(hero, 262, SkillLock::Up).is_err(),
+        "no skill 262"
     );
     let item = w.spawn_item("Thing", None, None).expect("item");
     assert!(
@@ -1078,43 +1148,60 @@ fn skills_and_their_locks_replay() {
     );
 
     let now = w.skills_of(hero).expect("skills");
+    assert_eq!((now.get(1).base, now.get(1).lock), (500, SkillLock::Up));
     assert_eq!(
-        now.get(1).map(|s| (s.base, s.lock)),
-        Some((500, SkillLock::Up))
+        (now.get(25).base, now.get(25).lock),
+        (300, SkillLock::Locked)
     );
-    assert_eq!(
-        now.get(25).map(|s| (s.base, s.lock)),
-        Some((300, SkillLock::Locked))
-    );
-    assert_eq!(
-        now.get(40).map(|s| (s.base, s.lock)),
-        Some((0, SkillLock::Down))
-    );
-    assert_eq!(now.get(58), None);
-    assert_eq!(now.total(), 800);
+    assert_eq!((now.get(40).base, now.get(40).lock), (0, SkillLock::Down));
+    assert_eq!(now.get(250).base, 820);
+    assert_eq!(now.get(999).base, 0);
+    assert_eq!(now.total(), 1620);
 
-    // Use raises a skill set to rise; at the total cap one set to fall gives way first.
-    assert!(w.gain_skill(hero, 1, 3, false).expect("gain"));
-    assert!(!w.gain_skill(hero, 25, 1, false).expect("locked"), "locked");
+    // No global cap (RFC-0046): gains work past 700.0; legacy `lower: true` still lowers a Down skill.
+    assert!(w.gain_skill(hero, 1, 3, false, 100).expect("gain"));
     assert!(
-        !w.gain_skill(hero, 40, 1, false).expect("down"),
+        !w.gain_skill(hero, 25, 1, false, 101).expect("locked"),
+        "locked"
+    );
+    assert!(
+        !w.gain_skill(hero, 40, 1, false, 102).expect("down"),
         "set to fall"
     );
-    assert!(w.gain_skill(hero, 58, 1, false).is_err(), "no skill 58");
-    let mut full = w.skills_of(hero).expect("skills");
-    for value in full.0.iter_mut().skip(2).take(6) {
-        value.base = 1_000;
-    }
-    full.0[40].base = 197;
-    w.set_skills(hero, full).expect("skills");
-    assert_eq!(w.skills_of(hero).expect("skills").total(), 7_000);
     assert!(
-        !w.gain_skill(hero, 1, 1, false).expect("capped"),
-        "total cap"
+        w.gain_skill(hero, 262, 1, false, 103).is_err(),
+        "no skill 262"
     );
-    assert!(w.gain_skill(hero, 1, 1, true).expect("room"));
+    let mut full = w.skills_of(hero).expect("skills");
+    for id in 2..8 {
+        full.set_base(id, 1_000);
+    }
+    full.set_base(40, 197);
+    w.set_skills(hero, full).expect("skills");
+    assert!(w.skills_of(hero).expect("skills").total() > 7_000);
+    assert!(
+        w.gain_skill(hero, 1, 1, false, 103).expect("no global cap"),
+        "no global cap"
+    );
+    assert!(w.gain_skill(hero, 1, 1, true, 104).expect("legacy lower"));
     let now = w.skills_of(hero).expect("skills");
-    assert_eq!((now.0[1].base, now.0[40].base), (504, 196));
+    assert_eq!((now.get(1).base, now.get(40).base), (505, 196));
+    assert_eq!(now.get(1).last_used_tick, 104);
+
+    // Decay softens unused mastery above floor and records peak_base.
+    assert!(w.decay_skill(hero, 250, 20, 700, 500).expect("decay"));
+    assert_eq!(
+        (
+            w.skills_of(hero).expect("skills").get(250).base,
+            w.skills_of(hero).expect("skills").get(250).peak_base,
+            w.skills_of(hero).expect("skills").get(250).last_used_tick,
+        ),
+        (800, 820, 500)
+    );
+    assert!(
+        !w.decay_skill(hero, 1, 10, 700, 501).expect("below floor"),
+        "skills at or below floor never decay"
+    );
 
     let replayed = replay(&start, &w.drain_facts());
     assert_eq!(replayed.snapshot(), w.snapshot());
@@ -2382,6 +2469,16 @@ fn social_minds_mirror_and_documents_replay() {
 
     w.set_trades_with(ann, bob).expect("set trades with");
     check_step(&mut w, &start, &mut facts, "set_trades_with");
+
+    let said = Said {
+        kind: TaleKind::Assault,
+        about: ann,
+        against: bob,
+    };
+    for (teller, hearer, stance) in [(bob, ann, Stance::Swears), (ann, bob, Stance::Denies)] {
+        w.tell(teller, &[hearer], said, stance, 9).expect("tell");
+        check_step(&mut w, &start, &mut facts, "tell");
+    }
 
     w.set_mind(
         ann,

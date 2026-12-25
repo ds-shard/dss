@@ -835,7 +835,7 @@ impl MindScheduler {
                         "{name} earned renown {} through extraordinary events",
                         mind.renown
                     ),
-                    diegetic_signifier: format!("Townsfolk speak of {name}'s deeds across Britain"),
+                    diegetic_signifier: format!("Townsfolk speak of {name}'s deeds in Rafdonia"),
                 });
             }
         }
@@ -1443,7 +1443,7 @@ fn decide_with_rules(
             } else {
                 (
                     MindAction::Proclaim {
-                        text: format!("{} holds watch over Britain", digest.name),
+                        text: format!("{} holds watch over Rafdonia", digest.name),
                     },
                     "What macro sign should the slow mind issue?",
                     vec![("Proclaim".to_string(), 10000)],
@@ -1551,7 +1551,7 @@ fn decide_with_rules(
             } else {
                 (
                     MindAction::Proclaim {
-                        text: format!("{} keeps vigil in Britain", digest.name),
+                        text: format!("{} keeps vigil in Rafdonia", digest.name),
                     },
                     "How does the protagonist mark their vigil?",
                     vec![("Proclaim".to_string(), 10000)],
@@ -1888,7 +1888,7 @@ impl MindProvider for CalibratedChoiceProvider {
                 } else if draw % 4 == 1 {
                     (
                         MindAction::Proclaim {
-                            text: format!("{} rallies the defenders of Britain!", digest.name),
+                            text: format!("{} rallies the defenders of Rafdonia!", digest.name),
                         },
                         vec![
                             ("AdjustRenown".to_string(), p_secondary),
@@ -1896,7 +1896,7 @@ impl MindProvider for CalibratedChoiceProvider {
                             ("StepToward".to_string(), p_tertiary),
                         ],
                         format!("Jev calibrated rally cry (p={}bps)", p_primary),
-                        format!("{} sounds the horn of Britain!", digest.name),
+                        format!("{} sounds the horn of Rafdonia!", digest.name),
                     )
                 } else {
                     let mut d = base.cause.distribution;

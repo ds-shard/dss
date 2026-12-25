@@ -4,7 +4,7 @@
 use uo_protocol::{PartyRequest, decode_client_packet};
 
 use super::knockout::replays;
-use super::portals::{ANN, BOB, both_below, expel, plaza, run, sent};
+use super::portals::{ANN, BOB, both_below, enters, expel, plaza, run, sent};
 use super::*;
 
 /// What `session` was sent, out of `packets`.
@@ -79,6 +79,39 @@ pub(super) async fn joins(state: &mut ShardState, ann: Serial, session: SessionI
     let accept = ClientPacket::Party(PartyRequest::Accept(ann));
     sends(state, session, accept).await;
     assert!(state.parties.together(ann, member));
+}
+
+/// A party has six people at most (RFC-0030 §3), the one asked in last too.
+#[tokio::test]
+async fn a_seventh_is_not_asked_into_a_party() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = plaza().await?;
+    joins(&mut state, ann, BOB, bob).await;
+    for (nth, name) in (3..).zip(["Cid", "Dan", "Eve"]) {
+        let companion = enters(&mut state, SessionId(nth), name)?;
+        joins(&mut state, ann, SessionId(nth), companion).await;
+    }
+    let sixth = enters(&mut state, SessionId(6), "Flo")?;
+    let seventh = enters(&mut state, SessionId(7), "Gil")?;
+    sends(&mut state, ANN, ClientPacket::Party(PartyRequest::Add)).await;
+    sends(&mut state, ANN, ClientPacket::Party(PartyRequest::Add)).await;
+    picks(&mut state, ANN, sixth).await;
+    sent(&mut rx);
+    let full = |rx: &mut mpsc::Receiver<NetCommand>| {
+        to(ANN, &sent(rx)).into_iter().any(|packet| {
+            let text = "You may only have 6 in your party (this includes candidates).";
+            matches!(packet, ServerPacket::UnicodeMessage { text: told, .. } if told == text)
+        })
+    };
+    sends(&mut state, ANN, ClientPacket::Party(PartyRequest::Add)).await;
+    assert!(full(&mut rx), "five and an invitation out");
+    let accept = ClientPacket::Party(PartyRequest::Accept(ann));
+    sends(&mut state, SessionId(6), accept).await;
+    assert!(state.parties.together(ann, sixth));
+    sends(&mut state, ANN, ClientPacket::Party(PartyRequest::Add)).await;
+    picks(&mut state, ANN, seventh).await;
+    assert!(full(&mut rx), "six");
+    assert!(!state.parties.together(ann, seventh));
+    Ok(())
 }
 
 /// Cid, a third character of the plaza, in the world with no client yet.

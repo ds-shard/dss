@@ -232,6 +232,15 @@ fn actor_is_the_mobile_that_acts() {
             mobile,
         ),
         (
+            GameCommand::CastInnateActive {
+                creature: mobile,
+                color: EssenceColor::Green,
+                grade: 9,
+                target: biter,
+            },
+            mobile,
+        ),
+        (
             GameCommand::InspectFragmentStone {
                 mobile,
                 stone: biter,
@@ -257,6 +266,22 @@ fn actor_is_the_mobile_that_acts() {
         },
         GameCommand::StandDescent {
             at: Point3D::new(1, 1, 0),
+        },
+        GameCommand::ClearFloor {
+            facet: Facet::Trammel,
+        },
+        GameCommand::SetNarrowPassages {
+            facet: Facet::Trammel,
+            passages: Vec::new(),
+        },
+        GameCommand::RaiseBarrier {
+            item_type: "stone_pillar".to_string(),
+            facet: Facet::Trammel,
+            tiles: Vec::new(),
+        },
+        GameCommand::SetFloorPlan {
+            facet: Facet::Trammel,
+            plan: crate::FloorPlan::default(),
         },
         GameCommand::ExpelFloor {
             facet: Facet::Trammel,
@@ -374,6 +399,16 @@ fn actor_is_the_mobile_that_acts() {
             skill: 43,
             amount: 1,
             lower: false
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(
+        GameCommand::DecaySkill {
+            mobile,
+            skill: 250,
+            amount: 1,
+            floor: 700
         }
         .actor(),
         Some(mobile)

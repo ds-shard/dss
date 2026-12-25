@@ -16,6 +16,11 @@ const EMBEDDED_SKILLS_TOML: &str = include_str!("../../../data/skills.toml");
 /// Fixed-point denominator for GURPS default factors and difficulty multipliers (`100%`).
 pub const BPS_SCALE: u32 = 10_000;
 
+/// What a specialty takes from its trunk when its own `defaults` do not name the trunk, in basis
+/// points (`4_000` = 40%). Provisional, not yet the owner's number: the catalog's own trunk
+/// defaults run from 30% to 50%, and this is their median (RFC-0046 Phase B3).
+pub const TRUNK_DEFAULT_BPS: u16 = 4_000;
+
 /// Supported catalog schema version.
 const CATALOG_VERSION: u32 = 1;
 
@@ -247,7 +252,8 @@ impl SkillCatalog {
     }
 
     /// Resolves effective skill value (in tenths) from direct base or the best single-hop
-    /// GURPS default (no double defaulting). Returns `0` for unknown skill IDs.
+    /// GURPS default (no double defaulting). A specialty whose `defaults` do not name its trunk
+    /// also defaults to the trunk at [`TRUNK_DEFAULT_BPS`]. Returns `0` for unknown skill IDs.
     #[must_use]
     pub fn effective_skill(&self, skill_id: u16, base_of: impl Fn(u16) -> u16) -> u16 {
         let Some(def) = self.get(skill_id) else {
@@ -257,6 +263,14 @@ impl SkillCatalog {
         for default in &def.defaults {
             let source = u32::from(base_of(default.skill_id).min(SKILL_CAP));
             let derived = u16::try_from((source * u32::from(default.factor_bps)) / BPS_SCALE)
+                .unwrap_or(SKILL_CAP);
+            best = best.max(derived);
+        }
+        if let Some(trunk) = def.parent_id
+            && !def.defaults.iter().any(|default| default.skill_id == trunk)
+        {
+            let source = u32::from(base_of(trunk).min(SKILL_CAP));
+            let derived = u16::try_from(source * u32::from(TRUNK_DEFAULT_BPS) / BPS_SCALE)
                 .unwrap_or(SKILL_CAP);
             best = best.max(derived);
         }
@@ -629,6 +643,23 @@ fn validate_defaults_acyclic(skills: &[SkillDef]) -> Result<(), SkillCatalogErro
 mod tests {
     use super::*;
 
+    /// The ids code names in [`uo_types::skill_ids`] are the embedded catalog's.
+    #[test]
+    fn the_named_ids_are_the_catalogs() {
+        let catalog = SkillCatalog::embedded();
+        assert_eq!(
+            catalog.skills().len(),
+            usize::from(uo_types::skill_ids::CATALOG_LEN)
+        );
+        for (id, slug) in uo_types::skill_ids::NAMED {
+            assert_eq!(
+                catalog.get(id).map(|def| def.slug.as_str()),
+                Some(slug),
+                "{id}"
+            );
+        }
+    }
+
     fn minimal_catalog(body: &str, total: usize) -> String {
         format!(
             r#"
@@ -682,6 +713,28 @@ engine = "combat"
         assert!(catalog.by_slug("desmontagem_sucata").is_some());
         assert!(catalog.by_slug("explosivos_detonadores").is_some());
         assert!(catalog.by_slug("presenca_teatralidade_fama").is_some());
+    }
+
+    #[test]
+    fn a_specialty_with_no_default_to_its_trunk_takes_the_provisional_share() {
+        let catalog = SkillCatalog::embedded();
+        // `meditacao_fluxo` is a specialty of `taumatologia_torre` with no `defaults`.
+        let meditation = catalog.by_slug("meditacao_fluxo").expect("meditation");
+        let trunk = meditation.parent_id.expect("a specialty has a trunk");
+        assert!(meditation.defaults.is_empty());
+        assert_eq!(
+            catalog.effective_skill(meditation.id, |id| if id == trunk { 800 } else { 0 }),
+            320,
+            "40% of 80.0"
+        );
+        // A specialty whose defaults name its trunk keeps the catalog's own factor.
+        let two_handed = catalog.by_slug("espadas_2m").expect("two-handed swords");
+        let one_handed = catalog.by_slug("espadas_1m").expect("one-handed swords").id;
+        assert_eq!(
+            catalog.effective_skill(two_handed.id, |id| if id == one_handed { 800 } else { 0 }),
+            400,
+            "the catalog's 50%"
+        );
     }
 
     #[test]
@@ -751,10 +804,15 @@ role = "Leaf"
             chain.effective_skill(1, |id| if id == 0 { 800 } else { 0 }),
             400
         );
-        // No double defaulting: leaf_c only reads mid_b's direct base, never root_a via mid_b.
+        // No double defaulting: leaf_c never reads root_a through mid_b. It reads root_a only as
+        // its own trunk, at the provisional share.
         assert_eq!(
             chain.effective_skill(2, |id| if id == 0 { 800 } else { 0 }),
-            0
+            320
+        );
+        assert_eq!(
+            chain.effective_skill(2, |id| if id == 1 { 800 } else { 0 }),
+            400
         );
     }
 

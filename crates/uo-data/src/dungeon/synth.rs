@@ -17,22 +17,24 @@
 //! `DefaultHasher`). Randomness comes solely from SplitMix64 (`procgen::mix64` / `procgen::hash`)
 //! seeded from `(manifest.manifest_hash(), cycle_seed, echo.echo_hash())`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use uo_types::Point3D;
+use uo_types::{Point3D, TileRect};
 
 use crate::dungeon::carving::{
-    CarvedRect, CellSample, RectKind, at_levelled_height, sample_floor, sample_from_refs,
+    Bounds, CarvedRect, CellSample, RectKind, at_levelled_height, narrow_floor, sample_floor,
+    sample_from_refs,
 };
 use crate::dungeon::corridors::{BuiltGeometry, OpeningPlan, build_anthill_branch, build_geometry};
 use crate::dungeon::heights::{Tile, TooSteep, level_tunnels};
 use crate::dungeon::manifest::{
-    DungeonManifest, Fnv1a64, ManifestError, OpeningKind, OpeningSpec, SpaceSpec, TunnelState,
+    DEFAULT_SOUND_TRANSMISSION_PERMILLE, DungeonManifest, Fnv1a64, ManifestError, OpeningKind,
+    OpeningSpec, SpaceSpec, TunnelState,
 };
-use crate::dungeon::reach::{bfs_walkable, validate_anchor_los};
+use crate::dungeon::reach::{bfs_walkable, giants_floor, validate_anchor_los};
 use crate::error::DataError;
 use crate::map::{LAND_BLOCK_SIDE, LAND_CELLS, LandBlock, LandCell};
 use crate::physics::MAX_STEP_HEIGHT;
@@ -44,7 +46,7 @@ use crate::terrain::{BlockPos, TerrainSource, block_out_of_range};
 ///
 /// Bump this whenever synthesizer output changes for an identical
 /// `(manifest_hash, cycle_seed, echo_hash)` tuple (RFC-0040 functional reproducibility).
-pub const SYNTH_SCHEMA_VERSION: u32 = 2;
+pub const SYNTH_SCHEMA_VERSION: u32 = 4;
 /// Canonical hash schema version tag for [`CycleEchoSummary::echo_hash`].
 const ECHO_HASH_SCHEMA_VERSION: u32 = 1;
 /// Hub space preferred as the BFS connectivity root when declared.
@@ -55,7 +57,6 @@ const SPLITMIX_INC: u64 = 0x9E37_79B9_7F4A_7C15;
 /// Domain-separation salts for tile rendering hashes.
 const SALT_TILE_VARIANT: u64 = 0x517C_C1B7_2722_0A95;
 const SALT_WALL_VARIANT: u64 = 0x94D0_49BB_1331_11EB;
-const SALT_RUBBLE_VARIANT: u64 = 0xBF58_476D_1CE4_E5B9;
 
 /// Classic UO palette IDs aligned with `rafdonia/palette.rs` and 7.0.x tiledata flags.
 pub(crate) mod palette {
@@ -69,9 +70,6 @@ pub(crate) mod palette {
     pub(crate) const MIASMA_FLOOR: [u16; 4] = [0x03E9, 0x03EA, 0x03EB, 0x03EC];
     /// Solid stone wall statics ringing carved rooms and corridors (`IMPASSABLE | WALL`, h=22).
     pub(crate) const WALL_STATIC: [u16; 3] = [0x0080, 0x0081, 0x0082];
-    /// Boulder/rubble statics blocking `Collapsed` openings (`IMPASSABLE`, h=2..=3; matches
-    /// `BOULDERS` in `rafdonia/palette.rs` and 7.0.x `tiledata.mul`).
-    pub(crate) const RUBBLE_STATIC: [u16; 4] = [0x1363, 0x1364, 0x1365, 0x1366];
 }
 
 /// Compact summary of cycle *N* fed into cycle *N+1* dungeon synthesis (RFC-0040 §3).
@@ -131,6 +129,31 @@ pub struct ResolvedOpening {
     pub corridor_rect: Option<(u16, u16, u16, u16)>,
     /// Which of the floor's carved rects are this opening's corridor.
     pub(super) rects: Range<usize>,
+}
+
+/// A tunnel of the floor, whether the manifest declares it or not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Corridor {
+    /// The opening's identifier in the manifest, or a name of its own.
+    pub name: String,
+    /// Its floor, where it fell in included. It lies over whatever else it crosses.
+    pub floor: Vec<TileRect>,
+    /// Sound transmission ratio in permille (`0..=1000`).
+    pub sound_transmission_permille: u16,
+    /// Whether miasma fills it this cycle, except where it crosses something else.
+    pub flooded: bool,
+}
+
+/// Where a collapsed opening fell in (RFC-0040 §1). The map has only the tunnel's floor there:
+/// whoever lays the floor puts something in the way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fall {
+    /// The opening's identifier in the manifest.
+    pub opening: String,
+    /// What the opening is made of ([`ResolvedOpening::material`]).
+    pub material: String,
+    /// The tiles that are blocked, with their floor.
+    pub tiles: Vec<(u16, u16, i8)>,
 }
 
 /// Error returned when synthesis or BIM-lite clash detection fails.
@@ -287,13 +310,15 @@ pub struct SynthesizedDungeon {
     height: u16,
     spaces: BTreeMap<String, SpaceSpec>,
     resolved_openings: Vec<ResolvedOpening>,
-    narrow_passage_rects: Vec<(u16, u16, u16, u16)>,
+    narrow_passage_rects: Vec<Bounds>,
     active_portals: BTreeMap<String, Point3D>,
     space_mortality: BTreeMap<String, u32>,
     rects: Vec<CarvedRect>,
     /// Tunnel tiles that lie at another height than their rect draws them at.
     levelled: BTreeMap<Tile, i8>,
     dropped_extras: bool,
+    /// Which of `rects` are each tunnel the corridor grammar dug.
+    extras: Vec<Range<usize>>,
 }
 
 impl SynthesizedDungeon {
@@ -328,11 +353,69 @@ impl SynthesizedDungeon {
         &self.resolved_openings
     }
 
-    /// Inclusive tile rectangles `(min_x, min_y, max_x, max_y)` for narrow passages
-    /// (`width <= MAX_NARROW_WIDTH`, RFC-0041).
+    /// Every tunnel of the floor: the openings in the order of the manifest, then those the
+    /// corridor grammar dug besides.
+    pub fn corridors(&self) -> impl Iterator<Item = Corridor> {
+        let floor = |rects: &Range<usize>| {
+            let rects = self.rects[rects.clone()].iter();
+            rects.map(CarvedRect::bounds).collect()
+        };
+        let declared = self.resolved_openings.iter().map(move |opening| Corridor {
+            name: opening.id.clone(),
+            floor: floor(&opening.rects),
+            sound_transmission_permille: opening.sound_transmission_permille,
+            flooded: opening.state == TunnelState::FloodedMiasma,
+        });
+        let extras = self
+            .extras
+            .iter()
+            .zip(1..)
+            .map(move |(rects, nth)| Corridor {
+                name: format!("tunnel_{nth}"),
+                floor: floor(rects),
+                sound_transmission_permille: DEFAULT_SOUND_TRANSMISSION_PERMILLE,
+                flooded: false,
+            });
+        declared.chain(extras)
+    }
+
+    /// Inclusive tile rectangles `(min_x, min_y, max_x, max_y)` of the floor where one stands in
+    /// a narrow passage (`width <= MAX_NARROW_WIDTH`, RFC-0041), or will once it is cleared: not
+    /// where it crosses a room or a wider tunnel.
     #[must_use]
     pub fn narrow_passage_rects(&self) -> Vec<(u16, u16, u16, u16)> {
         self.narrow_passage_rects.clone()
+    }
+
+    /// Where each collapsed opening fell in, in the order of the manifest. No tile comes twice.
+    #[must_use]
+    pub fn falls(&self) -> Vec<Fall> {
+        let fell = |opening: &&ResolvedOpening| opening.state == TunnelState::Collapsed;
+        let fall = |opening: &ResolvedOpening| {
+            let rects = self.rects[opening.rects.clone()].iter();
+            let rubble = rects.filter(|rect| rect.kind == RectKind::CollapsedRubble);
+            let tiles = rubble
+                .flat_map(|rect| (rect.y0..=rect.y1).map(move |y| (rect, y)))
+                .flat_map(|(rect, y)| (rect.x0..=rect.x1).map(move |x| (x, y)))
+                .filter_map(|(x, y)| {
+                    let cell = self.sample_tile(x, y)?;
+                    (cell.kind == RectKind::CollapsedRubble).then_some((x, y, cell.z))
+                });
+            Fall {
+                opening: opening.id.clone(),
+                material: opening.material.clone(),
+                tiles: tiles.collect(),
+            }
+        };
+        let falls = self.resolved_openings.iter().filter(fell).map(fall);
+        // Where two cross, the tiles they share are of the first.
+        let mut taken = BTreeSet::new();
+        let mut falls: Vec<Fall> = falls.collect();
+        for fall in &mut falls {
+            fall.tiles.retain(|&(x, y, _)| taken.insert((x, y)));
+        }
+        falls.retain(|fall| !fall.tiles.is_empty());
+        falls
     }
 
     /// Active portal coordinates selected for each declared portal zone.
@@ -355,7 +438,6 @@ impl SynthesizedDungeon {
     }
 
     /// Samples a single tile `(x, y)` directly from the carved geometry.
-    #[cfg(test)]
     fn sample_tile(&self, x: u16, y: u16) -> Option<CellSample> {
         sample_floor(&self.rects, &self.levelled, x, y)
     }
@@ -498,21 +580,6 @@ impl TerrainSource for SynthesizedDungeon {
             let gy = oy + ly as u16;
 
             match pad[ly + 1][lx + 1] {
-                Some(sample) if sample.kind == RectKind::CollapsedRubble => {
-                    let pick = (hash(
-                        self.render_seed,
-                        SALT_RUBBLE_VARIANT,
-                        u64::from(gx),
-                        u64::from(gy),
-                    ) & 3) as usize;
-                    tiles.push(StaticTile {
-                        id: palette::RUBBLE_STATIC[pick],
-                        x: lx as u8,
-                        y: ly as u8,
-                        z: sample.z,
-                        hue: 0,
-                    });
-                }
                 Some(_) => {}
                 None => {
                     if let Some(wall_z) = adjacent_carved_z(&pad, lx + 1, ly + 1) {
@@ -585,6 +652,17 @@ fn pick_grammar_width(manifest: &DungeonManifest, rng: &mut SplitMix64) -> u8 {
         let span = usize::from(g.max_width - g.min_width + 1);
         g.min_width + rng.next_range(span) as u8
     }
+}
+
+/// Digs out the first opening of `plans` that fell in by chance, may be open and is `wanted`.
+/// Returns whether there was one.
+fn dig_out(plans: &mut [OpeningPlan<'_>], wanted: impl Fn(&OpeningPlan<'_>) -> bool) -> bool {
+    let fell = |plan: &&mut OpeningPlan<'_>| plan.fallback_state().is_some() && wanted(plan);
+    let Some(plan) = plans.iter_mut().find(fell) else {
+        return false;
+    };
+    plan.state = plan.fallback_state().unwrap_or(plan.state);
+    true
 }
 
 /// Synthesizes a deterministic BIM-lite dungeon floor and validates connectivity, walk-Z, and LOS.
@@ -715,8 +793,12 @@ pub fn synthesize(
 
     // Build geometry & run BIM-lite clash detection. If an unforced random Collapse isolates a
     // declared space AND that opening offers Open/FloodedMiasma in its pool, promote it and recheck.
+    let bridges = |plan: &OpeningPlan<'_>, reached: &dyn Fn(Tile) -> bool| {
+        let end = |space: &String| reached(space_center(&manifest.spaces[space]));
+        end(&plan.spec.from) != end(&plan.spec.to)
+    };
     let mut dropped_extras;
-    let (rects, levelled, resolved_openings, narrow_passage_rects, visited) = loop {
+    let (rects, levelled, resolved_openings, extras, visited) = loop {
         let mut built = build_geometry(manifest, &plans, &shortcuts, &branches);
         let mut levelled = level_tunnels(&built.rects);
         dropped_extras = levelled.is_err();
@@ -728,11 +810,21 @@ pub fn synthesize(
         let BuiltGeometry {
             rects,
             resolved_openings,
-            narrow_passage_rects,
+            extras,
         } = built;
         let levelled = levelled.map_err(|steep| {
             too_steep_to_join(&steep, &manifest.spaces, &rects, &resolved_openings)
         })?;
+
+        // A giant fits no narrow passage: where only those are left to a space, a wider tunnel
+        // that fell in is dug out, if the plan has one.
+        let wide = giants_floor(&rects, hub_center);
+        let reached = |(x, y): Tile| wide.iter().any(|rect| rect.contains(x, y));
+        let fits = |plan: &OpeningPlan<'_>| !plan.spec.is_narrow_passage();
+        if dig_out(&mut plans, |plan| fits(plan) && bridges(plan, &reached)) {
+            continue;
+        }
+
         let (visited, step_err) = bfs_walkable(&rects, &levelled, floor_w, floor_h, hub_center);
 
         if let Some(err) = step_err {
@@ -750,18 +842,9 @@ pub fn synthesize(
 
         if let Some(missing) = unreachable_space {
             // Try promoting a randomly collapsed opening bridging reachable <-> unreachable.
-            let promote_idx = plans.iter().position(|plan| {
-                if plan.fallback_state().is_none() {
-                    return false;
-                }
-                let (fx, fy) = space_center(&manifest.spaces[&plan.spec.from]);
-                let (tx, ty) = space_center(&manifest.spaces[&plan.spec.to]);
-                visited.contains(fx, fy) != visited.contains(tx, ty)
-            });
-            if let Some(idx) = promote_idx
-                && let Some(new_state) = plans[idx].fallback_state()
-            {
-                plans[idx].state = new_state;
+            if dig_out(&mut plans, |plan| {
+                bridges(plan, &|(x, y)| visited.contains(x, y))
+            }) {
                 continue;
             }
             return Err(SynthError::DisconnectedSpace {
@@ -770,13 +853,7 @@ pub fn synthesize(
             });
         }
 
-        break (
-            rects,
-            levelled,
-            resolved_openings,
-            narrow_passage_rects,
-            visited,
-        );
+        break (rects, levelled, resolved_openings, extras, visited);
     };
 
     // Verify every selected portal coordinate is reachable by BFS and rests at a walkable Z.
@@ -819,12 +896,13 @@ pub fn synthesize(
         height: floor_h,
         spaces: manifest.spaces.clone(),
         resolved_openings,
-        narrow_passage_rects,
+        narrow_passage_rects: narrow_floor(&rects),
         active_portals,
         space_mortality: echo.space_mortality.clone(),
         rects,
         levelled,
         dropped_extras,
+        extras,
     })
 }
 

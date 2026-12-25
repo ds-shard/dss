@@ -240,7 +240,7 @@ pub(super) fn cases() -> Vec<Case> {
             payload: concat!(
                 r#"{"account":7,"slot":1,"name":"Bo","look":{"body":401,"hue":33770,"#,
                 r#""str":40,"dex":30,"int":20,"worn":[{"layer":11,"graphic":8251,"hue":1102}],"#,
-                r#""skills":[{"skill":1,"base":500},{"skill":25,"base":300}]},"result":"ok"}"#
+                r#""skills":[{"id":1,"base":500},{"id":25,"base":300}]},"result":"ok"}"#
             ),
         },
         Case {
@@ -258,7 +258,7 @@ pub(super) fn cases() -> Vec<Case> {
                 Ok(()),
             ),
             kind: 108,
-            payload: r#"{"mobile":"0x00000001","skill":25,"lock":2,"result":"ok"}"#,
+            payload: r#"{"mobile":"0x00000001","id":25,"lock":2,"result":"ok"}"#,
         },
         Case {
             record: record(
@@ -279,7 +279,7 @@ pub(super) fn cases() -> Vec<Case> {
                             int_val: 10,
                         },
                         damage: DamageRange { min: 1, max: 1 },
-                        skills: vec![(43, 75)],
+                        skills: vec![(uo_types::skill_ids::BRIGA, 75)],
                     }),
                 },
                 Ok(()),
@@ -289,7 +289,7 @@ pub(super) fn cases() -> Vec<Case> {
                 r#"{"name":"a rabbit","body":205,"hue":0,"facet":1,"#,
                 r#""at":{"x":1497,"y":1630,"z":10},"home":{"x":1495,"y":1629,"z":10},"#,
                 r#""range":8,"temper":"timid","stats":{"hits":5,"str":8,"dex":32,"int":10,"#,
-                r#""damage":[1,1],"skills":[{"skill":43,"base":75}]},"result":"ok"}"#
+                r#""damage":[1,1],"skills":[{"id":15,"base":75}]},"result":"ok"}"#
             ),
         },
         Case {
