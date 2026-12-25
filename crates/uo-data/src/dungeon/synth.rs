@@ -25,14 +25,15 @@ use thiserror::Error;
 use uo_types::Point3D;
 
 use crate::dungeon::carving::{
-    CarvedRect, CellSample, RectKind, at_levelled_height, sample_floor, sample_from_refs,
+    Bounds, CarvedRect, CellSample, RectKind, at_levelled_height, narrow_floor, sample_floor,
+    sample_from_refs,
 };
 use crate::dungeon::corridors::{BuiltGeometry, OpeningPlan, build_anthill_branch, build_geometry};
 use crate::dungeon::heights::{Tile, TooSteep, level_tunnels};
 use crate::dungeon::manifest::{
     DungeonManifest, Fnv1a64, ManifestError, OpeningKind, OpeningSpec, SpaceSpec, TunnelState,
 };
-use crate::dungeon::reach::{bfs_walkable, validate_anchor_los};
+use crate::dungeon::reach::{bfs_walkable, giants_floor, validate_anchor_los};
 use crate::error::DataError;
 use crate::map::{LAND_BLOCK_SIDE, LAND_CELLS, LandBlock, LandCell};
 use crate::physics::MAX_STEP_HEIGHT;
@@ -44,7 +45,7 @@ use crate::terrain::{BlockPos, TerrainSource, block_out_of_range};
 ///
 /// Bump this whenever synthesizer output changes for an identical
 /// `(manifest_hash, cycle_seed, echo_hash)` tuple (RFC-0040 functional reproducibility).
-pub const SYNTH_SCHEMA_VERSION: u32 = 2;
+pub const SYNTH_SCHEMA_VERSION: u32 = 3;
 /// Canonical hash schema version tag for [`CycleEchoSummary::echo_hash`].
 const ECHO_HASH_SCHEMA_VERSION: u32 = 1;
 /// Hub space preferred as the BFS connectivity root when declared.
@@ -287,7 +288,7 @@ pub struct SynthesizedDungeon {
     height: u16,
     spaces: BTreeMap<String, SpaceSpec>,
     resolved_openings: Vec<ResolvedOpening>,
-    narrow_passage_rects: Vec<(u16, u16, u16, u16)>,
+    narrow_passage_rects: Vec<Bounds>,
     active_portals: BTreeMap<String, Point3D>,
     space_mortality: BTreeMap<String, u32>,
     rects: Vec<CarvedRect>,
@@ -328,8 +329,9 @@ impl SynthesizedDungeon {
         &self.resolved_openings
     }
 
-    /// Inclusive tile rectangles `(min_x, min_y, max_x, max_y)` for narrow passages
-    /// (`width <= MAX_NARROW_WIDTH`, RFC-0041).
+    /// Inclusive tile rectangles `(min_x, min_y, max_x, max_y)` of the floor where one stands in
+    /// a narrow passage (`width <= MAX_NARROW_WIDTH`, RFC-0041): not where it crosses a room or a
+    /// wider tunnel, nor one that fell in.
     #[must_use]
     pub fn narrow_passage_rects(&self) -> Vec<(u16, u16, u16, u16)> {
         self.narrow_passage_rects.clone()
@@ -587,6 +589,17 @@ fn pick_grammar_width(manifest: &DungeonManifest, rng: &mut SplitMix64) -> u8 {
     }
 }
 
+/// Digs out the first opening of `plans` that fell in by chance, may be open and is `wanted`.
+/// Returns whether there was one.
+fn dig_out(plans: &mut [OpeningPlan<'_>], wanted: impl Fn(&OpeningPlan<'_>) -> bool) -> bool {
+    let fell = |plan: &&mut OpeningPlan<'_>| plan.fallback_state().is_some() && wanted(plan);
+    let Some(plan) = plans.iter_mut().find(fell) else {
+        return false;
+    };
+    plan.state = plan.fallback_state().unwrap_or(plan.state);
+    true
+}
+
 /// Synthesizes a deterministic BIM-lite dungeon floor and validates connectivity, walk-Z, and LOS.
 ///
 /// The output blocks are bit-identical for any equal `(manifest.manifest_hash(), cycle_seed,
@@ -715,8 +728,12 @@ pub fn synthesize(
 
     // Build geometry & run BIM-lite clash detection. If an unforced random Collapse isolates a
     // declared space AND that opening offers Open/FloodedMiasma in its pool, promote it and recheck.
+    let bridges = |plan: &OpeningPlan<'_>, reached: &dyn Fn(Tile) -> bool| {
+        let end = |space: &String| reached(space_center(&manifest.spaces[space]));
+        end(&plan.spec.from) != end(&plan.spec.to)
+    };
     let mut dropped_extras;
-    let (rects, levelled, resolved_openings, narrow_passage_rects, visited) = loop {
+    let (rects, levelled, resolved_openings, visited) = loop {
         let mut built = build_geometry(manifest, &plans, &shortcuts, &branches);
         let mut levelled = level_tunnels(&built.rects);
         dropped_extras = levelled.is_err();
@@ -728,11 +745,20 @@ pub fn synthesize(
         let BuiltGeometry {
             rects,
             resolved_openings,
-            narrow_passage_rects,
         } = built;
         let levelled = levelled.map_err(|steep| {
             too_steep_to_join(&steep, &manifest.spaces, &rects, &resolved_openings)
         })?;
+
+        // A giant fits no narrow passage: where only those are left to a space, a wider tunnel
+        // that fell in is dug out, if the plan has one.
+        let wide = giants_floor(&rects, hub_center);
+        let reached = |(x, y): Tile| wide.iter().any(|rect| rect.contains(x, y));
+        let fits = |plan: &OpeningPlan<'_>| !plan.spec.is_narrow_passage();
+        if dig_out(&mut plans, |plan| fits(plan) && bridges(plan, &reached)) {
+            continue;
+        }
+
         let (visited, step_err) = bfs_walkable(&rects, &levelled, floor_w, floor_h, hub_center);
 
         if let Some(err) = step_err {
@@ -750,18 +776,9 @@ pub fn synthesize(
 
         if let Some(missing) = unreachable_space {
             // Try promoting a randomly collapsed opening bridging reachable <-> unreachable.
-            let promote_idx = plans.iter().position(|plan| {
-                if plan.fallback_state().is_none() {
-                    return false;
-                }
-                let (fx, fy) = space_center(&manifest.spaces[&plan.spec.from]);
-                let (tx, ty) = space_center(&manifest.spaces[&plan.spec.to]);
-                visited.contains(fx, fy) != visited.contains(tx, ty)
-            });
-            if let Some(idx) = promote_idx
-                && let Some(new_state) = plans[idx].fallback_state()
-            {
-                plans[idx].state = new_state;
+            if dig_out(&mut plans, |plan| {
+                bridges(plan, &|(x, y)| visited.contains(x, y))
+            }) {
                 continue;
             }
             return Err(SynthError::DisconnectedSpace {
@@ -770,13 +787,7 @@ pub fn synthesize(
             });
         }
 
-        break (
-            rects,
-            levelled,
-            resolved_openings,
-            narrow_passage_rects,
-            visited,
-        );
+        break (rects, levelled, resolved_openings, visited);
     };
 
     // Verify every selected portal coordinate is reachable by BFS and rests at a walkable Z.
@@ -819,7 +830,7 @@ pub fn synthesize(
         height: floor_h,
         spaces: manifest.spaces.clone(),
         resolved_openings,
-        narrow_passage_rects,
+        narrow_passage_rects: narrow_floor(&rects),
         active_portals,
         space_mortality: echo.space_mortality.clone(),
         rects,

@@ -1,6 +1,6 @@
 //! What a floor is carved from: rects at a height or along a ramp, and which of them wins a tile.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::heights::Tile;
 
@@ -70,6 +70,14 @@ impl CarvedRect {
 
     pub(super) const fn contains(&self, x: u16, y: u16) -> bool {
         x >= self.x0 && x <= self.x1 && y >= self.y0 && y <= self.y1
+    }
+
+    /// Whether a step north, south, west or east goes from this rect to `other`, or they overlap.
+    pub(super) fn touches(&self, other: &Self) -> bool {
+        let (left, right) = (self.x0.saturating_sub(1), self.x1.saturating_add(1));
+        let (top, bottom) = (self.y0.saturating_sub(1), self.y1.saturating_add(1));
+        other.overlaps(left, self.y0, right, self.y1)
+            || other.overlaps(self.x0, top, self.x1, bottom)
     }
 
     pub(super) fn z_at(&self, x: u16, y: u16) -> i8 {
@@ -163,4 +171,50 @@ pub(super) fn sample_from_refs(rects: &[&CarvedRect], x: u16, y: u16) -> Option<
         }
     }
     best
+}
+
+/// Inclusive tile bounds `(min_x, min_y, max_x, max_y)`.
+pub(super) type Bounds = (u16, u16, u16, u16);
+
+/// The floor only narrow passages lead over, as rects in order: not where one crosses a room or a
+/// wider tunnel, nor one that fell in.
+pub(super) fn narrow_floor(rects: &[CarvedRect]) -> Vec<Bounds> {
+    let open = |rect: &&CarvedRect| rect.kind.is_walkable();
+    let (narrow, wide): (Vec<&CarvedRect>, Vec<&CarvedRect>) =
+        rects.iter().filter(open).partition(|rect| rect.is_narrow);
+    let mut floor = BTreeSet::new();
+    for passage in narrow {
+        let mut pieces = vec![passage.bounds()];
+        for rect in &wide {
+            pieces = pieces
+                .into_iter()
+                .flat_map(|piece| without(piece, rect.bounds()))
+                .collect();
+        }
+        floor.extend(pieces);
+    }
+    floor.into_iter().collect()
+}
+
+/// `piece` without the tiles of `hole`: what is north of it, south, west and east.
+fn without(piece: Bounds, hole: Bounds) -> Vec<Bounds> {
+    let ((west, north, east, south), (x0, y0, x1, y1)) = (piece, hole);
+    if x0 > east || x1 < west || y0 > south || y1 < north {
+        return vec![piece];
+    }
+    let (top, bottom) = (north.max(y0), south.min(y1));
+    let mut left = Vec::new();
+    if north < y0 {
+        left.push((west, north, east, y0 - 1));
+    }
+    if south > y1 {
+        left.push((west, y1 + 1, east, south));
+    }
+    if west < x0 {
+        left.push((west, top, x0 - 1, bottom));
+    }
+    if east > x1 {
+        left.push((x1 + 1, top, east, bottom));
+    }
+    left
 }

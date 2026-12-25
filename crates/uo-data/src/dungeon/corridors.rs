@@ -1,7 +1,7 @@
 //! The tunnels of a floor: where each opening leaves its rooms, how it bends and climbs, and the
 //! branches the grammar adds.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::carving::{CarvedRect, RampAxis, RectKind};
 use super::manifest::{DungeonManifest, MAX_NARROW_WIDTH, OpeningSpec, SpaceSpec, TunnelState};
@@ -606,7 +606,6 @@ pub(super) fn build_anthill_branch(
 pub(super) struct BuiltGeometry {
     pub(super) rects: Vec<CarvedRect>,
     pub(super) resolved_openings: Vec<ResolvedOpening>,
-    pub(super) narrow_passage_rects: Vec<(u16, u16, u16, u16)>,
 }
 
 /// Assembles all carved rects (anchor rooms, resolved openings, grammar shortcuts and branches).
@@ -624,7 +623,6 @@ pub(super) fn build_geometry(
         .collect();
 
     let mut rects = Vec::new();
-    let mut narrow_rects = BTreeSet::new();
 
     // 1. Anchor spaces (always flat, highest priority).
     for space in manifest.spaces.values() {
@@ -677,11 +675,6 @@ pub(super) fn build_geometry(
         );
         let corridor_rect = primary_segment_rect(&segments);
         let is_narrow = spec.is_narrow_passage();
-        if is_narrow {
-            for seg in &segments {
-                narrow_rects.insert(seg.bounds());
-            }
-        }
         let first_rect = rects.len();
         rects.extend(segments);
 
@@ -724,11 +717,6 @@ pub(super) fn build_geometry(
         {
             continue;
         }
-        if width <= MAX_NARROW_WIDTH {
-            for seg in &segments {
-                narrow_rects.insert(seg.bounds());
-            }
-        }
         rects.extend(segments);
     }
 
@@ -737,15 +725,11 @@ pub(super) fn build_geometry(
         if clashes_existing_elevation(std::slice::from_ref(&branch), &rects) {
             continue;
         }
-        if branch.is_narrow {
-            narrow_rects.insert(branch.bounds());
-        }
         rects.push(branch);
     }
 
     BuiltGeometry {
         rects,
         resolved_openings: resolved,
-        narrow_passage_rects: narrow_rects.into_iter().collect(),
     }
 }
