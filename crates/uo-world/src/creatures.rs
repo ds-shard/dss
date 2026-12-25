@@ -717,8 +717,7 @@ fn wander_goal(
 }
 
 /// The directions that walk from `from` to `goal`: with terrain, a path round what is in the way;
-/// a straight line on
-/// the flat world. `None` when terrain has no way there within the budget.
+/// a straight line on the flat world. `None` when terrain has no way there within the budget.
 fn walk(
     world: &EcsrWorld,
     terrain: Option<&ClientData>,

@@ -726,6 +726,8 @@ impl ShardState {
             let text = match self.finish_harvest(own, work).await {
                 Finished::Gone => continue,
                 Finished::MovedAway => def.moved_away,
+                // Somebody else finished the vein or broke the piece.
+                Finished::Taken if work.struck.is_some() => "There is nothing left of it.",
                 Finished::Taken => def.taken,
                 Finished::Failed => def.fail,
                 Finished::Struck { stands: true } => continue,

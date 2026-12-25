@@ -7,7 +7,7 @@ use super::lodes::{give, said, use_on};
 use super::portals::{ANN, plaza, run, sent};
 use super::*;
 use crate::floor1::FLOOR1_HOME;
-use crate::harvest::HARVEST_DELAY_TICKS;
+use crate::harvest::{HARVEST_DELAY_TICKS, Resource, Work};
 use uo_ecsr::{PhysicalAction, StimulusKind};
 
 const HERE: Facet = Facet::Felucca;
@@ -114,6 +114,49 @@ async fn walking_off_ends_the_blows() -> Result<(), String> {
     assert!(worn < 1_000, "one blow fell");
     assert_eq!(integrity(&state, rock), Some(worn));
     assert!(state.harvesting.is_idle());
+    Ok(())
+}
+
+/// Two strike one piece: whoever breaks it is told so, and the other that nothing is left.
+#[tokio::test]
+async fn two_clear_a_piece_together() -> Result<(), String> {
+    let (mut state, mut rx, ann, rock) = before_a_fall("FallenRock").await?;
+    let bob = state.world.mobiles_in_range(HERE, BOB_AT, 0);
+    let &bob = bob.first().ok_or("Bob")?;
+    let beside = GameCommand::Teleport {
+        mobile: bob,
+        facet: HERE,
+        to: Point3D::new(10, 21, 0),
+    };
+    run(&mut state, beside)?;
+    for mobile in [ann, bob] {
+        state.ensure_backpack(mobile);
+        let pack = state.worn_backpack(mobile).ok_or("a backpack")?;
+        let pickaxe = give(&mut state, pack, "Pickaxe")?;
+        if mobile == ann {
+            use_on(&mut state, &mut rx, pickaxe, rock).await?;
+        } else {
+            let work = Work {
+                tool: pickaxe,
+                resource: Resource::Ore,
+                facet: HERE,
+                pos: PIECE_AT,
+                struck: Some(rock),
+                done_at: state.tick + HARVEST_DELAY_TICKS / 2,
+            };
+            state.harvesting.begin(bob, work);
+        }
+    }
+    let mut waited = 0;
+    while !state.harvesting.is_idle() && waited < 20 * HARVEST_DELAY_TICKS {
+        ticks(&mut state, 1).await;
+        waited += 1;
+    }
+    assert!(!state.world.contains(rock));
+    assert!(waited <= 5 * HARVEST_DELAY_TICKS, "faster by two: {waited}");
+    let told = said(&sent(&mut rx));
+    let last = told.last().map(String::as_str);
+    assert_eq!(last, Some("There is nothing left of it."), "Bob broke it");
     Ok(())
 }
 
