@@ -1,5 +1,6 @@
 //! Flecs v4 world wrapper implementing Not-a-Tree relational RPG operations and Serial indexing.
 
+mod barriers;
 mod body_scale;
 mod characters;
 mod chronicle;
@@ -66,15 +67,15 @@ use crate::command::{
     DocumentPlacement, ItemMade, NewStack, SocialRelation, TradeSide, UnitsTaken,
 };
 use crate::components::{
-    AlliedWith, Amount, AuthoritySeal, BackedBy, Body, BodyScale, ChronicleEntry, ClaimRecord,
-    Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, ControlledBy,
-    Creature, Crisis, CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing,
-    GrappledBy, HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag,
-    KnownMurders, Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier,
-    MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
-    POISON_LEVEL_MAX, PetOrder, PlayerCharacter, Poisoned, Position, RiddenBy, SerialComponent,
-    Skills, StabledBy, StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode,
-    Weight, WildName, mount_item,
+    AlliedWith, Amount, AuthoritySeal, BackedBy, Barrier, Body, BodyScale, ChronicleEntry,
+    ClaimRecord, Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn,
+    ControlledBy, Creature, Crisis, CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot,
+    EquippedBy, Facing, GrappledBy, HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet,
+    IssuedBy, ItemTag, KnownMurders, Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf,
+    Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN,
+    Opinion, Owes, POISON_LEVEL_MAX, PetOrder, PlayerCharacter, Poisoned, Position, RiddenBy,
+    SerialComponent, Skills, StabledBy, StatLocks, Stats, Targeting, TerrainMark, TradesWith,
+    Vitals, WarMode, Weight, WildName, mount_item,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -312,6 +313,9 @@ pub enum EcsrError {
     /// A mobile with `BodyScale > 135` cannot enter a narrow passage (RFC-0040, RFC-0041 §1).
     #[error("{0} is too large to enter a narrow passage")]
     NarrowPassageBlocked(Serial),
+    /// Something stands in the way (RFC-0040 §1).
+    #[error("something bars the way of {0}")]
+    Barred(Serial),
     /// Whoever is held takes no step, and nobody is in two holds at once (RFC-0041 §3).
     #[error("{0} is in a hold")]
     Grappled(Serial),
@@ -693,7 +697,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 29] = [
+const INSTANCE_ONLY: [ComponentKind; 30] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -711,6 +715,7 @@ const INSTANCE_ONLY: [ComponentKind; 29] = [
     ComponentKind::Hidden,
     ComponentKind::Poisoned,
     ComponentKind::MiasmaProtection,
+    ComponentKind::Barrier,
     ComponentKind::ExplorerProgress,
     ComponentKind::Downed,
     ComponentKind::Permadead,

@@ -17,7 +17,7 @@
 //! `DefaultHasher`). Randomness comes solely from SplitMix64 (`procgen::mix64` / `procgen::hash`)
 //! seeded from `(manifest.manifest_hash(), cycle_seed, echo.echo_hash())`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
@@ -45,7 +45,7 @@ use crate::terrain::{BlockPos, TerrainSource, block_out_of_range};
 ///
 /// Bump this whenever synthesizer output changes for an identical
 /// `(manifest_hash, cycle_seed, echo_hash)` tuple (RFC-0040 functional reproducibility).
-pub const SYNTH_SCHEMA_VERSION: u32 = 3;
+pub const SYNTH_SCHEMA_VERSION: u32 = 4;
 /// Canonical hash schema version tag for [`CycleEchoSummary::echo_hash`].
 const ECHO_HASH_SCHEMA_VERSION: u32 = 1;
 /// Hub space preferred as the BFS connectivity root when declared.
@@ -56,7 +56,6 @@ const SPLITMIX_INC: u64 = 0x9E37_79B9_7F4A_7C15;
 /// Domain-separation salts for tile rendering hashes.
 const SALT_TILE_VARIANT: u64 = 0x517C_C1B7_2722_0A95;
 const SALT_WALL_VARIANT: u64 = 0x94D0_49BB_1331_11EB;
-const SALT_RUBBLE_VARIANT: u64 = 0xBF58_476D_1CE4_E5B9;
 
 /// Classic UO palette IDs aligned with `rafdonia/palette.rs` and 7.0.x tiledata flags.
 pub(crate) mod palette {
@@ -70,9 +69,6 @@ pub(crate) mod palette {
     pub(crate) const MIASMA_FLOOR: [u16; 4] = [0x03E9, 0x03EA, 0x03EB, 0x03EC];
     /// Solid stone wall statics ringing carved rooms and corridors (`IMPASSABLE | WALL`, h=22).
     pub(crate) const WALL_STATIC: [u16; 3] = [0x0080, 0x0081, 0x0082];
-    /// Boulder/rubble statics blocking `Collapsed` openings (`IMPASSABLE`, h=2..=3; matches
-    /// `BOULDERS` in `rafdonia/palette.rs` and 7.0.x `tiledata.mul`).
-    pub(crate) const RUBBLE_STATIC: [u16; 4] = [0x1363, 0x1364, 0x1365, 0x1366];
 }
 
 /// Compact summary of cycle *N* fed into cycle *N+1* dungeon synthesis (RFC-0040 §3).
@@ -132,6 +128,18 @@ pub struct ResolvedOpening {
     pub corridor_rect: Option<(u16, u16, u16, u16)>,
     /// Which of the floor's carved rects are this opening's corridor.
     pub(super) rects: Range<usize>,
+}
+
+/// Where a collapsed opening fell in (RFC-0040 §1). The map has only the tunnel's floor there:
+/// whoever lays the floor puts something in the way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fall {
+    /// The opening's identifier in the manifest.
+    pub opening: String,
+    /// What the opening is made of ([`ResolvedOpening::material`]).
+    pub material: String,
+    /// The tiles that are blocked, with their floor.
+    pub tiles: Vec<(u16, u16, i8)>,
 }
 
 /// Error returned when synthesis or BIM-lite clash detection fails.
@@ -330,11 +338,42 @@ impl SynthesizedDungeon {
     }
 
     /// Inclusive tile rectangles `(min_x, min_y, max_x, max_y)` of the floor where one stands in
-    /// a narrow passage (`width <= MAX_NARROW_WIDTH`, RFC-0041): not where it crosses a room or a
-    /// wider tunnel, nor one that fell in.
+    /// a narrow passage (`width <= MAX_NARROW_WIDTH`, RFC-0041), or will once it is cleared: not
+    /// where it crosses a room or a wider tunnel.
     #[must_use]
     pub fn narrow_passage_rects(&self) -> Vec<(u16, u16, u16, u16)> {
         self.narrow_passage_rects.clone()
+    }
+
+    /// Where each collapsed opening fell in, in the order of the manifest. No tile comes twice.
+    #[must_use]
+    pub fn falls(&self) -> Vec<Fall> {
+        let fell = |opening: &&ResolvedOpening| opening.state == TunnelState::Collapsed;
+        let fall = |opening: &ResolvedOpening| {
+            let rects = self.rects[opening.rects.clone()].iter();
+            let rubble = rects.filter(|rect| rect.kind == RectKind::CollapsedRubble);
+            let tiles = rubble
+                .flat_map(|rect| (rect.y0..=rect.y1).map(move |y| (rect, y)))
+                .flat_map(|(rect, y)| (rect.x0..=rect.x1).map(move |x| (x, y)))
+                .filter_map(|(x, y)| {
+                    let cell = self.sample_tile(x, y)?;
+                    (cell.kind == RectKind::CollapsedRubble).then_some((x, y, cell.z))
+                });
+            Fall {
+                opening: opening.id.clone(),
+                material: opening.material.clone(),
+                tiles: tiles.collect(),
+            }
+        };
+        let falls = self.resolved_openings.iter().filter(fell).map(fall);
+        // Where two cross, the tiles they share are of the first.
+        let mut taken = BTreeSet::new();
+        let mut falls: Vec<Fall> = falls.collect();
+        for fall in &mut falls {
+            fall.tiles.retain(|&(x, y, _)| taken.insert((x, y)));
+        }
+        falls.retain(|fall| !fall.tiles.is_empty());
+        falls
     }
 
     /// Active portal coordinates selected for each declared portal zone.
@@ -357,7 +396,6 @@ impl SynthesizedDungeon {
     }
 
     /// Samples a single tile `(x, y)` directly from the carved geometry.
-    #[cfg(test)]
     fn sample_tile(&self, x: u16, y: u16) -> Option<CellSample> {
         sample_floor(&self.rects, &self.levelled, x, y)
     }
@@ -500,21 +538,6 @@ impl TerrainSource for SynthesizedDungeon {
             let gy = oy + ly as u16;
 
             match pad[ly + 1][lx + 1] {
-                Some(sample) if sample.kind == RectKind::CollapsedRubble => {
-                    let pick = (hash(
-                        self.render_seed,
-                        SALT_RUBBLE_VARIANT,
-                        u64::from(gx),
-                        u64::from(gy),
-                    ) & 3) as usize;
-                    tiles.push(StaticTile {
-                        id: palette::RUBBLE_STATIC[pick],
-                        x: lx as u8,
-                        y: ly as u8,
-                        z: sample.z,
-                        hue: 0,
-                    });
-                }
                 Some(_) => {}
                 None => {
                     if let Some(wall_z) = adjacent_carved_z(&pad, lx + 1, ly + 1) {

@@ -81,6 +81,8 @@ pub enum ComponentKind {
     Poisoned,
     /// A mobile the miasma does not dim (RFC-0033 §7).
     MiasmaProtection,
+    /// An item that stands in the way (RFC-0040).
+    Barrier,
     /// An explorer's progression and knockout charges (RFC-0033).
     ExplorerProgress,
     /// A knocked-out mobile (RFC-0033).
@@ -115,7 +117,7 @@ pub enum ComponentKind {
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 49] = [
+    pub const ALL: [Self; 50] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -150,6 +152,7 @@ impl ComponentKind {
         Self::Hidden,
         Self::Poisoned,
         Self::MiasmaProtection,
+        Self::Barrier,
         Self::ExplorerProgress,
         Self::Downed,
         Self::Permadead,
@@ -205,6 +208,7 @@ impl ComponentKind {
             Self::Hidden => "Hidden",
             Self::Poisoned => "Poisoned",
             Self::MiasmaProtection => "MiasmaProtection",
+            Self::Barrier => "Barrier",
             Self::ExplorerProgress => "ExplorerProgress",
             Self::Downed => "Downed",
             Self::Permadead => "Permadead",
@@ -340,6 +344,7 @@ impl SnapshotComponent {
             Self::Hidden(_) => ComponentKind::Hidden,
             Self::Poisoned(_) => ComponentKind::Poisoned,
             Self::MiasmaProtection(_) => ComponentKind::MiasmaProtection,
+            Self::Barrier(_) => ComponentKind::Barrier,
             Self::ExplorerProgress(_) => ComponentKind::ExplorerProgress,
             Self::Downed(_) => ComponentKind::Downed,
             Self::Permadead(_) => ComponentKind::Permadead,

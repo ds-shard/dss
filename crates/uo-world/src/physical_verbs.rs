@@ -185,8 +185,8 @@ pub(crate) fn execute_perform_action(
     }
 }
 
-/// Refuses a `target` on another facet than `actor`'s, or behind something, when there is terrain
-/// to tell.
+/// Refuses a `target` on another facet than `actor`'s, or behind something: a barrier, or what the
+/// terrain has there, when there is any to tell.
 ///
 /// # Errors
 /// [`CommandRejection::Blocked`] with something in the way, `Failed` for the rest.
@@ -196,9 +196,6 @@ pub(crate) fn in_sight(
     actor: Serial,
     target: Serial,
 ) -> Result<(), CommandRejection> {
-    let Some(terrain) = terrain else {
-        return Ok(());
-    };
     let me = world
         .mobile_snapshot(actor)
         .map_err(|_| CommandRejection::Failed)?;
@@ -208,6 +205,12 @@ pub(crate) fn in_sight(
     if facet != me.facet {
         return Err(CommandRejection::Failed);
     }
+    if world.barred_between(facet, me.pos, pos) {
+        return Err(CommandRejection::Blocked);
+    }
+    let Some(terrain) = terrain else {
+        return Ok(());
+    };
     match terrain.mobiles_see(facet, me.pos, pos) {
         Ok(true) => Ok(()),
         Ok(false) => Err(CommandRejection::Blocked),
@@ -245,8 +248,9 @@ fn entity_visible_to(world: &EcsrWorld, actor: Serial, target: Serial) -> bool {
     true
 }
 
-/// Clamps a requested throw landing tile against loaded terrain/LOS along the line from `actor`
-/// to `dest`, stopping at the last clear tile before a wall or blocked edge.
+/// Clamps a requested throw landing tile against barriers and loaded terrain/LOS along the line
+/// from `actor` to `dest`, stopping at the last clear tile before a wall or blocked edge. An item
+/// lands on the barrier that stops it, and strikes it; a body, before it.
 fn clamp_throw_dest(
     world: &EcsrWorld,
     terrain: Option<&ClientData>,
@@ -254,28 +258,42 @@ fn clamp_throw_dest(
     target: Serial,
     dest: Point3D,
 ) -> Result<Point3D, CommandRejection> {
-    let Some(terrain) = terrain else {
-        return Ok(dest);
-    };
     let Ok(actor_snap) = world.mobile_snapshot(actor) else {
         return Ok(dest);
     };
     let facet = actor_snap.facet;
+    let struck = |x, y| world.barrier_at(facet, x, y);
+    let max_range = world.max_throw_range(actor);
+    if actor_snap.pos.chebyshev_distance(dest) > max_range {
+        return Err(CommandRejection::Failed);
+    }
+    let Some(terrain) = terrain else {
+        let mut before = actor_snap.pos;
+        for (x, y) in actor_snap.pos.line_to(dest) {
+            match struck(x, y) {
+                Some(at) if !target.is_mobile() => return Ok(at),
+                Some(_) => return Ok(before),
+                None => before = Point3D::new(x, y, dest.z),
+            }
+        }
+        return Ok(dest);
+    };
     let (width, height) = terrain
         .dimensions(facet)
         .unwrap_or_else(|| facet.dimensions());
     if dest.x >= width || dest.y >= height {
         return Err(CommandRejection::Failed);
     }
-    let max_range = world.max_throw_range(actor);
-    if actor_snap.pos.chebyshev_distance(dest) > max_range {
-        return Err(CommandRejection::Failed);
-    }
-    let _ = target;
     let mut last_clear = actor_snap.pos;
     for (x, y) in actor_snap.pos.line_to(dest) {
         if (x, y) == (actor_snap.pos.x, actor_snap.pos.y) {
             continue;
+        }
+        if let Some(at) = struck(x, y) {
+            if !target.is_mobile() {
+                last_clear = at;
+            }
+            break;
         }
         // Impassable land or solid unroofed wall has no standable surface.
         let Some(z) = terrain
@@ -347,7 +365,7 @@ fn resolve_shove_terrain(
 
 fn map_err(actor: Serial, action: PhysicalAction, err: &EcsrError) -> CommandRejection {
     match err {
-        EcsrError::NarrowPassageBlocked(_) => CommandRejection::Blocked,
+        EcsrError::NarrowPassageBlocked(_) | EcsrError::Barred(_) => CommandRejection::Blocked,
         _ => {
             warn!(%actor, ?action, %err, "physical verb rejected");
             CommandRejection::Failed

@@ -468,6 +468,71 @@ fn primary_segment_rect(segments: &[CarvedRect]) -> Option<(u16, u16, u16, u16)>
         .map(CarvedRect::bounds)
 }
 
+/// How many tiles of a collapsed tunnel's length fell in.
+const FALL_DEPTH: u16 = 3;
+
+/// Marks where each collapsed opening fell in: all across the longest stretch of its corridor, as
+/// near to the middle as no other room or tunnel touches it, so that nobody walks around it.
+/// Where one always does, in the middle.
+fn fall_in(rects: &mut Vec<CarvedRect>, openings: &mut [ResolvedOpening]) {
+    let length = |rect: &CarvedRect| (rect.x1 - rect.x0).max(rect.y1 - rect.y0) + 1;
+    for nth in 0..openings.len() {
+        let own = openings[nth].rects.clone();
+        if openings[nth].state != TunnelState::Collapsed {
+            continue;
+        }
+        let Some(at) = own.max_by_key(|&at| length(&rects[at])) else {
+            continue;
+        };
+        let whole = rects[at];
+        let last = length(&whole).saturating_sub(FALL_DEPTH);
+        let free = |from: u16| {
+            let (_, fall, _) = split(whole, from);
+            let mut others = rects.iter().enumerate().filter(|&(other, _)| other != at);
+            !others.any(|(_, other)| fall.touches(other))
+        };
+        let middle = last / 2;
+        let mut out =
+            (0..=last - middle).flat_map(|off| [middle + off, middle.saturating_sub(off)]);
+        let (before, fall, after) = split(whole, out.find(|&from| free(from)).unwrap_or(middle));
+        let parts: Vec<CarvedRect> = [before, Some(fall), after].into_iter().flatten().collect();
+        let more = parts.len() - 1;
+        rects.splice(at..=at, parts);
+        openings[nth].rects.end += more;
+        for later in &mut openings[nth + 1..] {
+            later.rects.start += more;
+            later.rects.end += more;
+        }
+    }
+}
+
+/// `rect` with [`FALL_DEPTH`] tiles of its length fallen in, `from` tiles after its start: what is
+/// left before them, they, and what is left after them.
+fn split(rect: CarvedRect, from: u16) -> (Option<CarvedRect>, CarvedRect, Option<CarvedRect>) {
+    let along_x = rect.x1 - rect.x0 >= rect.y1 - rect.y0;
+    let (start, end) = if along_x {
+        (rect.x0, rect.x1)
+    } else {
+        (rect.y0, rect.y1)
+    };
+    let part = |first: u16, last: u16, kind| {
+        let mut part = CarvedRect { kind, ..rect };
+        if along_x {
+            (part.x0, part.x1) = (first, last);
+        } else {
+            (part.y0, part.y1) = (first, last);
+        }
+        part
+    };
+    let first = start + from;
+    let last = (first + FALL_DEPTH - 1).min(end);
+    (
+        (first > start).then(|| part(start, first - 1, rect.kind)),
+        part(first, last, RectKind::CollapsedRubble),
+        (last < end).then(|| part(last + 1, end, rect.kind)),
+    )
+}
+
 /// Generates a deterministic short anthill side-corridor branching outward from `space`.
 pub(super) fn build_anthill_branch(
     space: &SpaceSpec,
@@ -648,8 +713,8 @@ pub(super) fn build_geometry(
         let from_space = &manifest.spaces[&spec.from];
         let to_space = &manifest.spaces[&spec.to];
         let kind = match plan.state {
-            TunnelState::Open => RectKind::CorridorFloor,
-            TunnelState::Collapsed => RectKind::CollapsedRubble,
+            // Where it fell in is marked last (`fall_in`).
+            TunnelState::Open | TunnelState::Collapsed => RectKind::CorridorFloor,
             TunnelState::FloodedMiasma => RectKind::MiasmaFloor,
         };
         let ((ax, ay), (bx, by), axis) = pick_endpoints(
@@ -728,6 +793,7 @@ pub(super) fn build_geometry(
         rects.push(branch);
     }
 
+    fall_in(&mut rects, &mut resolved);
     BuiltGeometry {
         rects,
         resolved_openings: resolved,

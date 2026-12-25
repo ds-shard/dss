@@ -82,7 +82,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(68) {
+    match rng.below(69) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -742,6 +742,18 @@ fn step(
                     socials.retain(|&s| s != target);
                 }
                 ok
+            }
+        }
+        68 => {
+            // A piece in the way is an item like others, but that nobody takes it.
+            let facet = rng.pick(&FACETS);
+            let tiles = [(tile(rng), 0x1352)];
+            match w.raise_barrier("stone_pillar", facet, &tiles) {
+                Ok(raised) => {
+                    items.extend(raised);
+                    true
+                }
+                Err(_) => false,
             }
         }
         67 => {

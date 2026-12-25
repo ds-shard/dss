@@ -13,7 +13,8 @@ pub(super) enum RectKind {
     CorridorFloor,
     /// Flooded miasma corridor floor (walkable, marked with miasma floor tile).
     MiasmaFloor,
-    /// Collapsed opening rubble (blocks walkability outside anchor spaces and open paths).
+    /// Where a collapsed opening fell in, on its corridor's floor (not walkable until somebody
+    /// clears it, outside anchor spaces and open paths).
     CollapsedRubble,
 }
 
@@ -177,11 +178,12 @@ pub(super) fn sample_from_refs(rects: &[&CarvedRect], x: u16, y: u16) -> Option<
 pub(super) type Bounds = (u16, u16, u16, u16);
 
 /// The floor only narrow passages lead over, as rects in order: not where one crosses a room or a
-/// wider tunnel, nor one that fell in.
+/// wider tunnel. Where one fell in is floor too, once it is cleared.
 pub(super) fn narrow_floor(rects: &[CarvedRect]) -> Vec<Bounds> {
-    let open = |rect: &&CarvedRect| rect.kind.is_walkable();
     let (narrow, wide): (Vec<&CarvedRect>, Vec<&CarvedRect>) =
-        rects.iter().filter(open).partition(|rect| rect.is_narrow);
+        rects.iter().partition(|rect| rect.is_narrow);
+    let wide = wide.into_iter().filter(|rect| rect.kind.is_walkable());
+    let wide: Vec<&CarvedRect> = wide.collect();
     let mut floor = BTreeSet::new();
     for passage in narrow {
         let mut pieces = vec![passage.bounds()];

@@ -21,7 +21,7 @@ pub use command::{
 };
 pub use components::{
     AMBIENT_TEMPERATURE_C, AbsorbedEssence, AlliedWith, Amount, AuthoritySeal, BLUE_CLOSES_TICKS,
-    BackedBy, Body, BodyScale, ChronicleEntry, ClaimRecord, Collective, CollectiveMember,
+    BackedBy, Barrier, Body, BodyScale, ChronicleEntry, ClaimRecord, Collective, CollectiveMember,
     CollectiveRole, CollectiveTag, ContainedIn, ControlledBy, Creature, CreatureStats, Crisis,
     CrisisStage, CrisisTag, CycleEntry, DESCENT_OPENS_TICKS, DOWNED_TICKS, DamageRange, Dead,
     Downed, ESSENCE_TAMING_MAX, EXECUTE_COOLDOWN_TICKS, EntangledWith, Epitaph, EquipSlot,

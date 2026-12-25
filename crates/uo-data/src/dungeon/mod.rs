@@ -26,6 +26,6 @@ pub use manifest::{
 };
 pub use open::{Ground, OpenFloor, OpenManifest, RegionSpec, TrailSpec};
 pub use synth::{
-    CycleEchoSummary, ResolvedOpening, SYNTH_SCHEMA_VERSION, SynthError, SynthesizedDungeon,
+    CycleEchoSummary, Fall, ResolvedOpening, SYNTH_SCHEMA_VERSION, SynthError, SynthesizedDungeon,
     synthesize,
 };
