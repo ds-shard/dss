@@ -299,6 +299,16 @@ async fn an_attack_is_told_until_it_ends_in_murder() -> Result<(), String> {
     }
     let end = (baker, "I saw Ann murder Bob!".to_string());
     assert_eq!(heard(&mut rx, SessionId(3)), [end], "and not the attack");
+
+    // Bob is back on his feet, and a new attack is told: the old murder does not hide it.
+    let risen = state.apply_command(GameCommand::Resurrect { mobile: bob });
+    risen.map_err(|e| format!("{e:?}"))?;
+    state.tick += 200_000;
+    state.run_law().await;
+    state.harm(ann, bob).await;
+    gossip_once(&mut state).await;
+    let again = (baker, "I saw Ann attack Bob!".to_string());
+    assert_eq!(heard(&mut rx, SessionId(3)), [again]);
     Ok(())
 }
 
@@ -353,5 +363,62 @@ async fn two_towns_are_told_apart_by_their_guarded_areas() -> Result<(), String>
             .collect();
         assert_eq!(names, [Some(town.to_string())], "once, and there");
     }
+    Ok(())
+}
+
+/// How long the townsfolk take to find that nobody has anything left to learn, on a busy plaza.
+/// `cargo test -p uo-world --release -- --ignored a_busy_plaza --nocapture` prints it.
+#[tokio::test]
+#[ignore = "a measurement"]
+async fn a_busy_plaza_takes_its_time_to_gossip() -> Result<(), String> {
+    let posts: Vec<(String, Point3D)> = (0..12u16)
+        .map(|n| {
+            (
+                format!("Neighbour {n}"),
+                Point3D::new(PLAZA.x + n, PLAZA.y, PLAZA.z),
+            )
+        })
+        .collect();
+    let posts: Vec<_> = posts
+        .iter()
+        .map(|(name, at)| (name.as_str(), None, *at))
+        .collect();
+    let (mut state, mut rx) = town_of(None, &posts)?;
+    state.run_tick(0.05).await;
+    let mut people = Vec::new();
+    for n in 1..=100 {
+        people.push(spawn_player(
+            &mut state,
+            n,
+            &format!("Player{n}"),
+            SessionId(n),
+        )?);
+    }
+    let baker = named(&state, "Neighbour 0")?;
+    for &against in &people[1..51] {
+        state
+            .apply_command(GameCommand::Tell {
+                teller: baker,
+                hearers: Vec::new(),
+                said: murder(people[0], against),
+                stance: Stance::Swears,
+                tick: state.tick,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    let mut took = Vec::new();
+    for _ in 0..60 {
+        state.tick = state.tick.next_multiple_of(GOSSIP_TICKS) + GOSSIP_TICKS;
+        let start = std::time::Instant::now();
+        state.run_gossip().await;
+        took.push(start.elapsed());
+        while rx.try_recv().is_ok() {}
+    }
+    println!(
+        "first {:?}, longest {:?}, at rest {:?}",
+        took[0],
+        took.iter().max(),
+        took[59]
+    );
     Ok(())
 }
