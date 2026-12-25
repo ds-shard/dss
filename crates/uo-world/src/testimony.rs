@@ -1,5 +1,5 @@
-//! What players say of each other (RFC-0038 §7): "Ann murdered Bob" said aloud is that player's
-//! word, true or not, and whoever hears it holds the tale.
+//! What players say of each other (RFC-0038 §7): "Ana matou Beto" ("Ann murdered Bob") said aloud
+//! is that player's word, true or not, and whoever hears it holds the tale.
 //!
 //! The sentences are the ones the townsfolk use (`gossip.rs`), so a player learns them by ear.
 
@@ -8,6 +8,7 @@ use uo_net::SessionId;
 use uo_types::Serial;
 
 use crate::state::ShardState;
+use crate::words;
 
 /// For how long somebody who says the same again only passes it on, and gives no new word: 5
 /// min.
@@ -18,9 +19,9 @@ const CHANGE_OF_MIND_TICKS: u64 = 10 * 20;
 /// Somebody named in a sentence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Named {
-    /// "I", "me".
+    /// "eu", "me", "I".
     Speaker,
-    /// By name, in lower case.
+    /// By name, as [`words::plain`] writes it.
     Called(String),
 }
 
@@ -33,42 +34,79 @@ struct Sentence {
     against: Named,
 }
 
-/// What `text` says somebody did, if it says so: "I saw Ann murder Bob", "Ann attacked me",
-/// "They say Ann murdered Bob", "Ann did not murder Bob", "Ann never attacked Bob".
+/// How a verb says that somebody did something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Form {
+    /// "matou", "murdered".
+    Past,
+    /// "matei": the speaker did it, and need not say "eu".
+    PastOfMine,
+    /// "matar", "murder", after "vi", "I saw" or "did not".
+    Bare,
+}
+
+/// The deed `word` names, and in which form.
+fn deed(word: &str) -> Option<(TaleKind, Form)> {
+    use Form::{Bare, Past, PastOfMine};
+    use TaleKind::{Assault, Murder};
+    Some(match word {
+        "matou" | "assassinou" | "murdered" => (Murder, Past),
+        "matei" | "assassinei" => (Murder, PastOfMine),
+        "matar" | "assassinar" | "murder" => (Murder, Bare),
+        "atacou" | "agrediu" | "attacked" => (Assault, Past),
+        "ataquei" | "agredi" => (Assault, PastOfMine),
+        "atacar" | "agredir" | "attack" => (Assault, Bare),
+        _ => return None,
+    })
+}
+
+/// What `text` says somebody did, if it says so: "Vi Ana matar Beto", "Ana me atacou", "Dizem que
+/// Ana matou Beto", "Ana não matou Beto", "Ana nunca atacou Beto", or the same in English.
 fn parse(text: &str) -> Option<Sentence> {
-    let lower = text.trim().to_lowercase();
-    if lower.contains('?') {
+    use Form::{Bare, Past, PastOfMine};
+    let plain = words::plain(text.trim());
+    if plain.contains('?') {
         return None;
     }
-    // Only what ends the sentence is dropped: "Ann attacked, Bob!" warns Bob.
-    let lower = lower.trim_end_matches(|c: char| !c.is_alphanumeric());
-    let words: Vec<&str> = lower.split_whitespace().collect();
-    let (at, kind, past) = words
+    // Only what ends the sentence is dropped: "Ana atacou, Beto!" warns Beto.
+    let plain = plain.trim_end_matches(|c: char| !c.is_alphanumeric());
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    let (at, (kind, form)) = words
         .iter()
         .enumerate()
-        .find_map(|(at, &word)| match word {
-            "murdered" => Some((at, TaleKind::Murder, true)),
-            "murder" => Some((at, TaleKind::Murder, false)),
-            "attacked" => Some((at, TaleKind::Assault, true)),
-            "attack" => Some((at, TaleKind::Assault, false)),
-            _ => None,
-        })?;
+        .find_map(|(at, word)| Some((at, deed(word)?)))?;
     let (before, after) = (&words[..at], &words[at + 1..]);
-    let (stance, about) = match (before, past) {
-        (["i", "saw", about @ ..], false) => (Stance::Swears, about),
-        (["they", "say", about @ ..], true) => (Stance::Repeats, about),
-        ([about @ .., "did", "not"] | [about @ .., "didn't" | "didnt"], false)
-        | ([about @ .., "never"], true) => (Stance::Denies, about),
-        (about, true) => (Stance::Vouches, about),
+    // "Ana me atacou": the one it was done to stands before the deed.
+    let (before, after): (&[&str], &[&str]) = match (before, after) {
+        ([before @ .., "me"], []) => (before, &["me"]),
+        _ => (before, after),
+    };
+    let (stance, about) = match (before, form) {
+        (["eu", "vi", about @ ..] | ["vi", about @ ..] | ["i", "saw", about @ ..], Bare) => {
+            (Stance::Swears, about)
+        }
+        (["dizem", "que", about @ ..] | ["they", "say", about @ ..], Past) => {
+            (Stance::Repeats, about)
+        }
+        ([about @ .., "did", "not"] | [about @ .., "didn't" | "didnt"], Bare)
+        | ([about @ .., "nao" | "nunca" | "never"], Past | PastOfMine) => (Stance::Denies, about),
+        (about, Past | PastOfMine) => (Stance::Vouches, about),
         _ => return None,
+    };
+    let about: &[&str] = if form == PastOfMine && about.is_empty() {
+        &["eu"]
+    } else {
+        about
     };
     let named = |words: &[&str]| match words {
         [] => None,
-        ["i" | "me"] => Some(Named::Speaker),
+        ["eu" | "me" | "i"] => Some(Named::Speaker),
+        // "a Ana matou o Beto".
+        ["o" | "a", name @ ..] if !name.is_empty() => Some(Named::Called(name.join(" "))),
         _ => Some(Named::Called(words.join(" "))),
     };
     let (about, against) = (named(about)?, named(after)?);
-    if about == against {
+    if about == against || (form == PastOfMine && about != Named::Speaker) {
         return None;
     }
     Some(Sentence {
@@ -171,7 +209,7 @@ impl ShardState {
         };
         let is_called = |&who: &Serial| {
             let called = self.world.entity_name(who);
-            called.is_some_and(|called| called.to_lowercase() == *name)
+            called.is_some_and(|called| words::plain(&called) == *name)
         };
         // Asked for only when nobody in earshot is called that.
         let characters = std::iter::once_with(|| self.world.characters()).flatten();
@@ -223,6 +261,52 @@ mod tests {
         use Stance::{Denies, Repeats, Swears, Vouches};
         use TaleKind::{Assault, Murder};
         for (text, stance, kind, about, against) in [
+            (
+                "Eu vi a Ana matar o Beto!",
+                Swears,
+                Murder,
+                called("ana"),
+                called("beto"),
+            ),
+            ("vi Ana me atacar", Swears, Assault, called("ana"), Speaker),
+            (
+                "Ana matou Beto.",
+                Vouches,
+                Murder,
+                called("ana"),
+                called("beto"),
+            ),
+            (
+                "dizem que João Sem Terra atacou o velho Beto",
+                Repeats,
+                Assault,
+                called("joao sem terra"),
+                called("velho beto"),
+            ),
+            ("A Ana me atacou", Vouches, Assault, called("ana"), Speaker),
+            ("matei Beto", Vouches, Murder, Speaker, called("beto")),
+            (
+                "Eu não ataquei o Beto",
+                Denies,
+                Assault,
+                Speaker,
+                called("beto"),
+            ),
+            ("não matei Beto", Denies, Murder, Speaker, called("beto")),
+            (
+                "Ana nunca me atacou",
+                Denies,
+                Assault,
+                called("ana"),
+                Speaker,
+            ),
+            (
+                "Ana não assassinou Beto",
+                Denies,
+                Murder,
+                called("ana"),
+                called("beto"),
+            ),
             (
                 "I saw Ann murder Bob!",
                 Swears,
@@ -281,6 +365,15 @@ mod tests {
     #[test]
     fn a_question_an_order_or_half_a_sentence_says_nothing() {
         for text in [
+            "Ana matou Beto?",
+            "Ana atacou, Beto!",
+            "todos ataquem",
+            "Rex, mate Beto",
+            "vou matar Beto",
+            "Ana matou",
+            "matou Beto",
+            "Ana matei Beto",
+            "eu me ataquei",
             "Did Ann murder Bob",
             "Ann murdered Bob?",
             "Ann murdered Bob?!",

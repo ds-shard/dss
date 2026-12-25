@@ -24,6 +24,7 @@ use crate::state::ShardState;
 use crate::targeting::{Picked, Purpose};
 use crate::threat::threat_of;
 use crate::weight;
+use crate::words;
 
 const ASK_THROW_TARGET: &str = "What do you wish to throw?";
 const ASK_THROW_DEST: &str = "Where do you wish to throw it?";
@@ -65,37 +66,38 @@ pub(crate) enum SpokenVerb {
     LetGo,
 }
 
-/// Parses a direction word or compass abbreviation (`n`/`north`, `ne`/`northeast`, etc.).
+/// Parses a direction word or compass abbreviation in Portuguese or English (`n`/`norte`/`north`,
+/// `no`/`noroeste`/`northwest`), as [`words::plain`] writes it.
 pub(crate) fn parse_direction(raw: &str) -> Option<Direction> {
     match raw {
-        "n" | "north" => Some(Direction::North),
-        "ne" | "northeast" | "right" => Some(Direction::Right),
-        "e" | "east" => Some(Direction::East),
-        "se" | "southeast" | "down" => Some(Direction::Down),
-        "s" | "south" => Some(Direction::South),
-        "sw" | "southwest" | "left" => Some(Direction::Left),
-        "w" | "west" => Some(Direction::West),
-        "nw" | "northwest" | "up" => Some(Direction::Up),
+        "n" | "norte" | "north" => Some(Direction::North),
+        "ne" | "nordeste" | "northeast" | "direita" | "right" => Some(Direction::Right),
+        "l" | "leste" | "e" | "east" => Some(Direction::East),
+        "se" | "sudeste" | "southeast" | "baixo" | "down" => Some(Direction::Down),
+        "s" | "sul" | "south" => Some(Direction::South),
+        "so" | "sudoeste" | "sw" | "southwest" | "esquerda" | "left" => Some(Direction::Left),
+        "o" | "oeste" | "w" | "west" => Some(Direction::West),
+        "no" | "noroeste" | "nw" | "northwest" | "cima" | "up" => Some(Direction::Up),
         _ => None,
     }
 }
 
-/// Parses exact player speech commands for physical verbs: `throw`, `shove [dir]`,
-/// `scrutinize`, `leap`, `taunt`, `grapple` and `let go`.
+/// Parses exact player speech commands for physical verbs: "arremessar", "empurrar [direção]",
+/// "examinar", "saltar", "provocar", "agarrar" and "soltar", or their English words.
 pub(crate) fn parse_speech(text: &str) -> Option<SpokenVerb> {
-    let lower = text.trim().to_ascii_lowercase();
-    let mut parts = lower.split_whitespace();
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some("throw"), None, None) => Some(SpokenVerb::Throw),
-        (Some("shove"), None, None) => Some(SpokenVerb::Shove { direction: None }),
-        (Some("shove"), Some(dir), None) => Some(SpokenVerb::Shove {
-            direction: Some(parse_direction(dir)?),
+    let said = words::plain(text);
+    let said: Vec<&str> = said.split_whitespace().collect();
+    match said.as_slice() {
+        ["arremessar" | "atirar" | "jogar" | "throw"] => Some(SpokenVerb::Throw),
+        ["empurrar" | "shove"] => Some(SpokenVerb::Shove { direction: None }),
+        ["empurrar" | "shove", direction] => Some(SpokenVerb::Shove {
+            direction: Some(parse_direction(direction)?),
         }),
-        (Some("scrutinize"), None, None) => Some(SpokenVerb::Scrutinize),
-        (Some("leap"), None, None) => Some(SpokenVerb::Leap),
-        (Some("taunt"), None, None) => Some(SpokenVerb::Taunt),
-        (Some("grapple"), None, None) => Some(SpokenVerb::Grapple),
-        (Some("let"), Some("go"), None) => Some(SpokenVerb::LetGo),
+        ["examinar" | "scrutinize"] => Some(SpokenVerb::Scrutinize),
+        ["saltar" | "pular" | "leap"] => Some(SpokenVerb::Leap),
+        ["provocar" | "taunt"] => Some(SpokenVerb::Taunt),
+        ["agarrar" | "grapple"] => Some(SpokenVerb::Grapple),
+        ["soltar" | "largar"] | ["let", "go"] => Some(SpokenVerb::LetGo),
         _ => None,
     }
 }

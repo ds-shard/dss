@@ -37,6 +37,7 @@ use tracing::warn;
 
 use crate::DEFAULT_AOI_RANGE;
 use crate::state::ShardState;
+use crate::words::{self, Word};
 
 /// Ticks a criminal act keeps its doer a criminal: 2 minutes at 20 ticks a second, renewed by
 /// each new act (ModernUO `Mobile.ExpireCriminalDelay`).
@@ -66,10 +67,17 @@ pub(crate) enum CrimeClaimKind {
 }
 
 /// Classifies a `ClaimRecord`'s `claim_label` as a crime claim by its whole words, or `None` for
-/// unrelated documents: debts (a "writ of execution" is one), land titles, a "warranty", trade
-/// charters.
+/// unrelated documents: debts (a "writ of execution", "mandado de execução", is one), land
+/// titles, a "warranty", trade charters. In Portuguese and in English, for what older seals say.
 pub(crate) fn classify_crime_label(label: &str) -> Option<CrimeClaimKind> {
     const MURDER: &[&str] = &[
+        "assassinato",
+        "assassinatos",
+        "assassino",
+        "assassina",
+        "assassinos",
+        "homicidio",
+        "homicidios",
         "murder",
         "murders",
         "murdered",
@@ -80,6 +88,19 @@ pub(crate) fn classify_crime_label(label: &str) -> Option<CrimeClaimKind> {
         "homicides",
     ];
     const CRIME: &[&str] = &[
+        "agressao",
+        "agressoes",
+        "criminoso",
+        "criminosa",
+        "criminosos",
+        "indiciamento",
+        "prisao",
+        "recompensa",
+        "saque",
+        "saques",
+        "saqueador",
+        "saqueadora",
+        "saqueadores",
         "crime",
         "crimes",
         "criminal",
@@ -100,10 +121,9 @@ pub(crate) fn classify_crime_label(label: &str) -> Option<CrimeClaimKind> {
         "warrant",
         "warrants",
     ];
-    let has = |words: &[&str]| words.iter().any(|word| npcs::says(label, word));
-    if has(MURDER) {
+    if words::says_one_of(label, MURDER) {
         Some(CrimeClaimKind::Murder)
-    } else if has(CRIME) {
+    } else if words::says_one_of(label, CRIME) {
         Some(CrimeClaimKind::Criminal)
     } else {
         None
@@ -872,7 +892,7 @@ impl ShardState {
     }
 
     /// Speech entry point for presenting physical crime evidence in Rafdonia: when a living,
-    /// standing player says `"evidence"` or `"report"` within [`EVIDENCE_RANGE`] of a Guild
+    /// standing player says `"prova"` or `"denunciar"` within [`EVIDENCE_RANGE`] of a Guild
     /// Officer or Guard, opens a `0x6C` target cursor for selecting the sealed document.
     pub(crate) async fn hear_evidence(
         &mut self,
@@ -880,7 +900,7 @@ impl ShardState {
         presenter: Serial,
         text: &str,
     ) {
-        if !npcs::says(text, "evidence") && !npcs::says(text, "report") {
+        if !words::says(text, Word::Evidence) {
             return;
         }
         if self.world.dead(presenter).is_some() || self.world.downed(presenter).is_some() {

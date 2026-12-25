@@ -14,6 +14,7 @@ use uo_protocol::ServerPacket;
 use uo_types::{Layer, Serial};
 
 use crate::npcs::{self, BANK_BOX, BANKER_RANGE, NpcRole};
+use crate::words::{self, Word};
 use crate::{state::ShardState, weight};
 
 impl ShardState {
@@ -44,9 +45,12 @@ impl ShardState {
     }
 
     /// What `mobile` says near people the shard plays: a banker within
-    /// [`BANKER_RANGE`] opens its bank box on "bank" and tells its gold on "balance".
+    /// [`BANKER_RANGE`] opens its bank box on "banco" and tells its gold on "saldo".
     pub(crate) async fn hear(&mut self, session: SessionId, mobile: Serial, text: &str) {
-        let (says_bank, says_balance) = (npcs::says(text, "bank"), npcs::says(text, "balance"));
+        let (says_bank, says_balance) = (
+            words::says(text, Word::Bank),
+            words::says(text, Word::Balance),
+        );
         if !says_bank && !says_balance {
             return;
         }

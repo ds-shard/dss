@@ -25,6 +25,7 @@ use uo_types::{Layer, Serial};
 use crate::containers::gump_of;
 use crate::loot::GOLD;
 use crate::npcs::{self, NpcRole};
+use crate::words::{self, Word};
 use crate::{state::ShardState, weight};
 
 /// One ware a vendor sells (RFC-0026 §4).
@@ -173,9 +174,9 @@ impl ShardState {
         Some((graphic, hue, name))
     }
 
-    /// "buy" near a vendor within [`VENDOR_RANGE`]: the nearest one opens its buy gump.
+    /// "comprar" near a vendor within [`VENDOR_RANGE`]: the nearest one opens its buy gump.
     pub(crate) async fn hear_buyer(&mut self, session: SessionId, mobile: Serial, text: &str) {
-        if !npcs::says(text, "buy") || self.world.dead(mobile).is_some() {
+        if !words::says(text, Word::Buy) || self.world.dead(mobile).is_some() {
             return;
         }
         let Ok(me) = self.world.mobile_snapshot(mobile) else {
@@ -491,10 +492,10 @@ impl ShardState {
             .await;
     }
 
-    /// "sell" near a vendor within [`VENDOR_RANGE`] that buys something: the nearest one
+    /// "vender" near a vendor within [`VENDOR_RANGE`] that buys something: the nearest one
     /// offers to buy what in the backpack it lists (`0x9E`), or says it wants nothing.
     pub(crate) async fn hear_seller(&mut self, session: SessionId, mobile: Serial, text: &str) {
-        if !npcs::says(text, "sell") || self.world.dead(mobile).is_some() {
+        if !words::says(text, Word::Sell) || self.world.dead(mobile).is_some() {
             return;
         }
         let Ok(me) = self.world.mobile_snapshot(mobile) else {

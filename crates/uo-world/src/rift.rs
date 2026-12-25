@@ -28,8 +28,8 @@ use crate::catalog::{Place, catalog};
 use crate::creatures::{self, CreatureSpawn};
 use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
 use crate::items::ItemType;
-use crate::npcs;
 use crate::state::ShardState;
+use crate::words::{self, Word};
 
 /// Magic stones the monument takes to open a rift.
 pub(crate) const OFFERING: u32 = 200;
@@ -111,11 +111,11 @@ impl ShardState {
         });
     }
 
-    /// "offer" said by an explorer by the monument: with the offering in its pack, the stones
+    /// "oferecer" said by an explorer by the monument: with the offering in its pack, the stones
     /// go and the rift opens; asking, short of it, with a rift already open or with someone still in the
     /// citadel of the last, it hears why.
     pub(crate) async fn hear_monument(&mut self, explorer: Serial, text: &str) {
-        if !npcs::says(text, "offer") || !self.world.is_explorer(explorer) {
+        if !words::says(text, Word::Offer) || !self.world.is_explorer(explorer) {
             return;
         }
         let Ok(me) = self.world.mobile_snapshot(explorer) else {
@@ -142,7 +142,7 @@ impl ShardState {
             return;
         }
         let stones = self.stones_for(explorer, OFFERING);
-        if stones.amount < OFFERING || npcs::asks(text) {
+        if stones.amount < OFFERING || words::asks(text) {
             self.tell_mobile(
                 explorer,
                 &format!("The monument asks {OFFERING} magic stones. Say \"offer\"."),
