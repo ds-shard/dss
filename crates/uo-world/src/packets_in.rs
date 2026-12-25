@@ -9,7 +9,7 @@ use uo_types::ClientVersion;
 
 use crate::accounts::AfterCheck;
 use crate::state::{PendingAuth, SessionState, ShardState};
-use crate::{crafting, law};
+use crate::{crafting, law, words};
 
 impl ShardState {
     pub(crate) async fn handle_event(&mut self, event: NetEvent) {
@@ -267,8 +267,8 @@ impl ShardState {
                 keywords,
                 text,
             } => {
-                let shouts_guards = keywords.contains(&law::GUARDS_KEYWORD)
-                    || text.to_ascii_lowercase().contains("guards");
+                let shouts_guards =
+                    keywords.contains(&law::GUARDS_KEYWORD) || words::cries_for_guards(&text);
                 self.handle_unicode_speech(session, speech_type, hue, font, lang, text)
                     .await;
                 // Whoever has no breath left to speak is still helped.

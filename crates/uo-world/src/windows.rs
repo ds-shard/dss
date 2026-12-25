@@ -336,10 +336,10 @@ impl ShardState {
         let word = match (window, node) {
             (_, sheets::BACK) => return self.turn_page(session, window, true).await,
             (_, sheets::ON) => return self.turn_page(session, window, false).await,
-            (Window::Labyrinth, guide::HOW_I_STAND) => "[progress",
-            (Window::Progress, sheets::BESTIARY) => "[bestiary",
-            (Window::Progress, sheets::EPITAPHS) => "[epitaphs",
-            (Window::Progress, sheets::TALES) => "[tales",
+            (Window::Labyrinth, guide::HOW_I_STAND) => "[progresso",
+            (Window::Progress, sheets::BESTIARY) => "[bestiario",
+            (Window::Progress, sheets::EPITAPHS) => "[epitafios",
+            (Window::Progress, sheets::TALES) => "[boatos",
             _ => return,
         };
         self.answer_explorer(mobile, word).await;

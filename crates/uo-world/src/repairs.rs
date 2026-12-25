@@ -12,14 +12,15 @@ use uo_types::Serial;
 use crate::npcs::{self, NpcRole};
 use crate::state::ShardState;
 use crate::targeting::{Picked, Purpose};
+use crate::words::{self, Word};
 
 /// How near the blacksmith a player must be, to ask and to hand the gear over.
 pub(crate) const BLACKSMITH_RANGE: u16 = 4;
 
 impl ShardState {
-    /// "repair" said near a blacksmith: it asks what to mend, with a target cursor.
+    /// "consertar" said near a blacksmith: it asks what to mend, with a target cursor.
     pub(crate) async fn hear_blacksmith(&mut self, session: SessionId, mobile: Serial, text: &str) {
-        if !npcs::says(text, "repair") || !self.by_a_blacksmith(mobile) {
+        if !words::says(text, Word::Repair) || !self.by_a_blacksmith(mobile) {
             return;
         }
         self.ask_target(session, Purpose::Repair, TargetFlags::Neutral, false)
