@@ -21,6 +21,7 @@ Rules for running many agents on one machine at once. Rationale: [RFC-0007](../.
 ## Claiming work
 
 - **Issues first.** Every PR closes an issue (`Closes #N`). Pick from `scripts/agent/board ready` (Project #1, [RFC-0039](../../docs/rfcs/0039-github-projects-issue-workflow.md)), check the assignee and linked PRs, then claim with `scripts/agent/board claim <n>` (assigns `@me` and moves the card to `In Progress`). Cloud agents without the `project` scope use `gh issue list --label agent-ready` and `gh issue edit <n> --add-assignee @me`; `project-sync.yml` mirrors labels (`agent-ready`, `blocked`, `P0`–`P3`, `area:*`) and PR state onto the board.
+- **Audit recommendations are not picked, they are started.** The execution team opens, claims and hands out each one by its dates (`audit` skill, [RFC-0054](../../docs/rfcs/0054-audit-control-system.md)). A cycle never takes an issue labelled `audit` on its own.
 - **Split along the crate catalog.** The dependency DAG in `AGENTS.md` §2 is the seam. A change to a shared contract (`uo-types`, `packet_table.rs`, a `uo-protocol` type) lands first, in its own PR. Dependants stack on it (`scripts/agent/wt feat/b --base feat/a`) or wait for it.
 - **Never edit another agent's worktree or branch.** The SessionStart hook lists the active worktrees and open PRs.
 
