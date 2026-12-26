@@ -24,3 +24,4 @@ An RFC here already plays the role an ADR (Architecture Decision Record) plays e
 | [catalogs/skills.md](catalogs/skills.md) | As skills em tabelas, por domínio (gerado de `data/skills.toml`) |
 | [catalogs/labyrinth_floors_1_2.md](catalogs/labyrinth_floors_1_2.md) | Criaturas, essências, itens e artefatos dos andares 1 e 2 em tabelas (gerado de `data/labyrinth/`) |
 | [gdd/README.md](gdd/README.md) | Documento vivo de Game Design (Typst): visão, pilares, MDA, loops, sistemas, roadmap, riscos e rastreabilidade |
+| [dungeon-and-stone-compendium.md](dungeon-and-stone-compendium.md) | Referência, não decisão: as mecânicas de *Dungeon and Stone* (*Surviving the Game as a Barbarian*), com a fonte de cada fato, e a comparação com o jogo Brimir |
