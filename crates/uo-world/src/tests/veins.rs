@@ -79,7 +79,7 @@ async fn a_floor1_vein_gives_its_metal_to_a_miner_skilled_enough() -> Result<(),
                 let spec = metal_tiers::spec_for(tier);
                 (metal_tiers::ore_type_for(tier), spec.hue, spec.name)
             }
-            None => ("IronOre", 0, "iron"),
+            None => ("IronOre", 0, "ferro"),
         };
         let mut ore = None;
         for _ in 0..30 {
@@ -136,7 +136,8 @@ async fn a_floor1_vein_gives_its_metal_to_a_miner_skilled_enough() -> Result<(),
                         .is_ok_and(|stack| stack.item_type.as_deref() == Some(item_type))
                 });
             if ore.is_some() {
-                let success = format!("You dig some {name} ore and put it in your backpack.");
+                let success =
+                    format!("Você tira um pouco de minério de {name} e guarda na mochila.");
                 assert!(said.contains(&success), "{said:?}");
                 break;
             }

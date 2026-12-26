@@ -26,15 +26,15 @@ pub(crate) struct Told {
     pub(crate) denied_by: Vec<String>,
 }
 
-/// The first of `names`, and how many more there are: "Ann, Bob, Cid and 2 more". `nobody` for
+/// The first of `names`, and how many more there are: "Ann, Bob, Cid e mais 2". `nobody` for
 /// none.
 pub(crate) fn some_of(names: &[String], nobody: &str) -> String {
     let (first, rest) = names.split_at(names.len().min(NAMED));
     match (first, rest.len()) {
         ([], _) => nobody.to_string(),
         ([one], _) => one.clone(),
-        ([most @ .., last], 0) => format!("{} and {last}", most.join(", ")),
-        (_, more) => format!("{} and {more} more", first.join(", ")),
+        ([most @ .., last], 0) => format!("{} e {last}", most.join(", ")),
+        (_, more) => format!("{} e mais {more}", first.join(", ")),
     }
 }
 
@@ -45,10 +45,10 @@ impl ShardState {
         held.sort_unstable_by_key(|&(tale, holding)| (Reverse(holding.since_tick), tale));
         let name = |who: Serial| {
             if who == listener {
-                "you".to_string()
+                "você".to_string()
             } else {
                 let name = self.world.entity_name(who);
-                name.unwrap_or_else(|| "somebody".to_string())
+                name.unwrap_or_else(|| "alguém".to_string())
             }
         };
         held.into_iter()
@@ -77,13 +77,13 @@ impl ShardState {
     pub(crate) fn tale_lines(&self, listener: Serial) -> Vec<String> {
         let told = self.tales_told_to(listener);
         if told.is_empty() {
-            return vec!["Nobody told you any tale.".to_string()];
+            return vec!["Ninguém contou nada a você.".to_string()];
         }
         let lines = told.into_iter().take(MOST_LINES).map(|told| {
-            let said_by = some_of(&told.said_by, "nobody any more");
-            let mut line = format!("{} Said by {said_by}.", told.what);
+            let said_by = some_of(&told.said_by, "ninguém mais");
+            let mut line = format!("{} Quem diz: {said_by}.", told.what);
             if !told.denied_by.is_empty() {
-                line += &format!(" Denied by {}.", some_of(&told.denied_by, "nobody"));
+                line += &format!(" Quem nega: {}.", some_of(&told.denied_by, "ninguém"));
             }
             line
         });
@@ -101,14 +101,14 @@ mod tests {
             .map(str::to_string)
             .to_vec();
         for (count, reads) in [
-            (0, "nobody"),
+            (0, "ninguém"),
             (1, "Ann"),
-            (2, "Ann and Bob"),
-            (3, "Ann, Bob and Cid"),
-            (4, "Ann, Bob, Cid and 1 more"),
-            (5, "Ann, Bob, Cid and 2 more"),
+            (2, "Ann e Bob"),
+            (3, "Ann, Bob e Cid"),
+            (4, "Ann, Bob, Cid e mais 1"),
+            (5, "Ann, Bob, Cid e mais 2"),
         ] {
-            assert_eq!(some_of(&names[..count], "nobody"), reads);
+            assert_eq!(some_of(&names[..count], "ninguém"), reads);
         }
     }
 }

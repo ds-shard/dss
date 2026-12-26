@@ -18,6 +18,7 @@ use crate::npcs::{self, NpcRole};
 use crate::state::ShardState;
 use crate::taming::MAX_FOLLOWERS;
 use crate::targeting::{Picked, Purpose};
+use crate::words::{self, Word};
 use crate::{healing, pets, taming};
 
 /// How near a stablemaster a player must be, to ask and to hand the animal over.
@@ -42,22 +43,30 @@ fn stalls(taming: u16, lore: u16, veterinary: u16) -> usize {
     by_sum + mastered(taming) + mastered(lore) + mastered(veterinary)
 }
 
+/// How a line may name all the animals one left, as [`words::plain`] writes it.
+const ANIMALS: &[&str] = &[
+    "animal", "animais", "bicho", "bichos", "pet", "pets", "animals", "them", "back",
+];
+
 impl ShardState {
-    /// "stable" or "claim" said near a stablemaster.
+    /// "guardar" or "buscar" said near a stablemaster.
     pub(crate) async fn hear_stablemaster(
         &mut self,
         session: SessionId,
         master: Serial,
         text: &str,
     ) {
-        let (stable, claim) = (npcs::says(text, "stable"), npcs::says(text, "claim"));
+        let (stable, claim) = (
+            words::says(text, Word::Stable),
+            words::says(text, Word::Claim),
+        );
         if !stable && !claim {
             return;
         }
         let Some(keeper) = self.stablemaster_by(master) else {
             return;
         };
-        if npcs::asks(text) {
+        if words::asks(text) {
             let price = format!(
                 "I keep an animal for {STABLE_FEE} magic stones, however long. Say \"stable\" to \
                  leave one and \"claim\" to take thine back."
@@ -69,13 +78,10 @@ impl ShardState {
             self.npc_say(keeper, "Which animal wouldst thou like to stable here?")
                 .await;
         } else {
-            let said = text.trim();
-            let named = said
-                .get(..6)
-                .filter(|word| word.eq_ignore_ascii_case("claim "))
-                .map(|_| said[6..].trim())
-                .filter(|name| !name.is_empty());
-            self.claim_pets(master, keeper, named).await;
+            // "buscar o Rex" names the pet; "quero buscar meus animais" asks for all of them.
+            let named = words::named_after(text, Word::Claim)
+                .filter(|_| !words::only_says(text, Word::Claim, ANIMALS));
+            self.claim_pets(master, keeper, named.as_deref()).await;
         }
     }
 
@@ -166,16 +172,12 @@ impl ShardState {
             .await;
             return;
         }
-        let named = named.map(str::to_ascii_lowercase);
         let mut claimed = false;
         let mut found = false;
         let mut elsewhere = Vec::new();
         for pet in stabled {
             let name = self.world.entity_name(pet).unwrap_or_default();
-            if named
-                .as_deref()
-                .is_some_and(|called| !pets::answers_to(&name, called))
-            {
+            if named.is_some_and(|called| !pets::answers_to(&name, called)) {
                 continue;
             }
             found = true;

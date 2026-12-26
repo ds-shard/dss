@@ -17,6 +17,7 @@ use crate::food::TICKS_PER_SECOND;
 use crate::npcs::{self, NpcRole};
 use crate::state::ShardState;
 use crate::windows::{button, node, text};
+use crate::words::{self, Word};
 
 /// The button on the Labyrinth's page that answers as `[progress` does.
 pub(crate) const HOW_I_STAND: u16 = 40;
@@ -233,10 +234,10 @@ impl ShardState {
         }
     }
 
-    /// "help" said by `mobile`: whoever keeps the nearest post within [`HELP_RANGE`] tells it,
+    /// "ajuda" said by `mobile`: whoever keeps the nearest post within [`HELP_RANGE`] tells it,
     /// and nobody else, what it does.
     pub(crate) async fn hear_help(&mut self, mobile: Serial, text: &str) {
-        if !npcs::says(text, "help") {
+        if !words::says(text, Word::Help) {
             return;
         }
         let Ok(me) = self.world.mobile_snapshot(mobile) else {

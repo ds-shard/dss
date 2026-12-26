@@ -20,6 +20,7 @@ use uo_protocol::{
 use uo_types::packet_table::SKILLS_EXT_MAX_CHUNK_BYTES;
 use uo_types::{Capabilities, SKILL_CAP, Serial};
 
+use crate::hiding::USABLE;
 use crate::skills_catalog::{
     SkillAttr, SkillCatalog, SkillDef, SkillDifficulty, SkillKind, SkillLayer, TRUNK_DEFAULT_BPS,
 };
@@ -344,12 +345,17 @@ impl ShardState {
                         }),
                     )
                     .await;
-                    return;
+                } else {
+                    for chunk in &cached.chunks {
+                        self.send_packet(session, ServerPacket::SkillsExt(chunk.clone()))
+                            .await;
+                    }
                 }
-                for chunk in &cached.chunks {
-                    self.send_packet(session, ServerPacket::SkillsExt(chunk.clone()))
-                        .await;
-                }
+                let usable = SkillsExtServer::Usable {
+                    skills: USABLE.to_vec(),
+                };
+                self.send_packet(session, ServerPacket::SkillsExt(usable))
+                    .await;
             }
             SkillsExtClient::RequestState => {
                 let Some(&mobile) = self.session_to_serial.get(&session) else {
@@ -381,8 +387,7 @@ impl ShardState {
                 self.send_skills_ext_entry(session, mobile, skill).await;
             }
             SkillsExtClient::UseSkill { skill } => {
-                let classic = uo_types::skill_ids::to_legacy(skill).map_or(u16::MAX, u16::from);
-                self.handle_use_skill(session, classic).await;
+                self.use_skill_of(session, Some(skill)).await;
             }
         }
     }
