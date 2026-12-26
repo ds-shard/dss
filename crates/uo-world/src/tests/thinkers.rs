@@ -9,6 +9,7 @@ use uo_net::{NetCommand, SessionId};
 use uo_types::{Facet, Point3D, Serial};
 
 use super::gossip::{heard, murder, named, town_of};
+use super::key_of;
 use super::law::{PLAZA, spawn_player};
 use super::portals::run;
 use crate::command::CommandRules;

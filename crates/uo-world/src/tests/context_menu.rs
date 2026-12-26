@@ -517,7 +517,7 @@ async fn one_key_strikes_only_a_foe() -> Result<(), String> {
     let bob = spawn_player(&mut state, 2, "Bob", BOB)?;
     let first = one_key(&mut state, &mut rx, bob).await?;
     assert_eq!(first.as_deref(), Some("Ver"));
-    let cow = beast(&mut state, "a cow", 0x00D8, 1)?;
+    let cow = beast(&mut state, "cow", "a cow", 0x00D8, 1)?;
     let first = one_key(&mut state, &mut rx, cow).await?;
     assert_eq!(first.as_deref(), Some("Examinar"));
     let entries = menu(&mut state, &mut rx, cow).await?;
@@ -612,8 +612,8 @@ async fn a_client_knows_how_near_to_walk() -> Result<(), String> {
     assert_eq!((throw.ready, throw.hint.reach), (false, Some(1)));
     // To walk to a horse is no help to who sits on another.
     let (one, other) = (
-        beast(&mut state, "Baio", 0xC8, 1)?,
-        beast(&mut state, "Alazão", 0xC8, 9)?,
+        beast(&mut state, "baio", "Baio", 0xC8, 1)?,
+        beast(&mut state, "alazao", "Alazão", 0xC8, 9)?,
     );
     for creature in [one, other] {
         let tame = GameCommand::Tame {
