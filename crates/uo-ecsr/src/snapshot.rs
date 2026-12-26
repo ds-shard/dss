@@ -13,10 +13,10 @@ use crate::components::{
     AbsorbedEssence, Amount, AuthoritySeal, Barrier, Body, BodyScale, ChronicleEntry, ClaimRecord,
     Collective, CollectiveRole, Creature, Crisis, CycleEntry, Dead, Downed, Epitaph, EquipSlot,
     EssenceDrop, EssenceProps, ExecuteCooldown, ExplorerProgress, Facing, FloorRule, FragmentStone,
-    Hidden, Hue, Hunger, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState,
-    MiasmaProtection, Mind, MirrorSpirit, Murders, Name, NarrowPassage, Opening, Permadead,
-    PetOrder, PlayerCharacter, Poisoned, PortalGate, Position, Skills, Space, StatLocks, Stats,
-    TerrainMark, Vitals, WarMode, Weight, WildName,
+    Hidden, Hue, Hunger, InnRest, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps,
+    MaterialState, MiasmaProtection, Mind, MirrorSpirit, Murders, Name, NarrowPassage, Opening,
+    Permadead, PetOrder, PlayerCharacter, Poisoned, PortalGate, Position, Skills, Space, StatLocks,
+    Stats, TerrainMark, Vitals, WarMode, Weight, WildName,
 };
 use crate::tales::{Holding, Tale};
 
@@ -106,6 +106,8 @@ pub enum SnapshotComponent {
     Epitaph(Epitaph),
     /// A downed victim that cannot be executed yet (RFC-0033 §6).
     ExecuteCooldown(ExecuteCooldown),
+    /// A rest being taken at an inn (RFC-0033 §6.2).
+    InnRest(InnRest),
     /// A cycle of the Labyrinth (RFC-0033 §2).
     LabyrinthCycle(LabyrinthCycle),
     /// A portal to the Labyrinth (RFC-0033 §2).

@@ -4,30 +4,9 @@ use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::Serial;
 
+use crate::requests::Request;
 use crate::state::ShardState;
-use crate::{DEFAULT_SPEECH_RANGE, essences, npcs, pets, physical_verbs, rift};
-
-/// The words the people and the places of the shard answer to, for someone knocked out to be
-/// told why they do not. One left out is refused all the same, in silence.
-const REQUESTS: [&str; 17] = [
-    "balance",
-    "bank",
-    "buy",
-    "claim",
-    "evidence",
-    "exchange",
-    "news",
-    "novidades",
-    "offer",
-    "recover",
-    "remove",
-    "repair",
-    "report",
-    "rest",
-    "sell",
-    "stable",
-    "tax",
-];
+use crate::{DEFAULT_SPEECH_RANGE, bestiary};
 
 /// How many lines somebody says in one breath. Provisional (issue #427).
 pub(crate) const BREATH: u8 = 10;
@@ -115,7 +94,11 @@ impl ShardState {
         let Some(&serial) = self.session_to_serial.get(&session) else {
             return;
         };
-        if !self.has_breath(session).await || self.answer_explorer(serial, &text).await {
+        if !self.has_breath(session).await {
+            return;
+        }
+        if let Some(window) = bestiary::window_asked(&text) {
+            self.ask(serial, Request::Show(window), None).await;
             return;
         }
         let Ok(speaker) = self.world.mobile_snapshot(serial) else {
@@ -145,57 +128,10 @@ impl ShardState {
             }
         }
         if let ServerPacket::UnicodeMessage { text, .. } = message {
-            // Someone knocked out talks, and nobody does its bidding (RFC-0043 §3).
-            if self.world.downed(serial).is_some() {
-                if self.asks_for_something(serial, &text) {
-                    self.refuse_the_fallen(session).await;
-                }
-                return;
-            }
-            self.hear(session, serial, &text).await;
-            self.hear_buyer(session, serial, &text).await;
-            self.hear_essence(session, serial, &text).await;
-            self.hear_evidence(session, serial, &text).await;
-            self.hear_exchange(serial, &text).await;
-            self.hear_seller(session, serial, &text).await;
-            self.hear_pets(session, serial, &text).await;
-            self.hear_physical_verbs(session, serial, &text).await;
-            self.hear_priest(serial, &text).await;
-            self.hear_blacksmith(session, serial, &text).await;
-            self.hear_stablemaster(session, serial, &text).await;
-            self.hear_innkeeper(serial, &text).await;
-            self.hear_collector(serial, &text).await;
-            self.hear_monument(serial, &text).await;
+            // Someone knocked out talks, but it is no witness (RFC-0043 §3).
             self.hear_testimony(serial, &text).await;
-            self.hear_news(serial, &text).await;
-            self.hear_help(serial, &text).await;
+            self.hear(serial, &text).await;
         }
-    }
-
-    /// Whether `text`, said by `mobile`, is an order to its body, its essences or a pet in
-    /// earshot, or a request to someone the shard plays or to the monument, when near one.
-    fn asks_for_something(&self, mobile: Serial, text: &str) -> bool {
-        if physical_verbs::parse_speech(text).is_some()
-            || essences::parse_essence_speech(text).is_some()
-        {
-            return true;
-        }
-        if let Some((name, _)) = pets::parse_order(text)
-            && !self.pets_hearing(mobile, name.as_deref()).is_empty()
-        {
-            return true;
-        }
-        REQUESTS.iter().any(|word| npcs::says(text, word))
-            && self.world.mobile_snapshot(mobile).is_ok_and(|me| {
-                let npcs = &self.config.npcs;
-                let near = |pos| me.pos.chebyshev_distance(pos) <= npcs::BANKER_RANGE;
-                (Some(me.facet) == uo_ecsr::floor_facet(1) && near(rift::MONUMENT_AT))
-                    || self
-                        .world
-                        .mobiles_in_range(me.facet, me.pos, npcs::BANKER_RANGE)
-                        .into_iter()
-                        .any(|other| npcs::rule_of(&self.world, npcs, other).is_some())
-            })
     }
 
     /// A system message to `mobile`'s player, if it has one.

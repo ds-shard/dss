@@ -85,6 +85,7 @@ mod portals;
 mod regen;
 mod repairs;
 mod replay;
+mod requests;
 mod rift;
 mod rubble;
 mod senses;
@@ -119,6 +120,7 @@ mod weather;
 mod weight;
 mod wilds;
 mod windows;
+mod words;
 
 pub use accounts::{SeedAccount, add_account, reset_password};
 pub use boot::ShardHandle;

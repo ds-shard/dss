@@ -27,6 +27,7 @@ mod physical_verbs;
 mod prefabs;
 mod queries;
 mod repairs;
+mod rests;
 mod skills;
 mod social;
 mod stables;
@@ -699,7 +700,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 33] = [
+const INSTANCE_ONLY: [ComponentKind; 34] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -723,6 +724,7 @@ const INSTANCE_ONLY: [ComponentKind; 33] = [
     ComponentKind::Permadead,
     ComponentKind::Epitaph,
     ComponentKind::ExecuteCooldown,
+    ComponentKind::InnRest,
     ComponentKind::LabyrinthCycle,
     ComponentKind::PortalGate,
     ComponentKind::FloorRule,

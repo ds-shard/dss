@@ -17,8 +17,8 @@
 use crate::components::{
     AbsorbedEssence, Barrier, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveMember,
     ContainedIn, ControlledBy, Creature, Crisis, Downed, Epitaph, EquipSlot, EquippedBy,
-    EssenceDrop, FloorRule, GrappledBy, HeldBy, ItemTag, LabyrinthCycle, MaterialState, Mind,
-    MirrorSpirit, MobileTag, NarrowPassage, Opening, PlayerCharacter, Poisoned, PortalGate,
+    EssenceDrop, FloorRule, GrappledBy, HeldBy, InnRest, ItemTag, LabyrinthCycle, MaterialState,
+    Mind, MirrorSpirit, MobileTag, NarrowPassage, Opening, PlayerCharacter, Poisoned, PortalGate,
     Position, SerialComponent, Space, Targeting, TerrainMark, Vitals,
 };
 use crate::tales::{Holding, Tale};
@@ -73,6 +73,8 @@ pub(crate) struct CachedQueries {
     pub(crate) poisoned: Each<Poisoned>,
     /// Knocked-out mobiles (RFC-0033 §6): the wake planner.
     pub(crate) downed: Each<Downed>,
+    /// Mobiles that rest at an inn (RFC-0033 §6.2).
+    pub(crate) resting: Each<InnRest>,
     /// Essences still to be absorbed (RFC-0033 §3): the fading planner.
     pub(crate) essence_drops: Each<EssenceDrop>,
     /// Labyrinth cycles (RFC-0033 §2).
@@ -157,6 +159,7 @@ impl CachedQueries {
                 .build(),
             poisoned: world.query().with(MobileTag::id()).set_cached().build(),
             downed: world.query().with(MobileTag::id()).set_cached().build(),
+            resting: world.query().with(MobileTag::id()).set_cached().build(),
             essence_drops: world.query().with(ItemTag::id()).set_cached().build(),
             labyrinth_cycles: world.query().set_cached().build(),
             portal_gates: world.query().with(ItemTag::id()).set_cached().build(),

@@ -251,70 +251,15 @@ pub(crate) fn near(
     found.into_iter().map(|(_, mobile)| mobile).collect()
 }
 
-/// Whether `text` says `word` as a word of its own, in any case ("Bank!" says "bank").
-pub(crate) fn says(text: &str, word: &str) -> bool {
-    text.split(|c: char| !c.is_alphanumeric())
-        .any(|said| said.eq_ignore_ascii_case(word))
-}
-
-/// Whether `text` asks something, or says not to, instead of ordering it ("Do I have to pay the
-/// tax", "exchange?", "Sir, how much to recover"):
-/// who takes stones for a service tells its price then, and takes nothing.
-pub(crate) fn asks(text: &str) -> bool {
-    // "don" is what is left of "don't".
-    const OPENINGS: [&str; 22] = [
-        "am", "are", "can", "could", "did", "do", "does", "don", "have", "is", "may", "must",
-        "shall", "should", "what", "when", "where", "which", "who", "why", "will", "would",
-    ];
-    let first = text
-        .split(|c: char| !c.is_alphanumeric())
-        .find(|w| !w.is_empty());
-    text.contains('?')
-        || says(text, "how")
-        || first.is_some_and(|word| OPENINGS.iter().any(|o| word.eq_ignore_ascii_case(o)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_question_is_no_order() {
-        for asked in [
-            "Do I have to pay the tax",
-            "exchange?",
-            "  What do I offer",
-            "Sir, how much to recover",
-            "Don't I have to pay the tax",
-            "Have I got to pay the tax",
-        ] {
-            assert!(asks(asked), "{asked}");
-        }
-        for said in [
-            "pay tax",
-            "I'll pay my tax",
-            "exchange",
-            "I do offer",
-            "domino",
-            "",
-        ] {
-            assert!(!asks(said), "{said}");
-        }
-    }
 
     #[test]
     fn a_role_is_read_back_from_its_name() {
         for &role in NpcRole::ALL {
             assert_eq!(NpcRole::parse(role.as_str()), Some(role));
         }
-    }
-
-    #[test]
-    fn keywords_are_whole_words_in_any_case() {
-        assert!(says("Bank!", "bank"));
-        assert!(says("I want my BANK please", "bank"));
-        assert!(!says("banker", "bank"));
-        assert!(!says("", "bank"));
     }
 
     #[test]

@@ -78,7 +78,7 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
             dest_pos: FLOOR1_HOME,
         })
         .map_err(|e| format!("{e:?}"))?;
-    state.hear_monument(ann, "offer").await;
+    state.hear(ann, "offer").await;
     let rift = |state: &ShardState| {
         state
             .world
@@ -95,9 +95,17 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
         .world
         .gather(ann, MAGIC_STONE, 250, pack, None, Point3D::new(60, 80, 0))
         .map_err(|e| e.to_string())?;
-    state.hear_monument(ann, "What do I offer").await;
+    state.hear(ann, "What do I offer").await;
     assert_eq!(rift(&state), None, "a question is no offering");
-    state.hear_monument(ann, "I offer my stones").await;
+    for talk in [
+        "A oferenda são 200 pedras",
+        "Vamos esperar o grupo antes da oferenda",
+        "Eu tenho as pedras da oferenda",
+    ] {
+        state.hear(ann, talk).await;
+        assert_eq!(rift(&state), None, "{talk}");
+    }
+    state.hear(ann, "Ofereço minhas pedras!").await;
     let portal = rift(&state).ok_or("the offering opened a rift")?;
     assert_eq!(state.world.item_stack(stones).map(|s| s.amount), Ok(50));
     let citadel = |state: &ShardState, name: &str| {
@@ -112,7 +120,7 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
     let [guardian] = citadel(&state, GUARDIAN)[..] else {
         return Err("one guardian".to_string());
     };
-    state.hear_monument(ann, "offer").await;
+    state.hear(ann, "offer").await;
     assert_eq!(rift(&state), Some(portal), "one rift at a time");
     assert_eq!(
         state.world.item_stack(stones).map(|s| s.amount),
@@ -351,7 +359,7 @@ async fn offered() -> Result<
     .ok_or("stones")?;
     state.run_tick(0.05).await;
     sent(&mut rx);
-    state.hear_monument(ann, "offer").await;
+    state.hear(ann, "offer").await;
     Ok((state, rx, ann, bob, stones))
 }
 
@@ -500,7 +508,7 @@ async fn the_citadels_way_out_only_leads_out() -> Result<(), String> {
     }
 
     give_stones(&mut state, bob)?;
-    state.hear_monument(bob, "offer").await;
+    state.hear(bob, "offer").await;
     let next = open_rift(&state).ok_or("the next rift")?;
     assert_eq!(way_out(&state), None);
     for end in [ends.inside, ends.outside] {
@@ -642,13 +650,13 @@ async fn a_ghost_walks_out_of_the_citadel() -> Result<(), String> {
     slay(&mut state, ann).await?;
     state.world.kill(ann).map_err(|e| e.to_string())?;
     give_stones(&mut state, bob)?;
-    state.hear_monument(bob, "offer").await;
+    state.hear(bob, "offer").await;
     assert_eq!(open_rift(&state), None, "someone is still in there");
     let ends = way_out(&state).ok_or("a way out")?;
     let exit_at = lies(&state, ends.inside).ok_or("its end in the citadel")?;
     step_onto(&mut state, ANN, ann, exit_at).await?;
     assert_eq!(stands(&state, ann), Some(FLOOR1_HOME));
-    state.hear_monument(bob, "offer").await;
+    state.hear(bob, "offer").await;
     assert!(open_rift(&state).is_some(), "nobody is left in there");
     Ok(())
 }
@@ -695,7 +703,7 @@ async fn each_rift_raises_the_citadel_anew() -> Result<(), String> {
     step_onto(&mut state, ANN, ann, exit_at).await?;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     give_stones(&mut state, ann)?;
-    state.hear_monument(ann, "offer").await;
+    state.hear(ann, "offer").await;
     assert!(open_rift(&state).is_some(), "a second rift in the cycle");
     let risen = state.world.mobiles_in_range(floor, CITADEL, 24);
     assert_eq!(risen.len(), 7, "six knights and the guardian");
@@ -761,7 +769,7 @@ async fn no_rift_opens_over_the_visitors_of_the_last() -> Result<(), String> {
     slay(&mut state, ann).await?;
     let stones = give_stones(&mut state, bob)?;
     sent(&mut rx);
-    state.hear_monument(bob, "offer").await;
+    state.hear(bob, "offer").await;
     assert_eq!(open_rift(&state), None);
     assert!(way_out(&state).is_some(), "she can still leave");
     assert_eq!(guardian(&state), None);
@@ -826,7 +834,7 @@ async fn whoever_is_away_when_the_next_rift_opens_comes_back_by_the_monument() -
         state.handle_disconnect(ANN).await;
         assert_eq!(stands(&state, ann), Some(CITADEL));
         give_stones(&mut state, bob)?;
-        state.hear_monument(bob, "offer").await;
+        state.hear(bob, "offer").await;
         assert!(open_rift(&state).is_some(), "{left}: she holds nobody up");
         assert!(guardian(&state).is_some());
 
@@ -887,7 +895,7 @@ async fn all_who_are_away_go_and_their_pets_with_them() -> Result<(), String> {
     state.handle_disconnect(ANN).await;
     give_stones(&mut state, bob)?;
     sent(&mut rx);
-    state.hear_monument(bob, "offer").await;
+    state.hear(bob, "offer").await;
     assert!(open_rift(&state).is_some());
     for (who, name) in [
         (ann, "Ann"),
@@ -920,7 +928,7 @@ async fn whoever_is_away_comes_back_to_its_own_rift() -> Result<(), String> {
     state.handle_disconnect(ANN).await;
     give_stones(&mut state, bob)?;
     let rift = open_rift(&state);
-    state.hear_monument(bob, "offer").await;
+    state.hear(bob, "offer").await;
     assert_eq!(open_rift(&state), rift, "one rift at a time");
     let there = comes_back(&mut state, ann).await?;
     assert_eq!(there, Some((floor, CITADEL)));

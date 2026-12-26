@@ -182,11 +182,13 @@ pub(crate) fn execute(
             .map_err(|err| failed(command, &err)),
         GameCommand::LogIn { mobile } => world
             .set_character_online(*mobile, true)
-            .map(|()| None)
+            .and_then(|()| world.resume_rest(*mobile, rules.tick))
+            .map(|_| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::LogOut { mobile } => world
             .set_character_online(*mobile, false)
-            .map(|()| None)
+            .and_then(|()| world.pause_rest(*mobile, rules.tick))
+            .map(|_| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::SetSkillLock {
             mobile,
@@ -642,6 +644,14 @@ pub(crate) fn execute(
             .restore_soul_power(*explorer, *amount)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::SetResting { explorer, resting } => {
+            let done = if *resting {
+                world.begin_rest(*explorer, rules.tick)
+            } else {
+                world.end_rest(*explorer)
+            };
+            done.map(|()| None).map_err(|err| failed(command, &err))
+        }
         GameCommand::KnockoutMobile {
             mobile,
             attacker,

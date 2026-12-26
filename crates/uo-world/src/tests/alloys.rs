@@ -94,14 +94,14 @@ async fn iron_and_charcoal_make_steel_at_a_forge() -> Result<(), String> {
     smithy.put(bag, "Log", 1)?;
 
     let away = smithy.hears(iron, far).await?;
-    assert_eq!(away, "That is too far away.");
+    assert_eq!(away, "Isso está longe demais.");
     assert_eq!(
         (smithy.count(pack, STEEL), smithy.count(pack, INGOT)),
         (0, 9)
     );
 
     let made = smithy.hears(iron, forge).await?;
-    assert!(made.ends_with("put the steel in your backpack."), "{made}");
+    assert!(made.ends_with("guarda o aço na mochila."), "{made}");
     assert_eq!(smithy.count(pack, STEEL), 4);
     assert_eq!(smithy.count(pack, INGOT), 9 - 4 * IRON);
     assert_eq!(
@@ -109,7 +109,7 @@ async fn iron_and_charcoal_make_steel_at_a_forge() -> Result<(), String> {
         4 - 4 * LOGS
     );
 
-    let short = "You need two iron ingots and a log for each ingot of steel.";
+    let short = "Cada lingote de aço pede dois lingotes de ferro e uma tora.";
     assert_eq!(smithy.hears(iron, forge).await?, short);
     let (steel, _) = piles(&smithy.state, pack, STEEL)[0];
     sent(&mut smithy.rx);
@@ -117,7 +117,7 @@ async fn iron_and_charcoal_make_steel_at_a_forge() -> Result<(), String> {
     let packets = sent(&mut smithy.rx);
     assert_eq!(
         said(&packets),
-        ["Only iron makes an alloy, and that is steel."]
+        ["Só o ferro forma liga, e essa liga é o aço."]
     );
 
     smithy.state.run_tick(0.05).await;
@@ -133,7 +133,7 @@ async fn a_green_smelter_risks_nothing_and_a_poor_one_half() -> Result<(), Strin
     let iron = smithy.put(pack, INGOT, 20)?;
     let logs = smithy.put(pack, "Log", 10)?;
     train(&mut smithy.state, ann, 190)?;
-    let green = "You do not know how to make steel yet.";
+    let green = "Você ainda não sabe fazer aço.";
     assert_eq!(smithy.hears(iron, forge).await?, green);
     assert_eq!(
         (smithy.count(pack, INGOT), smithy.count(pack, "Log")),
@@ -142,7 +142,10 @@ async fn a_green_smelter_risks_nothing_and_a_poor_one_half() -> Result<(), Strin
 
     train(&mut smithy.state, ann, 210)?;
     let spoiled = smithy.hears(iron, forge).await?;
-    assert!(spoiled.ends_with("some of both is lost."), "{spoiled}");
+    assert!(
+        spoiled.ends_with("um pouco dos dois se perde."),
+        "{spoiled}"
+    );
     assert_eq!(smithy.count(pack, STEEL), 0);
     let left = [iron, logs].map(|pile| smithy.state.world.amount_of(pile).ok());
     assert_eq!(left, [Some(10), Some(5)]);
