@@ -104,8 +104,8 @@ fn asked_for(median_ms: u64, calls_each: u16) -> MindsConfig {
 }
 
 fn row(name: &str, minds: &MindMetrics) -> String {
-    let by_rules: u64 = minds.by_rules.values().sum();
-    let all = (minds.by_model + by_rules).max(1);
+    let by_utility: u64 = minds.by_utility.values().sum();
+    let all = (minds.by_model + by_utility).max(1);
     let ms = |q| minds.ticks_to_act.quantile(q).map_or(0, |ticks| ticks * 50);
     format!(
         "| {name} | {} | {all} | {} % | {} | {} | {} | {:?} |",
@@ -114,7 +114,7 @@ fn row(name: &str, minds: &MindMetrics) -> String {
         ms(0.5),
         ms(0.95),
         minds.tokens_read / minds.calls.max(1),
-        minds.by_rules,
+        minds.by_utility,
     )
 }
 
@@ -124,7 +124,7 @@ fn row(name: &str, minds: &MindMetrics) -> String {
 async fn what_minds_cost_and_how_late_they_answer() {
     let half_an_hour = 30 * 60 * 20;
     println!(
-        "| run | calls | decisions | by the model | p50 ms | p95 ms | tokens a call | by the rules |"
+        "| run | calls | decisions | by the model | p50 ms | p95 ms | tokens a call | by utility |"
     );
     println!("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |");
     for median in [100, 300, 700, 1_000, 1_500, 3_000] {
@@ -143,11 +143,11 @@ async fn what_minds_cost_and_how_late_they_answer() {
 async fn a_slow_model_leaves_nobody_waiting() {
     for (median, calls_each) in [(300, 2), (10_000, 1_000)] {
         let minds = play(asked_for(median, calls_each), 1_200).await;
-        let by_rules: u64 = minds.by_rules.values().sum();
+        let by_utility: u64 = minds.by_utility.values().sum();
         assert_eq!(minds.moot, 0, "{minds:?}");
-        assert!(minds.by_model + by_rules >= 11, "{minds:?}");
+        assert!(minds.by_model + by_utility >= 11, "{minds:?}");
         assert!(minds.calls <= 3 * u64::from(calls_each), "{minds:?}");
-        assert!(by_rules > 0, "{minds:?}");
+        assert!(by_utility > 0, "{minds:?}");
         assert!(minds.ticks_to_act.max() <= 45, "{minds:?}");
     }
 }

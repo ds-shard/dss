@@ -166,6 +166,7 @@ pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{
     CreatureStats, DamageRange, RuleKey, Stats, Temper, WornLook, is_valid_prefab_name,
 };
+pub use uo_mind::Simulated;
 pub use vendors::{MAX_WARES, Purchase, Ware};
 
 /// Where characters are born on flat ground. On Rafdonia it is the plaza.
