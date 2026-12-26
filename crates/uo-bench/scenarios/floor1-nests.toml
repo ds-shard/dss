@@ -1,0 +1,28 @@
+# The Labyrinth's first floor awake (RFC-0022 §3): 100 swordsmen wait on Rafdonia's plaza until all
+# are in, go down together while the Blue portal stands open in the first ten minutes of the cycle,
+# and hunt in the sixteen nests. Creatures wake, chase, cast and strike on the cavern as it is dug.
+# The dead do not rise within a cycle (RFC-0043 §5), so the window opens early and is short, and
+# the run counts only if enough creatures were fighting in it.
+description = "100 swordsmen fighting in the nests of the Labyrinth's first floor"
+
+[run]
+warmup_s = 5
+measure_s = 30
+login_timeout_s = 180
+
+[load]
+bots = 100
+wander = 40
+move_interval_ms = 200
+running = true
+speech_interval_ms = 15000
+
+# Where uo-server stands the Blue portal on the default island: three tiles west of the plaza's
+# middle, (3579, 2060).
+[hunt]
+portal = [3576, 2060]
+min_fighting = 30
+
+[server]
+config = "floor1-nests.server.toml"
+land = true

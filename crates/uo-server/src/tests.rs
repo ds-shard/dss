@@ -436,14 +436,31 @@ fn a_shard_with_land_of_its_own_sends_it() -> Result<(), String> {
 }
 
 #[test]
+fn land_stands_in_for_an_install_only_when_asked() -> Result<(), String> {
+    let land = |flags: &[&str], text: &str| -> Result<(bool, Option<u64>, bool), String> {
+        let opts = resolve(args(flags)?, FileConfig::parse(text, Path::new("."))?);
+        Ok((opts.stand_in_land, opts.rafdonia_seed, opts.live_map))
+    };
+    assert_eq!(land(&[], "")?, (false, None, false));
+    let seed = Some(DEFAULT_RAFDONIA_SEED);
+    assert_eq!(land(&[], "stand_in_land = true\n")?, (true, seed, true));
+    let flat = land(&["--flat"], "stand_in_land = true\n")?;
+    assert_eq!(flat, (false, None, false));
+    Ok(())
+}
+
+#[test]
 fn a_tester_says_where_everyone_lands() -> Result<(), String> {
-    let landing = |text: &str| -> Result<Option<(u16, u16)>, String> {
+    let landing = |text: &str| -> Result<Option<Landing>, String> {
         let file = FileConfig::parse(text, Path::new("."))?;
         Ok(resolve(args(&["--flat"])?, file).labyrinth_landing)
     };
     assert_eq!(landing("")?, None, "off by default");
     let asked = landing("labyrinth_landing = [1049, 798]\n")?;
-    assert_eq!(asked, Some((1049, 798)));
+    assert_eq!(asked, Some(Landing::Tile(1049, 798)));
+    let nests = landing("labyrinth_landing = \"nests\"\n")?;
+    assert_eq!(nests, Some(Landing::Nests));
+    assert!(landing("labyrinth_landing = \"nest\"\n").is_err());
     assert!(landing("labyrinth_landing = [1049]\n").is_err());
     Ok(())
 }

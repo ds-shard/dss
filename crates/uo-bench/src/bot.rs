@@ -7,12 +7,16 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Interval, MissedTickBehavior, interval_at, sleep};
-use uo_protocol::{CharacterCreation, ClientPacket, ServerPacket, decode_server_packet};
+use uo_protocol::{
+    CharacterCreation, ClientPacket, LIVE_HASHES, LiveMap, MapHashes, ServerPacket,
+    decode_server_packet,
+};
 use uo_smoke::WireClient;
 use uo_types::{ClientVersion, Direction, Facet, Point3D, Serial};
 use uo_world::Histogram;
 
-use crate::scenario::{LoadSection, PortalSection};
+use crate::hunt::{Hunt, in_reach};
+use crate::scenario::{HuntSection, LoadSection, PortalSection};
 
 /// Most moves a bot leaves unanswered before it waits instead of sending another, as a
 /// client's fast-walk queue does.
@@ -21,6 +25,8 @@ pub const MAX_PENDING_MOVES: usize = 4;
 pub const TRAVEL_INTERVAL_MS: u64 = 100;
 /// How long a bot keeps retrying a refused login before giving up.
 const LOGIN_RETRY_LIMIT: u32 = 50;
+/// Moves a hunting bot makes some other way after a refused step, to get round a wall.
+const ASIDE: u8 = 3;
 /// Longest silence from the shard a bot accepts once in the world.
 const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -34,6 +40,8 @@ const PLAZA_FACET: Facet = Facet::Felucca;
 pub enum Phase {
     /// Logging in and travelling home; nothing is recorded.
     Warmup,
+    /// Every bot is home: those that hunt go down to the first floor. Still nothing is recorded.
+    Descend,
     /// The measured window.
     Measure,
     /// Log out.
@@ -79,6 +87,8 @@ pub struct BotPlan {
     pub load: LoadSection,
     /// The Labyrinth's portals, when the scenario has the bots go through them.
     pub portals: Option<PortalSection>,
+    /// The hunt the bots go on, when the scenario has one.
+    pub hunt: Option<HuntSection>,
 }
 
 impl BotPlan {
@@ -122,6 +132,8 @@ pub struct BotStats {
     pub crossing_us: Histogram,
     /// Times a bot was sent back from the first floor to the plaza.
     pub expulsions: u64,
+    /// Hunting bots that were on the first floor from the window's start to its end.
+    pub hunters: u32,
 }
 
 impl BotStats {
@@ -144,6 +156,7 @@ impl BotStats {
         self.red_crossings += other.red_crossings;
         self.crossing_us.merge(&other.crossing_us);
         self.expulsions += other.expulsions;
+        self.hunters += other.hunters;
     }
 
     /// All packets received.
@@ -257,14 +270,34 @@ impl From<String> for Login {
     }
 }
 
-/// The next frame and its decoded packet, decoding only the packets the bot reads.
-async fn next_frame(client: &mut WireClient) -> Result<(u8, Option<ServerPacket>), String> {
+/// The packets that show a hunting bot the creatures around it; no other bot decodes them.
+const SIGHTS: [u8; 3] = [0x1D, 0x77, 0x78];
+
+/// The next frame and its decoded packet, decoding only the packets the bot reads: those every
+/// bot does, and those of `besides`.
+async fn next_frame(
+    client: &mut WireClient,
+    besides: &[u8],
+) -> Result<(u8, Option<ServerPacket>), String> {
     let frame = client.next_raw_frame().await?;
     let id = frame.first().copied().unwrap_or(0);
     let wanted = matches!(
         id,
-        0x1B | 0x20 | 0x21 | 0x22 | 0x53 | 0x55 | 0x73 | 0x82 | 0x8C | 0xA8 | 0xA9 | 0xAE | 0xBD
-    ) || frame.starts_with(&MAP_CHANGE_HEAD);
+        0x1B | 0x20
+            | 0x21
+            | 0x22
+            | 0x3F
+            | 0x53
+            | 0x55
+            | 0x73
+            | 0x82
+            | 0x8C
+            | 0xA8
+            | 0xA9
+            | 0xAE
+            | 0xBD
+    ) || besides.contains(&id)
+        || frame.starts_with(&MAP_CHANGE_HEAD);
     if !wanted {
         return Ok((id, None));
     }
@@ -300,7 +333,7 @@ async fn login(plan: &BotPlan) -> Result<Entered, Login> {
         })
         .await?;
     loop {
-        match next_frame(&mut client).await? {
+        match next_frame(&mut client, &[]).await? {
             (_, Some(ServerPacket::ServerList { .. })) => break,
             (_, Some(ServerPacket::AccountLoginRejected { reason })) => {
                 return Err(Login::Refused(format!("0x82 {reason:?} at 0x80")));
@@ -312,7 +345,7 @@ async fn login(plan: &BotPlan) -> Result<Entered, Login> {
         .send_packet(&ClientPacket::SelectServer { shard_index: 0 })
         .await?;
     let (address, port, auth_id) = loop {
-        match next_frame(&mut client).await? {
+        match next_frame(&mut client, &[]).await? {
             (
                 _,
                 Some(ServerPacket::PlayServerRelay {
@@ -343,7 +376,7 @@ async fn login(plan: &BotPlan) -> Result<Entered, Login> {
     client.enable_huffman();
 
     let existing = loop {
-        match next_frame(&mut client).await? {
+        match next_frame(&mut client, &[]).await? {
             (_, Some(ServerPacket::CharacterList { characters, .. })) => {
                 break characters
                     .iter()
@@ -371,14 +404,16 @@ async fn login(plan: &BotPlan) -> Result<Entered, Login> {
         None => {
             client
                 .send_packet(&ClientPacket::CreateCharacter(bot_character(
-                    plan.index, seed,
+                    plan.index,
+                    seed,
+                    plan.hunt.is_some(),
                 )))
                 .await?;
         }
     }
     let mut confirm = None;
     loop {
-        match next_frame(&mut client).await? {
+        match next_frame(&mut client, &[]).await? {
             (
                 _,
                 Some(ServerPacket::LoginConfirm {
@@ -408,14 +443,21 @@ async fn login(plan: &BotPlan) -> Result<Entered, Login> {
     })
 }
 
-fn bot_character(index: u32, client_ip: u32) -> CharacterCreation {
+/// The character a bot makes: a swordsman, armed by the shard, if it is to `fight`.
+fn bot_character(index: u32, client_ip: u32, fight: bool) -> CharacterCreation {
+    // Swordsmanship, Tactics and Healing, by the numbers the creation screen has for them.
+    let (strength, dexterity, skills) = if fight {
+        (60, 20, vec![(40, 50), (27, 40), (17, 30), (0, 0)])
+    } else {
+        (45, 35, vec![(1, 50), (2, 50), (3, 0), (4, 0)])
+    };
     CharacterCreation {
         name: character_name(index),
         client_flags: 0x0000_001F,
-        strength: 45,
-        dexterity: 35,
+        strength,
+        dexterity,
         intelligence: 10,
-        skills: vec![(1, 50), (2, 50), (3, 0), (4, 0)],
+        skills,
         skin_hue: 1020,
         hair_graphic: 0x203B,
         hair_hue: 1120,
@@ -528,6 +570,14 @@ struct Bot {
     target: (u16, u16),
     at_home: bool,
     portals: Option<PortalSection>,
+    hunting: Option<HuntSection>,
+    hunt: Hunt,
+    /// Whether the hunting bots were told to go down.
+    descends: bool,
+    /// Whether it stands on the first floor with its sword still sheathed.
+    sheathed: bool,
+    /// Steps still to take out of the way of what stopped it, and where to.
+    aside: (u8, Direction),
     /// Whether the next errand on the plaza is to the bot's portal, or a stroll.
     portal_next: bool,
     /// The map the bot is on, and the one a map change just announced: the `0x20` that follows
@@ -554,7 +604,11 @@ struct Bot {
 impl Bot {
     fn new(plan: &BotPlan, entered: Entered) -> Self {
         let pos = (entered.pos.x, entered.pos.y);
-        let home = beside(plan.home, plan.portals.map(|p| p.other(plan.index)));
+        let home = match plan.hunt {
+            // It waits where it is born.
+            Some(_) => pos,
+            None => beside(plan.home, plan.portals.map(|p| p.other(plan.index))),
+        };
         Self {
             index: plan.index,
             load: plan.load,
@@ -567,6 +621,11 @@ impl Bot {
             target: home,
             at_home: false,
             portals: plan.portals,
+            hunting: plan.hunt,
+            hunt: Hunt::default(),
+            descends: false,
+            sheathed: true,
+            aside: (0, Direction::North),
             portal_next: true,
             facet: PLAZA_FACET,
             announced: None,
@@ -610,10 +669,14 @@ impl Bot {
             travel = None;
             moves = self.timer(self.load.move_interval_ms);
         }
+        let besides: &[u8] = if self.hunting.is_some() { &SIGHTS } else { &[] };
         loop {
             tokio::select! {
-                frame = next_frame(&mut self.client) => {
+                frame = next_frame(&mut self.client, besides) => {
                     let (id, pkt) = frame?;
+                    if let Some(ServerPacket::LiveMap(LiveMap::AskHashes { facet, block })) = pkt {
+                        self.tell_hashes(facet, block).await?;
+                    }
                     self.on_packet(id, pkt);
                     // Its way home led over an open portal: it is part of the crowd already.
                     if travel.is_some() && self.facet != PLAZA_FACET {
@@ -637,6 +700,7 @@ impl Bot {
                     let now = if changed.is_ok() { *phase.borrow_and_update() } else { Phase::Stop };
                     match now {
                         Phase::Warmup => {}
+                        Phase::Descend => self.descends = true,
                         Phase::Measure => self.start_measuring(),
                         Phase::Stop => return Ok(()),
                     }
@@ -660,9 +724,18 @@ impl Bot {
         self.measuring = true;
         self.measure_from = Some(Instant::now());
         self.rx_bytes_at_start = self.client.wire_bytes_received();
+        self.stats.hunters = u32::from(self.is_hunting());
+    }
+
+    /// Whether the bot stands on the first floor to hunt.
+    fn is_hunting(&self) -> bool {
+        self.hunting.is_some() && self.facet != PLAZA_FACET
     }
 
     fn finish(&mut self) {
+        if !self.is_hunting() {
+            self.stats.hunters = 0;
+        }
         if self.measuring {
             self.stats.rx_bytes = self
                 .client
@@ -685,12 +758,25 @@ impl Bot {
             Some(ServerPacket::MoveAck { sequence, .. }) => {
                 if let Some((sent, to)) = self.pending_moves[usize::from(sequence)].take() {
                     self.stepped = Some((sent, to));
+                    self.hunt.stepped();
                     if self.timed(sent) {
                         self.stats.move_rtt_us.record_duration(now - sent);
                     }
                 }
             }
-            Some(ServerPacket::MapChange { facet }) => self.announced = Some(facet),
+            Some(ServerPacket::MapChange { facet }) => {
+                self.announced = Some(facet);
+                self.hunt.arrive();
+            }
+            Some(
+                ServerPacket::MobileIncoming {
+                    serial, body, pos, ..
+                }
+                | ServerPacket::MobileMoving {
+                    serial, body, pos, ..
+                },
+            ) => self.hunt.see(serial, body, (pos.x, pos.y)),
+            Some(ServerPacket::RemoveEntity { serial }) => self.hunt.lose(serial),
             Some(ServerPacket::DrawGamePlayer {
                 serial,
                 pos,
@@ -724,6 +810,11 @@ impl Bot {
                 self.seq = 0;
                 self.pos = (pos.x, pos.y);
                 self.facing = direction;
+                if self.is_hunting() {
+                    self.hunt.step_refused(now);
+                    let aside = u8::try_from(self.rng.next() % 8).unwrap_or(0);
+                    self.aside = (ASIDE, Direction::from_wire(aside).0);
+                }
             }
             Some(ServerPacket::PingAck { sequence }) => {
                 if let Some(sent) = self.pending_pings[usize::from(sequence)].take()
@@ -808,7 +899,21 @@ impl Bot {
             }
             return Ok(());
         }
+        if let Some(hunting) = self.hunting {
+            if !self.is_hunting() {
+                if !self.descends {
+                    return Ok(());
+                }
+                self.target = hunting.portal;
+            } else if !self.go_for_a_foe().await? {
+                return Ok(());
+            }
+        }
         let direction = match step_round(self.pos, self.target, self.kept_off()) {
+            _ if self.aside.0 > 0 => {
+                self.aside.0 -= 1;
+                self.aside.1
+            }
             Some(direction) => direction,
             None => {
                 self.target = self.next_target();
@@ -839,6 +944,40 @@ impl Bot {
             self.facing = direction;
         }
         self.pending_moves[usize::from(sequence)] = Some((sent, self.pos));
+        Ok(())
+    }
+
+    /// Has the bot draw its sword, and attack and head for the nearest creature it sees. Returns
+    /// whether it moves now: not in reach of its foe, nor while it gets no further.
+    async fn go_for_a_foe(&mut self) -> Result<bool, String> {
+        let now = Instant::now();
+        if std::mem::take(&mut self.sheathed) {
+            let draw = ClientPacket::WarModeRequest { war_mode: true };
+            self.client.send_packet(&draw).await?;
+        }
+        if let Some((serial, at)) = self.hunt.foe(self.pos) {
+            if self.hunt.asks(now) {
+                let attack = ClientPacket::AttackRequest { serial };
+                self.client.send_packet(&attack).await?;
+            }
+            if in_reach(self.pos, at) {
+                return Ok(false);
+            }
+            self.target = at;
+        }
+        Ok(!self.hunt.stands(now))
+    }
+
+    /// Answers a question about the land around the bot as a client that has other land there:
+    /// each cycle digs the first floor anew, so every client that comes down is sent it.
+    async fn tell_hashes(&mut self, facet: Facet, block: u32) -> Result<(), String> {
+        let hashes = [0; LIVE_HASHES];
+        let answer = ClientPacket::MapHashes(MapHashes {
+            facet,
+            block,
+            hashes,
+        });
+        self.client.send_packet(&answer).await?;
         Ok(())
     }
 
