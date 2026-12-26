@@ -80,7 +80,13 @@ pub(crate) const MAX_SEARCHES_PER_TICK: usize = 4;
 /// is given up and the creature rests instead.
 pub(crate) const WANDER_PATH_NODES: usize = 256;
 /// Node budget of the check that a new creature's tile can be walked to from its home.
-const SPAWN_PATH_NODES: usize = 128;
+const SPAWN_PATH_NODES: usize = 256;
+/// Tiles drawn for one a creature can stand on, where it rises and where it wanders to: rock and
+/// water fill half of some chambers.
+const TILE_DRAWS: u64 = 16;
+/// A goal no further than this is taken before any other: past it a search seldom gets round the
+/// walls between.
+const NEAR_GOAL: u16 = 32;
 /// Most creatures spawned in one tick, each with one path check: a boot or a large refill is
 /// spread over the next ticks instead of holding up player commands.
 pub(crate) const MAX_SPAWNS_PER_TICK: usize = 8;
@@ -212,7 +218,13 @@ impl Wander {
                     continue;
                 }
                 searches += 1;
-                let goal = wander_goal(serial, tick, &creature, snapshot.facet, terrain);
+                let goal = wander_goal(
+                    serial,
+                    tick,
+                    (&creature, snapshot.pos),
+                    snapshot.facet,
+                    terrain,
+                );
                 let steps = walk(world, terrain, snapshot.facet, (snapshot.pos, goal));
                 *plan = match steps {
                     Some(steps) if !steps.is_empty() => Plan::Walking {
@@ -668,8 +680,8 @@ pub(crate) fn standable_home(
 }
 
 /// The [`GameCommand::SpawnCreature`] of one creature of `rule`, whose [`standable_home`] is
-/// `home`: on a tile within the rule's range picked by `seed`, or on the home tile when that
-/// one cannot be walked to from home.
+/// `home`: on a tile within the rule's range picked by `seed`, or on the home tile when
+/// none of those drawn can be walked to from home.
 pub(crate) fn birth(
     world: &EcsrWorld,
     terrain: Option<&ClientData>,
@@ -677,18 +689,13 @@ pub(crate) fn birth(
     home: Point3D,
     seed: u64,
 ) -> GameCommand {
-    let candidate = snapped(
-        terrain,
-        rule.facet,
-        offset(home, rule.range, rule.facet, seed),
-    );
+    let mut drawn = standable(terrain, rule.facet, (home, rule.range), seed);
     let at = match terrain {
-        Some(data) => {
-            let way = way_round(world, data, rule.facet, (home, candidate), SPAWN_PATH_NODES);
-            way.map_or(home, |_| candidate)
-        }
-        None => candidate,
-    };
+        Some(data) => drawn
+            .find(|&at| way_round(world, data, rule.facet, (home, at), SPAWN_PATH_NODES).is_some()),
+        None => drawn.next(),
+    }
+    .unwrap_or(home);
     GameCommand::SpawnCreature {
         name: rule.name.clone(),
         key: Some(rule.key.clone()),
@@ -712,20 +719,44 @@ pub(crate) fn snapped(terrain: Option<&ClientData>, facet: Facet, pos: Point3D) 
     Point3D::new(pos.x, pos.y, z)
 }
 
-/// Where `serial` walks to when its rest ends at `tick`: a tile within its range of home.
+/// The tiles drawn by `seed` within `range` of `home` that something can stand on, in the order
+/// they are drawn; the first of them on a flat world.
+fn standable(
+    terrain: Option<&ClientData>,
+    facet: Facet,
+    (home, range): (Point3D, u8),
+    seed: u64,
+) -> impl Iterator<Item = Point3D> {
+    (0..TILE_DRAWS).filter_map(move |draw| {
+        let seed = if draw == 0 { seed } else { mix(seed ^ draw) };
+        let at = offset(home, range, facet, seed);
+        let Some(data) = terrain else {
+            return Some(at);
+        };
+        let z = data.top_z(facet, at.x, at.y).ok().flatten()?;
+        Some(Point3D::new(at.x, at.y, z))
+    })
+}
+
+/// Where `serial`, at `from`, walks to when its rest ends at `tick`: a tile within its range of
+/// home, near it if it draws one.
 fn wander_goal(
     serial: Serial,
     tick: u64,
-    creature: &Creature,
+    (creature, from): (&Creature, Point3D),
     facet: Facet,
     terrain: Option<&ClientData>,
 ) -> Point3D {
     let seed = mix(u64::from(serial.raw()) ^ mix(tick));
-    snapped(
-        terrain,
-        facet,
-        offset(creature.home, creature.range, facet, seed),
-    )
+    let around = (creature.home, creature.range);
+    let mut drawn = standable(terrain, facet, around, seed).peekable();
+    let first = drawn.peek().copied().unwrap_or(from);
+    if terrain.is_none() {
+        return first;
+    }
+    drawn
+        .find(|at| at.chebyshev_distance(from) <= NEAR_GOAL)
+        .unwrap_or(first)
 }
 
 /// The directions that walk from `from` to `goal`: with terrain, a path round what is in the way;

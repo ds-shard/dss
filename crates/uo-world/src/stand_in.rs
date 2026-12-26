@@ -14,6 +14,9 @@ use crate::boot::{grow, invalid_data};
 /// What stacks though it lies among the walls: gold, magic stones and bandages.
 const PILES: [u16; 3] = [0x0EED, 0x0F10, 0x0E21];
 
+/// The land that is water.
+const WATER: std::ops::RangeInclusive<u16> = 0x00A8..=0x00AB;
+
 /// [`crate::open_rafdonia`] without a UO install: the same land, on tile data made up in memory.
 /// A test aid: what a tile weighs, is named or lets through is only roughly right.
 ///
@@ -38,7 +41,10 @@ pub(crate) fn tiles(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, 
         if id % 32 == 0 {
             tiledata.extend_from_slice(&[0; 4]);
         }
-        tiledata.extend_from_slice(&[0; 30]);
+        let flags = if WATER.contains(&id) { IMPASSABLE } else { 0 };
+        let mut entry = [0; 30];
+        entry[..8].copy_from_slice(&flags.to_le_bytes());
+        tiledata.extend_from_slice(&entry);
     }
     for id in 0..0x2000_u16 {
         if id % 32 == 0 {
