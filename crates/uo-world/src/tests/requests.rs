@@ -240,7 +240,10 @@ async fn every_door_comes_to_the_same() -> Result<(), String> {
                 Request::Recover(_) | Request::Exchange(_) | Request::Remove(_) | Request::Rest
             );
             if !matches!(standing, Rich | Poor) || asks {
-                assert_eq!(said.changed, deals && standing == Rich, "{what}");
+                // A rest being taken is world state, and costs nothing (RFC-0033 §6.2).
+                let rests = errand.request == Request::Rest && matches!(standing, Rich | Poor);
+                let pays = deals && standing == Rich;
+                assert_eq!(said.changed, pays || rests, "{what}");
             }
         }
     }
