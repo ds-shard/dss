@@ -44,6 +44,7 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 | [`rafdonia/city/manifest.rs`](../../../crates/uo-data/src/rafdonia/city/manifest.rs) | `data/rafdonia/city.toml`: what each district is for and what it is built of ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4). |
 | [`rafdonia/city/mod.rs`](../../../crates/uo-data/src/rafdonia/city/mod.rs) | The city inside the walls ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): streets, houses, shops, public buildings, squares and gardens, grown from the island's seed and `data/rafdonia/city.toml`. |
 | [`rafdonia/city/outdoors.rs`](../../../crates/uo-data/src/rafdonia/city/outdoors.rs) | What lies between the buildings: squares, gardens, markets, yards, allotments, graveyards and the furniture of the streets. |
+| [`rafdonia/city/plan.rs`](../../../crates/uo-data/src/rafdonia/city/plan.rs) | The plan of a building ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): its rooms, the walls that bound them and what opens each wall. |
 | [`rafdonia/core.rs`](../../../crates/uo-data/src/rafdonia/core.rs) | The walled core: thirteen districts on islands cut by rivers and canals, after the silhouette of Recife (a flat city of rivers, canals and bridges). |
 | [`rafdonia/mod.rs`](../../../crates/uo-data/src/rafdonia/mod.rs) | Rafdonia ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1): the island facet, generated block by block. |
 | [`rafdonia/palette.rs`](../../../crates/uo-data/src/rafdonia/palette.rs) | Tile ids Rafdonia is painted with: classic client art. The walk-relevant flags in the comments were checked against the 7.0.x `tiledata.mul` (`tests/real_assets.rs` checks them again whenever `UO_DATA_DIR` is set); the unit tests build a tiledata with the same flags. |
@@ -82,7 +83,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `LONG_TUNNEL` | `90` | Tunnels at least this long, from door to door, bend more than once. |
-| `STRAY` | `22` | How far a long tunnel strays from the line between its doors, at most. |
+| `STRAY` | `14` | How far a long tunnel strays from the line between its doors, at most. |
 | `FALL_DEPTH` | `3` | How many tiles of a collapsed tunnel's length fell in. |
 
 ### `dungeon/heights.rs`
@@ -99,6 +100,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `CLEARING` | `12` | Clear floor round the middle, where nests, ways down and the Monument stand. |
 | `PORTAL_CLEARING` | `4` | Clear floor round a place a portal may stand on. |
 | `WAY` | `2` | Half the width of the way from a tunnel to the middle. |
+| `LONGEST` | `(3, 2)` | How much longer than the straight walk the one from a tunnel to the middle may be: three times for every two. |
 | `STALAGMITES` | `[0x08E0, 0x08E1, 0x08E4, 0x08E5, 0x08E7, 0x08E9, 0x08EA]` |  |
 | `MUSHROOMS` | `[ 0x0D0C, 0x0D0D, 0x0D0E, 0x0D0F, 0x0D10, 0x0D11, 0x0D12, 0x0D13, ]` |  |
 | `FERNS` | `[0x0C9F, 0x0CA0, 0x0CA2, 0x0CA4]` |  |
@@ -161,7 +163,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `SYNTH_SCHEMA_VERSION` | `5` | Schema version tag folded into `SynthesizedDungeon::derivation_hash`. |
+| `SYNTH_SCHEMA_VERSION` | `6` | Schema version tag folded into `SynthesizedDungeon::derivation_hash`. |
 | `ECHO_HASH_SCHEMA_VERSION` | `1` | Canonical hash schema version tag for `CycleEchoSummary::echo_hash`. |
 | `SPLITMIX_INC` | `0x9E37_79B9_7F4A_7C15` | SplitMix64 increment constant (golden ratio). |
 
