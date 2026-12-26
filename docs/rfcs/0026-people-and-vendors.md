@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-17)
 - **Amends:** [RFC-0023](0023-combat-and-death.md) §6 (resurrection: a healer, besides an ankh)
-- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6 and §7 (with no ghosts, the Temple priest restores knockout charges)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6 and §7 (with no ghosts, the Temple priest restores knockout charges), [RFC-0053](0053-a-name-is-only-text.md) §3 (§1: a post is found by key, facet and home tile)
 - **Owner:** `uo-ecsr` (`SpawnNpc`, `Buy`, `Sell`, `vendor_exchange`, `set_notoriety`, invulnerable mobiles), `uo-world` (`[[npcs]]` rules, roles, keywords, stock, the buy and sell gumps, healing), `uo-protocol` (`0x74`, `0x3B`, `0x9E`), `uo-types` (shop layers), `uo-db` (the `SpawnNpc`, `Buy` and `Sell` payloads), `uo-server` (the `[[npcs]]` table)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0019 (creatures, wandering), RFC-0023 (combat), RFC-0025 §3 (the bank box), `docs/design/basic-uo-parity.md` front 7
 
@@ -23,6 +23,8 @@ A person the shard plays (an NPC) is a creature that wanders like a calm one and
 `[[npcs]]` in the shard config lists them: `name`, `title`, `role`, `body` (`0x0190` a man by default, `0x0191` a woman), skin `hue`, `facet`, `x`, `y`, `z` (snapped to terrain), `range` (default 2) and `outfit`. Each rule keeps one person at its post: when no living NPC with its name and facet has its post as home, the spawner, which already tops creature rules up every 10 s, spawns one there.
 
 **Roles are config, not world state.** What a person does for players is found from its rule: the shard looks the NPC up by name, facet and home tile, the way the creature spawner counts its creatures (RFC-0019). Changing a role in the config changes what the person does at once, with no command and nothing in a checkpoint.
+
+> Amended by [RFC-0053](0053-a-name-is-only-text.md) §3: a person is found by the key of its rule, its facet and its home tile, never by its name.
 
 ### 2. Keywords
 

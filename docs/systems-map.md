@@ -65,7 +65,7 @@ Each leaf uses the same fields:
 ### 0.3 Determinism rules
 
 - **Now:** No `HashMap`/`HashSet` in `uo-ecsr` or `uo-world` (guarded by `cargo xtask guards`). Randomness is a hash of serial, tick and a per-system salt (SplitMix64 `mix` in `creatures.rs`; salts in `combat.rs`, `gains.rs`, `loot.rs`). Rolls happen once on the live shard and travel inside the command (a `Strike` carries its damage; `SpawnItemIn` carries its amount and spot), so a replay never rolls.
-- **Gaps:** Planner state (wander plans, swing clocks, regen clocks, corpse decay clocks) lives only in memory. It is rebuilt after a restart, so a restart is not bit-identical to an uninterrupted run, only valid.
+- **Gaps:** Planner state (wander plans, swing clocks, regen clocks, corpse decay clocks) lives only in memory. It is rebuilt after a restart, so a restart is not bit-identical to an uninterrupted run, only valid. What costs a player real time is not left there: a rest at an inn is world state (`InnRest`, RFC-0033 §6.2), and `crates/uo-world/src/tests/restarts.rs` stops the shard in each phase of the Labyrinth's cycle.
 - **To decide:** whether planner state should become world state, to make restarts exact.
 
 ---
@@ -486,7 +486,7 @@ Each leaf uses the same fields:
 ## 17. Observability & performance (RFC-0022)
 
 - **Metrics:** `metrics.rs`: write-only, cumulative counters and histograms, per-phase tick times, published every `PUBLISH_EVERY_TICKS` and at shutdown.
-- **Perf pipeline:** `uo-bench` bots log in, walk, wander, ping and talk; `/proc` sampling; `cargo xtask perf --base <rev>` compares two revisions under the `smoke`, `town`, `items` or `shard` scenario.
+- **Perf pipeline:** `uo-bench` bots log in, walk, wander, ping and talk; `/proc` sampling; `cargo xtask perf --base <rev>` compares two revisions under the `smoke`, `town`, `items`, `shard`, `rafdonia-portal` or `floor1-nests` scenario; the last has the Labyrinth's first floor awake and fighting.
 - **Smoke:** `uo-smoke` runs the full login, movement and speech path over real TCP.
 
 ---

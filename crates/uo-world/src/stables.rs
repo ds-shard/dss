@@ -15,6 +15,7 @@ use uo_protocol::{RenameRequest, ServerPacket, TargetFlags};
 use uo_types::Serial;
 
 use crate::npcs::{self, NpcRole};
+use crate::requests::{Request, Want};
 use crate::state::ShardState;
 use crate::taming::MAX_FOLLOWERS;
 use crate::targeting::{Picked, Purpose};
@@ -48,49 +49,47 @@ const ANIMALS: &[&str] = &[
     "animal", "animais", "bicho", "bichos", "pet", "pets", "animals", "them", "back",
 ];
 
+/// The pet that `text` names to take back: "buscar o Rex" names one, and "quero buscar meus
+/// animais" asks for all of them.
+pub(crate) fn pet_named(text: &str) -> Option<String> {
+    words::named_after(text, Word::Claim).filter(|_| !words::only_says(text, Word::Claim, ANIMALS))
+}
+
 impl ShardState {
-    /// "guardar" or "buscar" said near a stablemaster.
-    pub(crate) async fn hear_stablemaster(
+    /// `keeper` asks which animal to take in, with a target cursor, or says its price.
+    pub(crate) async fn ask_what_to_stable(
         &mut self,
         session: SessionId,
-        master: Serial,
-        text: &str,
+        keeper: Serial,
+        want: Want,
     ) {
-        let (stable, claim) = (
-            words::says(text, Word::Stable),
-            words::says(text, Word::Claim),
-        );
-        if !stable && !claim {
-            return;
-        }
-        let Some(keeper) = self.stablemaster_by(master) else {
-            return;
-        };
-        if words::asks(text) {
+        if want == Want::Price {
             let price = format!(
                 "I keep an animal for {STABLE_FEE} magic stones, however long. Say \"stable\" to \
                  leave one and \"claim\" to take thine back."
             );
             self.npc_say(keeper, &price).await;
-        } else if stable {
-            self.ask_target(session, Purpose::Stable, TargetFlags::Neutral, false)
-                .await;
-            self.npc_say(keeper, "Which animal wouldst thou like to stable here?")
-                .await;
-        } else {
-            // "buscar o Rex" names the pet; "quero buscar meus animais" asks for all of them.
-            let named = words::named_after(text, Word::Claim)
-                .filter(|_| !words::only_says(text, Word::Claim, ANIMALS));
-            self.claim_pets(master, keeper, named.as_deref()).await;
+            return;
         }
+        let purpose = Purpose::Stable { keeper };
+        self.ask_target(session, purpose, TargetFlags::Neutral, false)
+            .await;
+        self.npc_say(keeper, "Which animal wouldst thou like to stable here?")
+            .await;
     }
 
     /// The `0x6C` pick for [`Purpose::Stable`].
-    pub(crate) async fn stable_target(&mut self, session: SessionId, picked: Picked) {
+    pub(crate) async fn stable_target(
+        &mut self,
+        session: SessionId,
+        keeper: Serial,
+        picked: Picked,
+    ) {
         let Some(&master) = self.session_to_serial.get(&session) else {
             return;
         };
-        let Some(keeper) = self.stablemaster_by(master) else {
+        let asked = Request::Stable(Want::Deal);
+        let Some(keeper) = self.still_does(master, &asked, Some(keeper)) else {
             self.system_message(session, "The stablemaster cannot take it from you there.")
                 .await;
             return;
@@ -162,7 +161,7 @@ impl ShardState {
 
     /// `master` takes back the pets it left with `keeper`, or those of them answering to `named`,
     /// as many as it can lead. Of the ones left elsewhere, `keeper` says who has them.
-    async fn claim_pets(&mut self, master: Serial, keeper: Serial, named: Option<&str>) {
+    pub(crate) async fn claim_pets(&mut self, master: Serial, keeper: Serial, named: Option<&str>) {
         let stabled = self.world.stabled_pets_of(master);
         if stabled.is_empty() {
             self.npc_say(
@@ -267,24 +266,6 @@ impl ShardState {
         }
         let told = format!("Pet {} renamed to {name}.", it.name);
         self.system_message(session, &told).await;
-    }
-
-    /// The stablemaster nearest to `mobile`, which is alive and on its feet, if one is in reach.
-    fn stablemaster_by(&self, mobile: Serial) -> Option<Serial> {
-        if self.world.dead(mobile).is_some() || self.world.downed(mobile).is_some() {
-            return None;
-        }
-        let me = self.world.mobile_snapshot(mobile).ok()?;
-        npcs::near(
-            &self.world,
-            &self.config.npcs,
-            NpcRole::Stablemaster,
-            me.facet,
-            me.pos,
-            STABLEMASTER_RANGE,
-        )
-        .first()
-        .copied()
     }
 
     /// How many animals `master` may leave in stables.

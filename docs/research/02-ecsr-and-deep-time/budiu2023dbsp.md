@@ -26,7 +26,7 @@ reading: "pass 1 done"
 - Correctness invariant: `I(Q^Δ(Δs)) = Q(I(Δs))` for every prefix of the change stream.
 - Cost observable: work per tick proportional to |Δ| (changed pairs), not to |graph|.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - `EcsrWorld::recompute_collective_aggregates` recomputes cohesion, wealth and threat from the `Opinion`/`Owes`/`HostileTo` graph. The op-log already yields per-tick deltas (`drain_facts`), which are Z-set deltas.
 - Serves RFC-0018 §6 (aggregates on cadence) and B2 collectives without full scans.
 

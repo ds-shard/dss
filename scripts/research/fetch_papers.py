@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Discover and triage 2020+ papers for the notatree-uo research vault.
+"""Discover and triage 2020+ papers for the dss research vault.
 
 Python 3 standard library only. Queries OpenAlex (primary) and, optionally,
 the Semantic Scholar Graph API, deduplicates against docs/research/bib/references.bib,
@@ -39,7 +39,7 @@ DEFAULT_INBOX = RESEARCH_DIR / "_inbox"
 
 OPENALEX = "https://api.openalex.org"
 S2 = "https://api.semanticscholar.org/graph/v1"
-USER_AGENT = "notatree-uo-research/1.0 (stdlib urllib)"
+USER_AGENT = "dss-research/1.0 (stdlib urllib)"
 
 # Venue fragments (lowercase) used to rank results from the target venues first.
 TOP_VENUES = {
@@ -433,7 +433,7 @@ verified: "{source} {ident} (fetched by fetch_papers.py; re-check before promoti
 ## Quantifiable metric / invariant
 - TODO
 
-## Mapping to notatree-uo
+## Mapping to dss
 - TODO
 
 ## Falsifiable experiment idea

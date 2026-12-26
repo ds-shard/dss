@@ -1,5 +1,6 @@
 # Creatures for the town scenario, all near the default spawn point (1495, 1629).
 [[creatures]]
+key = "rabbit"
 name = "a rabbit"
 body = 205
 x = 1500
@@ -10,6 +11,7 @@ count = 30
 temper = "timid"
 
 [[creatures]]
+key = "cat"
 name = "a cat"
 body = 201
 x = 1490

@@ -26,7 +26,7 @@ reading: "pass 1 done"
 - Cost per event proportional to live partial matches; completed matches per 1,000 events.
 - Observable here: matches per tick over `drain_facts`, and partial-match count as a bounded queue.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - The `ChroniclerSidecar` (RFC-0018 §7) reads the op-log; Winnow-style patterns are the chronicler's query layer, compiled to incremental state over facts.
 - Partial matches are also wake reasons for minds (RFC-0018 §2).
 

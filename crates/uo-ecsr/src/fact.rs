@@ -15,6 +15,8 @@ use crate::snapshot::{SnapshotComponent, SnapshotRelation};
 pub enum ComponentKind {
     /// Display name.
     Name,
+    /// What the shard's rules know it by (RFC-0053).
+    RuleKey,
     /// 3D tile position.
     Position,
     /// Facing direction and running state.
@@ -93,6 +95,8 @@ pub enum ComponentKind {
     Epitaph,
     /// A downed victim that cannot be executed yet (RFC-0033).
     ExecuteCooldown,
+    /// A rest being taken at an inn (RFC-0033 §6.2).
+    InnRest,
     /// A cycle of the Labyrinth (RFC-0033 §2).
     LabyrinthCycle,
     /// A portal to the Labyrinth (RFC-0033 §2).
@@ -123,8 +127,9 @@ pub enum ComponentKind {
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 55] = [
         Self::Name,
+        Self::RuleKey,
         Self::Position,
         Self::Facing,
         Self::Body,
@@ -164,6 +169,7 @@ impl ComponentKind {
         Self::Permadead,
         Self::Epitaph,
         Self::ExecuteCooldown,
+        Self::InnRest,
         Self::LabyrinthCycle,
         Self::PortalGate,
         Self::FloorRule,
@@ -184,6 +190,7 @@ impl ComponentKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Name => "Name",
+            Self::RuleKey => "RuleKey",
             Self::Position => "Position",
             Self::Facing => "Facing",
             Self::Body => "Body",
@@ -223,6 +230,7 @@ impl ComponentKind {
             Self::Permadead => "Permadead",
             Self::Epitaph => "Epitaph",
             Self::ExecuteCooldown => "ExecuteCooldown",
+            Self::InnRest => "InnRest",
             Self::LabyrinthCycle => "LabyrinthCycle",
             Self::PortalGate => "PortalGate",
             Self::FloorRule => "FloorRule",
@@ -323,6 +331,7 @@ impl SnapshotComponent {
     pub const fn kind(&self) -> ComponentKind {
         match self {
             Self::Name(_) => ComponentKind::Name,
+            Self::RuleKey(_) => ComponentKind::RuleKey,
             Self::Position(_) => ComponentKind::Position,
             Self::Facing(_) => ComponentKind::Facing,
             Self::Body(_) => ComponentKind::Body,
@@ -362,6 +371,7 @@ impl SnapshotComponent {
             Self::Permadead(_) => ComponentKind::Permadead,
             Self::Epitaph(_) => ComponentKind::Epitaph,
             Self::ExecuteCooldown(_) => ComponentKind::ExecuteCooldown,
+            Self::InnRest(_) => ComponentKind::InnRest,
             Self::LabyrinthCycle(_) => ComponentKind::LabyrinthCycle,
             Self::PortalGate(_) => ComponentKind::PortalGate,
             Self::FloorRule(_) => ComponentKind::FloorRule,

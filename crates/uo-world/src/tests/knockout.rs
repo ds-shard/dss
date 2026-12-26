@@ -78,6 +78,7 @@ fn spawn(state: &mut ShardState, name: &str, at: Point3D) -> Result<Serial, Stri
     state
         .apply_command(GameCommand::SpawnCreature {
             name: name.to_string(),
+            key: Some(key_of(name)),
             body: 0x0190,
             hue: 0,
             facet: Facet::Felucca,
@@ -331,6 +332,7 @@ async fn floor_one_creatures_leave_magic_stones() -> Result<(), String> {
     let goblin = state
         .apply_command(GameCommand::SpawnCreature {
             name: rule.name.clone(),
+            key: Some(rule.key.clone()),
             body: rule.body,
             hue: rule.hue,
             facet: rule.facet,
@@ -454,7 +456,7 @@ async fn poison_knocks_an_explorer_out_and_ends_there() -> Result<(), String> {
         let Some(left) = left else {
             assert!(said(
                 &packets,
-                "You have fallen for the last time. This explorer is gone for good."
+                "Esta foi a sua última queda, e dela não há volta."
             ));
             break;
         };
@@ -463,7 +465,7 @@ async fn poison_knocks_an_explorer_out_and_ends_there() -> Result<(), String> {
         assert_eq!(charges(&state, ann), Some(left));
         let told_of_fall = packets.iter().any(|packet| {
             matches!(packet, ServerPacket::UnicodeMessage { text, .. }
-                if text.starts_with("You are knocked out."))
+                if text.starts_with("Você desmaiou."))
         });
         assert!(told_of_fall, "she is told");
         assert!(
@@ -708,7 +710,7 @@ async fn whoever_falls_finishes_no_bandage() -> Result<(), String> {
         assert!(state.bandaging.is_idle(), "the bandage is dropped");
         assert!(said(
             &sent(&mut rx),
-            "You were unable to finish your work before you were knocked out."
+            "Você desmaiou antes de terminar o que fazia."
         ));
         state.tick = done;
         state.run_bandages().await;
@@ -732,7 +734,7 @@ async fn the_fallen_use_nothing() -> Result<(), String> {
     let packets = sent(&mut rx);
     assert!(said(
         &packets,
-        "You cannot do that while you are knocked out."
+        "Você não pode fazer isso enquanto não acordar."
     ));
     assert!(
         !packets
@@ -836,6 +838,7 @@ async fn the_fallen_do_nothing_of_their_own_will() -> Result<(), String> {
         &mut state,
         GameCommand::SpawnCreature {
             name: "a horse".to_string(),
+            key: Some(RuleKey::of("horse")),
             body: 0x00C8,
             hue: 0,
             facet,
@@ -1019,6 +1022,8 @@ async fn the_fallen_hear_why_they_do_nothing() -> Result<(), String> {
         kind: uo_protocol::TEXT_COMMAND_USE_SKILL,
         text: format!("{skill} 0"),
     };
+    let by_catalog =
+        |skill| ClientPacket::SkillsExt(uo_protocol::SkillsExtClient::UseSkill { skill });
     let pick = |state: &ShardState| ClientPacket::TargetResponse {
         cursor_type: uo_protocol::TARGET_OBJECT,
         cursor: state.next_cursor,
@@ -1057,6 +1062,8 @@ async fn the_fallen_hear_why_they_do_nothing() -> Result<(), String> {
         raw(0x9F, &[&[0, 15], &bob_id, &[0, 1], &bread_id, &[0, 1]]),
         skill(classic(crate::hiding::HIDING)),
         skill(classic(crate::taming::ANIMAL_TAMING)),
+        by_catalog(crate::hiding::HIDING),
+        by_catalog(crate::taming::ANIMAL_TAMING),
         click(bread),
         click(horse),
         ClientPacket::AttackRequest { serial: bob },
@@ -1164,7 +1171,7 @@ async fn a_fall_ends_what_the_fallen_was_doing() -> Result<(), String> {
     state.handle_packet(portals::BOB, version, offer(ann)).await;
     let packets = sent(&mut rx);
     assert!(trade_boxes(&packets).is_none());
-    assert!(said(&packets, "That person is knocked out."));
+    assert!(said(&packets, "Essa pessoa está desmaiada."));
     Ok(())
 }
 
@@ -1232,6 +1239,7 @@ async fn the_fallen_do_not_load_their_pack_animal() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let horse = GameCommand::SpawnCreature {
         name: "a pack horse".to_string(),
+        key: Some(RuleKey::of("pack_horse")),
         body: 0x0123,
         hue: 0,
         facet: here.facet,

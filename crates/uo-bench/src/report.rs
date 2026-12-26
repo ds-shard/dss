@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use uo_world::{Histogram, ShardMetrics};
+use uo_world::{Histogram, LifeMetrics, ShardMetrics};
 
 use crate::bot::BotStats;
 use crate::procstat::ProcSample;
@@ -258,6 +258,26 @@ pub fn put_shard(set: &mut MetricSet, start: &ShardMetrics, end: &ShardMetrics, 
             Better::Neither,
         );
     }
+}
+
+/// Who was up and fighting over the window, from every snapshot written in it (one a second),
+/// and how many creatures fought on average. Nothing from a server that does not tell.
+pub fn put_life(set: &mut MetricSet, lives: &[LifeMetrics]) -> Option<f64> {
+    if lives.is_empty() {
+        return None;
+    }
+    let mut put = |name: &str, of: fn(&LifeMetrics) -> u64| {
+        let counts = || lives.iter().map(of);
+        let mean = as_f64(counts().sum()) / as_f64(lives.len() as u64);
+        let least = as_f64(counts().min().unwrap_or(0));
+        set.put(format!("shard.life.{name}.mean"), mean, "", Better::Neither);
+        set.put(format!("shard.life.{name}.min"), least, "", Better::Neither);
+        mean
+    };
+    put("creatures_awake", |life| life.creatures_awake);
+    put("players_fighting", |life| life.players_fighting);
+    put("players_down", |life| life.players_down);
+    Some(put("creatures_fighting", |life| life.creatures_fighting))
 }
 
 /// How the bots went through the Labyrinth's portals, for a scenario that has them do it.

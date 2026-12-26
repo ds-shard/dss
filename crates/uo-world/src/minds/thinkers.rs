@@ -56,8 +56,8 @@ const ASKED: &str = "Somebody comes up to you. What do you do?";
 /// 580 calls of 2,000 tokens for the whole shard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MindsConfig {
-    /// The names of the [`crate::NpcSpawn`]s who think. `None` leaves it to the land: Rafdonia
-    /// has its own, and flat ground nobody.
+    /// The keys (RFC-0053) of the [`crate::NpcSpawn`]s who think. `None` leaves it to the land:
+    /// Rafdonia has its own, and flat ground nobody.
     pub who: Option<Vec<String>>,
     /// Who is asked: a played model, or with `None` nobody, and the rules decide.
     pub model: Option<Simulated>,
@@ -259,7 +259,7 @@ impl ShardState {
     /// Every [`SETTLE_TICKS`]: gives a mind to each of the townsfolk who should think, and its
     /// calls of the day back once the day is over; takes the mind of who no longer should.
     pub(crate) fn settle_thinkers(&mut self) {
-        let Some(names) = self.config.minds.who.clone() else {
+        let Some(keys) = self.config.minds.who.clone() else {
             return;
         };
         if self.tick < self.thinkers.next_settle {
@@ -272,7 +272,10 @@ impl ShardState {
         for (npc, post) in npcs::at_their_posts(&self.world, &self.config.npcs) {
             let mind = self.world.mind(npc).ok().flatten();
             let mind = mind.filter(|mind| mind.tier != MindTier::Inert);
-            let command = if names.contains(&self.config.npcs[post].name) {
+            let command = if keys
+                .iter()
+                .any(|key| key == self.config.npcs[post].key.as_str())
+            {
                 who.insert(npc, post);
                 // What it did not use yesterday is not added to today's.
                 let new_day = |mind: uo_ecsr::Mind| {

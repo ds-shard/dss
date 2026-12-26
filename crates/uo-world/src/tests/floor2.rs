@@ -122,7 +122,7 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
     let _ = sent(&mut rx);
     state.run_tick(0.05).await;
     let feats = sent(&mut rx).into_iter().filter(|(session, packet)| {
-        *session == ANN && format!("{packet:?}").contains("You came back from the Labyrinth.")
+        *session == ANN && format!("{packet:?}").contains("Você voltou do Labirinto.")
     });
     assert_eq!(feats.count(), 1, "her first return, from the second floor");
     assert_eq!(

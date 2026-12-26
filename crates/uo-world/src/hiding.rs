@@ -1,9 +1,9 @@
-//! Skills used from the skill window (`0x12` type `0x24`) and the Hiding skill (basic parity
-//! front 8).
+//! Skills used by asking for them (`0x12` type `0x24`, or `UseSkill` of `0xBF 0x4E57`) and the
+//! Hiding skill (basic parity front 8).
 //!
 //! A player uses a skill at most once per [`SKILL_DELAY_TICKS`] (ModernUO keeps one
-//! `NextSkillTime` per mobile). Hiding and Animal Taming (`crate::taming`) are usable for
-//! now; any other skill answers as ModernUO does for a skill with no use.
+//! `NextSkillTime` per mobile). [`USABLE`] are the ones there are for now; any other answers as
+//! ModernUO does for a skill with no use.
 //!
 //! Hiding follows ModernUO's pre-AOS `Hiding.OnUse`: it fails outright while the player's
 //! combatant, or anyone fighting the player, is within [`hide_range`] tiles, and otherwise
@@ -20,6 +20,7 @@ use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::Serial;
 
+use crate::taming::ANIMAL_TAMING;
 use crate::{gains, state::ShardState};
 
 /// Catalog id of `furtividade_sombras`, Hiding's stand-in (RFC-0046).
@@ -28,7 +29,7 @@ pub(crate) const HIDING: u16 = uo_types::skill_ids::FURTIVIDADE_SOMBRAS;
 pub(crate) const SKILL_DELAY_TICKS: u64 = 200;
 /// Ticks before the next skill use after a try cut short by a fight (ModernUO 1 s).
 const SHORT_DELAY_TICKS: u64 = 20;
-/// Hue of "You have hidden yourself well." over the player's head (ModernUO `0x1F4`).
+/// Hue of a try that hid the player, over the player's head (ModernUO `0x1F4`).
 const HIDDEN_HUE: u16 = 0x01F4;
 /// Hue of a failed try over the player's head (ModernUO `0x22`).
 const FAILED_HUE: u16 = 0x0022;
@@ -40,35 +41,43 @@ pub(crate) fn hide_range(base: u16) -> u16 {
     (lacking / 2 + 8).min(18)
 }
 
+/// The catalog skills that [`ShardState::use_skill_of`] does something for, ascending. The rest
+/// work by themselves, or through what the player does.
+pub(crate) const USABLE: [u16; 2] = [HIDING, ANIMAL_TAMING];
+
 impl ShardState {
-    /// `0x12` type `0x24`: the player uses `skill` from the skill window or a macro.
+    /// `0x12` type `0x24`: the player uses a classic skill, from the client's own skill window or
+    /// a macro. Each stands for a catalog skill.
     pub(crate) async fn handle_use_skill(&mut self, session: SessionId, skill: u16) {
+        let classic = u8::try_from(skill).ok();
+        let skill = classic.and_then(uo_types::skill_ids::from_legacy);
+        self.use_skill_of(session, skill).await;
+    }
+
+    /// The player uses a skill of the catalog; `None` is one the catalog has no place for.
+    pub(crate) async fn use_skill_of(&mut self, session: SessionId, skill: Option<u16>) {
         let Some(&own) = self.session_to_serial.get(&session) else {
             return;
         };
         if self.world.dead(own).is_some() {
-            self.tell(session, "You cannot use skills while dead.")
-                .await;
+            self.tell(session, "Os mortos não usam skills.").await;
             return;
         }
         if self.skill_ready.get(&own).is_some_and(|&at| self.tick < at) {
-            self.tell(session, "You must wait to perform another action.")
+            self.tell(session, "Espere um pouco antes da próxima ação.")
                 .await;
             return;
         }
-        // The skill window names the classic skills; each stands for a catalog skill.
-        let skill = u8::try_from(skill)
-            .ok()
-            .and_then(uo_types::skill_ids::from_legacy);
-        let delay = if skill == Some(HIDING) {
-            self.hide(session, own).await
-        } else if skill == Some(crate::taming::ANIMAL_TAMING) {
-            self.use_animal_taming(session).await;
-            SKILL_DELAY_TICKS
-        } else {
-            self.tell(session, "That skill cannot be used directly.")
-                .await;
-            return;
+        let delay = match skill {
+            Some(HIDING) => self.hide(session, own).await,
+            Some(ANIMAL_TAMING) => {
+                self.use_animal_taming(session).await;
+                SKILL_DELAY_TICKS
+            }
+            _ => {
+                self.tell(session, "Essa skill não se usa por si só.").await;
+                return;
+            }
         };
         self.skill_ready
             .insert(own, self.tick.saturating_add(delay));
@@ -94,13 +103,8 @@ impl ShardState {
                 .any(|other| other != own && self.world.combatant(other) == Some(own));
         if fighting {
             self.reveal(own).await;
-            self.say_over(
-                session,
-                &me,
-                FAILED_HUE,
-                "You can't seem to hide right now.",
-            )
-            .await;
+            self.say_over(session, &me, FAILED_HUE, "Agora não dá para se esconder.")
+                .await;
             return SHORT_DELAY_TICKS;
         }
         let hidden = self
@@ -108,7 +112,7 @@ impl ShardState {
             .await;
         if !hidden {
             self.reveal(own).await;
-            self.say_over(session, &me, FAILED_HUE, "You can't seem to hide here.")
+            self.say_over(session, &me, FAILED_HUE, "Você não conseguiu se esconder.")
                 .await;
             return SKILL_DELAY_TICKS;
         }
@@ -125,9 +129,9 @@ impl ShardState {
                     .await;
             }
             self.show_change(own, &saw).await;
+            self.say_over(session, &me, HIDDEN_HUE, "Você se escondeu bem.")
+                .await;
         }
-        self.say_over(session, &me, HIDDEN_HUE, "You have hidden yourself well.")
-            .await;
         SKILL_DELAY_TICKS
     }
 

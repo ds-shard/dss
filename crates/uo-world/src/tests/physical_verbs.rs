@@ -230,7 +230,7 @@ async fn shove_knocks_target_back_and_interrupts_execution_cast() {
     let start_packets = drain_sent(&mut rx);
     assert!(
         start_packets.iter().any(|(s, p)| *s == caster_sess
-            && matches!(p, ServerPacket::UnicodeMessage { text, .. } if text.contains("begin to execute"))),
+            && matches!(p, ServerPacket::UnicodeMessage { text, .. } if text.contains("começa a executar"))),
         "caster must begin execution: {start_packets:?}"
     );
 
@@ -253,7 +253,7 @@ async fn shove_knocks_target_back_and_interrupts_execution_cast() {
     let interrupt_packets = drain_sent(&mut rx);
     assert!(
         interrupt_packets.iter().any(|(s, p)| *s == caster_sess
-            && matches!(p, ServerPacket::UnicodeMessage { text, .. } if text.contains("interrupted"))),
+            && matches!(p, ServerPacket::UnicodeMessage { text, .. } if text.contains("terminar a execução"))),
         "caster must hear execution interrupted: {interrupt_packets:?}"
     );
 }
@@ -328,6 +328,7 @@ async fn perform_action_replays_deterministically_through_oplog() -> Result<(), 
     let actor = shard
         .apply_command(GameCommand::SpawnCreature {
             name: "Brute".to_string(),
+            key: None,
             body: 0x0190,
             hue: 0,
             facet: Facet::Felucca,
@@ -342,6 +343,7 @@ async fn perform_action_replays_deterministically_through_oplog() -> Result<(), 
     let target = shard
         .apply_command(GameCommand::SpawnCreature {
             name: "Target".to_string(),
+            key: None,
             body: 0x0190,
             hue: 0,
             facet: Facet::Felucca,
@@ -1101,7 +1103,7 @@ async fn wire_shove_player_interrupts_execution_resyncs_0x20_and_resets_move_seq
     assert!(
         packets_for(&pkts, caster_sess).iter().any(|p| matches!(
             p,
-            ServerPacket::UnicodeMessage { text, .. } if text.contains("interrupted")
+            ServerPacket::UnicodeMessage { text, .. } if text.contains("terminar a execução")
         )),
         "shoved caster must be interrupted: {pkts:?}"
     );

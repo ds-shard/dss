@@ -40,7 +40,7 @@ async fn full_login_relay_movement_war_mode_and_speech_loopback() -> Result<(), 
     assert!(matches!(
         a8_pkt,
         ServerPacket::ServerList { ref servers, .. }
-        if servers.len() == 1 && servers[0].name == "NotATree UO"
+        if servers.len() == 1 && servers[0].name == "DSS"
     ));
 
     let sel = encode_client_packet(&ClientPacket::SelectServer { shard_index: 0 })
@@ -168,7 +168,7 @@ async fn full_login_relay_movement_war_mode_and_speech_loopback() -> Result<(), 
     assert_eq!(reader.read_packet().await?, ServerPacket::LoginComplete);
     assert!(matches!(
         reader.read_packet().await?,
-        ServerPacket::UnicodeMessage { ref text, .. } if text.contains("NotATree UO")
+        ServerPacket::UnicodeMessage { ref text, .. } if text.contains("DSS")
     ));
 
     // 4. Ping, WarMode, Movement (turn + step + reject + recover), Speech
@@ -210,7 +210,7 @@ async fn full_login_relay_movement_war_mode_and_speech_loopback() -> Result<(), 
         font: 3,
         lang: "ENU".to_string(),
         keywords: Vec::new(),
-        text: "Hail NotATree!".to_string(),
+        text: "Hail DSS!".to_string(),
     })
     .map_err(|e| e.to_string())?;
 
@@ -258,7 +258,7 @@ async fn full_login_relay_movement_war_mode_and_speech_loopback() -> Result<(), 
     assert!(matches!(
         reader.read_packet().await?,
         ServerPacket::UnicodeMessage { ref text, ref name, .. }
-        if text == "Hail NotATree!" && name == "Aldric"
+        if text == "Hail DSS!" && name == "Aldric"
     ));
 
     shard.shutdown_and_wait().await;
@@ -664,7 +664,7 @@ async fn without_auto_create_only_known_accounts_log_in() -> Result<(), String> 
     Ok(())
 }
 
-/// notatree-cuo RFC-0002 §4: a test shard makes its seed accounts and their characters at
+/// dss-client `testers/README.md`: a test shard makes its seed accounts and their characters at
 /// boot, once; a boot that finds them keeps them, and the account keeps its password.
 #[tokio::test]
 async fn seed_accounts_and_characters_are_made_once_at_boot() -> Result<(), String> {
@@ -1167,6 +1167,7 @@ async fn a_character_with_no_ground_under_it_comes_in_where_characters_are_born(
         ] {
             let horse = GameCommand::SpawnCreature {
                 name: "Dusk".to_string(),
+                key: None,
                 body: 0x00C8,
                 hue: 0,
                 facet: Facet::Felucca,

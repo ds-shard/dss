@@ -364,6 +364,7 @@ pub(crate) async fn run_shard_loop(
     let mut state = ShardState::new(config, local_addr, advertise_ip, commands_tx, persistence);
     state.thinkers.connect(minds);
     state.log_out_characters();
+    state.give_rule_keys();
     state.seed_characters(seeds);
     let mut deadline = Instant::now() + tick_interval;
 

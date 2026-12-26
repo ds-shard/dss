@@ -264,6 +264,7 @@ pub(super) fn cases() -> Vec<Case> {
             record: record(
                 GameCommand::SpawnCreature {
                     name: "a rabbit".to_string(),
+                    key: None,
                     body: 0x00CD,
                     hue: 0,
                     facet: Facet::Trammel,

@@ -82,7 +82,7 @@ async fn town() -> Result<Town, String> {
         ("Bea the baker", None, beside),
     ];
     let (mut state, rx) = town_of(Some(db), &posts)?;
-    state.config.minds.who = Some(vec!["Ilda the priest".to_string()]);
+    state.config.minds.who = Some(vec![key_of("Ilda the priest").as_str().to_string()]);
     let (questions, asked) = mpsc::channel(8);
     let (answers, answered) = mpsc::unbounded_channel();
     state.thinkers.connect(Some(Link {

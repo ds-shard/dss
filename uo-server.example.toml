@@ -3,7 +3,7 @@
 # Every key is optional; CLI flags override these. Relative paths resolve against this file.
 
 # Shard name shown in the server list and welcome message.
-name = "NotATree UO"
+name = "DSS"
 
 # Listener address (use 0.0.0.0 to accept LAN clients).
 ip = "127.0.0.1"
@@ -18,6 +18,11 @@ port = 2593
 # The seed that land grows from: another seed, another island. `--rafdonia <seed>` on the
 # command line does the same. Default 24301.
 # rafdonia_seed = 24301
+
+# Grow that same land without client files, on tile data made up in memory, a test aid for load
+# runs: walls stop steps and sight, but what else a tile does is only roughly right. Never set it
+# on a shard people play. Off by default.
+# stand_in_land = true
 
 # Map edits made in GUO's editor: the folder of its world project, laid over the land above at
 # boot and only read. `--map-edits <dir>` does the same ("Edit the map by hand" in README.md).
@@ -68,12 +73,18 @@ port = 2593
 # Never set it on a shard people play. Off by default.
 # labyrinth_hurry = 300
 # Everyone who goes down arrives around this tile of the first floor, in every cycle, instead of a
-# drawn one. A test aid too: never set it on a shard people play. Off by default.
+# drawn one. With "nests", each party arrives in one of the creatures' nests instead, shared out
+# among all of them. A test aid too: never set it on a shard people play. Off by default.
 # labyrinth_landing = [1024, 1024]
 
 # What follows adds to what the island has of its own: its townsfolk, its herds and the creatures
 # of the Labyrinth. Take the "#: " off the lines of a table to use it. The places are by the plaza
 # of the default island, which has its middle at (3579, 2060).
+#
+# Every [[creatures]], [[npcs]] and [[guarded]] table needs a `key`: what the shard and the saved
+# world know it by (RFC-0053), 1 to 64 lowercase letters, digits or underscores. `name` is text
+# for players and may change at any time; a `key` in use never does, or the shard takes the entry
+# for a new one. Two tables may share a key, for more of the same, but not on the same tile.
 
 # Creatures the shard plays by itself (RFC-0019). Each [[creatures]] table keeps `count` of
 # one kind alive within `range` tiles of its home (x, y on map `facet`, 0 = the island). They
@@ -92,6 +103,7 @@ port = 2593
 # RFC-0046), in points; a classic skill's name also works, for the catalog skill it stands for.
 # A rule with none of them makes a creature with 100 hits and no skills.
 #: [[creatures]]
+#: key = "rabbit"
 #: name = "a rabbit"
 #: body = 205
 #: x = 3584
@@ -108,6 +120,7 @@ port = 2593
 #: skills = { briga = 7.5, tatica_combate = 7.5 }
 
 #: [[creatures]]
+#: key = "cat"
 #: name = "a cat"
 #: body = 201
 #: x = 3574
@@ -124,6 +137,7 @@ port = 2593
 
 # Dangerous ones, 60 tiles away.
 #: [[creatures]]
+#: key = "skeleton"
 #: name = "a skeleton"
 #: body = 50
 #: x = 3639
@@ -143,6 +157,7 @@ port = 2593
 # `poison` (RFC-0029): half the blows that land poison the one struck, at "lesser", "regular",
 # "greater", "deadly" or "lethal" strength.
 #: [[creatures]]
+#: key = "giant_spider"
 #: name = "a giant spider"
 #: body = 28
 #: x = 3639
@@ -164,6 +179,7 @@ port = 2593
 # every criminal (fresh crime) and murderer nearby, which kills it with one blow. `x2` and `y2`
 # are excluded; `facet` defaults to 0. There is none unless a table makes one.
 #: [[guarded]]
+#: key = "plaza"
 #: name = "The Dimensional Plaza"
 #: x1 = 3555
 #: y1 = 2036
@@ -207,14 +223,14 @@ port = 2593
 #: amount = 50
 
 # Which of the shard's people think before they speak to a player who comes within 4 tiles
-# (RFC-0018 §4), by name with title. Left out, Rafdonia's priest, innkeeper and weaponsmith do;
+# (RFC-0018 §4), by rule key (RFC-0053). Left out, Rafdonia's priest, innkeeper and weaponsmith do;
 # with `who = []` nobody does. The shard writes down what each may do and a model picks one, off
 # the tick. The only model there is is played: it calls nobody, costs nothing and picks by dice.
 # With `model = "none"`, when a cap is reached or when no answer comes within 2 s, the shard's
 # rules pick. The caps are for one day (24 h of running): `calls_each` for each of them (default
 # 1), `calls_in_all` (default 580) and `tokens_in_all` (default 1160000) for all together.
 #: [minds]
-#: who = ["Ada the banker"]
+#: who = ["banker"]
 #: model = "played"
 #: calls_each = 1
 #: calls_in_all = 580
@@ -242,6 +258,7 @@ port = 2593
 # "repair" (worn metal gear, for magic stones) and "stablemaster" to "stable" (a pet, for magic
 # stones) and "claim", from anyone. "guild_officer" takes sealed evidence of a crime, as guards do.
 #: [[npcs]]
+#: key = "banker"
 #: name = "Ada"
 #: role = "banker"
 #: body = 0x0191
@@ -251,6 +268,7 @@ port = 2593
 #: range = 1
 
 #: [[npcs]]
+#: key = "provisioner"
 #: name = "Bram"
 #: role = "vendor"
 #: title = "the provisioner"
@@ -283,6 +301,7 @@ port = 2593
 #: price = 1
 
 #: [[npcs]]
+#: key = "healer"
 #: name = "Hana"
 #: role = "healer"
 #: body = 0x0191
@@ -291,7 +310,7 @@ port = 2593
 #: z = 0
 #: range = 1
 
-# A test shard for automated testers (notatree-cuo RFC-0002 §4). With a [test] table the shard
+# A test shard for automated testers (dss-client `testers/README.md`). With a [test] table the shard
 # binds only to loopback, starts on a fresh database (a new one under the temp dir when db_path
 # is not given; it refuses a db_path that exists), logs in only the accounts listed here and keeps
 # its whole op-log, so `uo-server --replay-from 0 --db-path <it>` can check the run afterwards.

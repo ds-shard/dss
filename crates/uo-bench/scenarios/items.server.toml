@@ -22,6 +22,7 @@ name = "clean bandage"
 graphic = 0x0E21
 
 [[creatures]]
+key = "rabbit"
 name = "a rabbit"
 body = 205
 x = 1500
@@ -32,6 +33,7 @@ count = 30
 temper = "timid"
 
 [[creatures]]
+key = "cat"
 name = "a cat"
 body = 201
 x = 1490

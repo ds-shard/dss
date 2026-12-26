@@ -474,7 +474,7 @@ mod tests {
     use std::net::{Ipv4Addr, SocketAddr};
 
     use tokio::sync::mpsc;
-    use uo_ecsr::GameCommand;
+    use uo_ecsr::{GameCommand, RuleKey};
     use uo_net::SessionId;
     use uo_types::{Direction, Facet, Layer, Point3D, Serial};
 
@@ -641,6 +641,7 @@ mod tests {
         let mut state = shard(db, world, tick);
         state.config.creatures = vec![crate::CreatureSpawn {
             name: "a rabbit".to_string(),
+            key: RuleKey::of("rabbit"),
             body: 0x00CD,
             hue: 0,
             temper: uo_ecsr::Temper::Timid,

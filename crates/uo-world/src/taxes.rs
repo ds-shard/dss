@@ -5,41 +5,35 @@
 //! real day for 30 days. A player who stays away owes nothing more. The tax is Clara's (250
 //! stones, 2026-12-21); the grace month and what happens to a debt left unpaid come later.
 
-use uo_ecsr::GameCommand;
+use uo_ecsr::{GameCommand, RuleKey};
 use uo_types::Serial;
 
-use crate::npcs::{self, NpcRole};
+use crate::requests::Want;
 use crate::state::ShardState;
-use crate::words::{self, Word};
 
 /// Magic stones the Crown asks each residence year.
 pub(crate) const ANNUAL_TAX: u32 = 250;
 /// Cycles entered that make a residence year.
 pub(crate) const YEAR_CYCLES: u32 = 360;
-/// Name of the polity that taxes.
+/// The kind of the collective that taxes, and its name.
+pub(crate) const POLITY: &str = "polity";
 pub(crate) const CROWN: &str = "the Crown of Rafdonia";
+/// What the rules know the Crown by (RFC-0053).
+pub(crate) fn crown_key() -> RuleKey {
+    RuleKey::of("crown")
+}
+
 /// How near the collector an explorer must be.
-const COLLECTOR_RANGE: u16 = 4;
+pub(crate) const COLLECTOR_RANGE: u16 = 4;
 /// What an order to pay may name, as `words::plain` writes it.
-const DUES: &[&str] = &[
+pub(crate) const DUES: &[&str] = &[
     "imposto", "impostos", "tax", "taxes", "coroa", "da", "crown",
 ];
 
 impl ShardState {
     /// The Crown's collective, made the first time it is needed.
     pub(crate) fn crown(&mut self) -> Option<Serial> {
-        let found = self.world.collectives().into_iter().find(|(serial, c)| {
-            c.kind == "polity" && self.world.entity_name(*serial).as_deref() == Some(CROWN)
-        });
-        if let Some((serial, _)) = found {
-            return Some(serial);
-        }
-        self.apply_command(GameCommand::SpawnCollective {
-            name: CROWN.to_string(),
-            kind: "polity".to_string(),
-        })
-        .ok()
-        .flatten()
+        self.collective_of(POLITY, crown_key(), CROWN)
     }
 
     /// After `explorer` went into a cycle: a residence year over, the Crown assesses its tax.
@@ -73,27 +67,9 @@ impl ShardState {
         }
     }
 
-    /// "imposto" said by an explorer near the Crown's collector: it hears what it owes, and with
-    /// the order to "pagar" it pays what it can in the magic stones it carries.
-    pub(crate) async fn hear_collector(&mut self, explorer: Serial, text: &str) {
-        if !words::says(text, Word::Tax) || !self.world.is_explorer(explorer) {
-            return;
-        }
-        let Ok(me) = self.world.mobile_snapshot(explorer) else {
-            return;
-        };
-        if npcs::near(
-            &self.world,
-            &self.config.npcs,
-            NpcRole::TaxCollector,
-            me.facet,
-            me.pos,
-            COLLECTOR_RANGE,
-        )
-        .is_empty()
-        {
-            return;
-        }
+    /// The Crown's collector tells `explorer` what it owes or, when it means to pay, takes what it
+    /// can in the magic stones it carries.
+    pub(crate) async fn settle_tax(&mut self, explorer: Serial, want: Want) {
         let Some(crown) = self.crown() else {
             return;
         };
@@ -103,7 +79,7 @@ impl ShardState {
                 .await;
             return;
         }
-        if !words::orders(text, Word::Pay, DUES) {
+        if want == Want::Price {
             let owed = format!("You owe the Crown {owed} magic stones. Say \"pay tax\" to pay.");
             self.tell_mobile(explorer, &owed).await;
             return;

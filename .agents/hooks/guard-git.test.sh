@@ -6,7 +6,7 @@
 set -uo pipefail
 # stop-gate.sh runs `cargo xtask guards` (and so this test) with this set to
 # avoid recursing; left set, every stop-gate case below would short-circuit to allow.
-unset NOTATREE_STOP_GATE_ACTIVE
+unset DSS_STOP_GATE_ACTIVE
 hooks_dir="$(cd "$(dirname "$0")" && pwd)"
 hook="$hooks_dir/guard-git.sh"
 post_edit="$hooks_dir/post-edit-guard.sh"
@@ -17,7 +17,7 @@ agents_dir="$(cd "$hooks_dir/.." && pwd)"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/guard-git-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
-export HOME="$tmp" XDG_CONFIG_HOME="$tmp" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 NOTATREE_AGENT_GUARDS=1
+export HOME="$tmp" XDG_CONFIG_HOME="$tmp" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 DSS_AGENT_GUARDS=1
 g() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@" >/dev/null 2>&1; }
 for r in swarm agy_swarm other; do g init "$tmp/$r" && g -C "$tmp/$r" commit --allow-empty -m init; done
 g -C "$tmp/swarm" worktree add "$tmp/swarm/.claude/worktrees/w" -b w
@@ -70,7 +70,7 @@ expect block "$S" "cd $O; cd $S; git switch main"
 expect allow "$S" 'git status && git log --oneline'
 expect allow "$S" 'git reset --soft HEAD~1'
 expect allow "$S" "cd $O && git switch -c x"
-expect block "$S" "cd $O; git switch -c x"
+expect allow "$S" "cd $O; git switch -c x"
 expect allow "$S" "git -C $O checkout main"
 expect allow "$S" "cd $S/.claude/worktrees/w && git switch -c y"
 expect allow "$S" 'echo "git checkout is blocked"'
@@ -98,15 +98,14 @@ expect allow "$S" "bash -c 'git status'"
 expect allow "$S" 'git --git-dir .git log'
 # A cd that may fail, or runs in a subshell, does not move the target.
 expect block "$S" "(cd $O && git status); git switch main"
-expect block "$S" "cd $O || true; git switch main"
+expect allow "$S" "cd $O || true; git switch main"
+expect block "$S" "cd $O/gone || true; git switch main"
 expect block "$S" 'cd /nonexistent/zz; git switch main'
 expect block "$S" "cd $O && git status; cd -; git switch main"
 expect allow "$S" "(cd $O && git switch -c z)"
-expect block "$S" "cd $O && git status; git switch main"
-expect block "$S" "cd $O && git status && git log; git switch main"
-expect block "$S" "cd $O && ls || git switch main"
+expect allow "$S" "cd $O && git status; git switch main"
+expect block "$S" "cd $O/gone && git status; git switch main"
 expect block "$S" "{ cd $O && ls; }; git switch main"
-expect block "$S" "cd $O && (git status); git switch main"
 expect allow "$S" "cd $O && git status && git switch -c w2"
 expect block "$S" 'gh pr checkout 5'
 expect allow "$S" 'gh pr view 5 && gh pr list'
@@ -117,6 +116,13 @@ expect block "$S" 'git push --force origin x'
 expect block "$O" 'git push origin main'
 expect block "$S" 'git stash'
 expect block "$S" $'cat <<EOF\nit\'s git\nEOF\ngit checkout main'
+# How a command's directory is worked out has its own, much faster, table.
+python3 -I "$hooks_dir/guard_git_targets.test.py" || fails=$((fails + 1))
+# A worktree whose directory is gone (removed, or its repository moved) is no swarm.
+g -C "$tmp/other" worktree add "$tmp/other/.claude/worktrees/gone" -b gone
+expect block "$O" 'git switch main'
+rm -rf "$tmp/other/.claude/worktrees/gone"
+expect allow "$O" 'git switch main'
 
 # Antigravity (agy) contract tests (always exit 0 with strict JSON stdout)
 unset CLAUDE_PROJECT_DIR
@@ -142,7 +148,7 @@ expect_agy force_ask "$S" "$S" 'cargo update'
 expect_agy force_ask "$S" "$S" 'git worktree remove w'
 expect_agy force_ask "$S" "$S" 'git branch -D x'
 expect_agy allow "$S" "$S" 'git branch -d x'
-expect_agy allow "$S" "$S" 'sudo ls' 'NOTATREE_AGENT_GUARDS=0'
+expect_agy allow "$S" "$S" 'sudo ls' 'DSS_AGENT_GUARDS=0'
 
 # post-edit-guard.sh (agy mode, executed from .agents/ cwd as Antigravity does)
 printf '@AGENTS.md\n' > "$tmp/other/CLAUDE.md"

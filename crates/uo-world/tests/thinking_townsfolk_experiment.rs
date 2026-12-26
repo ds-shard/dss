@@ -1,5 +1,5 @@
 //! What asking a model for the townsfolk costs and how late it answers (RFC-0018 §4), with a
-//! played model: `docs/experiments/0002-minds-asked-off-the-tick.md`.
+//! played model: `docs/experiments/0003-minds-asked-off-the-tick.md`.
 //!
 //! The shard, the broker and the op-log are the real ones; the clock is tokio's, stopped, so an
 //! hour of the plaza takes seconds and every run is the same.

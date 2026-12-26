@@ -7,7 +7,7 @@
 
 ## Contexto
 
-O `ds-shard/dss-client` atual é um fork disciplinado do **Godot Ultima Online (GUO)** (Godot 4.7 .NET / C#), com quase todo o código próprio isolado em `godot/GUO/src/Notatree/` (~20 hooks rastreados em `docs/UPSTREAM_TOUCHES.md`), além de `cli/`, `testers/` (Python) e `tools/notatree_tests/`. Ele já entrega cliente jogável, shaders (`body_scale`, `miasma_grey`), ferramentas de mapa/authoring (`--map-edits`) e testes ponta a ponta.
+O `ds-shard/dss-client` atual é um fork disciplinado do **Godot Ultima Online (GUO)** (Godot 4.7 .NET / C#), com quase todo o código próprio isolado em `godot/GUO/src/Dss/` (~20 hooks rastreados em `docs/UPSTREAM_TOUCHES.md`), além de `cli/`, `testers/` (Python) e `tools/dss_tests/`. Ele já entrega cliente jogável, shaders (`body_scale`, `miasma_grey`), ferramentas de mapa/authoring (`--map-edits`) e testes ponta a ponta.
 
 Ao mesmo tempo, dois projetos open-source em **Rust** cobrem exatamente as próximas lacunas arquiteturais e visuais do projeto:
 
@@ -25,8 +25,8 @@ Adotamos uma evolução **em 3 fases, sem reescrita *big-bang***. O `dss-client`
 ### Fase 1 — Contrato `Observation`/`Action` versionado + `UODynamapper` como toolchain offline
 
 1. **Contrato JSON versionado (`Observation` / `Action`, inspirado em `anima-contract-json`):**
-   - Formalizar uma fronteira única e versionada entre o cliente e seus consumidores (`cli/notatree`, MCP, `testers/`, agentes externos).
-   - O `Notatree/Agent` atual no Godot passa a falar esse contrato primeiro — desacoplando `cli/`, skills e `testers/` dos objetos internos do GUO.
+   - Formalizar uma fronteira única e versionada entre o cliente e seus consumidores (`cli/dss`, MCP, `testers/`, agentes externos).
+   - O `Dss/Agent` atual no Godot passa a falar esse contrato primeiro — desacoplando `cli/`, skills e `testers/` dos objetos internos do GUO.
 2. **Uso imediato do `UODynamapper` fora do caminho crítico de jogo:**
    - **`tools/webmap-export-cli`** sobre os mapas exportados por `uo-server --export-maps` (Rafdonia e 1º andar) para gerar mapas web navegáveis (Leaflet/WebP) úteis para design, depuração e crônicas do shard.
    - **`lib/uocf` e `lib/ec-effects/effect-gltf`** como toolchain de inspeção/conversão de assets (incluindo efeitos Enhanced Client para `.glb`) e prototipagem do pipeline `.uddp` para nossos mapas procedurais (`RafdoniaTerrain` e `DungeonFacet`).
@@ -58,7 +58,7 @@ A decisão final entre **3A**, **3B** e **3C** será tomada após um spike curto
   - `uotavern/anima-client`: **MIT / Apache-2.0** (pode inspirar ou ser reutilizado com atribuição).
   - `cbnolok/UODynamapper`: **Apache-2.0** (bibliotecas `uocf`, `udd-container`, `udd-assets`, `udd-conv`, `effect-gltf` podem ser usadas como dependência ou referência, mantendo notices Apache-2.0).
   - GUO (base do `dss-client`): **BSD-2-Clause**.
-  - Extensões `Notatree/` do `dss-client`: **AGPL-3.0-or-later** (compatível com Apache-2.0; não copiar código AGPL para crates Apache-2.0/BSD).
+  - Extensões `Dss/` do `dss-client`: **AGPL-3.0-or-later** (compatível com Apache-2.0; não copiar código AGPL para crates Apache-2.0/BSD).
 - **Zero assets proprietários:** nenhum arquivo `.mul`, `.uop`, `.uddp` gerado de cliente EA ou peso licenciado é commitado no repositório.
 - **Zero quebra de `ds-shard/dss`:** os crates de servidor (`uo-ecsr`, `uo-world`, `uo-db`) não ganham nenhuma dependência de Bevy, Tauri, Godot ou `wgpu`.
 - **Capabilities preservadas:** todo protocolo específico continua protegido por bits anunciados em `0xBF 0x4E54` ([RFC-0042](0042-the-only-client-is-dss-client.md) §3).
@@ -66,7 +66,7 @@ A decisão final entre **3A**, **3B** e **3C** será tomada após um spike curto
 ## Invariantes
 
 1. `dss-client-core` permanece **sans-IO / headless**: zero dependência de janela, GPU, áudio, Godot, Bevy ou Tauri.
-2. O contrato `Observation` / `Action` é versionado e único entre `Notatree/Agent` (Godot), `dss-client-core` (Rust), `cli/`, MCP e `testers/`.
+2. O contrato `Observation` / `Action` é versionado e único entre `Dss/Agent` (Godot), `dss-client-core` (Rust), `cli/`, MCP e `testers/`.
 3. Durante as Fases 1 e 2, toda mudança no `dss-client` continua respeitando `UPSTREAM_TOUCHES.md` e mantendo o jogo funcional.
 4. Nenhum arquivo gerado pelo `UODynamapper` contendo arte da EA entra no Git.
 

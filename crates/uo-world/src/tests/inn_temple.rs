@@ -11,6 +11,7 @@ use crate::replay::replay;
 fn npc(name: &str, role: NpcRole, facet: Facet, home: Point3D) -> NpcSpawn {
     NpcSpawn {
         name: name.to_string(),
+        key: key_of(name),
         role: Some(role),
         body: 0x0190,
         hue: 0x83EA,
@@ -68,6 +69,7 @@ async fn the_priest_takes_the_fee_and_the_inn_rests_for_free() -> Result<(), Str
         .ok_or("a character")?;
     state.ensure_backpack(ann);
     state.enlist_explorer(ann);
+    super::exchange::attach_session(&mut state, SessionId(7), ann);
     state.run_tick(0.05).await;
     for now in [10, 20] {
         state
@@ -104,25 +106,23 @@ async fn the_priest_takes_the_fee_and_the_inn_rests_for_free() -> Result<(), Str
         .world
         .gather(ann, "MagicStone9", 50, pack, None, spot)
         .map_err(|e| e.to_string())?;
-    state.hear_priest(ann, "recover").await;
+    state.hear(ann, "recover").await;
     assert_eq!(charges(&state), Some(1), "50 stones are short of 100");
     state
         .world
         .gather(ann, "MagicStone9", 250, pack, Some(stones), spot)
         .map_err(|e| e.to_string())?;
-    state.hear_priest(ann, "Can I recover").await;
+    state.hear(ann, "Can I recover").await;
     assert_eq!(charges(&state), Some(1), "she only asks");
     for talk in [
         "preciso recuperar a mana",
         "vou recuperar o fôlego",
         "preciso me recuperar",
     ] {
-        state.hear_priest(ann, talk).await;
+        state.hear(ann, talk).await;
         assert_eq!(charges(&state), Some(1), "{talk}");
     }
-    state
-        .hear_priest(ann, "Quero recuperar minha alma, padre")
-        .await;
+    state.hear(ann, "Quero recuperar minha alma, padre").await;
     assert_eq!(charges(&state), Some(2));
     assert_eq!(
         state.world.item_stack(stones).map(|s| s.amount),
@@ -130,7 +130,7 @@ async fn the_priest_takes_the_fee_and_the_inn_rests_for_free() -> Result<(), Str
         "the fee was 100"
     );
 
-    state.hear_innkeeper(ann, "rest").await;
+    state.hear(ann, "rest").await;
     state.run_tick(0.05).await;
     assert_eq!(charges(&state), Some(2), "a day's rest first");
     state.tick += INN_REST_TICKS;
@@ -254,7 +254,7 @@ async fn the_priest_takes_an_essence_out_and_destroys_it() -> Result<(), String>
             .map_err(|e| e.to_string())
     };
     lines(&mut rx);
-    state.hear_priest(ann, "remove 0").await;
+    state.hear(ann, "remove 0").await;
     assert_eq!(lines(&mut rx), ["The priest finds no essence in you."]);
 
     let first = absorbed(&mut state)?;
@@ -275,13 +275,13 @@ async fn the_priest_takes_an_essence_out_and_destroys_it() -> Result<(), String>
     };
     assert!(state.ensure_builtin_type(crate::floor1::MAGIC_STONE));
     let few = give(&mut state, 99)?;
-    state.hear_priest(ann, "remove 0").await;
+    state.hear(ann, "remove 0").await;
     assert_eq!(
         lines(&mut rx),
         ["The temple asks 100 magic stones to take an essence out of you."]
     );
     let more = give(&mut state, 51)?;
-    state.hear_priest(ann, "Can you remove it?").await;
+    state.hear(ann, "Can you remove it?").await;
     assert_eq!(
         lines(&mut rx),
         [
@@ -289,7 +289,7 @@ async fn the_priest_takes_an_essence_out_and_destroys_it() -> Result<(), String>
              Say \"remove 0\" for the black essence of grade 9."
         ]
     );
-    state.hear_priest(ann, "remove 1").await;
+    state.hear(ann, "remove 1").await;
     assert_eq!(lines(&mut rx), ["You hold no essence in that slot."]);
     assert!(state.world.contains(first), "nothing is lost so far");
     let carried = |state: &ShardState| -> u32 {
@@ -301,7 +301,7 @@ async fn the_priest_takes_an_essence_out_and_destroys_it() -> Result<(), String>
     };
     assert_eq!(carried(&state), 150);
 
-    state.hear_priest(ann, "remove 0").await;
+    state.hear(ann, "remove 0").await;
     assert_eq!(
         lines(&mut rx),
         ["You pay 100 magic stones. The black essence of grade 9 leaves you and is destroyed."]
@@ -321,14 +321,14 @@ async fn the_priest_takes_an_essence_out_and_destroys_it() -> Result<(), String>
     // Its place is free again, and taking the next one out costs twice as much.
     let second = absorbed(&mut state)?;
     give(&mut state, 100)?;
-    state.hear_priest(ann, "remove 0").await;
+    state.hear(ann, "remove 0").await;
     assert_eq!(
         lines(&mut rx),
         ["The temple asks 200 magic stones to take an essence out of you."]
     );
     assert!(state.world.contains(second));
     give(&mut state, 50)?;
-    state.hear_priest(ann, "remove 0").await;
+    state.hear(ann, "remove 0").await;
     assert_eq!(progress(&state)?.essences_removed, 2);
     assert!(!state.world.contains(second));
     state.run_tick(0.05).await;

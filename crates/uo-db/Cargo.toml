@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "ECSR-native relational graph persistence (SQLite WAL) for notatree-uo"
+description = "ECSR-native relational graph persistence (SQLite WAL) for dss"
 
 [dependencies]
 rusqlite.workspace = true

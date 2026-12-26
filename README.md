@@ -1,4 +1,4 @@
-# notatree-uo
+# dss
 
 A modular **Ultima Online** server emulator built in **Rust + Flecs v4 (`flecs_ecs`)** for custom RPG shards, designed around **ECSR ("Not-a-Tree" Entity-Component-System-Relationships)** instead of legacy OOP inheritance hierarchies, played with the project's own client, [`dss-client`](https://github.com/ds-shard/dss-client) (Godot Ultima Online with this shard's features).
 
@@ -120,8 +120,8 @@ printf '{"cmd":"observe"}\n{"cmd":"quit"}\n' | anima-bridge 127.0.0.1 2593 anima
 ANIMA_MONITOR_PORT=8080 anima-agent 127.0.0.1 2593 animatest animatest
 
 # dss-client: a prompt that drives the running client, from its checkout
-# (accounts and client data: docs/notatree/client.md there)
-cli/notatree --headless
+# (accounts and client data: docs/dss/client.md there)
+cli/dss --headless
 ```
 
 ## Agent-First Engineering Governance
