@@ -105,10 +105,20 @@ pub struct ShardConfig {
     /// timetable lasts before the shard's tick leaps to the end of it (`hurry.rs`). `None` by
     /// default: a cycle takes its two hours. Needs [`Self::labyrinth`].
     pub labyrinth_hurry: Option<u16>,
-    /// A test aid for testers: everyone who goes down to the first floor arrives around this tile
-    /// of it, in every cycle, instead of a drawn one. `None` by default, and a cycle in which
-    /// nobody can stand on it, or a tile off the cavern, draws as ever.
-    pub labyrinth_landing: Option<(u16, u16)>,
+    /// A test aid for testers and load runs: where everyone who goes down to the first floor
+    /// arrives, in every cycle, instead of on a drawn tile. `None` by default, and a cycle in
+    /// which nobody can stand there, or a tile off the cavern, draws as ever.
+    pub labyrinth_landing: Option<Landing>,
+}
+
+/// Where [`ShardConfig::labyrinth_landing`] takes those who go down to the first floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Landing {
+    /// Everyone around this tile.
+    Tile(u16, u16),
+    /// Each party in one of the creatures' nests, shared out among them all, so that a crowd
+    /// wakes the floor and fights at once.
+    Nests,
 }
 
 /// The plaza tiles where each cycle's portals stand (RFC-0033 §2.2).

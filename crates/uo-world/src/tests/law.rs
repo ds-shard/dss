@@ -1115,10 +1115,7 @@ async fn evidence_offered_in_a_trade_is_refused_with_its_seal_whole() -> Result<
         );
         assert!(!state.law.is_charged(accused, state.tick), "{in_bag}");
         assert!(
-            said(
-                &shown,
-                "You cannot use that while it is offered in a trade."
-            ),
+            said(&shown, "Não dá para usar isso enquanto estiver na troca."),
             "in a bag: {in_bag}: {shown:?}"
         );
 

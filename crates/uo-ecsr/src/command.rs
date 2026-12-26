@@ -541,6 +541,17 @@ pub enum GameCommand {
         /// Soul power points requested (capped at `soul_power_max`).
         amount: u16,
     },
+    /// `explorer` begins to rest by an innkeeper, or its rest ends (RFC-0033 §6.2): it is over or
+    /// was broken off. A rest is world state, so a restart finds it as it was; how long one takes
+    /// and where are the shard's rules. Logging out pauses it and logging in goes on with it. To
+    /// begin is refused for whoever cannot act, is no explorer, holds every knockout charge or is
+    /// resting already; to end, for whoever is not resting.
+    SetResting {
+        /// Who rests.
+        explorer: Serial,
+        /// Whether it begins or ends.
+        resting: bool,
+    },
     /// `mobile` falls (RFC-0033 §6.1): with a knockout charge left it spends one and lies
     /// `Downed` until `wake_tick` (the shard's rule: now + [`DOWNED_TICKS`]); with none it dies
     /// for good, `attacker` recorded as its killer. Refused for a ghost, a mobile already down
@@ -1668,7 +1679,8 @@ impl GameCommand {
             Self::RecordFirstKill { explorer, .. }
             | Self::CountSpeciesKill { explorer, .. }
             | Self::AwardAchievement { explorer, .. }
-            | Self::RestoreSoulPower { explorer, .. } => Some(*explorer),
+            | Self::RestoreSoulPower { explorer, .. }
+            | Self::SetResting { explorer, .. } => Some(*explorer),
         }
     }
 }

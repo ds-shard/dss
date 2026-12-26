@@ -1,0 +1,7 @@
+# Rafdonia and the Labyrinth's floors as a real shard grows them, walls and all, on tile data made
+# up in memory: a load run has no client files. Revisions before these keys refuse the file.
+stand_in_land = true
+
+# Everyone who goes down arrives in a nest, some hundred tiles short of where a player would and
+# spread over all sixteen. The Labyrinth's clock is the real one: no `labyrinth_hurry`.
+labyrinth_landing = "nests"

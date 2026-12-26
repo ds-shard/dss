@@ -971,7 +971,8 @@ pub(super) fn decode_command(
         | CommandKind::CountSpeciesKill
         | CommandKind::AwardAchievement
         | CommandKind::EnlistExplorer
-        | CommandKind::RestoreSoulPower) => explorers::decode(kind, payload, context)?,
+        | CommandKind::RestoreSoulPower
+        | CommandKind::SetResting) => explorers::decode(kind, payload, context)?,
         kind @ (CommandKind::StartLabyrinthCycle
         | CommandKind::SetPortalState
         | CommandKind::EnterPortal

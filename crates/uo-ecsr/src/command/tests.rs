@@ -176,6 +176,13 @@ fn actor_is_the_mobile_that_acts() {
             mobile,
         ),
         (
+            GameCommand::SetResting {
+                explorer: mobile,
+                resting: true,
+            },
+            mobile,
+        ),
+        (
             GameCommand::CountSpeciesKill {
                 explorer: mobile,
                 species_prefab: "Goblin".to_string(),

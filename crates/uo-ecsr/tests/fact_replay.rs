@@ -557,7 +557,14 @@ fn step(
             // (RFC-0033): components and non-fragmenting pairs to prefabs.
             let now = u64::try_from(rng.below(4_000)).unwrap_or(0);
             let species = rng.pick(&["Human", "IronLongsword", "NoSuchPrefab"]);
-            match rng.below(9) {
+            match rng.below(11) {
+                // A rest at an inn: only a tired explorer begins one, logging out pauses it.
+                9 => w.begin_rest(mobile, now).is_ok(),
+                10 => match rng.below(3) {
+                    0 => matches!(w.pause_rest(mobile, now), Ok(true)),
+                    1 => matches!(w.resume_rest(mobile, now), Ok(true)),
+                    _ => w.end_rest(mobile).is_ok(),
+                },
                 7 => w.enlist_explorer(mobile).is_ok(),
                 8 => {
                     let amount = rng.pick(&[0u16, 5, 20]);

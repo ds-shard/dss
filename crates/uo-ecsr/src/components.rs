@@ -1609,6 +1609,26 @@ pub struct Downed {
     pub wake_tick: u64,
 }
 
+/// A rest being taken by an innkeeper (RFC-0033 §6.2). Only the time in the world counts: whoever
+/// logs out, by itself or because the shard stopped, keeps what it rested and goes on from there.
+/// Instance-only.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InnRest {
+    /// Ticks rested before `since_tick`.
+    pub rested_ticks: u64,
+    /// Since when it rests again, or `None` while it is logged out.
+    pub since_tick: Option<u64>,
+}
+
+impl InnRest {
+    /// Ticks rested in all by tick `now`.
+    #[must_use]
+    pub fn rested_by(self, now: u64) -> u64 {
+        let running = self.since_tick.map_or(0, |since| now.saturating_sub(since));
+        self.rested_ticks.saturating_add(running)
+    }
+}
+
 /// What is left of an explorer of an account that died for good (RFC-0033 §6.3), on an entity of
 /// its own: it outlives the character, whose slot its player may free. Its `(FirstKill, species)`
 /// pairs are the species that explorer had killed. Nothing changes one once written.

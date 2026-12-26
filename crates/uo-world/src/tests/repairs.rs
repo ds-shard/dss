@@ -15,9 +15,7 @@ async fn asks(
 ) -> Vec<String> {
     let session = SessionId(1);
     while rx.try_recv().is_ok() {}
-    state
-        .hear_blacksmith(session, ann, "Repair this, please")
-        .await;
+    state.hear(ann, "Repair this, please").await;
     let mut packets = portals::sent(rx);
     let cursor = packets.iter().find_map(|(_, packet)| match packet {
         ServerPacket::TargetCursor { cursor, .. } => Some(*cursor),

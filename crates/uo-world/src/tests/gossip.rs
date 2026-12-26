@@ -273,12 +273,12 @@ async fn news_are_told_to_who_asks_however_old() -> Result<(), String> {
     assert!(heard(&mut rx, session).is_empty());
     let told = (baker, "I saw Ann murder Bob!".to_string());
     for words in ["novidades?", "Any news?"] {
-        state.hear_news(eve, words).await;
+        state.hear(eve, words).await;
         assert_eq!(heard(&mut rx, session), std::slice::from_ref(&told));
     }
-    state.hear_news(eve, "renewed").await;
+    state.hear(eve, "renewed").await;
     put(&mut state, eve, Point3D::new(PLAZA.x + 5, PLAZA.y, PLAZA.z))?;
-    state.hear_news(eve, "news").await;
+    state.hear(eve, "news").await;
     assert!(heard(&mut rx, session).is_empty(), "nobody asked, or near");
     Ok(())
 }
@@ -470,7 +470,7 @@ async fn a_plaza_full_of_slander_goes_on() -> Result<(), String> {
             while rx.try_recv().is_ok() {}
         }
         let start = std::time::Instant::now();
-        state.hear_news(people[60], "news").await;
+        state.hear(people[60], "news").await;
         let news = start.elapsed();
         let start = std::time::Instant::now();
         let shop = state.shuns(hearers[1], people[60]);

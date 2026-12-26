@@ -269,6 +269,7 @@ fn every_component_variant_keeps_its_pinned_json_shape() {
             "Permadead",
             "Epitaph",
             "ExecuteCooldown",
+            "InnRest",
             "LabyrinthCycle",
             "PortalGate",
             "FloorRule",

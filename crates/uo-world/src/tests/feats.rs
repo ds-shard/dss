@@ -100,7 +100,7 @@ async fn an_explorer_learns_dies_and_leaves_what_it_knew_to_the_next() -> Result
     both_below(&mut state, ann, bob)?;
     sent(&mut rx);
     slays(&mut state, ann, "a goblin").await?;
-    let learned = "You learn how a goblin fights and dies. (+1 experience)";
+    let learned = "Você aprende como a goblin luta e morre. (+1 de experiência)";
     assert!(told(&mut rx, ANN).contains(&learned.to_string()));
     slays(&mut state, ann, "a goblin").await?;
     assert_eq!(told(&mut rx, ANN), [""; 0], "the second teaches nothing");
@@ -119,8 +119,8 @@ async fn an_explorer_learns_dies_and_leaves_what_it_knew_to_the_next() -> Result
     sent(&mut rx);
     expel(&mut state).await?;
     let back = told(&mut rx, ANN);
-    let feat = "You came back from the Labyrinth. (+2 experience)";
-    let level = "You are now level 2: you can hold 2 essences, and up to 20 soul power.";
+    let feat = "Você voltou do Labirinto. (+2 de experiência)";
+    let level = "Você chegou ao nível 2: pode ter 2 essências e até 20 de poder da alma.";
     assert!(
         back.ends_with(&[feat.to_string(), level.to_string()]),
         "{back:?}"
@@ -249,7 +249,7 @@ async fn the_castellan_and_a_tenth_kill_are_worth_experience() -> Result<(), Str
     }
     sent(&mut rx);
     slays(&mut state, ann, "a gnome").await?;
-    let tenth = "You have killed a gnome 10 times. (+1 experience)";
+    let tenth = "Você já matou a gnome 10 vezes. (+1 de experiência)";
     assert!(told(&mut rx, ANN).contains(&tenth.to_string()));
     let xp = |state: &ShardState| state.world.explorer_progress(ann).map(|p| p.xp).ok();
     assert_eq!(xp(&state), Some(2));
@@ -340,7 +340,7 @@ async fn a_kill_counts_for_the_party_that_fought() -> Result<(), String> {
     let essence = "Essence_Goblin_Green";
     assert_eq!(kills(&state, essence), [Some(1), Some(1), Some(0), Some(0)]);
     assert_eq!(xp(&state), [Some(1), Some(1), Some(0), Some(0)]);
-    let learned = "You learn how a goblin fights and dies. (+1 experience)";
+    let learned = "Você aprende como a goblin luta e morre. (+1 de experiência)";
     let heard = sent(&mut rx).into_iter().filter(|(_, packet)| {
         matches!(packet, ServerPacket::UnicodeMessage { text, .. } if text == learned)
     });
@@ -413,4 +413,23 @@ async fn the_chronicler_records_an_epitaph() -> Result<(), String> {
     assert!(body.contains(said), "{body}");
     drop(state);
     std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
+}
+
+/// Portuguese asks for the same pages as English, with or without its accents.
+#[tokio::test]
+async fn the_pages_are_asked_for_in_portuguese() -> Result<(), String> {
+    for (portuguese, english) in [
+        ("[progresso", "[progress"),
+        ("[Bestiário", "[bestiary"),
+        ("[epitáfios", "[epitaphs"),
+        ("[labirinto", "[labyrinth"),
+        ("[boatos", "[tales"),
+    ] {
+        let (mut state, mut rx, _, _) = plaza().await?;
+        let said = types(&mut state, &mut rx, ANN, portuguese).await;
+        assert!(!said.is_empty(), "{portuguese}");
+        let same = types(&mut state, &mut rx, ANN, english).await;
+        assert_eq!(said, same, "{portuguese}");
+    }
+    Ok(())
 }

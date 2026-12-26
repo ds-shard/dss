@@ -178,7 +178,7 @@ async fn a_save() -> Result<(WorldSnapshot, u64, Serial), String> {
     for (item_type, graphic, _) in BOTTLES {
         into_the_pack(item_type, graphic, 1)?;
     }
-    state.hear_monument(ann, "offer").await;
+    state.hear(ann, "offer").await;
     assert_eq!(state.world.portals_of(PortalKind::Rift).len(), 1);
     state.serial_to_session.clear();
     state.session_to_serial.clear();

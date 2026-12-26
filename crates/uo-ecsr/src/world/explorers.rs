@@ -88,6 +88,12 @@ pub enum DungeonRefusal {
     /// The mobile is already an explorer.
     #[error("{0} is already an explorer")]
     AlreadyExplorer(Serial),
+    /// The explorer is resting at an inn already.
+    #[error("{0} is resting already")]
+    AlreadyResting(Serial),
+    /// The mobile is not resting at an inn.
+    #[error("{0} is not resting")]
+    NotResting(Serial),
     /// The mobile is not an explorer.
     #[error("{0} is not an explorer")]
     NotAnExplorer(Serial),
@@ -775,11 +781,12 @@ impl EcsrWorld {
     /// What the explorer queries say about `serial`, for [`Self::query_view`].
     pub(super) fn explorer_view(&self, serial: Serial) -> String {
         format!(
-            "explorer {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {}",
+            "explorer {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {}",
             self.explorer_progress(serial).ok(),
             self.downed(serial),
             self.permadead(serial),
             self.execute_cooldown(serial),
+            self.inn_rest(serial),
             self.first_kills(serial).ok(),
             self.species_known_to(serial),
             self.species_kill_counts(serial).ok(),

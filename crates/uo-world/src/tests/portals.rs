@@ -5,7 +5,7 @@
 use super::*;
 use crate::cavern;
 use crate::command::CommandRules;
-use crate::config::LabyrinthPlaza;
+use crate::config::{LabyrinthPlaza, Landing};
 use crate::floor1::FLOOR1_HOME;
 use crate::replay::replay;
 
@@ -403,7 +403,7 @@ async fn a_tester_says_where_everyone_lands() -> Result<(), String> {
     let (mut state, _rx, ann, bob) = plaza().await?;
     let drawn = state.landing(7, ann);
     let asked = Point3D::new(drawn.x + 100, drawn.y, drawn.z);
-    state.config.labyrinth_landing = Some((asked.x, asked.y));
+    state.config.labyrinth_landing = Some(Landing::Tile(asked.x, asked.y));
     for (cycle, who) in [(7, ann), (7, bob), (8, ann)] {
         assert_eq!(state.landing(cycle, who), asked);
     }
@@ -415,7 +415,7 @@ async fn a_tester_says_where_everyone_lands() -> Result<(), String> {
     };
     run(&mut state, raise)?;
     assert_eq!(state.landing(7, ann), drawn, "drawn as ever");
-    state.config.labyrinth_landing = Some((2328, 1016));
+    state.config.labyrinth_landing = Some(Landing::Tile(2328, 1016));
     assert_eq!(state.landing(7, ann), drawn, "past the cavern's edge");
     Ok(())
 }
@@ -764,8 +764,8 @@ async fn stones_paid_leave_the_payers_screen() -> Result<(), String> {
         }
         sent(&mut rx);
         match word {
-            "recover" => state.hear_priest(ann, word).await,
-            _ => state.hear_collector(ann, word).await,
+            "recover" => state.hear(ann, word).await,
+            _ => state.hear(ann, word).await,
         }
         assert!(!state.world.contains(piles[0]), "{word}: 100 of 110 paid");
         let shown = sent(&mut rx);

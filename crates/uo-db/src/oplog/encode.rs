@@ -741,7 +741,8 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::CountSpeciesKill { .. }
         | GameCommand::AwardAchievement { .. }
         | GameCommand::EnlistExplorer { .. }
-        | GameCommand::RestoreSoulPower { .. }) => explorers::encode(command, result),
+        | GameCommand::RestoreSoulPower { .. }
+        | GameCommand::SetResting { .. }) => explorers::encode(command, result),
         command @ (GameCommand::SpawnMirrorSpirit { .. }
         | GameCommand::EntangleEntities { .. }
         | GameCommand::SeverEntanglement { .. }

@@ -19,6 +19,11 @@ port = 2593
 # command line does the same. Default 24301.
 # rafdonia_seed = 24301
 
+# Grow that same land without client files, on tile data made up in memory, a test aid for load
+# runs: walls stop steps and sight, but what else a tile does is only roughly right. Never set it
+# on a shard people play. Off by default.
+# stand_in_land = true
+
 # Map edits made in GUO's editor: the folder of its world project, laid over the land above at
 # boot and only read. `--map-edits <dir>` does the same ("Edit the map by hand" in README.md).
 # map_edits = "rafdonia-edits"
@@ -68,7 +73,8 @@ port = 2593
 # Never set it on a shard people play. Off by default.
 # labyrinth_hurry = 300
 # Everyone who goes down arrives around this tile of the first floor, in every cycle, instead of a
-# drawn one. A test aid too: never set it on a shard people play. Off by default.
+# drawn one. With "nests", each party arrives in one of the creatures' nests instead, shared out
+# among all of them. A test aid too: never set it on a shard people play. Off by default.
 # labyrinth_landing = [1024, 1024]
 
 # What follows adds to what the island has of its own: its townsfolk, its herds and the creatures

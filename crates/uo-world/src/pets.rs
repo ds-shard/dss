@@ -26,6 +26,7 @@ use uo_types::{Facet, Point3D, Serial};
 use crate::creatures::{self, Step};
 use crate::targeting::{Picked, Purpose};
 use crate::threat::threat_of;
+use crate::words;
 use crate::{combat, state::ShardState};
 
 /// How near, in tiles, a pet stays to the one it follows.
@@ -87,61 +88,91 @@ pub(crate) fn guard_attacks(world: &EcsrWorld) -> Vec<(Serial, Serial)> {
 /// What a master's speech asks of its pets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Spoken {
-    /// `follow me`, `come`.
+    /// "me siga", "venha", "follow me", "come".
     FollowMe,
-    /// `follow`: whom is asked with a target.
+    /// "siga", "follow": whom is asked with a target.
     Follow,
-    /// `guard`, `guard me`.
+    /// "proteja", "me proteja", "guard".
     Guard,
-    /// `kill`, `attack`: whom is asked with a target.
+    /// "ataque", "mate", "kill": whom is asked with a target.
     Attack,
-    /// `stay`.
+    /// "fique", "stay".
     Stay,
-    /// `stop`.
+    /// "pare", "stop".
     Stop,
-    /// `release` (only to a pet by name).
+    /// "fique livre", "release" (only to a pet by name).
     Release,
 }
 
-/// The order phrases, longest first so `follow me` wins over `follow`.
-const PHRASES: [(&str, Spoken); 10] = [
-    ("follow me", Spoken::FollowMe),
-    ("guard me", Spoken::Guard),
-    ("release", Spoken::Release),
-    ("follow", Spoken::Follow),
-    ("attack", Spoken::Attack),
-    ("guard", Spoken::Guard),
-    ("come", Spoken::FollowMe),
-    ("kill", Spoken::Attack),
-    ("stay", Spoken::Stay),
-    ("stop", Spoken::Stop),
+/// The order phrases as [`words::plain`] writes them: to one pet and to all of them.
+const PHRASES: &[(Spoken, &[&str])] = &[
+    (
+        Spoken::FollowMe,
+        &[
+            "me siga",
+            "me sigam",
+            "siga-me",
+            "sigam-me",
+            "vem",
+            "venha",
+            "venham",
+            "follow me",
+            "come",
+        ],
+    ),
+    (Spoken::Follow, &["siga", "sigam", "follow"]),
+    (
+        Spoken::Guard,
+        &[
+            "me proteja",
+            "me protejam",
+            "proteja",
+            "protejam",
+            "me guarde",
+            "me guardem",
+            "guarde",
+            "guardem",
+            "guard me",
+            "guard",
+        ],
+    ),
+    (
+        Spoken::Attack,
+        &[
+            "ataca", "ataque", "ataquem", "mata", "mate", "matem", "attack", "kill",
+        ],
+    ),
+    (Spoken::Stay, &["fica", "fique", "fiquem", "stay"]),
+    (Spoken::Stop, &["pare", "parem", "stop"]),
+    (Spoken::Release, &["fique livre", "fica livre", "release"]),
 ];
 
-/// Reads an order from speech: `None` for every pet (`all ...`) or the name it starts with,
-/// lowercase, and the order. Anything else is no order.
+/// Reads an order from speech: `None` for every pet (`todos ...`) or the name it starts with, as
+/// [`words::plain`] writes it, and the order. Anything else is no order.
 pub(crate) fn parse_order(text: &str) -> Option<(Option<String>, Spoken)> {
-    let said = text.trim().to_ascii_lowercase();
-    let (head, spoken) = PHRASES.iter().find_map(|&(phrase, spoken)| {
-        let head = said.strip_suffix(phrase)?;
-        (head.is_empty() || head.ends_with(' ')).then(|| (head.trim(), spoken))
-    })?;
-    match head {
+    let said = words::plain(text.trim());
+    // The longest phrase wins: "me siga" over "siga".
+    let (_, head, spoken) = PHRASES
+        .iter()
+        .flat_map(|&(spoken, phrases)| phrases.iter().map(move |&phrase| (phrase, spoken)))
+        .filter_map(|(phrase, spoken)| {
+            let head = said.strip_suffix(phrase)?;
+            (head.is_empty() || head.ends_with(' ')).then_some((phrase.len(), head, spoken))
+        })
+        .max_by_key(|&(length, _, _)| length)?;
+    // "Rex, venha" calls Rex.
+    match head.trim_end_matches([' ', ',']) {
         "" => None,
-        "all" if spoken != Spoken::Release => Some((None, spoken)),
-        "all" => None,
+        "todos" | "todas" | "all" => (spoken != Spoken::Release).then_some((None, spoken)),
         name => Some((Some(name.to_string()), spoken)),
     }
 }
 
-/// Whether the pet called `name` answers to `called` (lowercase): its whole name, or its name
-/// without a leading `a ` or `an `.
+/// Whether the pet called `name` answers to `called` (as [`words::plain`] writes it): its whole
+/// name, or its name without the article it starts with.
 pub(crate) fn answers_to(name: &str, called: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    let bare = name
-        .strip_prefix("a ")
-        .or_else(|| name.strip_prefix("an "))
-        .unwrap_or(&name);
-    name == called || bare == called
+    let name = words::plain(name);
+    name == called || words::without_article(&name) == words::without_article(called)
 }
 
 /// The pet planner: when each walking pet steps next, by serial.
@@ -314,16 +345,16 @@ impl ShardState {
             .collect()
     }
 
-    /// `master` said `text` (RFC-0032 §3): an order its pets in earshot obey, at once or once
-    /// it picks a target.
-    pub(crate) async fn hear_pets(&mut self, session: SessionId, master: Serial, text: &str) {
-        if self.world.dead(master).is_some() {
-            return;
-        }
-        let Some((name, spoken)) = parse_order(text) else {
-            return;
-        };
-        let pets = self.pets_hearing(master, name.as_deref());
+    /// `master` orders `pets` (RFC-0032 §3), which obey at once or once it picks a target. It told
+    /// `one` of them, or all in earshot.
+    pub(crate) async fn order_pets(
+        &mut self,
+        session: SessionId,
+        master: Serial,
+        pets: Vec<Serial>,
+        one: bool,
+        spoken: Spoken,
+    ) {
         let Some(&first) = pets.first() else {
             return;
         };
@@ -345,7 +376,7 @@ impl ShardState {
             }
             Spoken::Follow | Spoken::Attack => {
                 let attack = spoken == Spoken::Attack;
-                let pet = name.is_some().then_some(first);
+                let pet = one.then_some(first);
                 let flags = if attack {
                     TargetFlags::Harmful
                 } else {
@@ -536,6 +567,31 @@ mod tests {
 
     #[test]
     fn speech_orders_name_all_pets_or_one_by_name() {
+        for (text, spoken) in [
+            ("Todos me sigam", Spoken::FollowMe),
+            ("todos venham", Spoken::FollowMe),
+            ("todos sigam", Spoken::Follow),
+            ("todas me protejam", Spoken::Guard),
+            ("todos ataquem", Spoken::Attack),
+            ("todos fiquem", Spoken::Stay),
+            ("todos parem", Spoken::Stop),
+        ] {
+            assert_eq!(parse_order(text), Some((None, spoken)), "{text}");
+        }
+        assert_eq!(
+            parse_order("Trovão me siga"),
+            Some((Some("trovao".to_string()), Spoken::FollowMe))
+        );
+        assert_eq!(
+            parse_order("Rex, fique livre"),
+            Some((Some("rex".to_string()), Spoken::Release)),
+            "the longest phrase wins"
+        );
+        assert_eq!(parse_order("todos vão embora"), None);
+        assert_eq!(parse_order("todos fiquem livres"), None);
+        assert!(answers_to("Trovão", "trovao"));
+        assert!(answers_to("um cavalo", "cavalo"));
+        assert!(answers_to("uma lhama de carga", "lhama de carga"));
         assert_eq!(parse_order("all follow me"), Some((None, Spoken::FollowMe)));
         assert_eq!(parse_order("All Come"), Some((None, Spoken::FollowMe)));
         assert_eq!(parse_order("all follow"), Some((None, Spoken::Follow)));

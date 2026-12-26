@@ -9,12 +9,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, timeout};
-use uo_world::{DEFAULT_SPAWN_POS, MetricsLine};
+use uo_world::{DEFAULT_SPAWN_POS, LifeMetrics, MetricsLine};
 
 use crate::bot::{BotEvent, BotOutcome, BotPlan, BotStats, Phase, home_of, loopback_for, run_bot};
 use crate::procstat::{ProcReader, clock_ticks_per_second};
 use crate::report::{
-    MetricSet, REPORT_SCHEMA, RunReport, put_bots, put_crossings, put_process, put_shard,
+    MetricSet, REPORT_SCHEMA, RunReport, put_bots, put_crossings, put_life, put_process, put_shard,
 };
 use crate::scenario::Scenario;
 
@@ -109,7 +109,7 @@ async fn start_server(options: &RunOptions, dir: &Path, port: u16) -> Result<Chi
     let mut command = Command::new(server);
     command
         .current_dir(dir)
-        .args(["--ip", "127.0.0.1", "--port", &port.to_string(), "--flat"])
+        .args(["--ip", "127.0.0.1", "--port", &port.to_string()])
         .env(METRICS_FILE_ENV, dir.join("metrics.jsonl"))
         .env(
             "RUST_LOG",
@@ -119,6 +119,9 @@ async fn start_server(options: &RunOptions, dir: &Path, port: u16) -> Result<Chi
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(log_err))
         .kill_on_drop(true);
+    if !options.scenario.server.land {
+        command.arg("--flat");
+    }
     if let Some(config) = &options.scenario.server.config {
         let config = std::fs::canonicalize(config)
             .map_err(|e| format!("server config {}: {e}", config.display()))?;
@@ -244,6 +247,7 @@ async fn run_in(options: &RunOptions, dir: &Path) -> Result<RunReport, String> {
             home: home_of(index, load.bots, load.spread, spawn),
             load,
             portals: scenario.portals,
+            hunt: scenario.hunt,
         };
         bots.push(tokio::spawn(run_bot(
             plan,
@@ -289,6 +293,7 @@ async fn run_in(options: &RunOptions, dir: &Path) -> Result<RunReport, String> {
             log_tail(dir)
         ));
     }
+    let _ = phase_tx.send(Phase::Descend);
     sleep(scenario.run.warmup()).await;
 
     // The measured window.
@@ -348,10 +353,12 @@ async fn run_in(options: &RunOptions, dir: &Path) -> Result<RunReport, String> {
             ticks_per_second,
         );
     }
+    let mut fighting = None;
     match shard_window(&dir.join("metrics.jsonl"), window_start_ms, window_end_ms) {
-        Ok((start, end)) => {
+        Ok(ShardWindow { start, end, lives }) => {
             let span = as_secs(end.unix_ms.saturating_sub(start.unix_ms));
             put_shard(&mut set, &start.metrics, &end.metrics, span.max(0.001));
+            fighting = put_life(&mut set, &lives);
         }
         Err(why) => notes.push(format!("shard metrics missing: {why}")),
     }
@@ -360,6 +367,10 @@ async fn run_in(options: &RunOptions, dir: &Path) -> Result<RunReport, String> {
         put_crossings(&mut set, &stats);
         portals.shortfall(stats.blue_crossings, stats.red_crossings)
     });
+    let asleep = scenario
+        .hunt
+        .and_then(|hunt| hunt.shortfall(stats.hunters, load.bots, fighting));
+    let shortfall = shortfall.or(asleep);
 
     // Less load can look faster: a run that measured fewer bots, or bots still travelling,
     // is kept for reading but left out of comparisons.
@@ -415,14 +426,19 @@ fn as_secs(ms: u64) -> f64 {
     ms as f64 / 1_000.0
 }
 
-/// The two snapshots in a metrics file that best bracket the window from `start_ms` to
-/// `end_ms`: the last written at or before the start (or the first after it) and the last
-/// written by the end.
-fn shard_window(
-    path: &Path,
-    start_ms: u64,
-    end_ms: u64,
-) -> Result<(MetricsLine, MetricsLine), String> {
+/// What a metrics file tells of the measured window.
+#[derive(Debug)]
+struct ShardWindow {
+    /// The two snapshots that best bracket it: the last written at or before its start (or the
+    /// first after it) and the last written by its end.
+    start: MetricsLine,
+    end: MetricsLine,
+    /// Who was up and fighting, in every snapshot after the first up to the last.
+    lives: Vec<LifeMetrics>,
+}
+
+/// The window from `start_ms` to `end_ms` as the metrics file at `path` tells it.
+fn shard_window(path: &Path, start_ms: u64, end_ms: u64) -> Result<ShardWindow, String> {
     let text = std::fs::read_to_string(path).map_err(|e| {
         format!("{e} (a server older than RFC-0022 does not write {METRICS_FILE_ENV})")
     })?;
@@ -442,16 +458,25 @@ fn shard_window(
         .rev()
         .find(|l| l.unix_ms <= end_ms && l.unix_ms > start.unix_ms)
         .ok_or("no snapshot was written during the window")?;
-    Ok((start.clone(), end.clone()))
+    let inside = |line: &&MetricsLine| line.unix_ms > start.unix_ms && line.unix_ms <= end.unix_ms;
+    let lives = lines.iter().filter(inside);
+    Ok(ShardWindow {
+        start: start.clone(),
+        end: end.clone(),
+        lives: lives.filter_map(|line| line.metrics.life).collect(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use uo_types::{Facet, Point3D};
-    use uo_world::{LabyrinthPlaza, ShardConfig, ShardMetrics, spawn_shard};
+    use uo_world::{
+        LabyrinthPlaza, Landing, ShardConfig, ShardMetrics, play_rafdonia_plaza, spawn_shard,
+        stand_in_rafdonia,
+    };
 
-    use crate::scenario::{LoadSection, PortalSection};
+    use crate::scenario::{HuntSection, LoadSection, PortalSection};
 
     #[test]
     fn the_window_is_bracketed_by_snapshots() -> Result<(), String> {
@@ -460,6 +485,10 @@ mod tests {
         let line = |unix_ms, ticks_run| {
             let metrics = ShardMetrics {
                 ticks_run,
+                life: Some(LifeMetrics {
+                    creatures_fighting: ticks_run,
+                    ..LifeMetrics::default()
+                }),
                 ..ShardMetrics::default()
             };
             serde_json::to_string(&MetricsLine { unix_ms, metrics }).unwrap_or_default()
@@ -472,10 +501,18 @@ mod tests {
         ]
         .join("\n");
         std::fs::write(&path, text).map_err(|e| e.to_string())?;
-        let (start, end) = shard_window(&path, 1_500, 3_100)?;
-        assert_eq!((start.unix_ms, end.unix_ms), (1_000, 3_000));
-        let (start, _) = shard_window(&path, 500, 3_100)?;
-        assert_eq!(start.unix_ms, 1_000);
+        let window = shard_window(&path, 1_500, 3_100)?;
+        let (start, end) = (window.start.unix_ms, window.end.unix_ms);
+        assert_eq!((start, end), (1_000, 3_000));
+        let mut set = MetricSet::default();
+        assert_eq!(put_life(&mut set, &window.lives), Some(2.5));
+        assert_eq!(
+            set.0["shard.life.creatures_fighting.min"].value, 2.0,
+            "the one before the window is left out"
+        );
+        assert_eq!(put_life(&mut set, &[]), None);
+        let window = shard_window(&path, 500, 3_100)?;
+        assert_eq!(window.start.unix_ms, 1_000);
         assert!(shard_window(&path, 9_500, 9_600).is_err());
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
@@ -489,6 +526,18 @@ mod tests {
         portals: Option<PortalSection>,
         window: Duration,
     ) -> Result<BotStats, String> {
+        let (stats, _) = drive_to(config, load, (portals, None), window).await?;
+        Ok(stats)
+    }
+
+    /// [`drive`], on a hunt too, which gets two seconds to go down. Returns also who was up and
+    /// fighting as the window closed.
+    async fn drive_to(
+        config: ShardConfig,
+        load: LoadSection,
+        (portals, hunt): (Option<PortalSection>, Option<HuntSection>),
+        window: Duration,
+    ) -> Result<(BotStats, LifeMetrics), String> {
         let shard = spawn_shard(config)
             .await
             .map_err(|e| format!("spawn_shard: {e}"))?;
@@ -505,6 +554,7 @@ mod tests {
                 home: home_of(index, load.bots, load.spread, spawn),
                 load,
                 portals,
+                hunt,
             };
             bots.push(tokio::spawn(run_bot(
                 plan,
@@ -521,8 +571,13 @@ mod tests {
             roll.apply(event);
         }
         assert_eq!(roll.home, load.bots, "{roll:?}");
+        if hunt.is_some() {
+            phase_tx.send(Phase::Descend).map_err(|e| e.to_string())?;
+            sleep(Duration::from_secs(2)).await;
+        }
         phase_tx.send(Phase::Measure).map_err(|e| e.to_string())?;
         sleep(window).await;
+        let life = shard.metrics().borrow().life.unwrap_or_default();
         phase_tx.send(Phase::Stop).map_err(|e| e.to_string())?;
         let mut stats = BotStats::default();
         for bot in bots {
@@ -532,7 +587,7 @@ mod tests {
             stats.merge(&outcome.stats);
         }
         shard.shutdown_and_wait().await;
-        Ok(stats)
+        Ok((stats, life))
     }
 
     fn local_config() -> ShardConfig {
@@ -599,6 +654,45 @@ mod tests {
         assert_eq!(PORTALS.shortfall(blue, red), None, "{stats:?}");
         assert!(stats.expulsions > 0, "{stats:?}");
         assert!(stats.crossing_us.count() > 0, "{stats:?}");
+        Ok(())
+    }
+
+    /// Bots on the land the nests' scenario plays on wait on its plaza, go down through the Blue
+    /// portal, each into a nest, and wake what lives there and fight it.
+    #[tokio::test]
+    async fn hunting_bots_go_down_and_fight_in_the_nests() -> Result<(), String> {
+        let (terrain, island) = stand_in_rafdonia(24_301).map_err(|e| e.to_string())?;
+        let plaza = island.plaza();
+        let mut config = ShardConfig {
+            spawn: (Facet::Felucca, plaza),
+            terrain: Some(terrain),
+            rafdonia: Some(island),
+            live_map: true,
+            labyrinth_landing: Some(Landing::Nests),
+            ..local_config()
+        };
+        play_rafdonia_plaza(&mut config, plaza);
+        let hunt = HuntSection {
+            portal: (plaza.x - 3, plaza.y),
+            min_fighting: 1,
+        };
+        let load = LoadSection {
+            bots: 16,
+            wander: 40,
+            move_interval_ms: 100,
+            running: true,
+            ..QUICK_WALKERS
+        };
+        let window = Duration::from_secs(4);
+        let (stats, life) = drive_to(config, load, (None, Some(hunt)), window).await?;
+        assert_eq!(stats.hunters, 16, "{stats:?}");
+        assert!(life.creatures_awake > 0, "{life:?}");
+        assert!(life.creatures_fighting > 0, "{life:?}");
+        assert!(life.players_fighting > 0, "{life:?}");
+        assert!(
+            stats.rx_packets.contains_key(&0x40),
+            "they are sent the land"
+        );
         Ok(())
     }
 
