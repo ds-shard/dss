@@ -3,7 +3,7 @@
 # Every key is optional; CLI flags override these. Relative paths resolve against this file.
 
 # Shard name shown in the server list and welcome message.
-name = "NotATree UO"
+name = "DSS"
 
 # Listener address (use 0.0.0.0 to accept LAN clients).
 ip = "127.0.0.1"
@@ -296,7 +296,7 @@ port = 2593
 #: z = 0
 #: range = 1
 
-# A test shard for automated testers (notatree-cuo RFC-0002 §4). With a [test] table the shard
+# A test shard for automated testers (dss-client `testers/README.md`). With a [test] table the shard
 # binds only to loopback, starts on a fresh database (a new one under the temp dir when db_path
 # is not given; it refuses a db_path that exists), logs in only the accounts listed here and keeps
 # its whole op-log, so `uo-server --replay-from 0 --db-path <it>` can check the run afterwards.

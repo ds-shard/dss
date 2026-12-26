@@ -14,7 +14,7 @@
 #      `force_ask` (`cargo add/remove/update`, `gh pr merge/close`, `gh issue close`,
 #      `git worktree remove`, `git branch -D`).
 #
-# Opt out for one session: NOTATREE_AGENT_GUARDS=0.
+# Opt out for one session: DSS_AGENT_GUARDS=0.
 # Table tests:
 #   bash .agents/hooks/guard-git.test.sh
 #   bash .agents/hooks/test-guard-git.sh
@@ -97,7 +97,7 @@ ask_exit() {
   exit 0
 }
 
-[ "${NOTATREE_AGENT_GUARDS:-1}" = "0" ] && allow_exit
+[ "${DSS_AGENT_GUARDS:-1}" = "0" ] && allow_exit
 [ -z "$cmd" ] && allow_exit
 
 has() { printf '%s' "$cmd" | grep -Eq -- "$1"; }

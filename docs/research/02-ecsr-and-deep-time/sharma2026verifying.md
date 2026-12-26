@@ -26,7 +26,7 @@ reading: "pass 1 done (abstract)"
 - Property: the workload's assertions hold on every interleaving and failure; in testing, zero failing seeds.
 - Observable here: assertion failures per 10,000 seeds of a scenario run under `HeadlessShard`.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - A headless scenario that asserts its own invariants (no item in two containers, replay equals live) is a self-checking workload for the shard (RFC-0006 B3, B6).
 - The proof part targets Go; what carries over is writing the invariant as an executable workload, in the FoundationDB simulation style.
 - Found as a paper citing `zhou2021foundationdb` (OpenAlex forward citations, 2026-12-15).

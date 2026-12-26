@@ -75,7 +75,7 @@ impl Client {
                 .ok_or(format!("{facet:?} while on {map:?}"))
         };
         match live {
-            LiveMap::Shard(name) => assert_eq!(name, "NotATreeUO-maps"),
+            LiveMap::Shard(name) => assert_eq!(name, "DSS-maps"),
             LiveMap::Maps(maps) => {
                 assert_eq!(self.map, None, "before the world is there");
                 self.maps = maps.iter().map(|map| map.facet).collect();

@@ -83,7 +83,7 @@ pub struct ShardConfig {
     pub npcs: Vec<NpcSpawn>,
     /// Accounts and characters made at boot when missing; the characters through logged
     /// commands, so a replay from the boot checkpoint covers them (a test shard's testers,
-    /// notatree-cuo RFC-0002 §4). Needs [`Self::db_path`] when not empty.
+    /// dss-client `testers/README.md`). Needs [`Self::db_path`] when not empty.
     pub seed_accounts: Vec<SeedAccount>,
     /// The season and light the shard shows (RFC-0024 §2): summer and the clock by default.
     pub sky: SkyConfig,
@@ -135,7 +135,7 @@ pub struct LabyrinthPlaza {
 impl Default for ShardConfig {
     fn default() -> Self {
         Self {
-            shard_name: "NotATree UO".to_string(),
+            shard_name: "DSS".to_string(),
             net: NetConfig::default(),
             advertise_ip: None,
             tick_interval: Duration::from_millis(50),

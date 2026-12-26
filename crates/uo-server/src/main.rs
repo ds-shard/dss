@@ -1,4 +1,4 @@
-//! Thin CLI entrypoint for the `notatree-uo` Ultima Online shard server.
+//! Thin CLI entrypoint for the `dss` Ultima Online shard server.
 //!
 //! Settings are layered: built-in defaults, then a TOML config file, then CLI flags.
 //! The config file is `--config <file>` or, when present, `uo-server.toml` in the working
@@ -30,7 +30,7 @@ use uo_world::{
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const DEFAULT_PORT: u16 = 2593;
-const DEFAULT_SHARD_NAME: &str = "NotATree UO";
+const DEFAULT_SHARD_NAME: &str = "DSS";
 const DEFAULT_CONFIG_FILE: &str = "uo-server.toml";
 /// The island a shard grows when it is told no other.
 const DEFAULT_RAFDONIA_SEED: u64 = 24301;
@@ -90,7 +90,7 @@ struct FileConfig {
     /// `npcs`, checked by [`FileConfig::parse`].
     #[serde(skip)]
     npc_spawns: Vec<NpcSpawn>,
-    /// `[test]`: makes this a test shard (notatree-cuo RFC-0002 §4).
+    /// `[test]`: makes this a test shard (dss-client `testers/README.md`).
     test: Option<TestFile>,
     /// The season every facet shows (RFC-0024 §2): `"summer"` by default.
     season: Option<String>,
@@ -928,7 +928,7 @@ fn make_test_shard(
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |since| since.as_nanos());
-            let dir = env::temp_dir().join(format!("notatree-test-{}-{stamp}", std::process::id()));
+            let dir = env::temp_dir().join(format!("dss-test-{}-{stamp}", std::process::id()));
             fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             dir.join("world.db")
         }
@@ -957,7 +957,7 @@ fn load_config(cli: &CliArgs) -> Result<(Option<PathBuf>, FileConfig), String> {
 }
 
 fn print_usage() {
-    println!("notatree-uo shard server");
+    println!("dss shard server");
     println!();
     println!("USAGE:");
     println!("    uo-server [OPTIONS]");

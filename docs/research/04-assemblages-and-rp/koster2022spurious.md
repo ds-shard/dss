@@ -26,7 +26,7 @@ reading: "pass 1 done"
 - Compliance rate, sanction rate and rate of correct sanctions over episodes.
 - Observable here: share of breaches of a charter that are followed by a logged sanction command.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - B2 law as physical entities: a charter item plus sanction commands is a norm. Tests whether arbitrary guild customs strengthen enforcement of real ones.
 - Fits collectives in `docs/design/social-world.md` §4 (roles carry duties).
 

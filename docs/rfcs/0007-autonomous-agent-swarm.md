@@ -20,7 +20,7 @@ Adopt the operating model of `ardia-browser/ardia` (intensive autonomous paralle
 | Concern | Mechanism | Origin |
 | :--- | :--- | :--- |
 | Isolation | One worktree per agent (`scripts/agent/wt`, subagent `isolation: worktree`), per-worktree `target/` | Ardia `worktree-setup`, per-agent `CARGO_TARGET_DIR` |
-| Shared-tree safety | `PreToolUse` `guard-git.sh`: no branch switching in root while a swarm is active; no force-push, bare stash, or pattern kill | Ardia `guard-git`, `guard-kill` (on by default here; `NOTATREE_AGENT_GUARDS=0` opts out) |
+| Shared-tree safety | `PreToolUse` `guard-git.sh`: no branch switching in root while a swarm is active; no force-push, bare stash, or pattern kill | Ardia `guard-git`, `guard-kill` (on by default here; `DSS_AGENT_GUARDS=0` opts out) |
 | Context drift | `SessionStart` `session-context.sh`: invariants, active worktrees, open PRs | outl `session-context.sh` |
 | "Done" means done | `Stop` / `SubagentStop` / `TaskCompleted` `stop-gate.sh`: `cargo fmt` + `cargo xtask guards` | outl `Stop` sweeps |
 | Specialists | `crate-worker`, `boundary-reviewer`, `wire-verifier`, `doc-keeper` | outl `.claude/agents/` (`paper-verifier`, `doc-keeper`, …) |
