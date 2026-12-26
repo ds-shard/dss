@@ -67,6 +67,7 @@ mod stables;
 mod status;
 mod taxes;
 mod testimony;
+mod thinkers;
 mod threat;
 mod tooltips;
 mod trade;

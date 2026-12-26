@@ -144,7 +144,8 @@ pub use metal_tiers::{
     ALL_METAL_TIERS, MetalTier, MetalTierSpec, material_props_for, spec_for, tier_by_name,
     tier_for_ingot,
 };
-pub use metrics::{Histogram, LifeMetrics, MetricsLine, ShardMetrics};
+pub use metrics::{Histogram, LifeMetrics, MetricsLine, MindMetrics, ShardMetrics};
+pub use minds::thinkers::MindsConfig;
 pub use minds::{
     BudgetMetrics, CalibratedChoiceProvider, DigestItem, DigestMobile, DigestRelation,
     MindBudgetConfig, MindDecision, MindProvider, MindScheduler, ObservationDigest, RulesProvider,

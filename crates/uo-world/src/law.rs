@@ -667,7 +667,7 @@ impl ShardState {
     }
 
     /// Whether `viewer`, near `doer`, sees it: it is not hidden and nothing is in the way.
-    fn watches(&self, viewer: Serial, doer: Serial) -> bool {
+    pub(crate) fn watches(&self, viewer: Serial, doer: Serial) -> bool {
         let terrain = self.config.terrain.as_deref();
         self.world
             .mobile_snapshot(doer)

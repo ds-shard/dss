@@ -22,10 +22,11 @@ use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Layer, Point3D};
 use uo_world::{
     Branch, CreatureFile, CreatureSpawn, GuardedArea, ItemPlacement, ItemType, Landing, MAX_WARES,
-    MetricsLine, NpcRole, NpcSpawn, Purchase, Retention, RuleKey, Season, SeedAccount, ShardConfig,
-    ShardMetrics, SkyConfig, TimelineStart, Ware, WornLook, add_account, branches, default_outfit,
-    is_shards_own_type, is_valid_prefab_name, lay_map_edits, open_rafdonia, replay_op_log,
-    replay_op_log_from, required_rule_key, reset_password, spawn_shard, world_at_tick,
+    MetricsLine, MindsConfig, NpcRole, NpcSpawn, Purchase, Retention, RuleKey, Season,
+    SeedAccount, ShardConfig, ShardMetrics, SkyConfig, TimelineStart, Ware, WornLook, add_account,
+    branches, default_outfit, is_shards_own_type, is_valid_prefab_name, lay_map_edits,
+    open_rafdonia, replay_op_log, replay_op_log_from, required_rule_key, reset_password,
+    spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -90,6 +91,8 @@ struct FileConfig {
     /// `npcs`, checked by [`FileConfig::parse`].
     #[serde(skip)]
     npc_spawns: Vec<NpcSpawn>,
+    /// `[minds]`: which NPCs think, and what may be spent on it (RFC-0018).
+    minds: Option<MindsFile>,
     /// `[test]`: makes this a test shard (dss-client `testers/README.md`).
     test: Option<TestFile>,
     /// The season every facet shows (RFC-0024 §2): `"summer"` by default.
@@ -98,6 +101,10 @@ struct FileConfig {
     light: Option<u8>,
     /// Whether rain and snow fall (RFC-0024 §3): yes unless `false`.
     weather: Option<bool>,
+    /// `minds`, checked by [`FileConfig::parse`]. On a `[test]` shard nobody thinks unless it
+    /// says who.
+    #[serde(skip)]
+    minds_config: MindsConfig,
     /// `season` and `light`, checked by [`FileConfig::parse`].
     #[serde(skip)]
     sky: SkyConfig,
@@ -135,6 +142,38 @@ impl From<LandingFile> for Landing {
             LandingFile::Tile(x, y) => Self::Tile(x, y),
             LandingFile::Place(LandingPlace::Nests) => Self::Nests,
         }
+    }
+}
+
+/// The `[minds]` table: who of the NPCs thinks, whom the shard asks for them, and the most it may
+/// spend in a day (RFC-0018 §4).
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MindsFile {
+    who: Option<Vec<String>>,
+    /// `"played"` (the default) or `"none"`.
+    model: Option<String>,
+    calls_each: Option<u16>,
+    calls_in_all: Option<u32>,
+    tokens_in_all: Option<u64>,
+}
+
+impl MindsFile {
+    fn into_config(self) -> Result<MindsConfig, String> {
+        let by_default = MindsConfig::default();
+        Ok(MindsConfig {
+            who: self.who,
+            model: match self.model.as_deref() {
+                None | Some("played") => by_default.model,
+                Some("none") => None,
+                Some(other) => {
+                    return Err(format!("minds model {other:?}: \"played\" or \"none\""));
+                }
+            },
+            calls_each: self.calls_each.unwrap_or(by_default.calls_each),
+            calls_in_all: self.calls_in_all.unwrap_or(by_default.calls_in_all),
+            tokens_in_all: self.tokens_in_all.unwrap_or(by_default.tokens_in_all),
+        })
     }
 }
 
@@ -574,6 +613,10 @@ impl FileConfig {
             .collect::<Result<_, _>>()?;
         let posts = cfg.npc_spawns.iter();
         apart("npcs", posts.map(|it| (&it.key, it.facet, it.home)))?;
+        cfg.minds_config = cfg.minds.take().unwrap_or_default().into_config()?;
+        if cfg.test.is_some() {
+            cfg.minds_config.who.get_or_insert_default();
+        }
         cfg.ground_items = GroundItems::parse(
             std::mem::take(&mut cfg.item_types),
             std::mem::take(&mut cfg.items),
@@ -686,6 +729,8 @@ struct CliOptions {
     guarded: Vec<GuardedArea>,
     /// People at their posts (RFC-0026).
     npcs: Vec<NpcSpawn>,
+    /// Which of them think (RFC-0018).
+    minds: MindsConfig,
     /// The accounts of `[test]`, when the config makes this a test shard.
     test_accounts: Option<Vec<SeedAccount>>,
     /// The season and light (RFC-0024 §2).
@@ -875,6 +920,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         ground_items: file.ground_items,
         guarded: file.guarded_areas,
         npcs: file.npc_spawns,
+        minds: file.minds_config,
         sky: file.sky,
         // A test shard lays no box unless it asks, so testers find only what is theirs.
         tester_box: file.tester_box.unwrap_or(file.test.is_none()),
@@ -1085,6 +1131,7 @@ async fn main() -> ExitCode {
     config.items = opts.ground_items.placements;
     config.guarded = opts.guarded;
     config.npcs = opts.npcs;
+    config.minds = opts.minds;
     config.sky = opts.sky;
     config.live_map = opts.live_map;
     config.tester_box = opts

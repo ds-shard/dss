@@ -10,6 +10,7 @@ flowchart LR
     Net -->|"NetEvent channel"| World["uo-world (Deterministic Tick)"]
     World -->|"NetCommand channel"| Net
     World <-->|"Flecs v4 E-E Relations & Queries"| ECSR["uo-ecsr (flecs_ecs)"]
+    World <-->|"questions, answers"| Mind["uo-mind (tokio)"]
     Net --> Proto["uo-protocol"]
     Net --> Crypto["uo-crypto"]
     Proto --> Types["uo-types"]
@@ -22,6 +23,7 @@ flowchart LR
 - **`uo-protocol`** — Safe zero-`unsafe` big-endian/mixed-endian codec for UO login and game packets (verified against `dss-client` & ModernUO).
 - **`uo-net`** — Decoupled `tokio` TCP stack (`TCP_NODELAY`), strict `NetState` handshake state machine (`0xEF` vs 4-byte seed, login/game relay, CUO reconnect handling, bounded queues).
 - **`uo-ecsr`** — Flecs v4 world using Entity-Entity relationships (`ContainedIn`, `EquippedOn`, `InFacet`, `ControlledBy`, `HostileTo`, `AlliedWith`, `MemberOf`, `IsA` prefabs).
+- **`uo-mind`** — Broker that asks decision models what NPCs who think do, off the tick and under hard budgets.
 - **`uo-world`** — Deterministic game loop bridging network events to ECSR world mutations and broadcasts.
 - **`uo-server`** — Thin binary entrypoint.
 - **`uo-smoke`** — Headless TCP client that executes a real end-to-end handshake, Huffman-compressed game login, ping, and movement sequence verification.

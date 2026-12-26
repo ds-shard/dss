@@ -160,6 +160,10 @@ const RESIDENTS: [Resident; 10] = [
     ),
 ];
 
+/// Which of the townsfolk think before they speak to who comes near (RFC-0018), by key (RFC-0053):
+/// the few whose posts everyone passes.
+const THINKERS: [&str; 3] = ["weaponsmith", "priest", "innkeeper"];
+
 /// The town's anvil and forge, by Brom's post: whoever stands between them reaches both.
 const WORKSHOP: [(&str, &str, u16, (i16, i16)); 2] = [
     ("TownAnvil", "anvil", 0x0FAF, (6, -5)),
@@ -169,7 +173,8 @@ const WORKSHOP: [(&str, &str, u16, (i16, i16)); 2] = [
 /// Plays the plaza of Rafdonia, with its middle at `plaza` on facet 0: characters are explorers,
 /// the Labyrinth's Blue and Red portals stand three tiles west and east, the townsfolk keep
 /// their posts north and south, the town's anvil and forge stand, and herds to tame graze in the
-/// wild ring when the island is grown ([`ShardConfig::rafdonia`]).
+/// wild ring when the island is grown ([`ShardConfig::rafdonia`]). A few of the townsfolk think,
+/// unless the config says who does ([`ShardConfig::minds`]).
 pub fn play_rafdonia_plaza(config: &mut ShardConfig, plaza: Point3D) {
     let facet = Facet::Felucca;
     let at = |(dx, dy): (i16, i16)| {
@@ -210,6 +215,8 @@ pub fn play_rafdonia_plaza(config: &mut ShardConfig, plaza: Point3D) {
             buys: Vec::new(),
         });
     }
+    let thinkers = || THINKERS.map(str::to_string).to_vec();
+    config.minds.who.get_or_insert_with(thinkers);
     for (item_type, name, graphic, place) in WORKSHOP {
         config.item_types.push(ItemType {
             item_type: item_type.to_string(),

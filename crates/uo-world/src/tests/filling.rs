@@ -257,6 +257,7 @@ async fn a_client_that_arrives_among_thousands_of_items_is_not_cut() -> Result<(
     let addr = net.local_addr;
     let (_stop, shutdown_rx) = watch::channel(false);
     let control = LoopControl {
+        minds: None,
         shutdown_rx,
         metrics_tx: watch::channel(ShardMetrics::new(config.tick_interval)).0,
     };
