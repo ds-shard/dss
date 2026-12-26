@@ -157,6 +157,7 @@ fn run_guards(root: &Path) -> Result<(), String> {
     guard_toolchain(root)?;
     guard_agent_configs(root)?;
     guard_agent_hooks(root)?;
+    guard_audit_register(root)?;
     println!("[xtask] All structural ratchets passed.");
     Ok(())
 }
@@ -428,6 +429,30 @@ if errors:
             String::from_utf8_lossy(&out.stderr).trim_end()
         ))
     }
+}
+
+/// Ratchet (RFC-0054): every audit recommendation keeps its two start dates, a deadline moves at most once
+/// and only with the audit's approval, and the script that enforces it passes its own tests.
+fn guard_audit_register(root: &Path) -> Result<(), String> {
+    for args in [
+        &["scripts/agent/audit.test.py"][..],
+        &["scripts/agent/audit", "check"][..],
+    ] {
+        let out = Command::new("python3")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .map_err(|e| format!("audit-guard: failed to run python3: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "audit-guard: {} failed:\n{}{}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Ratchet: agent hooks and helper scripts pass their self-tests under temp_dir.

@@ -1,0 +1,12 @@
+# Settings and audits of the control system (RFC-0054). Read by scripts/agent/audit.
+
+first_plan = "2027-01"   # the first month that must have a plan (PAINT)
+plan_days_before = 5     # days before a month starts when its plan is due
+stale_days = 5           # a started issue with no news for this long is stalled
+max_parallel = 3         # recommendations in progress at once; the swarm keeps the rest of the machine
+retry_hours = 12         # `tick` asks a team for the same work again only after this long
+
+[[audits]]
+id = "2026-12-25"
+object = "auditoria operacional do MVP"
+imported = false         # its report is not in this repository; R21 was done by RFC-0052
