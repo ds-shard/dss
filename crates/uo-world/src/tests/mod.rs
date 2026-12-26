@@ -73,6 +73,7 @@ mod threat;
 mod tooltips;
 mod trade;
 mod veins;
+mod whole_game;
 mod windows;
 mod witness;
 
