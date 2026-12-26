@@ -56,6 +56,7 @@ mod requests;
 mod rescue;
 mod restarts;
 mod rift;
+mod routines;
 mod rubble;
 mod rule_keys;
 mod senses;
@@ -72,6 +73,7 @@ mod threat;
 mod tooltips;
 mod trade;
 mod veins;
+mod whole_game;
 mod windows;
 mod witness;
 
