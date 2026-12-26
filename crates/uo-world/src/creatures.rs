@@ -742,11 +742,11 @@ pub(crate) fn birth(
     }
 }
 
-/// `pos` with Z on the highest standable surface of its tile, when terrain is loaded and the
-/// tile has one.
+/// `pos` with Z on the surface of its tile it rests on ([`ClientData::rest_z`]), when terrain is
+/// loaded and the tile has one.
 pub(crate) fn snapped(terrain: Option<&ClientData>, facet: Facet, pos: Point3D) -> Point3D {
     let z = terrain
-        .and_then(|data| data.top_z(facet, pos.x, pos.y).ok().flatten())
+        .and_then(|data| data.rest_z(facet, pos.x, pos.y, pos.z).ok().flatten())
         .unwrap_or(pos.z);
     Point3D::new(pos.x, pos.y, z)
 }

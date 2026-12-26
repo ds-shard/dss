@@ -72,3 +72,5 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0052](0052-one-request-one-rule.md) | Um Pedido, Uma Regra: Fala, Menu e Janela (pt-BR) | Proposed |
 | [0053](0053-a-name-is-only-text.md) | A Name Is Only Text | Proposed |
 | [0054](0054-audit-control-system.md) | O Controle da Auditoria: Prazos, PAINT Mensal e Quem Começa (pt-BR) | Proposed |
+| 0055 | Os Dados do Mundo Fora do Binário (pt-BR) | Reserved (PR #470) |
+| [0056](0056-documentation-that-writes-itself.md) | A Documentação que se Escreve: Código e Jogo (pt-BR) | Proposed |

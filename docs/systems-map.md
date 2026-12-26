@@ -57,8 +57,7 @@ Each leaf uses the same fields:
 ### 0.2 Events, commands and facts
 
 - **Now:** Network packets and password checks arrive as `ShardEvent`s in a queue and are applied only at tick boundaries. Every change to the world goes through a `GameCommand` (`crates/uo-ecsr/src/command.rs`, executed by `crates/uo-world/src/command.rs`). Each `EcsrWorld` mutator emits `Fact`s (`crates/uo-ecsr/src/fact.rs`).
-- **Command kinds (51):** world entry and exit, `Move`, character create/delete, login/logout, skill locks and gains, stat gains, creature and item spawning, item types, worn items, war mode, `Attack`, `Strike`, `Resurrect`, `Regenerate`, `DecayCorpse`, `SpawnItemIn`, lift/drop/return/equip, mirror spirits and entanglement, stimuli and the chemistry tick, terrain marks, material prefabs, collectives, crises, social relations, minds (`AssignMind`, `SetMindTier`, `MindAct`), chronicles, and documents (issue, seal, forge, break seal, destroy, verify claim).
-- **Fact kinds (10):** `Spawn`, `SpawnSocial`, `Despawn`, `SetComponent`, `RemoveComponent`, `AddRelation`, `RemoveRelation`, `DefineFaction`, `DefinePrefab`, `ReserveSerial`.
+- **Command and fact kinds:** listed, each with what it does, in the generated [vocabulary](reference/code/vocabulary.md).
 - **Kept:** Facts are the source of truth for state, commands for causality (RFC-0008). A fact names the command that caused it.
 - **To decide:** which new mechanics need new command kinds, and which reuse existing ones.
 
@@ -177,8 +176,9 @@ Each leaf uses the same fields:
 
 ### 4.3 Terrain sources
 
-- **Now:** `TerrainSource` trait (`terrain.rs`): client files, the seeded integer fractal generator (`procgen.rs`, biomes from height), and copy-on-write `TerrainOverlay` edits with dirty blocks (`overlay.rs`). `writer.rs` exports any source back to client files, byte-identically.
+- **Now:** `TerrainSource` trait (`terrain.rs`): client files, the seeded integer fractal generator (`procgen.rs`, biomes from height), and copy-on-write `TerrainOverlay` edits with dirty blocks (`overlay.rs`). `writer.rs` exports any source back to client files, byte-identically, and `atlas.rs` draws any of them as pictures (RFC-0040 §5). Inside Rafdonia's walls, `rafdonia/city` lays out streets, some 2,700 furnished buildings, squares and gardens from `data/rafdonia/city.toml` and the seed (RFC-0040 §4); `townsfolk.rs` keeps its shops and public buildings.
 - **Gaps:** the shard does not edit terrain at runtime yet; there are no simulated terrain cells yet, and they will be 8×8 (RFC-0033 §1, amending RFC-0009 §3).
+- **Gaps in the city:** upper storeys are only seen from outside, doorways have no doors, and nobody lives in or owns the houses.
 - **To decide:** how far procgen replaces authored maps.
 
 ### 4.4 Walk physics
@@ -500,4 +500,4 @@ Each leaf uses the same fields:
 
 ## 19. Not built yet
 
-From [`docs/design/basic-uo-parity.md`](design/basic-uo-parity.md), in its order: gold, bank and weight; human NPCs and vendors; targeting and using things; magic; doors, travel, light and weather; notoriety and guards; poison and paralysis; mounts and taming; secure trade and parties; gathering and crafting. Beyond parity: houses and multis, boats, terrain streaming to clients, fine movement (RFC-0031), the shard client (RFC-0017).
+Of the basic Ultima Online fronts, magic and paralysis: [`docs/design/basic-uo-parity.md`](design/basic-uo-parity.md) says where each stands. Beyond parity: houses and multis, boats, terrain streaming to clients, fine movement (RFC-0031).

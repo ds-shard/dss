@@ -269,7 +269,7 @@ impl ShardState {
             return None;
         }
         let at = match self.config.terrain.as_deref() {
-            Some(data) => match data.top_z(facet, pos.x, pos.y) {
+            Some(data) => match data.rest_z(facet, pos.x, pos.y, pos.z) {
                 Ok(Some(z)) => Point3D::new(pos.x, pos.y, z),
                 _ => {
                     warn!(

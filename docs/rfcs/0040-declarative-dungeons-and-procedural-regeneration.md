@@ -2,11 +2,11 @@
 
 * **Status:** Accepted (2026-12-21)
 
-* **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente)
+* **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente; os distritos da cidade também saem de um manifesto)
 
 * **Amended by:** [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §1 (a Caverna de Cristal tem 2048×2048 tiles, não 512×512)
 
-* **Owner:** `uo-data` (manifesto TOML, síntese determinística, validação BFS/walk-Z/LOS), `uo-ecsr` e `uo-world` (resumo de ciclo do op-log, regeneração cíclica e orgânica)
+* **Owner:** `uo-data` (manifesto TOML, síntese determinística, validação BFS/walk-Z/LOS, cidade e atlas), `uo-ecsr` e `uo-world` (resumo de ciclo do op-log, regeneração cíclica e orgânica)
 
 * **Depends on:** RFC-0006 (pilares), RFC-0008 (op-log e replay), RFC-0009 (células/biomas/marcas), RFC-0033 (Rafdonia e Labirinto), RFC-0041 (`BodyScale` e `NarrowPassage`)
 
@@ -112,6 +112,28 @@ A linguagem declarativa de dungeons e sua síntese comportam-se como uma **funç
 
 * **Regeneração cíclica (Andares 1–5):** ao expirar o ciclo (`ExpelFloor`, `x+120m`), o servidor extrai do op-log um **resumo compacto** do ciclo $N$ (heatmap de mortes/força vital por quadrante e estado resolvido dos túneis) e o grava via `GameCommand`. No ciclo $N+1$, o par `(cycle_seed, echo_summary)` re-sorteia os corredores ao redor das âncoras, alterna o estado dos túneis e `portal_slots` e aplica o eco de força vital (mais mortos-vivos, flores-cadáver ou chance elevada de variantes abissais/Fendas onde houve mais mortes).
 * **Regeneração orgânica contínua (Ilha de Rafdonia e Andares 6+):** a malha de terreno base é fixa após o boot inicial. A regeneração roda continuamente via `Cell`/`Biome`/`TerrainMark` (RFC-0009) e `chemistry.rs`: clareiras queimadas voltam a virar mata, o perímetro cinza de `WitchMiasma` avança se o círculo da cidade enfraquecer e recua quando alimentado por Pedras Mágicas, e jazidas/fauna se recompõem ecologicamente (ou colapsam sob caça predatória).
+
+### 4. A cidade de Rafdonia (2026-12-26)
+
+Pedido da dona do shard: lojas, casas, prédios públicos, praças, jardins e detalhes, "não apenas grandes caixas e corredores ligando". Os distritos eram só calçamento; agora saem do mesmo processo dos andares: um manifesto que gente edita e uma síntese pura da semente.
+
+* **O manifesto é `data/rafdonia/city.toml`.** Ele diz para que serve cada um dos treze distritos (nome, praça, prédios públicos, ofícios) e do que cada *caráter* de distrito é feito (lado das quadras, frente e fundo das casas, paredes, telhados, calçamento, peso dos usos). Nomes e números são provisórios.
+* **A síntese (`uo_data::rafdonia::city`) traça o distrito inteiro de uma vez** na primeira vez que alguém pede um bloco dele, e corta os blocos `8×8` do resultado:
+  1. A praça fica no coração do distrito. As ruas cortam o resto em quadras, mais estreitas quanto mais tarde são cortadas. Uma faixa de 4 tiles ao longo da água fica livre.
+  2. Os prédios públicos tomam as quadras mais próximas da praça; as lojas, as casas seguintes; o resto vira jardim, feira, pátio, horta, cemitério ou casarão, pelo peso do caráter.
+  3. Cada prédio é uma planta de cômodos. Paredes, portas e janelas saem da fronteira entre um cômodo e outro; telhado e andar de cima, da altura; a mobília, do uso.
+* **O que se atravessa não depende da arte.** A planta trata tudo o que não é piso, flor ou telhado como sólido. Da praça chega-se a pé a cada porta, a cada cômodo, a quem atende e a cada ponte, com qualquer semente (`city/tests.rs`).
+* **Quem atende.** Cada loja e prédio público tem uma pessoa, com o papel e os preços de quem faz o mesmo na Praça Dimensional (`townsfolk.rs`), e uma placa com o nome. A praça e a sua gente ficam como estavam; ela só ganhou fontes, canteiros, bancos e luz a mais de doze tiles do meio. Quem ainda não tem papel (bibliotecário, capitão da guarda, mago da torre, faroleiro, ator, banhista, almoxarife) só está lá.
+* **Limites desta versão.** O andar de cima é fachada: não há escada. As portas são vãos, sem folha. As casas não têm moradores nem dono. A cidade não muda de um ciclo para outro, só com a semente ou com o manifesto.
+* **Um mundo salvo antes** continua valendo: quem ficou dentro de uma parede volta para a praça (`find_ground`).
+
+### 5. O atlas (2026-12-26)
+
+Pedido da dona do shard: "melhor exportação automática como mapa". `uo_data::atlas` desenha qualquer `TerrainSource` como PNG, de cima ou com os telhados tirados, pelas cores do que cada tile é, sem a arte do cliente. `uo-world` faz com isso uma página com a cidade, os interiores, a ilha e os andares, e um alfinete em cada loja, prédio público, praça e câmara.
+
+* `uo-server --export-atlas <dir>` desenha uma vez e não precisa dos dados do cliente.
+* Com `atlas = "<dir>"` na configuração, o shard desenha ao abrir e refaz o 1º andar a cada ciclo, numa thread própria: nenhum tick espera.
+* O atlas mostra tudo, ninhos inclusive. É de quem administra o shard, não dos jogadores.
 
 ## Invariants
 
