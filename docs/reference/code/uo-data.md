@@ -10,6 +10,7 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 
 | File | What it is |
 | --- | --- |
+| [`atlas.rs`](../../../crates/uo-data/src/atlas.rs) | Pictures of the land: a facet, or part of one, drawn from above as a PNG ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §5). |
 | [`blob.rs`](../../../crates/uo-data/src/blob.rs) | Thin positional-I/O layer shared by every reader. |
 | [`bytes.rs`](../../../crates/uo-data/src/bytes.rs) | Bounds-checked little-endian decoding of in-memory client data. |
 | [`cache.rs`](../../../crates/uo-data/src/cache.rs) | Bounded least-recently-used cache for decoded client data blocks. |
@@ -34,6 +35,13 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 | [`physics.rs`](../../../crates/uo-data/src/physics.rs) | Movement physics: the Z a mobile lands on when it steps, and whether it fits there. |
 | [`procgen.rs`](../../../crates/uo-data/src/procgen.rs) | Reference procedural generator: seeded fractal value noise turned into UO land and statics. |
 | [`rafdonia/bridges.rs`](../../../crates/uo-data/src/rafdonia/bridges.rs) | Bridge planning: where each deck crosses the water, decided once when the generator is built. |
+| [`rafdonia/city/art.rs`](../../../crates/uo-data/src/rafdonia/city/art.rs) | The classic client art the city is built of: walls, roofs, floors and furniture, by what they are for. A wall piece stands on the south or the east edge of its tile, as the art is drawn, so the walls of a room's north and west sides stand on the tiles just outside it. |
+| [`rafdonia/city/building.rs`](../../../crates/uo-data/src/rafdonia/city/building.rs) | Buildings: what each kind is for, how its rooms are laid out and what stands in them. |
+| [`rafdonia/city/canvas.rs`](../../../crates/uo-data/src/rafdonia/city/canvas.rs) | What a district is drawn on: its ground, its rooms and what stands on every tile. |
+| [`rafdonia/city/layout.rs`](../../../crates/uo-data/src/rafdonia/city/layout.rs) | From a district's land to its streets, its blocks and the buildings on them ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4). |
+| [`rafdonia/city/manifest.rs`](../../../crates/uo-data/src/rafdonia/city/manifest.rs) | `data/rafdonia/city.toml`: what each district is for and what it is built of ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4). |
+| [`rafdonia/city/mod.rs`](../../../crates/uo-data/src/rafdonia/city/mod.rs) | The city inside the walls ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): streets, houses, shops, public buildings, squares and gardens, grown from the island's seed and `data/rafdonia/city.toml`. |
+| [`rafdonia/city/outdoors.rs`](../../../crates/uo-data/src/rafdonia/city/outdoors.rs) | What lies between the buildings: squares, gardens, markets, yards, allotments, graveyards and the furniture of the streets. |
 | [`rafdonia/core.rs`](../../../crates/uo-data/src/rafdonia/core.rs) | The walled core: thirteen districts on islands cut by rivers and canals, after the silhouette of Recife (a flat city of rivers, canals and bridges). |
 | [`rafdonia/mod.rs`](../../../crates/uo-data/src/rafdonia/mod.rs) | Rafdonia ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1): the island facet, generated block by block. |
 | [`rafdonia/palette.rs`](../../../crates/uo-data/src/rafdonia/palette.rs) | Tile ids Rafdonia is painted with: classic client art. The walk-relevant flags in the comments were checked against the 7.0.x `tiledata.mul` (`tests/real_assets.rs` checks them again whenever `UO_DATA_DIR` is set); the unit tests build a tiledata with the same flags. |
@@ -47,6 +55,12 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 ## Numbers
 
 The constants of each file, as it writes them. To change one, change it there. A tick is a twentieth of a second.
+
+### `atlas.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `HEAD` | `16` | Highest Z over the ground that `Cut::Rooms` draws: a person's height. |
 
 ### `blob.rs`
 
@@ -184,6 +198,87 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `GATE_SHIFT` | `400` | How far along the wall a gate may move from the middle of its side. |
 | `MAX_SPAN` | `48` | Longest stretch of water (and wall) one deck spans. |
 | `GATE_APRON` | `3` | Tiles of wild ground a gate deck reaches out over before the wall. |
+
+### `rafdonia/city/art.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `GRANITE_EDGE` | `[222, 220, 221, 223]` |  |
+| `WEATHERED_EDGE` | `[489, 488, 490, 491]` |  |
+| `TAN_EDGE` | `[271, 270, 272, 273]` |  |
+| `WHITE_EDGE` | `[698, 697, 699, 700]` |  |
+| `BRICK_EDGE` | `[105, 107, 106, 108]` |  |
+| `ROOF_STEP` | `3` | Z a roof rises by from one tile to the next. |
+| `FLOOR_PAVERS` | `[1305, 1306, 1307, 1308]` | Floors, four variants each. |
+| `FLOOR_SANDSTONE` | `[1317, 1318, 1319, 1320]` |  |
+| `FLOOR_BRICK` | `[1250, 1250, 1250, 1250]` |  |
+| `FLOOR_BLUE` | `[1262, 1263, 1264, 1265]` |  |
+| `FLOOR_RED` | `[1272, 1273, 1274, 1275]` |  |
+| `FLOOR_DARK_WOOD` | `[1199, 1200, 1203, 1204]` |  |
+| `FLOOR_LIGHT_WOOD` | `[1228, 1230, 1233, 1235]` |  |
+| `FLOOR_ABOVE` | `1305` | What the storeys above and the flat roofs are floored with. |
+| `COUNTER_EW` | `0x0B3E` | A counter that runs east to west, and one that runs north to south. 6 high. |
+| `COUNTER_NS` | `0x0B3D` |  |
+| `COUNTER_Z` | `6` |  |
+| `TABLES` | `[0x0B34, 0x0B36]` | Tables, stools to go round them, and chairs that look north, east, south and west. |
+| `STOOLS` | `[0x0A2A, 0x0A2B]` |  |
+| `ALTAR` | `0x1216` |  |
+| `BREADS` | `[0x103B, 0x103C, 0x0993]` | What lies on a baker's, a tavern's, a tailor's and a grocer's counter. |
+| `MUGS` | `[0x09EE, 0x099B, 0x09C7]` |  |
+| `CLOTHS` | `[0x0F95, 0x0F97, 0x0F99, 0x0F9B]` |  |
+| `GROCERIES` | `[0x0993, 0x103B, 0x09CC, 0x0C7B]` |  |
+| `BOTTLES` | `[0x0F0B, 0x0F0C, 0x0F07, 0x0F09]` |  |
+| `LAMP_POSTS` | `[0x0B20, 0x0B22, 0x0B24]` |  |
+| `STATUES` | `[ 0x139A, 0x139B, 0x139C, 0x139D, 0x1224, 0x1225, 0x1226, 0x1227, ]` |  |
+| `HEDGE` | `0x0C8F` |  |
+| `FLOWERS` | `[0x0C83, 0x0C85, 0x0C86, 0x0C88, 0x0CC1]` |  |
+| `FERNS` | `[0x0C9F, 0x0CA0, 0x0CA1, 0x0CA2, 0x0CA3, 0x0CA4]` |  |
+| `LILY` | `0x0D09` |  |
+| `CYPRESS` | `&[0x0CFE]` |  |
+| `FRUIT_TREES` | `[ &[0x0D94, 0x0D95], &[0x0D98, 0x0D99], &[0x0D9C, 0x0D9D], &[0x0DA4, 0x0DA5], ]` |  |
+| `WOODEN_FENCE` | `[0x0863, 0x0864, 0x0865]` | A fence along a north or south side, along an east or west one, and its corner. |
+| `IRON_FENCE` | `[0x0821, 0x0822, 0x0823]` |  |
+| `GRAVESTONES` | `[0x0ED4, 0x0ED5, 0x1165, 0x1167, 0x1169, 0x116B]` |  |
+| `ANCHOR` | `0x14F7` |  |
+| `NETS` | `[0x0DC8, 0x0DC9, 0x0DCA]` |  |
+| `FOUNTAINS` | `[0x1731, 0x19C3]` | The sixteen pieces of a fountain in stone and in sandstone, from the first id, and where each goes from the fountain's middle. |
+
+### `rafdonia/city/building.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `HALL` | `1` | The room one walks into. |
+| `WING` | `15` | The room in the wing; those at the back come after `HALL` and before it. |
+| `STOREY` | `20` | Z a storey rises by. |
+
+### `rafdonia/city/canvas.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `OUTDOORS` | `0` | No room: outdoors. |
+| `ROOMS` | `16` | Rooms a building may have. |
+| `OWN` | `1` |  |
+| `SOLID` | `1 << 1` |  |
+| `KEPT` | `1 << 2` |  |
+| `OPEN_SOUTH` | `1 << 3` |  |
+| `OPEN_EAST` | `1 << 4` |  |
+| `GABLE` | `1 << 5` | A gable stands over this wall: a door here would open under it. |
+
+### `rafdonia/city/layout.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `PROMENADE` | `4` | Width of the open band along the water. |
+| `STREETS` | `[6, 5, 4, 4, 3, 3]` | Streets by how late they are cut. |
+| `RING` | `6` | Width of the street round the square. |
+| `LEAST_BLOCK` | `11` | Least side of a block at the water's edge. |
+| `SETBACK` | `3` | Rows of garden before a house set back from the street. |
+
+### `rafdonia/city/mod.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `BLOCK` | `8` | Block side of the core. |
 
 ### `rafdonia/core.rs`
 
