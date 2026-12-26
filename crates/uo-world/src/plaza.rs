@@ -194,61 +194,62 @@ type Day = (
     (i16, i16),
 );
 
-/// The days of those who leave their posts for a meal, the evening and the night. No two of the
-/// same side of the plaza eat at the same hour. The innkeeper's is in [`routines`].
+/// The days of those who leave their posts for a meal, the evening and the night. They
+/// eat in turns, and not at noon: a portal to the Labyrinth opens about then on Rafdonia's own
+/// land, and explorers come before lunch. The innkeeper's day is in [`routines`].
 const DAYS: [Day; 9] = [
     (
         "priest",
         &["sacerdotisa", "sacerdote", "padre", "templo", "priest"],
-        [(13, 14), (20, 22), (23, 5)],
+        [(14, 15), (20, 22), (23, 5)],
         (-6, -20),
     ),
     (
         "tax_collector",
         &["cobrador", "coletor", "imposto", "collector"],
-        [(12, 13), (18, 22), (22, 7)],
+        [(10, 11), (18, 22), (22, 7)],
         (0, -20),
     ),
     (
         "blacksmith",
         &["ferreiro", "ferreira", "forja", "blacksmith"],
-        [(11, 12), (19, 22), (22, 6)],
+        [(15, 16), (19, 22), (22, 6)],
         (12, -20),
     ),
     (
         "stablemaster",
         &["estabulo", "cavalarico", "estribeiro", "stablemaster"],
-        [(14, 15), (19, 21), (21, 5)],
+        [(16, 17), (19, 21), (21, 5)],
         (-12, -20),
     ),
     (
         "exchange_broker",
         &["cambista", "cambio", "corretora", "corretor", "broker"],
-        [(12, 13), (18, 21), (22, 7)],
+        [(10, 11), (18, 21), (22, 7)],
         (-6, 20),
     ),
     (
         "banker",
         &["banqueiro", "banqueira", "banco", "banker", "bank"],
-        [(13, 14), (19, 22), (23, 6)],
+        [(14, 15), (19, 22), (23, 6)],
         (6, 20),
     ),
     (
         "armorer",
         &["armadura", "armaduras", "armeiro", "armeira", "armorer"],
-        [(11, 12), (19, 22), (22, 6)],
+        [(15, 16), (19, 22), (22, 6)],
         (-14, 20),
     ),
     (
         "weaponsmith",
         &["arma", "armas", "weaponsmith"],
-        [(14, 15), (20, 23), (23, 7)],
+        [(16, 17), (20, 23), (23, 7)],
         (0, 20),
     ),
     (
         "apothecary",
         &["botica", "boticario", "boticaria", "pocoes", "apothecary"],
-        [(12, 13), (18, 21), (21, 6)],
+        [(14, 15), (18, 21), (21, 6)],
         (14, 20),
     ),
 ];
@@ -282,7 +283,7 @@ fn routines(at: impl Fn((i16, i16)) -> Point3D) -> Vec<Routine> {
         who: "innkeeper".to_string(),
         called: called(&["estalajadeiro", "estalagem", "taverna", "innkeeper", "inn"]),
         shifts: vec![
-            shift(Activity::Errand, (15, 17), (3, 8)),
+            shift(Activity::Errand, (17, 18), (3, 8)),
             shift(Activity::Sleep, (3, 9), (2, -5)),
         ],
     });

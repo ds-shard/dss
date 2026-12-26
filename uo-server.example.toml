@@ -68,10 +68,10 @@ port = 2593
 # tester_box = true
 
 # The townsfolk of the plaza leave their posts for a meal, sit together by the innkeeper in the
-# evening and sleep by the plaza's edge (RFC-0018 §1). Wherever they are they do what they do at
-# their posts, and "onde está o ferreiro?" finds one. With `false` they never leave. On unless
-# `false`; a [test] shard has it off unless it says `true`, and a
-# hurried one (`labyrinth_hurry`) always does.
+# evening and sleep by the plaza's edge (RFC-0018 §1), but not while a portal to the Labyrinth is
+# open. Wherever they are they do what they do at their posts, and "onde está o ferreiro?" finds
+# one. With `false` they never leave. On unless `false`; a [test] shard has it off unless it says
+# `true`, and a hurried one (`labyrinth_hurry`) always does.
 # routines = true
 
 # The Labyrinth in a hurry, a test aid for load runs and testers: each stretch of its timetable

@@ -3,7 +3,9 @@
 //!
 //! Every ten seconds the scheduler looks up. The hour, a little off for each of them on each
 //! day, says how much every [`Shift`] of a [`Routine`] pulls, and [`crate::minds::utility`] turns
-//! that into what is worth doing. Rules come first: nobody leaves whoever waits at its post, for
+//! that into what is worth doing. While a portal to the Labyrinth stands open, the post is worth
+//! more than any of it, whatever the hour: explorers come and go then. Rules come first: nobody
+//! leaves whoever waits at its post, for
 //! up to an hour of the world, and an innkeeper never leaves a guest who rests.
 //!
 //! Where somebody is changes nothing of what it does for players: it does it wherever it stands,
@@ -16,10 +18,10 @@
 
 use std::collections::BTreeMap;
 
-use uo_ecsr::GameCommand;
+use uo_ecsr::{BLUE_CLOSES_TICKS, GameCommand, RED_CLOSES_TICKS, RED_OPENS_TICKS};
 use uo_types::{Point3D, Serial};
 
-use crate::creatures::{is_awake, mix, snapped};
+use crate::creatures::{WAKE_RANGE, mix, snapped};
 use crate::inn_temple::INN_TEMPLE_RANGE;
 use crate::law::is_person;
 use crate::minds::utility::{FULL, Reason, weigh};
@@ -38,6 +40,10 @@ const EASE: u16 = 30;
 const LATE: u16 = 15;
 /// What keeping one's post is worth when nobody waits there.
 const POST_WORTH: u16 = 500;
+/// What it is worth while explorers come and go: more than anything else one is at.
+const RUSH_WORTH: u16 = 1_100;
+/// How long before a portal opens everybody goes to its post: a minute.
+const LEAD: u64 = 1_200;
 /// What anything else is worth in its hour.
 const SHIFT_WORTH: u16 = 900;
 /// What whatever one is at already gains, so that nobody turns back halfway.
@@ -150,10 +156,12 @@ fn late(who: Serial, tick: u64) -> i32 {
 }
 
 /// What is best done at `minute`, for one who keeps a post: the shift that is worth the most, or
-/// `None` for the post itself. `now` is what it is at already.
-fn best(shifts: &[Shift], minute: u16, now: Option<Activity>) -> Option<Shift> {
+/// `None` for the post itself. `now` is what it is at already, and `rush` whether explorers come
+/// and go.
+fn best(shifts: &[Shift], minute: u16, now: Option<Activity>, rush: bool) -> Option<Shift> {
     let gains = |activity| if now == Some(activity) { AT_IT } else { 0 };
-    let post = POST_WORTH + gains(Activity::Work);
+    let post = if rush { RUSH_WORTH } else { POST_WORTH };
+    let post = post + gains(Activity::Work);
     let worth = |shift: &Shift| {
         let hour = Reason {
             what: "it is the hour",
@@ -170,6 +178,14 @@ fn best(shifts: &[Shift], minute: u16, now: Option<Activity>) -> Option<Shift> {
         }
     }
     best.1
+}
+
+/// Whether explorers come and go `since` ticks into a cycle of the Labyrinth that lasts `lasts`:
+/// a portal to it stands open or soon will. The next cycle opens as this one ends.
+fn is_rush(since: u64, lasts: u64) -> bool {
+    since < BLUE_CLOSES_TICKS
+        || (RED_OPENS_TICKS - LEAD..RED_CLOSES_TICKS).contains(&since)
+        || since.saturating_add(LEAD) >= lasts
 }
 
 /// Which way `to` lies from `from`, as one says it.
@@ -207,6 +223,11 @@ impl ShardState {
             return;
         }
         self.routines.next_look = self.tick.saturating_add(LOOK_TICKS);
+        let rush = self.world.active_cycle().is_some_and(|(_, cycle)| {
+            let start = cycle.start_tick;
+            let lasts = cycle.floor1_expulsion_tick.saturating_sub(start);
+            is_rush(self.tick.saturating_sub(start), lasts)
+        });
         let townsfolk = npcs::at_their_posts(&self.world, &self.config.npcs);
         self.routines
             .doing
@@ -220,12 +241,13 @@ impl ShardState {
             else {
                 continue;
             };
-            self.go_about(npc, post, &shifts).await;
+            self.go_about(npc, post, &shifts, rush).await;
         }
     }
 
-    /// `npc`, who keeps the post of rule `post`, does what the hour asks of it.
-    async fn go_about(&mut self, npc: Serial, post: usize, shifts: &[Shift]) {
+    /// `npc`, who keeps the post of rule `post`, does what the hour asks of it, or keeps the post
+    /// in a `rush`.
+    async fn go_about(&mut self, npc: Serial, post: usize, shifts: &[Shift], rush: bool) {
         let rule = &self.config.npcs[post];
         let (facet, home, range) = (rule.facet, rule.home, rule.range);
         let terrain = self.config.terrain.clone();
@@ -244,7 +266,7 @@ impl ShardState {
         let at_post = me.pos.chebyshev_distance(home) <= u16::from(range);
         let was = self.routines.doing.get(&npc).copied();
         let was = was.or_else(|| at_post.then_some(work));
-        let shift = best(shifts, minute, was.map(|was| was.activity));
+        let shift = best(shifts, minute, was.map(|was| was.activity), rush);
         let mut doing = shift.map_or(work, |shift| Doing {
             activity: shift.activity,
             at: snapped(terrain.as_deref(), facet, shift.at),
@@ -279,7 +301,11 @@ impl ShardState {
             self.say_aloud(npc, doing.activity.farewell()).await;
         }
         let there = me.pos.chebyshev_distance(doing.at) <= u16::from(range);
-        let sees = |pos| is_awake(&self.world, &self.serial_to_session, facet, pos);
+        let sees = |pos| {
+            let near = self.world.mobiles_in_range(facet, pos, WAKE_RANGE);
+            near.iter()
+                .any(|who| self.serial_to_session.contains_key(who))
+        };
         if !there && !sees(me.pos) && !sees(doing.at) {
             let go = GameCommand::Teleport {
                 mobile: npc,
@@ -409,13 +435,26 @@ mod tests {
             shift(Activity::Eat, 720, 780),
             shift(Activity::Sleep, 1_320, 360),
         ];
-        let at = |minute, now| best(&day, minute, now).map(|shift| shift.activity);
+        let at = |minute, now| best(&day, minute, now, false).map(|shift| shift.activity);
         assert_eq!(at(600, None), None);
         assert_eq!(at(740, Some(Activity::Work)), Some(Activity::Eat));
         assert_eq!(at(0, Some(Activity::Work)), Some(Activity::Sleep));
         // Between the two, whatever it was at goes on.
         assert_eq!(at(795, Some(Activity::Eat)), Some(Activity::Eat));
         assert_eq!(at(795, Some(Activity::Work)), None);
+        // Explorers come first, even for one who sleeps.
+        assert_eq!(best(&day, 0, Some(Activity::Sleep), true), None);
+        assert_eq!(best(&day, 740, Some(Activity::Eat), true), None);
+    }
+
+    #[test]
+    fn explorers_come_and_go_while_a_portal_is_open() {
+        let lasts = uo_ecsr::FLOOR1_EXPULSION_TICKS;
+        let rush = |since| is_rush(since, lasts);
+        assert!(rush(0) && rush(BLUE_CLOSES_TICKS - 1) && !rush(BLUE_CLOSES_TICKS));
+        assert!(!rush(RED_OPENS_TICKS - LEAD - 1) && rush(RED_OPENS_TICKS - LEAD));
+        assert!(rush(RED_CLOSES_TICKS - 1) && !rush(RED_CLOSES_TICKS));
+        assert!(!rush(lasts - LEAD - 1) && rush(lasts - LEAD) && rush(lasts));
     }
 
     #[test]

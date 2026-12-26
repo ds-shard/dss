@@ -27,6 +27,13 @@ fn half_past(state: &ShardState, hour: u8) -> Result<u64, String> {
         .ok_or_else(|| format!("no {hour}:30"))
 }
 
+/// The plaza with no Labyrinth by it, so that nothing but the hour rules the day.
+fn quiet() -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial), String> {
+    let (mut state, rx, ann) = shard()?;
+    state.config.labyrinth = None;
+    Ok((state, rx, ann))
+}
+
 /// Leaps to half past `hour` and plays a tick there.
 async fn at_hour(state: &mut ShardState, hour: u8) -> Result<(), String> {
     state.tick = half_past(state, hour)?;
@@ -127,7 +134,7 @@ fn everybody_has_a_seat_and_a_bed_of_its_own() {
 
 #[tokio::test]
 async fn the_townsfolk_work_eat_sit_together_and_sleep() -> Result<(), String> {
-    let (mut state, _rx, ann) = shard()?;
+    let (mut state, _rx, ann) = quiet()?;
     // Nobody is there to see it, so everybody simply is where the hour has it.
     go(&mut state, ann, Point3D::new(3_000, 3_000, 0))?;
     let away = |state: &ShardState| -> Result<Vec<String>, String> {
@@ -143,9 +150,10 @@ async fn the_townsfolk_work_eat_sit_together_and_sleep() -> Result<(), String> {
     };
     for (hour, gone) in [
         (9, &[][..]),
-        (12, &["apothecary", "exchange_broker", "tax_collector"]),
-        (15, &["innkeeper"]),
-        (17, &[]),
+        (10, &["exchange_broker", "tax_collector"]),
+        (12, &[]),
+        (14, &["apothecary", "banker", "priest"]),
+        (17, &["innkeeper"]),
     ] {
         at_hour(&mut state, hour).await?;
         assert_eq!(away(&state)?, gone, "at {hour}:30");
@@ -169,16 +177,16 @@ async fn the_townsfolk_work_eat_sit_together_and_sleep() -> Result<(), String> {
 /// Who a player sees goes on foot and says where to, and does its work wherever it is.
 #[tokio::test]
 async fn who_is_seen_walks_there_and_still_serves() -> Result<(), String> {
-    let (mut state, mut rx, ann) = shard()?;
+    let (mut state, mut rx, ann) = quiet()?;
     go(&mut state, ann, off((-4, 1)))?;
-    at_hour(&mut state, 17).await?;
+    at_hour(&mut state, 16).await?;
     let (broker, post) = keeper(&state, NpcRole::ExchangeBroker)?;
     assert_eq!(pos(&state, broker)?, post);
     go(&mut state, ann, off((-10, -2)))?;
     let _ = heard(&mut rx);
     let mut said = Vec::new();
     let mut last = post;
-    let late = state.tick + 2 * HOUR;
+    let late = state.tick + 3 * HOUR;
     while last != off((0, -11)) {
         state.run_tick(0.05).await;
         let at = pos(&state, broker)?;
@@ -201,19 +209,19 @@ async fn who_is_seen_walks_there_and_still_serves() -> Result<(), String> {
 /// innkeeper for as long as it rests.
 #[tokio::test]
 async fn nobody_leaves_whoever_waits() -> Result<(), String> {
-    let (mut state, _rx, ann) = shard()?;
-    at_hour(&mut state, 10).await?;
+    let (mut state, _rx, ann) = quiet()?;
+    at_hour(&mut state, 14).await?;
     let (smith, post) = keeper(&state, NpcRole::Blacksmith)?;
     go(&mut state, ann, Point3D::new(post.x, post.y + 2, 0))?;
-    // It eats from 11, for an hour, and has a customer all along.
-    at_hour(&mut state, 11).await?;
+    // It eats from 15, for an hour, and has a customer all along.
+    at_hour(&mut state, 15).await?;
     assert_eq!(pos(&state, smith)?, post);
     for _ in 0..2 * LOOK {
         state.run_tick(0.05).await;
     }
     assert_eq!(pos(&state, smith)?, post);
     // The evening lasts longer than its patience.
-    at_hour(&mut state, 14).await?;
+    at_hour(&mut state, 17).await?;
     at_hour(&mut state, 19).await?;
     assert_eq!(pos(&state, smith)?, post);
     at_hour(&mut state, 20).await?;
@@ -228,8 +236,7 @@ async fn nobody_leaves_whoever_waits() -> Result<(), String> {
     go(&mut state, ann, Point3D::new(post.x + 4, post.y, 0))?;
     state.take_a_room(ann).await;
     assert!(state.world.inn_rest(ann).is_some());
-    at_hour(&mut state, 15).await?;
-    at_hour(&mut state, 16).await?;
+    at_hour(&mut state, 17).await?;
     assert_eq!(pos(&state, innkeeper)?, post, "a guest rests");
     assert!(state.world.inn_rest(ann).is_some());
     Ok(())
@@ -237,7 +244,7 @@ async fn nobody_leaves_whoever_waits() -> Result<(), String> {
 
 #[tokio::test]
 async fn whoever_is_asked_says_where_somebody_is() -> Result<(), String> {
-    let (mut state, mut rx, ann) = shard()?;
+    let (mut state, mut rx, ann) = quiet()?;
     go(&mut state, ann, off((2, -2)))?;
     at_hour(&mut state, 9).await?;
     for (line, answer) in [
@@ -262,6 +269,36 @@ async fn whoever_is_asked_says_where_somebody_is() -> Result<(), String> {
     Ok(())
 }
 
+/// Whoever comes for the Labyrinth finds everybody at its post while a portal to it is open or
+/// about to be, whatever the hour.
+#[tokio::test]
+async fn everybody_is_at_its_post_for_the_portals() -> Result<(), String> {
+    let (mut state, _rx, ann) = shard()?;
+    go(&mut state, ann, Point3D::new(3_000, 3_000, 0))?;
+    state.run_tick(0.05).await;
+    let start = state.world.active_cycle().ok_or("a cycle")?.1.start_tick;
+    let at_work = |state: &ShardState| {
+        let posts = npcs::at_their_posts(&state.world, &state.config.npcs).into_iter();
+        let here = posts.filter(|&(npc, post)| pos(state, npc) == Ok(state.config.npcs[post].home));
+        here.count()
+    };
+    // The Red portal opens in the evening, and closes before the night.
+    let red = start + uo_ecsr::RED_OPENS_TICKS;
+    let hour = time_at(red, Facet::Felucca, PLAZA.x);
+    assert!((18..22).contains(&hour.0), "{hour:?}");
+    for (tick, everybody) in [
+        (red - 2 * LOOK - 1_200, false),
+        (red, true),
+        (start + uo_ecsr::RED_CLOSES_TICKS - 1, true),
+        (start + uo_ecsr::RED_CLOSES_TICKS + LOOK, false),
+    ] {
+        state.tick = tick;
+        state.run_tick(0.05).await;
+        assert_eq!(at_work(&state) == 10, everybody, "{}", tick - start);
+    }
+    Ok(())
+}
+
 /// Nobody left behind: on the island's own land everybody gets to its seat on foot.
 #[tokio::test]
 async fn on_the_island_everybody_walks_to_the_inn() -> Result<(), String> {
@@ -273,6 +310,7 @@ async fn on_the_island_everybody_walks_to_the_inn() -> Result<(), String> {
         ..ShardConfig::default()
     };
     play_rafdonia_plaza(&mut config, plaza);
+    config.labyrinth = None;
     let (mut state, _rx) = super::plaza::shard_of(config)?;
     at_hour(&mut state, 17).await?;
     let (smith, _) = keeper(&state, NpcRole::Blacksmith)?;
@@ -302,7 +340,7 @@ async fn on_the_island_everybody_walks_to_the_inn() -> Result<(), String> {
 /// A day with nobody there takes a handful of commands, and replays with no divergence.
 #[tokio::test]
 async fn a_day_replays_and_is_short_in_the_op_log() -> Result<(), String> {
-    let (mut state, _rx, ann) = shard()?;
+    let (mut state, _rx, ann) = quiet()?;
     go(&mut state, ann, Point3D::new(3_000, 3_000, 0))?;
     state.run_tick(0.05).await;
     let before = state.tick;
