@@ -26,7 +26,7 @@ reading: "pass 1 done (abstract)"
 - `NCD(x, y) = (C(xy) - min(C(x), C(y))) / max(C(x), C(y))` with compressor C.
 - Observable here: share of op-log facts kept at a threshold, and reviewer ratings of the narrated result.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - A pattern-free complement to Winnow: the chronicler can rank op-log windows by NCD before spending LLM budget (RFC-0018 §1), like `kreminski2022select` but domain-agnostic.
 - Deterministic and cheap: a compressor over serialised facts needs no model call, so it can run on replay.
 - Found as a paper citing `kreminski2022select` (OpenAlex forward citations, 2026-12-15).

@@ -25,7 +25,7 @@ reading: "pass 1 done (abstract)"
 ## Quantifiable metric / invariant
 - `DTW(arc_query, arc_pair)` distance; precision of returned events in a user study.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - `Opinion(i16)` pairs are already `DontFragment` relations with weights (RFC-0018 §6); their history in the op-log is exactly a dynamic character network.
 - A chronicler can sift 'rise and fall' or 'enemies to allies' arcs without hand-written patterns.
 

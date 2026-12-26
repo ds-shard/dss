@@ -26,7 +26,7 @@ reading: "pass 1 done"
 - `G(π) = Σ_τ [ risk: KL(q(o_τ|π) || p(o_τ|C)) + ambiguity: E_q[H(p(o|s))] ]`.
 - Observable here: mean G per mind per wake and the share of actions taken for information (ambiguity term).
 
-## Mapping to notatree-uo
+## Mapping to dss
 - A candidate `Rules`-tier provider for RFC-0018: cheap, inspectable and deterministic given a seed; preferences `C` are legible goals (B5).
 - Runs in the broker (`uo-mind`), never on the tick; the chosen action enters as a logged command.
 

@@ -734,6 +734,30 @@ impl EcsrWorld {
             .try_get::<&Name>(|n| n.0.clone())
     }
 
+    /// What the shard's rules know `serial` by, if by anything (RFC-0053).
+    #[must_use]
+    pub fn rule_key(&self, serial: Serial) -> Option<RuleKey> {
+        let id = self.by_serial.get(&serial).copied()?;
+        self.world
+            .entity_from_id(id)
+            .try_get::<&RuleKey>(Clone::clone)
+    }
+
+    /// The shard's rules know `serial` by `key` from now on (RFC-0053).
+    ///
+    /// # Errors
+    /// [`EcsrError::UnknownSerial`], or [`EcsrError::HasRuleKey`] when they know it by another.
+    pub fn set_rule_key(&mut self, serial: Serial, key: RuleKey) -> Result<(), EcsrError> {
+        let id = self.lookup_id(serial)?;
+        match self.rule_key(serial) {
+            Some(known) if known == key => return Ok(()),
+            Some(_) => return Err(EcsrError::HasRuleKey(serial)),
+            None => {}
+        }
+        self.set_component(serial, id, SnapshotComponent::RuleKey(key));
+        Ok(())
+    }
+
     /// `(facet, pos)` of any positioned entity (mobile, item, or crisis).
     #[must_use]
     pub fn entity_placement(&self, serial: Serial) -> Option<(Facet, Point3D)> {

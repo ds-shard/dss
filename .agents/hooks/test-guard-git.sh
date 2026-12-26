@@ -14,7 +14,7 @@ while IFS=$'\t' read -r want cmd; do
   case "$want" in \#*) continue ;; esac
   cmd=${cmd//\\n/$'\n'}  # `\n` in a case stands for a newline
   json=$(python3 -c 'import json,sys; print(json.dumps({"tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$cmd" "$tmp")
-  if printf '%s' "$json" | NOTATREE_AGENT_GUARDS=1 bash "$hook" 2>/dev/null; then got=allow; else got=block; fi
+  if printf '%s' "$json" | DSS_AGENT_GUARDS=1 bash "$hook" 2>/dev/null; then got=allow; else got=block; fi
   if [ "$got" != "$want" ]; then
     printf 'FAIL want=%s got=%s: %s\n' "$want" "$got" "$cmd"
     fail=1

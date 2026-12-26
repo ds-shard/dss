@@ -6,7 +6,7 @@
 //! open is the session's, like its open containers: never in the world, saved or logged.
 //!
 //! What a player does with one is checked against what its client was last sent, on the tick, like
-//! any other packet. A button does what a word the player could have typed does.
+//! any other packet. A button makes a [`Request`], as a word the player could have typed does.
 
 use std::collections::BTreeMap;
 
@@ -17,6 +17,7 @@ use uo_types::{Capabilities, Serial};
 
 use crate::food::TICKS_PER_SECOND;
 use crate::guide;
+use crate::requests::Request;
 use crate::sheets;
 use crate::state::ShardState;
 
@@ -333,16 +334,16 @@ impl ShardState {
             debug!(?session, ?event, "no such button");
             return;
         };
-        let word = match (window, node) {
+        let shown = match (window, node) {
             (_, sheets::BACK) => return self.turn_page(session, window, true).await,
             (_, sheets::ON) => return self.turn_page(session, window, false).await,
-            (Window::Labyrinth, guide::HOW_I_STAND) => "[progress",
-            (Window::Progress, sheets::BESTIARY) => "[bestiary",
-            (Window::Progress, sheets::EPITAPHS) => "[epitaphs",
-            (Window::Progress, sheets::TALES) => "[tales",
+            (Window::Labyrinth, guide::HOW_I_STAND) => Window::Progress,
+            (Window::Progress, sheets::BESTIARY) => Window::Bestiary,
+            (Window::Progress, sheets::EPITAPHS) => Window::Epitaphs,
+            (Window::Progress, sheets::TALES) => Window::Tales,
             _ => return,
         };
-        self.answer_explorer(mobile, word).await;
+        self.ask(mobile, Request::Show(shown), None).await;
     }
 }
 

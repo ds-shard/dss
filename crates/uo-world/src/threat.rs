@@ -281,6 +281,10 @@ impl Threats {
         let Ok(me) = world.mobile_snapshot(creature) else {
             return Vec::new();
         };
+        // One no rule spawned has no kind.
+        if me.rule_key.is_none() {
+            return Vec::new();
+        }
         let mut kin: Vec<(u16, Serial)> = world
             .mobiles_in_range(me.facet, me.pos, CALL_RANGE)
             .into_iter()
@@ -292,7 +296,7 @@ impl Threats {
             })
             .filter_map(|other| {
                 let them = world.mobile_snapshot(other).ok()?;
-                (them.name == me.name).then(|| (them.pos.chebyshev_distance(me.pos), other))
+                (them.rule_key == me.rule_key).then(|| (them.pos.chebyshev_distance(me.pos), other))
             })
             .collect();
         kin.sort_unstable();
@@ -617,6 +621,7 @@ mod tests {
         };
         let spawn = GameCommand::SpawnCreature {
             name: "a beast".to_string(),
+            key: Some(uo_ecsr::RuleKey::of("beast")),
             body: 0x11,
             hue: 0,
             facet: Facet::Felucca,

@@ -23,7 +23,7 @@ reading: "not read: no abstract in OpenAlex"
 ## Quantifiable metric / invariant
 - To fill in pass 1.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Candidate extension of `heins2022pymdp` minds: a guard that models what a thief believes (RFC-0018 `Knows` relation).
 - Found as a paper citing `heins2022pymdp` (OpenAlex forward citations, 2026-12-15).
 

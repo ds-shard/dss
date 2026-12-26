@@ -9,10 +9,10 @@
 use std::collections::BTreeSet;
 
 use uo_ecsr::{
-    Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, EcsrWorld,
-    EssenceColor, Fact, FloorPlan, Hue, MindTier, Name, NarrowPassage, Opening, PetOrder,
-    RelationKind, Said, SkillValue, Skills, SnapshotComponent, SocialRelation, Space, Stance,
-    Stats, TaleKind, Temper, Weight,
+    Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, EcsrError,
+    EcsrWorld, EssenceColor, Fact, FloorPlan, Hue, MindTier, Name, NarrowPassage, Opening,
+    PetOrder, RelationKind, RuleKey, Said, SkillValue, Skills, SnapshotComponent, SocialRelation,
+    Space, Stance, Stats, TaleKind, Temper, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat, TileRect};
 
@@ -557,7 +557,14 @@ fn step(
             // (RFC-0033): components and non-fragmenting pairs to prefabs.
             let now = u64::try_from(rng.below(4_000)).unwrap_or(0);
             let species = rng.pick(&["Human", "IronLongsword", "NoSuchPrefab"]);
-            match rng.below(9) {
+            match rng.below(11) {
+                // A rest at an inn: only a tired explorer begins one, logging out pauses it.
+                9 => w.begin_rest(mobile, now).is_ok(),
+                10 => match rng.below(3) {
+                    0 => matches!(w.pause_rest(mobile, now), Ok(true)),
+                    1 => matches!(w.resume_rest(mobile, now), Ok(true)),
+                    _ => w.end_rest(mobile).is_ok(),
+                },
                 7 => w.enlist_explorer(mobile).is_ok(),
                 8 => {
                     let amount = rng.pick(&[0u16, 5, 20]);
@@ -1814,6 +1821,34 @@ fn a_tamed_creature_follows_its_master_and_replays() {
     assert!(w.pets().is_empty());
     let replayed = replay(&before_release, &w.drain_facts());
     assert_eq!(replayed.snapshot(), w.snapshot());
+}
+
+#[test]
+fn a_rule_key_is_given_once_and_replays() {
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let at = Point3D::new(30, 30, 0);
+    let goblin = w
+        .spawn_mobile("a goblin", None, Facet::Felucca, at, None)
+        .expect("spawn");
+    let crown = w.spawn_collective("the Crown", "polity").expect("crown");
+    assert_eq!(w.rule_key(goblin), None);
+    let (species, polity) = (RuleKey::of("goblin"), RuleKey::of("crown"));
+    w.set_rule_key(goblin, species.clone()).expect("a key");
+    w.set_rule_key(crown, polity.clone()).expect("a key");
+    w.set_rule_key(goblin, species.clone()).expect("the same");
+    assert_eq!(
+        w.set_rule_key(goblin, polity),
+        Err(EcsrError::HasRuleKey(goblin)),
+        "it never changes"
+    );
+    let snapshot = w.mobile_snapshot(goblin).expect("a mobile");
+    assert_eq!(snapshot.rule_key, Some(species));
+    let replayed = replay(&start, &w.drain_facts());
+    assert_same_world(&w, &replayed, "keys");
+    let restored = EcsrWorld::from_snapshot(&w.snapshot()).expect("restore");
+    assert_same_world(&w, &restored, "restored");
 }
 
 #[test]

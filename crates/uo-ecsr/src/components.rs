@@ -1,6 +1,8 @@
-//! Flecs v4 components and Entity-Entity relationship markers for `notatree-uo`.
+//! Flecs v4 components and Entity-Entity relationship markers for `dss`.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
 
 use flecs_ecs::prelude::*;
 use uo_types::{
@@ -336,6 +338,47 @@ pub struct SerialComponent(pub Serial);
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 #[flecs(traits((OnInstantiate, Inherit)))]
 pub struct Name(pub String);
+
+/// What the shard's rules know an entity by, whatever it is called (RFC-0053): the species of a
+/// creature, the post of a townsperson, the collective of a town. A [`Name`] is text for people to
+/// read and may change, be translated or be given by a master; no rule reads it.
+///
+/// It is given once and never changes, and what is saved goes by it, so a key in use is never
+/// renamed. Instance-only.
+#[derive(Component, Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RuleKey(Arc<str>);
+
+impl RuleKey {
+    /// The key `text`, or `None` when it is not one: 1 to 64 lowercase ASCII letters, digits or
+    /// underscores, starting with a letter.
+    #[must_use]
+    pub fn new(text: &str) -> Option<Self> {
+        let valid = crate::is_valid_prefab_name(text) && !text.contains(char::is_uppercase);
+        valid.then(|| Self(text.into()))
+    }
+
+    /// A key written in the code.
+    ///
+    /// # Panics
+    /// If `text` is no key ([`Self::new`]).
+    #[must_use]
+    pub fn of(text: &'static str) -> Self {
+        assert!(Self::new(text).is_some(), "{text:?} is no rule key");
+        Self(text.into())
+    }
+
+    /// The key as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for RuleKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 /// 3D tile coordinates inside the entity's `InFacet` target.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -730,8 +773,8 @@ pub enum PetOrder {
     Stop,
 }
 
-/// What a pet its master renamed was called in the wild (RFC-0032 §6): its spawn rule knows its
-/// creatures by name, so it goes by this one again once released.
+/// What a pet its master renamed was called in the wild (RFC-0032 §6): it goes by this name again
+/// once released.
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub struct WildName(pub String);
 
@@ -1564,6 +1607,26 @@ pub struct Downed {
     pub since_tick: u64,
     /// First tick it may wake by itself.
     pub wake_tick: u64,
+}
+
+/// A rest being taken by an innkeeper (RFC-0033 §6.2). Only the time in the world counts: whoever
+/// logs out, by itself or because the shard stopped, keeps what it rested and goes on from there.
+/// Instance-only.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InnRest {
+    /// Ticks rested before `since_tick`.
+    pub rested_ticks: u64,
+    /// Since when it rests again, or `None` while it is logged out.
+    pub since_tick: Option<u64>,
+}
+
+impl InnRest {
+    /// Ticks rested in all by tick `now`.
+    #[must_use]
+    pub fn rested_by(self, now: u64) -> u64 {
+        let running = self.since_tick.map_or(0, |since| now.saturating_sub(since));
+        self.rested_ticks.saturating_add(running)
+    }
 }
 
 /// What is left of an explorer of an account that died for good (RFC-0033 §6.3), on an entity of

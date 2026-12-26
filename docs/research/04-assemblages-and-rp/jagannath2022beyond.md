@@ -25,7 +25,7 @@ reading: "pass 1 done (abstract)"
 ## Quantifiable metric / invariant
 - Rule taxonomy frequencies per server; no formal metric.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - An RP shard is a server-rules community. Rules that matter in play should be diegetic charters and seals (B2), and the taxonomy can seed which norms a shard charter covers.
 - Mind the population: this study is about youth servers.
 

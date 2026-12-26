@@ -6,7 +6,7 @@
 
 ## Context
 
-`ds-shard/dss` (server, formerly `notatree-uo`) and `ds-shard/dss-client` (Godot client, formerly `notatree-guo`) are developed in parallel by humans, local agents (Claude Code, Antigravity `agy`, DeepSeek workers) and cloud agents. Work tracking had drifted into bare issues without priority or area, standalone PRs with no board visibility, and manual Markdown tracker issues (such as #177) that quickly went stale.
+`ds-shard/dss` (server) and `ds-shard/dss-client` (Godot client) are developed in parallel by humans, local agents (Claude Code, Antigravity `agy`, DeepSeek workers) and cloud agents. Work tracking had drifted into bare issues without priority or area, standalone PRs with no board visibility, and manual Markdown tracker issues (such as #177) that quickly went stale.
 
 The repositories moved to the `ds-shard` GitHub organization as public repositories so the team can manage everything in one native GitHub workspace with unlimited Actions minutes and fine-grained tokens.
 

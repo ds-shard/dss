@@ -21,6 +21,9 @@
 #     veios que cada ciclo põe no 1º andar: metal_tiers.rs, veins.rs, lodes.rs e floor1.rs
 #     (RFC-0044). O minério que cai dos corpos está no saque de cada criatura, abaixo;
 #   - o monumento central (`RiftMonument`): rift.rs.
+#
+# `key` é como as regras e o mundo salvo conhecem uma criatura (RFC-0053): não muda nunca. `name` é
+# só o texto que o jogador lê, e pode mudar ou ser traduzido à vontade.
 
 schema = 1
 
@@ -241,6 +244,7 @@ provisional = true
 [[creatures]]
 floor = 1
 place = "floor"
+key = "goblin"
 name = "a goblin"
 pt = "goblin"
 body = 0x0011
@@ -264,6 +268,7 @@ provisional = true
 [[creatures]]
 floor = 1
 place = "floor"
+key = "gnome"
 name = "a gnome"
 pt = "gnomo"
 body = 0x0033
@@ -287,6 +292,7 @@ provisional = true
 [[creatures]]
 floor = 1
 place = "floor"
+key = "ghoul"
 name = "a ghoul"
 pt = "ghoul"
 body = 0x0099
@@ -310,6 +316,7 @@ provisional = true
 [[creatures]]
 floor = 1
 place = "floor"
+key = "blade_wolf"
 name = "a blade wolf"
 pt = "lobo-lâmina"
 body = 0x00E1
@@ -333,6 +340,7 @@ provisional = true
 [[creatures]]
 floor = 1
 place = "floor"
+key = "deathfiend"
 name = "the Deathfiend"
 pt = "o Deathfiend (guardião do 1º andar)"
 body = 0x0009
@@ -357,6 +365,7 @@ provisional = true
 [[creatures]]
 floor = 1
 place = "citadel"
+key = "blood_knight"
 name = "a blood knight"
 pt = "cavaleiro de sangue"
 body = 0x0039
@@ -376,6 +385,7 @@ decided = ["count", "hits"]
 [[creatures]]
 floor = 1
 place = "citadel"
+key = "bloody_castellan"
 name = "the Bloody Castellan"
 pt = "o Castelão Sangrento (guardião da Cidadela)"
 body = 0x0018
@@ -402,6 +412,7 @@ decided = ["count", "hits", "essence", "loot"]
 [[creatures]]
 floor = 2
 place = "floor"
+key = "goblin_swordsman"
 name = "a goblin swordsman"
 pt = "goblin espadachim"
 body = 0x0007
@@ -425,6 +436,7 @@ provisional = true
 [[creatures]]
 floor = 2
 place = "floor"
+key = "hobgoblin"
 name = "a hobgoblin"
 pt = "hobgoblin"
 body = 0x008A
@@ -449,6 +461,7 @@ provisional = true
 [[creatures]]
 floor = 2
 place = "floor"
+key = "dire_blade_wolf"
 name = "a dire blade wolf"
 pt = "lobo-lâmina gigante"
 body = 0x0017
@@ -471,6 +484,7 @@ provisional = true
 [[creatures]]
 floor = 2
 place = "floor"
+key = "sabertooth_tiger"
 name = "a sabertooth tiger"
 pt = "tigre-dentes-de-sabre"
 body = 0x00D6
@@ -496,6 +510,7 @@ provisional = true
 [[creatures]]
 floor = 2
 place = "floor"
+key = "skeleton_warrior"
 name = "a skeleton warrior"
 pt = "esqueleto guerreiro"
 body = 0x0038
@@ -518,6 +533,7 @@ provisional = true
 [[creatures]]
 floor = 2
 place = "floor"
+key = "elder_ghoul"
 name = "an elder ghoul"
 pt = "ghoul ancião"
 body = 0x0099
@@ -543,6 +559,7 @@ provisional = true
 [[creatures]]
 floor = 2
 place = "floor"
+key = "kobold"
 name = "a kobold"
 pt = "kobold"
 body = 0x002A
@@ -565,6 +582,7 @@ provisional = true
 [[creatures]]
 floor = 2
 place = "floor"
+key = "stone_golem"
 name = "a stone golem"
 pt = "golem de pedra"
 body = 0x000E
@@ -589,6 +607,7 @@ provisional = true
 [[creatures]]
 floor = 2
 place = "floor"
+key = "dullahan"
 name = "the Dullahan"
 pt = "o Dullahan (guardião do 2º andar)"
 body = 0x001F
@@ -771,7 +790,7 @@ graphic = 0x1F0B
 hue = 0x0026
 weight = 3
 floor = 1
-drops_from = "the Deathfiend"
+drops_from = "deathfiend"
 chance = 200
 effect = "Enquanto vestida, +1 vaga de essência além das do nível."
 provisional = true
@@ -784,7 +803,7 @@ graphic = 0x0A15
 hue = 0x0480
 weight = 2
 floor = 1
-drops_from = "a ghoul"
+drops_from = "ghoul"
 chance = 10
 effect = "Na mão, ilumina 10 tiles em volta e segura o filtro cinza do miasma."
 provisional = true
@@ -797,7 +816,7 @@ graphic = 0x108A
 hue = 0x0021
 weight = 1
 floor = 1
-drops_from = "the Bloody Castellan"
+drops_from = "bloody_castellan"
 chance = 500
 effect = "Enquanto no dedo, cada golpe que acerta devolve 5% do dano em vida."
 provisional = true
@@ -810,7 +829,7 @@ graphic = 0x1412
 hue = 0x0455
 weight = 5
 floor = 2
-drops_from = "the Dullahan"
+drops_from = "dullahan"
 chance = 300
 effect = "Enquanto na cabeça, +10 de alma máxima."
 provisional = true

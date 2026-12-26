@@ -3,8 +3,8 @@
 use super::*;
 use crate::components::{
     AbsorbedEssence, CycleEntry, Downed, Epitaph, EssenceDrop, EssenceProps, ExecuteCooldown,
-    ExplorerProgress, FloorRule, FragmentStone, LabyrinthCycle, MagicStone, MiasmaProtection,
-    NarrowPassage, Opening, Permadead, PortalGate, Space, SpeciesKills,
+    ExplorerProgress, FloorRule, FragmentStone, InnRest, LabyrinthCycle, MagicStone,
+    MiasmaProtection, NarrowPassage, Opening, Permadead, PortalGate, Space, SpeciesKills,
 };
 use crate::tales::{Holding, Tale};
 
@@ -206,6 +206,7 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
         };
     }
     owned!(Name);
+    owned!(RuleKey);
     owned!(Position);
     owned!(Facing);
     owned!(Body);
@@ -247,6 +248,7 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(Permadead);
     owned!(Epitaph);
     owned!(ExecuteCooldown);
+    owned!(InnRest);
     owned!(LabyrinthCycle);
     owned!(PortalGate);
     owned!(FloorRule);
@@ -273,6 +275,9 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
     for component in components {
         match component.clone() {
             SnapshotComponent::Name(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::RuleKey(c) => {
                 view.set(c);
             }
             SnapshotComponent::Position(c) => {
@@ -393,6 +398,9 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
                 view.set(c);
             }
             SnapshotComponent::ExecuteCooldown(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::InnRest(c) => {
                 view.set(c);
             }
             SnapshotComponent::LabyrinthCycle(c) => {

@@ -37,6 +37,6 @@ else
   git -C "$root" worktree add -q --no-track -b "$branch" "$dir" "$base"
 fi
 if [ "$base" != origin/main ]; then
-  git -C "$dir" config "branch.$branch.notatreeBase" "${base#origin/}" 2>/dev/null || true
+  git -C "$dir" config "branch.$branch.dssBase" "${base#origin/}" 2>/dev/null || true
 fi
 echo "$dir"

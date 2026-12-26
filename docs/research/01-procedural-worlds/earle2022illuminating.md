@@ -26,7 +26,7 @@ reading: "pass 1 done"
 - QD score `sum over filled cells of quality`, archive coverage `filled / total cells`.
 - Observable: coverage of a 2-D descriptor grid (e.g. walkable ratio x settlement count) per batch of chunks.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Biome and district generators for `uo-data::procgen`: an archive keyed by descriptors lets the world pick a generator per region instead of one global style.
 - Local update rules fit chunked streaming: each NCA step reads only neighbours.
 

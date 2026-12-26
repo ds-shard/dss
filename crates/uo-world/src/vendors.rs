@@ -24,7 +24,7 @@ use uo_types::{Layer, Serial};
 
 use crate::containers::gump_of;
 use crate::loot::GOLD;
-use crate::npcs::{self, NpcRole};
+use crate::npcs;
 use crate::{state::ShardState, weight};
 
 /// One ware a vendor sells (RFC-0026 §4).
@@ -173,25 +173,8 @@ impl ShardState {
         Some((graphic, hue, name))
     }
 
-    /// "buy" near a vendor within [`VENDOR_RANGE`]: the nearest one opens its buy gump.
-    pub(crate) async fn hear_buyer(&mut self, session: SessionId, mobile: Serial, text: &str) {
-        if !npcs::says(text, "buy") || self.world.dead(mobile).is_some() {
-            return;
-        }
-        let Ok(me) = self.world.mobile_snapshot(mobile) else {
-            return;
-        };
-        let Some(&vendor) = npcs::near(
-            &self.world,
-            &self.config.npcs,
-            NpcRole::Vendor,
-            me.facet,
-            me.pos,
-            VENDOR_RANGE,
-        )
-        .first() else {
-            return;
-        };
+    /// `vendor` opens its buy gump for `mobile`, unless it will not deal with it.
+    pub(crate) async fn show_wares(&mut self, session: SessionId, mobile: Serial, vendor: Serial) {
         if !self.refuses_to_trade(session, vendor, mobile).await {
             self.open_buy_gump(session, vendor).await;
         }
@@ -491,30 +474,9 @@ impl ShardState {
             .await;
     }
 
-    /// "sell" near a vendor within [`VENDOR_RANGE`] that buys something: the nearest one
-    /// offers to buy what in the backpack it lists (`0x9E`), or says it wants nothing.
-    pub(crate) async fn hear_seller(&mut self, session: SessionId, mobile: Serial, text: &str) {
-        if !npcs::says(text, "sell") || self.world.dead(mobile).is_some() {
-            return;
-        }
-        let Ok(me) = self.world.mobile_snapshot(mobile) else {
-            return;
-        };
-        let Some(vendor) = npcs::near(
-            &self.world,
-            &self.config.npcs,
-            NpcRole::Vendor,
-            me.facet,
-            me.pos,
-            VENDOR_RANGE,
-        )
-        .into_iter()
-        .find(|&vendor| {
-            npcs::rule_of(&self.world, &self.config.npcs, vendor)
-                .is_some_and(|npc| !npc.buys.is_empty())
-        }) else {
-            return;
-        };
+    /// `vendor` offers to buy what `mobile` has in its backpack and it lists (`0x9E`), or says it
+    /// wants nothing.
+    pub(crate) async fn show_offers(&mut self, session: SessionId, mobile: Serial, vendor: Serial) {
         if self.refuses_to_trade(session, vendor, mobile).await {
             return;
         }

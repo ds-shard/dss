@@ -26,7 +26,7 @@ reading: "pass 1 done (abstract, framing)"
 - Reward is the per-step delta of a quality score `Q(map)` (e.g. path length, region count, playability).
 - Measurable here: fraction of generated chunks passing walkability/connectivity checks, and diversity (mean pairwise Hamming distance) per seed batch.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - `uo-data::procgen` (`FractalTerrain`, `TerrainSource`): a PCGRL editor could be an *offline* patcher that repairs or decorates fractal blocks behind the same `TerrainSource` seam (RFC-0006 A1).
 - Runtime use must stay deterministic: a trained policy is frozen and seeded, and its output is data, never a per-tick model call (RFC-0018 invariant 2).
 

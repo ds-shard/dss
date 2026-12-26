@@ -16,15 +16,15 @@ O cabeçalho do arquivo diz o que já está em jogo e o que é só catálogo; as
 
 ### Criaturas
 
-| Criatura | Onde | Quantas | Vida | For / Des / Int | Dano | Skills | Índole | Essência | Saque | Arte | Situação |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **goblin**<br>a goblin | andar, ninho `goblin_pack` | 80 | 40 | 40 / 30 / 15 | 3 a 7 | táticas 50<br>luta corporal 50 | agressiva | essência verde do goblin | pedra mágica: 1 a 3<br>`IronOre`: 1 a 2 (10%)<br>orelha de goblin (25%) | `0x0011` | provisório |
-| **gnomo**<br>a gnome | andar, ninho `gnome_conclave` | 60 | 25 | 20 / 40 / 30 | 2 a 5 | táticas 35<br>luta corporal 35 | calma | essência amarela do gnomo | pedra mágica: 1 a 2<br>`IronOre`: 1 a 2 (10%)<br>barba de gnomo (25%) | `0x0033` | provisório |
-| **ghoul**<br>a ghoul | andar, ninho `ghoul_brood` | 48 | 60 | 55 / 25 / 10 | 5 a 10 | táticas 55<br>luta corporal 55 | agressiva | essência preta do ghoul | pedra mágica: 2 a 4<br>`IronOre`: 1 a 2 (10%)<br>osso de ghoul (25%) | `0x0099` | provisório |
-| **lobo-lâmina**<br>a blade wolf | andar, ninho `bladewolf_pack` | 40 | 70 | 60 / 70 / 20 | 6 a 12 | táticas 60<br>luta corporal 70 | agressiva | essência branca do lobo-lâmina | pedra mágica: 3 a 5<br>`IronOre`: 1 a 2 (10%)<br>presa de lobo-lâmina (25%) | `0x00E1` | provisório |
-| **o Deathfiend (guardião do 1º andar)**<br>the Deathfiend | andar | 1 | 400 | 150 / 80 / 80 | 15 a 25 | táticas 90<br>luta corporal 90 | agressiva | essência vermelha do Deathfiend | pedra mágica: 40 a 60<br>`LythiniumOre`: 2 a 4<br>chifre do Deathfiend | `0x0009` | provisório |
-| **cavaleiro de sangue**<br>a blood knight | Cidadela Sangrenta, até 6 tiles do meio | 6 | 80 | 60 / 50 / 20 | 6 a 12 | táticas 70<br>luta corporal 70 | agressiva |  |  | `0x0039`, cor `0x0021` | provisório; decidido: quantas, vida |
-| **o Castelão Sangrento (guardião da Cidadela)**<br>the Bloody Castellan | Cidadela Sangrenta, até 6 tiles do meio | 1 | 600 | 200 / 90 / 90 | 18 a 30 | táticas 95<br>luta corporal 95 | agressiva | Essência de Guardião do Castelão Sangrento | `MithrilOre`: 2 a 4 | `0x0018`, cor `0x0021` | provisório; decidido: quantas, vida, essência, saque |
+| Criatura | Chave | Onde | Quantas | Vida | For / Des / Int | Dano | Skills | Índole | Essência | Saque | Arte | Situação |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **goblin**<br>a goblin | `goblin` | andar, ninho `goblin_pack` | 80 | 40 | 40 / 30 / 15 | 3 a 7 | táticas 50<br>luta corporal 50 | agressiva | essência verde do goblin | pedra mágica: 1 a 3<br>`IronOre`: 1 a 2 (10%)<br>orelha de goblin (25%) | `0x0011` | provisório |
+| **gnomo**<br>a gnome | `gnome` | andar, ninho `gnome_conclave` | 60 | 25 | 20 / 40 / 30 | 2 a 5 | táticas 35<br>luta corporal 35 | calma | essência amarela do gnomo | pedra mágica: 1 a 2<br>`IronOre`: 1 a 2 (10%)<br>barba de gnomo (25%) | `0x0033` | provisório |
+| **ghoul**<br>a ghoul | `ghoul` | andar, ninho `ghoul_brood` | 48 | 60 | 55 / 25 / 10 | 5 a 10 | táticas 55<br>luta corporal 55 | agressiva | essência preta do ghoul | pedra mágica: 2 a 4<br>`IronOre`: 1 a 2 (10%)<br>osso de ghoul (25%) | `0x0099` | provisório |
+| **lobo-lâmina**<br>a blade wolf | `blade_wolf` | andar, ninho `bladewolf_pack` | 40 | 70 | 60 / 70 / 20 | 6 a 12 | táticas 60<br>luta corporal 70 | agressiva | essência branca do lobo-lâmina | pedra mágica: 3 a 5<br>`IronOre`: 1 a 2 (10%)<br>presa de lobo-lâmina (25%) | `0x00E1` | provisório |
+| **o Deathfiend (guardião do 1º andar)**<br>the Deathfiend | `deathfiend` | andar | 1 | 400 | 150 / 80 / 80 | 15 a 25 | táticas 90<br>luta corporal 90 | agressiva | essência vermelha do Deathfiend | pedra mágica: 40 a 60<br>`LythiniumOre`: 2 a 4<br>chifre do Deathfiend | `0x0009` | provisório |
+| **cavaleiro de sangue**<br>a blood knight | `blood_knight` | Cidadela Sangrenta, até 6 tiles do meio | 6 | 80 | 60 / 50 / 20 | 6 a 12 | táticas 70<br>luta corporal 70 | agressiva |  |  | `0x0039`, cor `0x0021` | provisório; decidido: quantas, vida |
+| **o Castelão Sangrento (guardião da Cidadela)**<br>the Bloody Castellan | `bloody_castellan` | Cidadela Sangrenta, até 6 tiles do meio | 1 | 600 | 200 / 90 / 90 | 18 a 30 | táticas 95<br>luta corporal 95 | agressiva | Essência de Guardião do Castelão Sangrento | `MithrilOre`: 2 a 4 | `0x0018`, cor `0x0021` | provisório; decidido: quantas, vida, essência, saque |
 
 ### Essências
 
@@ -59,17 +59,17 @@ O cabeçalho do arquivo diz o que já está em jogo e o que é só catálogo; as
 
 ### Criaturas
 
-| Criatura | Onde | Quantas | Vida | For / Des / Int | Dano | Skills | Índole | Veneno | Essência | Saque | Arte | Situação |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **goblin espadachim**<br>a goblin swordsman | andar, ninho `goblin_swordsmen` | 36 | 90 | 90 / 80 / 30 | 6 a 14 | táticas 70<br>luta corporal 70 | agressiva | comum | essência verde do goblin espadachim | pedra mágica: 3 a 6<br>orelha de goblin espadachim (25%) | `0x0007` | provisório |
-| **hobgoblin**<br>a hobgoblin | andar, ninho `hobgoblins` | 21 | 140 | 160 / 45 / 30 | 9 a 16 | táticas 80<br>luta corporal 75 | agressiva |  | essência vermelha do hobgoblin | pedra mágica: 6 a 10<br>couro de hobgoblin (25%) | `0x008A` | provisório |
-| **lobo-lâmina gigante**<br>a dire blade wolf | andar, ninho `dire_bladewolves` | 36 | 100 | 100 / 70 / 30 | 7 a 13 | táticas 65<br>luta corporal 75 | agressiva |  | essência branca do lobo-lâmina gigante | pedra mágica: 4 a 7<br>presa de lobo-lâmina gigante (25%) | `0x0017` | provisório |
-| **tigre-dentes-de-sabre**<br>a sabertooth tiger | andar, ninho `sabertooths` | 21 | 160 | 140 / 60 / 30 | 10 a 18 | táticas 75<br>luta corporal 80 | agressiva |  | essência amarela do tigre-dentes-de-sabre | pedra mágica: 7 a 12<br>dente-de-sabre (25%) | `0x00D6`, cor `0x0035` | provisório |
-| **esqueleto guerreiro**<br>a skeleton warrior | andar, ninho `skeleton_warriors` | 42 | 80 | 70 / 60 / 20 | 6 a 13 | táticas 65<br>luta corporal 65 | agressiva |  | essência branca do esqueleto guerreiro | pedra mágica: 3 a 6<br>crânio de esqueleto guerreiro (25%) | `0x0038` | provisório |
-| **ghoul ancião**<br>an elder ghoul | andar, ninho `elder_ghouls` | 21 | 110 | 100 / 45 / 15 | 8 a 15 | táticas 70<br>luta corporal 70 | agressiva |  | essência preta do ghoul ancião | pedra mágica: 5 a 8<br>garra de ghoul ancião (25%) | `0x0099`, cor `0x0455` | provisório |
-| **kobold**<br>a kobold | andar, ninho `kobolds` | 36 | 70 | 60 / 90 / 40 | 5 a 11 | táticas 60<br>luta corporal 65 | agressiva |  | essência verde do kobold | pedra mágica: 3 a 5<br>orelha de kobold (25%) | `0x002A` | provisório |
-| **golem de pedra**<br>a stone golem | andar, ninho `stone_golems` | 15 | 200 | 180 / 35 / 10 | 12 a 20 | táticas 80<br>luta corporal 80 | agressiva |  | essência azul do golem de pedra | pedra mágica: 8 a 14<br>núcleo de golem de pedra (25%) | `0x000E` | provisório |
-| **o Dullahan (guardião do 2º andar)**<br>the Dullahan | andar, ninho `dullahan` | 1 | 900 | 250 / 90 / 60 | 20 a 34 | táticas 100<br>luta corporal 100 | agressiva |  | essência preta do Dullahan | pedra mágica: 120 a 180<br>lasca da armadura do Dullahan | `0x001F`, cor `0x0455` | provisório |
+| Criatura | Chave | Onde | Quantas | Vida | For / Des / Int | Dano | Skills | Índole | Veneno | Essência | Saque | Arte | Situação |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **goblin espadachim**<br>a goblin swordsman | `goblin_swordsman` | andar, ninho `goblin_swordsmen` | 36 | 90 | 90 / 80 / 30 | 6 a 14 | táticas 70<br>luta corporal 70 | agressiva | comum | essência verde do goblin espadachim | pedra mágica: 3 a 6<br>orelha de goblin espadachim (25%) | `0x0007` | provisório |
+| **hobgoblin**<br>a hobgoblin | `hobgoblin` | andar, ninho `hobgoblins` | 21 | 140 | 160 / 45 / 30 | 9 a 16 | táticas 80<br>luta corporal 75 | agressiva |  | essência vermelha do hobgoblin | pedra mágica: 6 a 10<br>couro de hobgoblin (25%) | `0x008A` | provisório |
+| **lobo-lâmina gigante**<br>a dire blade wolf | `dire_blade_wolf` | andar, ninho `dire_bladewolves` | 36 | 100 | 100 / 70 / 30 | 7 a 13 | táticas 65<br>luta corporal 75 | agressiva |  | essência branca do lobo-lâmina gigante | pedra mágica: 4 a 7<br>presa de lobo-lâmina gigante (25%) | `0x0017` | provisório |
+| **tigre-dentes-de-sabre**<br>a sabertooth tiger | `sabertooth_tiger` | andar, ninho `sabertooths` | 21 | 160 | 140 / 60 / 30 | 10 a 18 | táticas 75<br>luta corporal 80 | agressiva |  | essência amarela do tigre-dentes-de-sabre | pedra mágica: 7 a 12<br>dente-de-sabre (25%) | `0x00D6`, cor `0x0035` | provisório |
+| **esqueleto guerreiro**<br>a skeleton warrior | `skeleton_warrior` | andar, ninho `skeleton_warriors` | 42 | 80 | 70 / 60 / 20 | 6 a 13 | táticas 65<br>luta corporal 65 | agressiva |  | essência branca do esqueleto guerreiro | pedra mágica: 3 a 6<br>crânio de esqueleto guerreiro (25%) | `0x0038` | provisório |
+| **ghoul ancião**<br>an elder ghoul | `elder_ghoul` | andar, ninho `elder_ghouls` | 21 | 110 | 100 / 45 / 15 | 8 a 15 | táticas 70<br>luta corporal 70 | agressiva |  | essência preta do ghoul ancião | pedra mágica: 5 a 8<br>garra de ghoul ancião (25%) | `0x0099`, cor `0x0455` | provisório |
+| **kobold**<br>a kobold | `kobold` | andar, ninho `kobolds` | 36 | 70 | 60 / 90 / 40 | 5 a 11 | táticas 60<br>luta corporal 65 | agressiva |  | essência verde do kobold | pedra mágica: 3 a 5<br>orelha de kobold (25%) | `0x002A` | provisório |
+| **golem de pedra**<br>a stone golem | `stone_golem` | andar, ninho `stone_golems` | 15 | 200 | 180 / 35 / 10 | 12 a 20 | táticas 80<br>luta corporal 80 | agressiva |  | essência azul do golem de pedra | pedra mágica: 8 a 14<br>núcleo de golem de pedra (25%) | `0x000E` | provisório |
+| **o Dullahan (guardião do 2º andar)**<br>the Dullahan | `dullahan` | andar, ninho `dullahan` | 1 | 900 | 250 / 90 / 60 | 20 a 34 | táticas 100<br>luta corporal 100 | agressiva |  | essência preta do Dullahan | pedra mágica: 120 a 180<br>lasca da armadura do Dullahan | `0x001F`, cor `0x0455` | provisório |
 
 ### Essências
 

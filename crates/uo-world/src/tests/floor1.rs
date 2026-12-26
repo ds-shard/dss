@@ -23,6 +23,7 @@ const RISEN: u64 = 40;
 fn herd(name: &str, facet: Facet, home: Point3D, count: u16) -> CreatureSpawn {
     CreatureSpawn {
         name: name.to_string(),
+        key: key_of(name),
         body: 0x00CD,
         hue: 0,
         temper: Temper::Calm,
@@ -298,6 +299,7 @@ async fn a_new_cycle_is_seen_by_whoever_is_already_below() -> Result<(), String>
     let near = Point3D::new(nest.x + 2, nest.y, nest.z);
     let stray = GameCommand::SpawnCreature {
         name: "a stray".to_string(),
+        key: None,
         body: 0x00CD,
         hue: 0,
         facet: floor,
@@ -310,6 +312,7 @@ async fn a_new_cycle_is_seen_by_whoever_is_already_below() -> Result<(), String>
     let stray = run(&mut state, stray)?.ok_or("a stray")?;
     let healer = GameCommand::SpawnNpc {
         name: "Mara the healer".to_string(),
+        key: Some(RuleKey::of("mara_the_healer")),
         body: 0x0191,
         hue: 0x83EA,
         facet: floor,

@@ -392,6 +392,7 @@ pub(super) fn decode_command(
             CommandRecord {
                 command: GameCommand::SpawnCreature {
                     name: json.name,
+                    key: rule_keys::optional(json.key.as_deref(), context)?,
                     body: json.body,
                     hue: json.hue,
                     facet,
@@ -424,6 +425,7 @@ pub(super) fn decode_command(
             CommandRecord {
                 command: GameCommand::SpawnNpc {
                     name: json.name,
+                    key: rule_keys::optional(json.key.as_deref(), context)?,
                     body: json.body,
                     hue: json.hue,
                     facet,
@@ -969,7 +971,8 @@ pub(super) fn decode_command(
         | CommandKind::CountSpeciesKill
         | CommandKind::AwardAchievement
         | CommandKind::EnlistExplorer
-        | CommandKind::RestoreSoulPower) => explorers::decode(kind, payload, context)?,
+        | CommandKind::RestoreSoulPower
+        | CommandKind::SetResting) => explorers::decode(kind, payload, context)?,
         kind @ (CommandKind::StartLabyrinthCycle
         | CommandKind::SetPortalState
         | CommandKind::EnterPortal
@@ -1002,6 +1005,7 @@ pub(super) fn decode_command(
         | CommandKind::SetNarrowPassages
         | CommandKind::RaiseBarrier
         | CommandKind::SetFloorPlan => body_scale::decode(kind, payload, context)?,
+        CommandKind::SetRuleKey => rule_keys::decode(kind, payload, context)?,
         CommandKind::Tell => tales::decode(kind, payload, context)?,
         CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })

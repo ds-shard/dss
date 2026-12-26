@@ -26,7 +26,7 @@ reading: "pass 1 done"
 - Social welfare `swf = eq(x) * prod(x)`, `eq = 1 - N/(N-1) * Gini(x)`.
 - Observable here: Gini of `Owes`/wealth across a collective, recomputed on cadence.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - B2 economies and the `Slow` tier: a polity's tax decision is a model output that must enter as a logged command with a causal record (RFC-0018 §5).
 - A black-box planner conflicts with B5 legibility; use it as an offline probe of rules, not as runtime governance.
 

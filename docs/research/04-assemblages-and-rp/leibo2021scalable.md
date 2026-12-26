@@ -26,7 +26,7 @@ reading: "pass 1 done"
 - Focal per-capita return in each scenario, normalised against baselines.
 - Observable here: focal mobiles' outcomes when the rest of the shard runs a different policy mix.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Evaluation design for minds (RFC-0018): test `Notable` and `Prominent` policies against held-out populations of players and mobiles, not only the ones they were tuned with.
 - The substrates are not UO; transfer the protocol, not the games.
 

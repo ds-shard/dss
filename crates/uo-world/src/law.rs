@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use uo_ecsr::{
-    EcsrWorld, GameCommand, MAX_SEAL_QUALITY, MobileSnapshot, SealVerdict, SocialRelation,
+    EcsrWorld, GameCommand, MAX_SEAL_QUALITY, MobileSnapshot, RuleKey, SealVerdict, SocialRelation,
     TaleKind, Temper,
 };
 use uo_net::SessionId;
@@ -36,7 +36,9 @@ use crate::targeting::{Picked, Purpose};
 use tracing::warn;
 
 use crate::DEFAULT_AOI_RANGE;
+use crate::requests::Request;
 use crate::state::ShardState;
+use crate::words;
 
 /// Ticks a criminal act keeps its doer a criminal: 2 minutes at 20 ticks a second, renewed by
 /// each new act (ModernUO `Mobile.ExpireCriminalDelay`).
@@ -66,10 +68,17 @@ pub(crate) enum CrimeClaimKind {
 }
 
 /// Classifies a `ClaimRecord`'s `claim_label` as a crime claim by its whole words, or `None` for
-/// unrelated documents: debts (a "writ of execution" is one), land titles, a "warranty", trade
-/// charters.
+/// unrelated documents: debts (a "writ of execution", "mandado de execução", is one), land
+/// titles, a "warranty", trade charters. In Portuguese and in English, for what older seals say.
 pub(crate) fn classify_crime_label(label: &str) -> Option<CrimeClaimKind> {
     const MURDER: &[&str] = &[
+        "assassinato",
+        "assassinatos",
+        "assassino",
+        "assassina",
+        "assassinos",
+        "homicidio",
+        "homicidios",
         "murder",
         "murders",
         "murdered",
@@ -80,6 +89,20 @@ pub(crate) fn classify_crime_label(label: &str) -> Option<CrimeClaimKind> {
         "homicides",
     ];
     const CRIME: &[&str] = &[
+        "agressao",
+        "agressoes",
+        "criminoso",
+        "criminosa",
+        "criminosos",
+        "indiciamento",
+        "prisao",
+        "recompensa",
+        "pilhagem",
+        "roubo",
+        "roubos",
+        "saqueador",
+        "saqueadora",
+        "saqueadores",
         "crime",
         "crimes",
         "criminal",
@@ -100,10 +123,9 @@ pub(crate) fn classify_crime_label(label: &str) -> Option<CrimeClaimKind> {
         "warrant",
         "warrants",
     ];
-    let has = |words: &[&str]| words.iter().any(|word| npcs::says(label, word));
-    if has(MURDER) {
+    if words::says_one_of(label, MURDER) {
         Some(CrimeClaimKind::Murder)
-    } else if has(CRIME) {
+    } else if words::says_one_of(label, CRIME) {
         Some(CrimeClaimKind::Criminal)
     } else {
         None
@@ -134,8 +156,10 @@ fn corpse_in_labyrinth(world: &EcsrWorld, corpse: Serial) -> bool {
 /// exclusive, as ModernUO's region rectangles.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuardedArea {
-    /// The town or place, for logs.
+    /// The town or place, for people to read.
     pub name: String,
+    /// What the shard knows the town by (RFC-0053). Areas of one town share it.
+    pub key: RuleKey,
     /// The facet it lies in.
     pub facet: Facet,
     /// West edge, included.
@@ -847,51 +871,18 @@ impl ShardState {
                 .is_some_and(|npc| npc.role == Some(NpcRole::GuildOfficer))
     }
 
-    /// Nearest living Guild Officer NPC or town guard within [`EVIDENCE_RANGE`] on `facet`.
-    pub(crate) fn nearest_evidence_authority(&self, facet: Facet, pos: Point3D) -> Option<Serial> {
-        if is_labyrinth_facet(&self.world, facet) {
-            return None;
-        }
-        let mut found: Vec<(u16, Serial)> = self
-            .world
-            .mobiles_in_range(facet, pos, EVIDENCE_RANGE)
-            .into_iter()
-            .filter(|&mobile| {
-                self.world.dead(mobile).is_none()
-                    && (guards::is_guard(&self.world, mobile)
-                        || npcs::rule_of(&self.world, &self.config.npcs, mobile)
-                            .is_some_and(|npc| npc.role == Some(NpcRole::GuildOfficer)))
-            })
-            .filter_map(|mobile| {
-                let at = self.world.mobile_snapshot(mobile).ok()?.pos;
-                Some((at.chebyshev_distance(pos), mobile))
-            })
-            .collect();
-        found.sort_unstable();
-        found.first().map(|&(_, serial)| serial)
+    /// Whether `other` hears a charge outside the Labyrinth: a guard, or a guild officer the shard
+    /// plays, alive (RFC-0033 Invariant 5).
+    pub(crate) fn hears_charges(&self, other: Serial) -> bool {
+        self.world.dead(other).is_none()
+            && !in_labyrinth(&self.world, other)
+            && (guards::is_guard(&self.world, other)
+                || npcs::rule_of(&self.world, &self.config.npcs, other)
+                    .is_some_and(|npc| npc.role == Some(NpcRole::GuildOfficer)))
     }
 
-    /// Speech entry point for presenting physical crime evidence in Rafdonia: when a living,
-    /// standing player says `"evidence"` or `"report"` within [`EVIDENCE_RANGE`] of a Guild
-    /// Officer or Guard, opens a `0x6C` target cursor for selecting the sealed document.
-    pub(crate) async fn hear_evidence(
-        &mut self,
-        session: SessionId,
-        presenter: Serial,
-        text: &str,
-    ) {
-        if !npcs::says(text, "evidence") && !npcs::says(text, "report") {
-            return;
-        }
-        if self.world.dead(presenter).is_some() || self.world.downed(presenter).is_some() {
-            return;
-        }
-        let Ok(me) = self.world.mobile_snapshot(presenter) else {
-            return;
-        };
-        if self.nearest_evidence_authority(me.facet, me.pos).is_none() {
-            return;
-        }
+    /// Whoever hears charges asks for the sealed document, with a `0x6C` target cursor.
+    pub(crate) async fn ask_for_evidence(&mut self, session: SessionId) {
         self.ask_target(
             session,
             Purpose::PresentEvidence,
@@ -921,10 +912,7 @@ impl ShardState {
         if !self.usable_outside_trade(session, document).await {
             return;
         }
-        let Ok(me) = self.world.mobile_snapshot(presenter) else {
-            return;
-        };
-        let Some(authority) = self.nearest_evidence_authority(me.facet, me.pos) else {
+        let Some(authority) = self.still_does(presenter, &Request::Accuse, None) else {
             self.system_message(
                 session,
                 "There is no guard or guild officer here to hear you.",
@@ -1488,6 +1476,16 @@ mod tests {
             ("Report of a HOMICIDE", Some(CrimeClaimKind::Murder)),
             ("Bounty Warrant", Some(CrimeClaimKind::Criminal)),
             ("looting, floor 2", Some(CrimeClaimKind::Criminal)),
+            (
+                "Assassinato no Labirinto: Andar 1",
+                Some(CrimeClaimKind::Murder),
+            ),
+            ("Denúncia de HOMICÍDIO", Some(CrimeClaimKind::Murder)),
+            ("Mandado de prisão", Some(CrimeClaimKind::Criminal)),
+            ("agressão, andar 2", Some(CrimeClaimKind::Criminal)),
+            ("Mandado de execução: 500 de ouro", None),
+            ("Carta de saque: 500 de ouro", None),
+            ("Garantia de uma carroça", None),
             ("Writ of Execution: 500gp", None),
             ("Warranty of a cart", None),
             ("Deed of Lootfield Farm", None),
@@ -1535,6 +1533,7 @@ mod tests {
     fn a_guarded_area_holds_its_own_facet_up_to_its_far_edge() {
         let area = GuardedArea {
             name: "The gate".to_string(),
+            key: RuleKey::of("gate"),
             facet: Facet::Felucca,
             x1: 100,
             y1: 200,
