@@ -1,17 +1,18 @@
 //! Getting knockout charges back in Rafdonia (RFC-0033 §6.2): a free rest at an inn, or the
 //! temple's fee in magic stones. Both end in a logged `RecoverKnockoutCharge`; a rest being
-//! taken is planner state, never saved. The temple also takes an absorbed essence out, and
-//! destroys it, for a fee of its own (RFC-0043 §1, a logged `RemoveEssence`).
+//! taken is world state (`uo_ecsr`'s `InnRest`), so neither a restart nor a lost connection takes
+//! away what was rested: only the explorer who walks off or falls loses it. The temple also takes
+//! an absorbed essence out, and destroys it, for a fee of its own (RFC-0043 §1, a logged
+//! `RemoveEssence`).
 //!
 //! The rest's length, the ranges and the priest's words are provisional (Clara, 2026-12-20,
 //! and RFC-0043); the fee is hers (`uo_ecsr::temple_fee`).
 
-use std::collections::BTreeMap;
-
-use uo_ecsr::GameCommand;
+use uo_ecsr::{GameCommand, InnRest, MobileSnapshot};
 use uo_types::Serial;
 
 use crate::essences::color_name;
+use crate::guide;
 use crate::npcs::{self, NpcRole};
 use crate::state::ShardState;
 use crate::words::{self, Word};
@@ -23,10 +24,6 @@ pub(crate) const INN_REST_TICKS: u64 = 144_000;
 pub(crate) const INN_TEMPLE_RANGE: u16 = 4;
 /// What an order to recover may name, as `words::plain` writes it.
 const SOUL: &[&str] = &["alma", "soul"];
-
-/// The rests being taken: by explorer, the innkeeper and the tick it began.
-#[derive(Debug, Default)]
-pub(crate) struct Rests(BTreeMap<Serial, (Serial, u64)>);
 
 impl ShardState {
     /// "recuperar" or "remover" said by an explorer near a priest.
@@ -184,17 +181,15 @@ impl ShardState {
         let Ok(me) = self.world.mobile_snapshot(explorer) else {
             return;
         };
-        let Some(&innkeeper) = npcs::near(
-            &self.world,
-            &self.config.npcs,
-            NpcRole::Innkeeper,
-            me.facet,
-            me.pos,
-            INN_TEMPLE_RANGE,
-        )
-        .first() else {
+        if !self.by_an_innkeeper(&me) {
             return;
-        };
+        }
+        if let Some(rest) = self.world.inn_rest(explorer) {
+            let left = self.rest_left(rest);
+            self.tell_mobile(explorer, &format!("You are resting already: {left} to go."))
+                .await;
+            return;
+        }
         let full = self
             .world
             .explorer_progress(explorer)
@@ -204,39 +199,76 @@ impl ShardState {
                 .await;
             return;
         }
-        self.rests.0.insert(explorer, (innkeeper, self.tick));
-        self.tell_mobile(explorer, "You take a room and begin to rest.")
-            .await;
-    }
-
-    /// Finishes the rests whose day is over and drops those whose explorer walked off.
-    pub(crate) async fn run_rests(&mut self) {
-        let mut done = Vec::new();
-        let mut left = Vec::new();
-        for (&explorer, &(innkeeper, since)) in &self.rests.0 {
-            let near = match (
-                self.world.mobile_snapshot(explorer),
-                self.world.mobile_snapshot(innkeeper),
-            ) {
-                (Ok(me), Ok(host)) => {
-                    me.facet == host.facet
-                        && me.pos.chebyshev_distance(host.pos) <= INN_TEMPLE_RANGE
-                }
-                _ => false,
-            };
-            if !near || self.world.downed(explorer).is_some() {
-                left.push(explorer);
-            } else if self.tick >= since + INN_REST_TICKS {
-                done.push(explorer);
-            }
-        }
-        for explorer in left {
-            self.rests.0.remove(&explorer);
-            self.tell_mobile(explorer, "You leave the inn before you are rested.")
+        let begin = GameCommand::SetResting {
+            explorer,
+            resting: true,
+        };
+        if self.apply_command(begin).is_ok() {
+            self.tell_mobile(explorer, "You take a room and begin to rest.")
                 .await;
         }
-        for explorer in done {
-            self.rests.0.remove(&explorer);
+    }
+
+    /// Whether `me` stands near an innkeeper.
+    fn by_an_innkeeper(&self, me: &MobileSnapshot) -> bool {
+        let (facet, pos) = (me.facet, me.pos);
+        let role = NpcRole::Innkeeper;
+        let near = npcs::near(
+            &self.world,
+            &self.config.npcs,
+            role,
+            facet,
+            pos,
+            INN_TEMPLE_RANGE,
+        );
+        !near.is_empty()
+    }
+
+    /// How long `rest` still takes, in the words a player reads.
+    fn rest_left(&self, rest: InnRest) -> String {
+        let rested = rest.rested_by(self.tick.saturating_add(1));
+        guide::minutes(INN_REST_TICKS.saturating_sub(rested))
+    }
+
+    /// Tells `explorer`, who has just come into the world, of the rest that waited for it.
+    pub(crate) async fn go_on_resting(&self, explorer: Serial) {
+        if let Some(rest) = self.world.inn_rest(explorer)
+            && let Ok(me) = self.world.mobile_snapshot(explorer)
+            && self.by_an_innkeeper(&me)
+        {
+            let left = self.rest_left(rest);
+            self.tell_mobile(
+                explorer,
+                &format!("You go on with your rest: {left} to go."),
+            )
+            .await;
+        }
+    }
+
+    /// Finishes the rests whose day is over and ends those whose explorer walked off or fell. One
+    /// who logged out rests on when it comes back.
+    pub(crate) async fn run_rests(&mut self) {
+        let now = self.tick.saturating_add(1);
+        for (explorer, rest) in self.world.resting() {
+            if rest.since_tick.is_none() {
+                continue;
+            }
+            let fallen =
+                self.world.downed(explorer).is_some() || self.world.dead(explorer).is_some();
+            let me = self.world.mobile_snapshot(explorer);
+            let stays = !fallen && me.is_ok_and(|me| self.by_an_innkeeper(&me));
+            if stays && rest.rested_by(now) < INN_REST_TICKS {
+                continue;
+            }
+            let _ = self.apply_command(GameCommand::SetResting {
+                explorer,
+                resting: false,
+            });
+            if !stays {
+                self.tell_mobile(explorer, "You leave the inn before you are rested.")
+                    .await;
+                continue;
+            }
             if self
                 .apply_command(GameCommand::RecoverKnockoutCharge {
                     mobile: explorer,

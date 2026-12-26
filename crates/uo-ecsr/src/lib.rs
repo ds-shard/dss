@@ -29,7 +29,7 @@ pub use components::{
     EquipSlot, EquippedBy, EssenceColor, EssenceDrop, EssenceProps, ExecuteCooldown,
     ExplorerProgress, FIXED_WEIGHT, FLOOR1_EXPULSION_TICKS, FLOOR2_EXPULSION_TICKS, Facing,
     FirstKill, FloorPlan, FloorRule, FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, GrappledBy,
-    HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag,
+    HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet, InnRest, IssuedBy, ItemTag,
     KNOCKOUT_CHARGES_DEFAULT, KnownMurders, Knows, LabyrinthCycle, LiftOrigin, MATERIAL_SCALE_MAX,
     MagicStone, MarkKind, MaterialProps, MaterialState, MemberOf, MiasmaProtection, Mind, MindTier,
     MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, NarrowPassage, OPINION_MAX, OPINION_MIN,
