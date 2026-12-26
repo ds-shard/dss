@@ -12,7 +12,7 @@ use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
 use crate::components::{
     CollectiveRole, CreatureStats, CrisisStage, EssenceColor, EssenceProps, MarkKind,
-    MaterialProps, MindTier, PetOrder, Stats, StimulusKind, Temper,
+    MaterialProps, MindTier, PetOrder, RuleKey, Stats, StimulusKind, Temper,
 };
 use crate::snapshot::RelationKind;
 
@@ -256,6 +256,8 @@ pub enum GameCommand {
     SpawnCreature {
         /// Name shown when the creature is clicked.
         name: String,
+        /// What the shard's rules know it by (`"goblin"`, RFC-0053). `None` for a town guard, and for creatures logged before.
+        key: Option<RuleKey>,
         /// Body graphic.
         body: u16,
         /// Body hue.
@@ -280,6 +282,8 @@ pub enum GameCommand {
     SpawnNpc {
         /// Name shown when the person is clicked, title included (`"Ada the banker"`).
         name: String,
+        /// What the shard's rules know it by (`"banker"`, RFC-0053). `None` for people logged before.
+        key: Option<RuleKey>,
         /// Body graphic (`0x0190` a man, `0x0191` a woman).
         body: u16,
         /// Skin hue.
@@ -433,8 +437,7 @@ pub enum GameCommand {
         /// The ghost.
         mobile: Serial,
     },
-    /// A mobile is moved at once to `to` on `facet`, as a teleporter in the world does
-    /// (RFC-0024 §5).
+    /// A mobile is moved at once to `to` on `facet`, as a portal does (RFC-0024 §5).
     Teleport {
         /// The mobile that is moved.
         mobile: Serial,
@@ -537,6 +540,17 @@ pub enum GameCommand {
         explorer: Serial,
         /// Soul power points requested (capped at `soul_power_max`).
         amount: u16,
+    },
+    /// `explorer` begins to rest by an innkeeper, or its rest ends (RFC-0033 §6.2): it is over or
+    /// was broken off. A rest is world state, so a restart finds it as it was; how long one takes
+    /// and where are the shard's rules. Logging out pauses it and logging in goes on with it. To
+    /// begin is refused for whoever cannot act, is no explorer, holds every knockout charge or is
+    /// resting already; to end, for whoever is not resting.
+    SetResting {
+        /// Who rests.
+        explorer: Serial,
+        /// Whether it begins or ends.
+        resting: bool,
     },
     /// `mobile` falls (RFC-0033 §6.1): with a knockout charge left it spends one and lies
     /// `Downed` until `wake_tick` (the shard's rule: now + [`DOWNED_TICKS`]); with none it dies
@@ -669,6 +683,13 @@ pub enum GameCommand {
         to_facet: Facet,
         /// And the tile: the Dimensional Plaza.
         to_pos: Point3D,
+    },
+    /// The Labyrinth floor on `facet` starts anew (RFC-0033 §1): whatever lies loose on it is
+    /// gone, corpses and terrain marks too, with all they hold. What the shard stood there stays
+    /// (portals and things of `FIXED_WEIGHT`). Refused for a facet that is no floor.
+    ClearFloor {
+        /// The floor.
+        facet: Facet,
     },
     /// The explorer `explorer` offers `cost_stones` magic stones (the units `paid`) at the
     /// floor's monument and a rift opens at `at` (RFC-0033 §1). Refused outside the running
@@ -1239,6 +1260,14 @@ pub enum GameCommand {
         /// Source op-log row id (`ops.id`).
         source_op_id: i64,
     },
+    /// The shard's rules know `entity` by `key` from now on (`CommandKind = 370`, RFC-0053): a
+    /// collective the shard just made, or whoever a save from before the keys holds.
+    SetRuleKey {
+        /// A creature, a townsperson or a collective.
+        entity: Serial,
+        /// What the rules know it by.
+        key: RuleKey,
+    },
     /// Sets a mobile's [`BodyScale`](crate::BodyScale) percentage, clamped to `50..=250`
     /// (`CommandKind = 350`, RFC-0041 §1).
     SetBodyScale {
@@ -1246,6 +1275,47 @@ pub enum GameCommand {
         mobile: Serial,
         /// Requested scale percentage (clamped to `50..=250`).
         scale_pct: u16,
+    },
+    /// The narrow passages of `facet` are `passages` from now on, and no others
+    /// (`CommandKind = 352`, RFC-0040 §2, RFC-0041 §1): a giant fits none.
+    SetNarrowPassages {
+        /// The facet they lie on.
+        facet: Facet,
+        /// Where they are.
+        passages: Vec<crate::NarrowPassage>,
+    },
+    /// Lays pieces of an item type on tiles, and nobody passes over them or sees past them until
+    /// they break (`CommandKind = 353`, RFC-0040 §1).
+    RaiseBarrier {
+        /// What the pieces are; a type made of something ([`Self::DefineMaterialPrefab`]).
+        item_type: String,
+        /// The facet they lie on.
+        facet: Facet,
+        /// Where each lies, and the graphic it shows.
+        tiles: Vec<(Point3D, u16)>,
+    },
+    /// `facet` is planned like this from now on, in place of the plan it had
+    /// (`CommandKind = 354`, RFC-0040 §1): which chambers it has, and what joins them.
+    SetFloorPlan {
+        /// The facet it is the plan of.
+        facet: Facet,
+        /// The plan.
+        plan: crate::FloorPlan,
+    },
+    /// `teller` says something of somebody to `hearers`, and stands by it as `stance`
+    /// (`CommandKind = 360`, RFC-0038 §7). With no hearers it gives its word and has told nobody
+    /// yet, as a witness does. Yields the tale.
+    Tell {
+        /// Who speaks.
+        teller: Serial,
+        /// Who hears it, by serial.
+        hearers: Vec<Serial>,
+        /// What it says.
+        said: crate::Said,
+        /// Whether it passes on what it heard, gives its own word, or denies it.
+        stance: crate::Stance,
+        /// The tick it is said at.
+        tick: u64,
     },
     /// Performs a universal physical verb (`Throw`, `Shove`, `Scrutinize`)
     /// (`CommandKind = 351`, RFC-0041 §3).
@@ -1444,7 +1514,7 @@ pub enum SocialRelation {
     HostileTo,
     /// Symmetric alliance `(AlliedWith, target)`.
     AlliedWith,
-    /// How many of the target's murders the subject knows of, `(KnownMurders, target)`
+    /// How many of the target's murders the subject saw, `(KnownMurders, target)`
     /// (RFC-0038 §8): the new total, not what it grows by.
     KnownMurders(u16),
 }
@@ -1501,6 +1571,11 @@ impl GameCommand {
             | Self::SetPortalState { .. }
             | Self::StandDescent { .. }
             | Self::ExpelFloor { .. }
+            | Self::ClearFloor { .. }
+            | Self::SetNarrowPassages { .. }
+            | Self::RaiseBarrier { .. }
+            | Self::SetFloorPlan { .. }
+            | Self::SetRuleKey { .. }
             | Self::DefineEssence { .. }
             | Self::DefineMagicStone { .. }
             | Self::SpawnEssenceDrop { .. }
@@ -1598,12 +1673,14 @@ impl GameCommand {
             | Self::Poison { actor, .. }
             | Self::CurePoison { actor, .. } => Some(*actor),
             Self::VerifyClaim { verifier, .. } => Some(*verifier),
+            Self::Tell { teller, .. } => Some(*teller),
             Self::ReviveDowned { rescuer, .. } => Some(*rescuer),
             Self::ExecuteDowned { attacker, .. } => Some(*attacker),
             Self::RecordFirstKill { explorer, .. }
             | Self::CountSpeciesKill { explorer, .. }
             | Self::AwardAchievement { explorer, .. }
-            | Self::RestoreSoulPower { explorer, .. } => Some(*explorer),
+            | Self::RestoreSoulPower { explorer, .. }
+            | Self::SetResting { explorer, .. } => Some(*explorer),
         }
     }
 }

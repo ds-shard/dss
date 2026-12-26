@@ -15,6 +15,8 @@ use crate::snapshot::{SnapshotComponent, SnapshotRelation};
 pub enum ComponentKind {
     /// Display name.
     Name,
+    /// What the shard's rules know it by (RFC-0053).
+    RuleKey,
     /// 3D tile position.
     Position,
     /// Facing direction and running state.
@@ -81,6 +83,8 @@ pub enum ComponentKind {
     Poisoned,
     /// A mobile the miasma does not dim (RFC-0033 §7).
     MiasmaProtection,
+    /// An item that stands in the way (RFC-0040).
+    Barrier,
     /// An explorer's progression and knockout charges (RFC-0033).
     ExplorerProgress,
     /// A knocked-out mobile (RFC-0033).
@@ -91,6 +95,8 @@ pub enum ComponentKind {
     Epitaph,
     /// A downed victim that cannot be executed yet (RFC-0033).
     ExecuteCooldown,
+    /// A rest being taken at an inn (RFC-0033 §6.2).
+    InnRest,
     /// A cycle of the Labyrinth (RFC-0033 §2).
     LabyrinthCycle,
     /// A portal to the Labyrinth (RFC-0033 §2).
@@ -111,12 +117,19 @@ pub enum ComponentKind {
     BodyScale,
     /// Narrow-passage region blocking giant mobiles (RFC-0040, RFC-0041 §1).
     NarrowPassage,
+    /// A chamber of a floor (RFC-0040 §1).
+    Space,
+    /// What joins a floor's chambers (RFC-0040 §1).
+    Opening,
+    /// Something people say (RFC-0038 §7).
+    Tale,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 49] = [
+    pub const ALL: [Self; 55] = [
         Self::Name,
+        Self::RuleKey,
         Self::Position,
         Self::Facing,
         Self::Body,
@@ -150,11 +163,13 @@ impl ComponentKind {
         Self::Hidden,
         Self::Poisoned,
         Self::MiasmaProtection,
+        Self::Barrier,
         Self::ExplorerProgress,
         Self::Downed,
         Self::Permadead,
         Self::Epitaph,
         Self::ExecuteCooldown,
+        Self::InnRest,
         Self::LabyrinthCycle,
         Self::PortalGate,
         Self::FloorRule,
@@ -165,6 +180,9 @@ impl ComponentKind {
         Self::FragmentStone,
         Self::BodyScale,
         Self::NarrowPassage,
+        Self::Space,
+        Self::Opening,
+        Self::Tale,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -172,6 +190,7 @@ impl ComponentKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Name => "Name",
+            Self::RuleKey => "RuleKey",
             Self::Position => "Position",
             Self::Facing => "Facing",
             Self::Body => "Body",
@@ -205,11 +224,13 @@ impl ComponentKind {
             Self::Hidden => "Hidden",
             Self::Poisoned => "Poisoned",
             Self::MiasmaProtection => "MiasmaProtection",
+            Self::Barrier => "Barrier",
             Self::ExplorerProgress => "ExplorerProgress",
             Self::Downed => "Downed",
             Self::Permadead => "Permadead",
             Self::Epitaph => "Epitaph",
             Self::ExecuteCooldown => "ExecuteCooldown",
+            Self::InnRest => "InnRest",
             Self::LabyrinthCycle => "LabyrinthCycle",
             Self::PortalGate => "PortalGate",
             Self::FloorRule => "FloorRule",
@@ -220,6 +241,9 @@ impl ComponentKind {
             Self::FragmentStone => "FragmentStone",
             Self::BodyScale => "BodyScale",
             Self::NarrowPassage => "NarrowPassage",
+            Self::Space => "Space",
+            Self::Opening => "Opening",
+            Self::Tale => "Tale",
         }
     }
 
@@ -307,6 +331,7 @@ impl SnapshotComponent {
     pub const fn kind(&self) -> ComponentKind {
         match self {
             Self::Name(_) => ComponentKind::Name,
+            Self::RuleKey(_) => ComponentKind::RuleKey,
             Self::Position(_) => ComponentKind::Position,
             Self::Facing(_) => ComponentKind::Facing,
             Self::Body(_) => ComponentKind::Body,
@@ -340,11 +365,13 @@ impl SnapshotComponent {
             Self::Hidden(_) => ComponentKind::Hidden,
             Self::Poisoned(_) => ComponentKind::Poisoned,
             Self::MiasmaProtection(_) => ComponentKind::MiasmaProtection,
+            Self::Barrier(_) => ComponentKind::Barrier,
             Self::ExplorerProgress(_) => ComponentKind::ExplorerProgress,
             Self::Downed(_) => ComponentKind::Downed,
             Self::Permadead(_) => ComponentKind::Permadead,
             Self::Epitaph(_) => ComponentKind::Epitaph,
             Self::ExecuteCooldown(_) => ComponentKind::ExecuteCooldown,
+            Self::InnRest(_) => ComponentKind::InnRest,
             Self::LabyrinthCycle(_) => ComponentKind::LabyrinthCycle,
             Self::PortalGate(_) => ComponentKind::PortalGate,
             Self::FloorRule(_) => ComponentKind::FloorRule,
@@ -355,6 +382,9 @@ impl SnapshotComponent {
             Self::FragmentStone(_) => ComponentKind::FragmentStone,
             Self::BodyScale(_) => ComponentKind::BodyScale,
             Self::NarrowPassage(_) => ComponentKind::NarrowPassage,
+            Self::Space(_) => ComponentKind::Space,
+            Self::Opening(_) => ComponentKind::Opening,
+            Self::Tale(_) => ComponentKind::Tale,
         }
     }
 }

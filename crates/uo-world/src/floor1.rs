@@ -21,23 +21,28 @@
 //! reads any other terrain, and digs it again from the seed the command that starts a cycle
 //! carries ([`land_of`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::{Arc, LazyLock};
 
 use tracing::warn;
 use uo_data::dungeon::{
-    CycleEchoSummary, DungeonFacet, DungeonManifest, ManifestError, synthesize,
+    CycleEchoSummary, DungeonFacet, DungeonManifest, ManifestError, SpaceSpec, SynthesizedDungeon,
+    synthesize,
 };
 use uo_data::{BlockPos, ClientData};
-use uo_ecsr::{EcsrWorld, GameCommand, LabyrinthCycle, MobileSnapshot};
-use uo_types::{Facet, Notoriety, Point3D, Serial};
+use uo_ecsr::{
+    EcsrWorld, FloorPlan, GameCommand, LabyrinthCycle, MobileSnapshot, NarrowPassage, Opening,
+    Space,
+};
+use uo_types::{Facet, Notoriety, Point3D, Serial, TileRect};
 
 use crate::catalog::{CatalogCreature, Place, catalog};
 use crate::cavern::{self, Chamber};
 use crate::config::ShardConfig;
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK, mix};
 use crate::metal_tiers::MetalTier;
+use crate::rubble::{self, Heap};
 use crate::state::ShardState;
 
 /// `p0`, the drop chance of a species' first kill, in hundredths of a percent: 1%.
@@ -64,8 +69,60 @@ const FLOOR1: Facet = Facet::Trammel;
 /// thousand tried by hand none was refused.
 const TRIES: u64 = 8;
 
-/// The land of facet 1: the cavern from its north-west corner on, the citadel apart to the east,
-/// and void around both.
+/// Facet 1 as a seed digs it.
+struct Floor {
+    /// The cavern from its north-west corner on, the citadel apart to the east, and void around
+    /// both.
+    land: DungeonFacet,
+    /// What it holds besides.
+    built: Built,
+}
+
+/// What the map of a floor does not tell.
+#[derive(Default)]
+pub(crate) struct Built {
+    /// Its narrow passages (RFC-0041 §1).
+    narrow: Vec<NarrowPassage>,
+    /// What lies where its tunnels fell in (RFC-0040 §1).
+    heaps: Vec<Heap>,
+    /// Its chambers and what joins them (RFC-0040 §1).
+    plan: FloorPlan,
+}
+
+/// The plan of `dungeon`, whose north-west corner lies at `(west, north)`.
+fn plan_of(dungeon: &SynthesizedDungeon, (west, north): (u16, u16)) -> FloorPlan {
+    let rect = |at: TileRect| {
+        let TileRect {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+        } = at;
+        TileRect::new(west + min_x, north + min_y, west + max_x, north + max_y)
+    };
+    let space = |(name, it): (&String, &SpaceSpec)| {
+        let area = TileRect::new(it.x, it.y, it.x + it.width - 1, it.y + it.height - 1);
+        let space = Space {
+            area: rect(area),
+            sound_permille: it.acoustics_permille,
+        };
+        (name.clone(), space)
+    };
+    let openings = dungeon.corridors().map(|it| {
+        let opening = Opening {
+            corridor: it.floor.into_iter().map(rect).collect(),
+            sound_permille: it.sound_transmission_permille,
+            flooded: it.flooded,
+        };
+        (it.name, opening)
+    });
+    FloorPlan {
+        spaces: dungeon.spaces().iter().map(space).collect(),
+        openings: openings.collect(),
+    }
+}
+
+/// Digs the first floor from `seed`.
 ///
 /// The chambers stand where they do for every `seed`; which tunnels join them, and which of
 /// those fell in, is the seed's (RFC-0040 §2-3).
@@ -73,32 +130,63 @@ const TRIES: u64 = 8;
 /// # Errors
 /// The seed's cavern has a chamber nobody can reach, reported as
 /// [`io::ErrorKind::InvalidData`].
-pub(crate) fn map(seed: u64) -> io::Result<DungeonFacet> {
+fn dig(seed: u64) -> io::Result<Floor> {
     let invalid = |err: &dyn std::fmt::Display| {
         io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}"))
     };
-    let dig = |plan: Result<DungeonManifest, ManifestError>| {
+    let build = |plan: Result<DungeonManifest, ManifestError>| {
         let plan = plan.map_err(|err| invalid(&err))?;
         synthesize(&plan, seed, &CycleEchoSummary::default()).map_err(|err| invalid(&err))
     };
-    let cavern = dig(cavern::plan())?;
-    let citadel = dig(DungeonManifest::from_toml(CITADEL))?;
     let (width, height) = FLOOR1.dimensions();
-    DungeonFacet::new(width, height)
-        .place(BlockPos::new(0, 0), cavern)
-        .and_then(|floor| floor.place(CITADEL_BLOCK, citadel))
-        .map_err(|err| invalid(&err))
+    let mut land = DungeonFacet::new(width, height);
+    let mut built = Built::default();
+    for (at, plan) in [
+        (BlockPos::new(0, 0), cavern::plan()),
+        (CITADEL_BLOCK, DungeonManifest::from_toml(CITADEL)),
+    ] {
+        let dungeon = build(plan)?;
+        let (west, north) = at.origin();
+        let passages = dungeon.narrow_passage_rects().into_iter();
+        built.narrow.extend(passages.map(|(x0, y0, x1, y1)| {
+            NarrowPassage::rect(west + x0, north + y0, west + x1, north + y1)
+        }));
+        built.heaps.extend(rubble::heaps(&dungeon, at.origin()));
+        let FloorPlan { spaces, openings } = plan_of(&dungeon, at.origin());
+        built.plan.spaces.extend(spaces);
+        built.plan.openings.extend(openings);
+        land = land.place(at, dungeon).map_err(|err| invalid(&err))?;
+    }
+    Ok(Floor { land, built })
 }
 
-/// `terrain` with the first floor dug from `seed`.
+/// The land of facet 1, dug from `seed`.
 ///
 /// # Errors
-/// As [`map`].
-fn dug(terrain: &ClientData, seed: u64) -> io::Result<Arc<ClientData>> {
-    let floor = Arc::new(map(seed)?);
-    let land = terrain.with_land(FLOOR1, floor);
-    land.map(Arc::new)
+/// As [`dig`].
+pub(crate) fn map(seed: u64) -> io::Result<DungeonFacet> {
+    dig(seed).map(|floor| floor.land)
+}
+
+/// `terrain` with the first floor dug from `seed`, and what the map does not tell of the floor.
+///
+/// # Errors
+/// As [`dig`].
+fn dug(terrain: &ClientData, seed: u64) -> io::Result<(Arc<ClientData>, Built)> {
+    let Floor { land, built } = dig(seed)?;
+    let land = terrain.with_land(FLOOR1, Arc::new(land));
+    land.map(|land| (Arc::new(land), built))
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}")))
+}
+
+/// The first floor of a cycle that opens.
+pub(crate) struct NextFloor {
+    /// What it is dug from; 0 where it is as the shard opened it.
+    pub(crate) seed: u64,
+    /// The shard's land with it.
+    pub(crate) land: Option<Arc<ClientData>>,
+    /// What the map does not tell of it.
+    pub(crate) built: Built,
 }
 
 /// What the last cycle's floor was dug from ([`uo_ecsr::LabyrinthCycle::floor1_seed`]); 0
@@ -122,17 +210,17 @@ pub(crate) fn land_of(
 ) -> io::Result<Option<Arc<ClientData>>> {
     match (last_seed(world), opened) {
         (0, _) | (_, None) => Ok(None),
-        (seed, Some(opened)) => dug(opened, seed).map(Some),
+        (seed, Some(opened)) => dug(opened, seed).map(|(land, _)| Some(land)),
     }
 }
 
 impl ShardState {
-    /// The first floor of cycle `cycle_id`: what it is dug from, and the shard's land with it.
-    /// It has a shape of its own if clients are sent the shard's land; else it is as the shard
-    /// opened it, for they walk on the map files they were given.
+    /// The first floor of cycle `cycle_id`. It has a shape of its own if clients are sent the
+    /// shard's land; else it is as the shard opened it, for they walk on the map files they were
+    /// given.
     ///
     /// A cavern is some 2000 tiles across and takes under a tick to dig, once every two hours.
-    pub(crate) fn next_floor1(&self, cycle_id: u64) -> (u64, Option<Arc<ClientData>>) {
+    pub(crate) fn next_floor1(&self, cycle_id: u64) -> NextFloor {
         let config = &self.config;
         if let (true, Some(island), Some(opened)) =
             (config.live_map, &config.rafdonia, &self.opened_land)
@@ -141,12 +229,56 @@ impl ShardState {
             for nth in 0..TRIES {
                 let seed = mix(shard ^ nth).max(1);
                 match dug(opened, seed) {
-                    Ok(land) => return (seed, Some(land)),
+                    Ok((land, built)) => {
+                        return NextFloor {
+                            seed,
+                            land: Some(land),
+                            built,
+                        };
+                    }
                     Err(err) => warn!(cycle_id, seed, %err, "a shape of the first floor refused"),
                 }
             }
         }
-        (0, self.opened_land.clone())
+        let land = self.opened_land.clone();
+        let island = config.rafdonia.as_ref().filter(|_| land.is_some());
+        let opened = island.and_then(|island| dig(island.seed()).ok());
+        NextFloor {
+            seed: 0,
+            land,
+            built: opened.map_or_else(Built::default, |floor| floor.built),
+        }
+    }
+
+    /// The first floor is `built` like this until the next cycle: no giant goes through its narrow
+    /// passages (a logged `SetNarrowPassages`), nobody past where its tunnels fell in until they
+    /// are cleared, and sounds go round by its openings (a logged `SetFloorPlan`). What the last
+    /// cycle left on its ground is gone by now.
+    pub(crate) fn build_floor1(&mut self, built: Built) {
+        let Built {
+            narrow,
+            heaps,
+            plan,
+        } = built;
+        self.raise_heaps(FLOOR1, heaps);
+        let standing = self.world.narrow_passages().into_iter();
+        let standing = standing.filter(|&(_, facet, _)| facet == FLOOR1);
+        let standing: BTreeSet<NarrowPassage> = standing.map(|(.., passage)| passage).collect();
+        if standing != narrow.iter().copied().collect() {
+            // Refused only if one lies off the facet, which `dig` would have refused.
+            let _ = self.apply_command(GameCommand::SetNarrowPassages {
+                facet: FLOOR1,
+                passages: narrow,
+            });
+        }
+        if self.world.floor_plan(FLOOR1) != plan {
+            // Refused only if part of it lies off the facet, as above, or lets more sound through
+            // than there is, which no plan does.
+            let _ = self.apply_command(GameCommand::SetFloorPlan {
+                facet: FLOOR1,
+                plan,
+            });
+        }
     }
 
     /// The shard stands on `land` from now on, in which only the first floor may be new.
@@ -207,14 +339,14 @@ fn homes(species: &CatalogCreature) -> Vec<(Chamber, u16)> {
 fn lies_elsewhere(rule: &CreatureSpawn, start_tick: u64) -> bool {
     let at_home = |lair: Chamber| lair.middle == rule.home;
     catalog()
-        .on_a_floor(&rule.name)
+        .on_a_floor(rule.key.as_str())
         .is_some_and(|species| species.nest.is_none())
         && cavern::lairs().iter().copied().any(at_home)
         && !cavern::lair(start_tick).is_some_and(at_home)
 }
 
 /// The species that rises where explorers died: the floor's undead (RFC-0040 §3).
-const ECHO_SPECIES: &str = "a ghoul";
+const ECHO_SPECIES: &str = "ghoul";
 /// How many of it each death brings, and the most that rise in one chamber. Provisional.
 const ECHO_PER_DEATH: u16 = 3;
 const ECHO_MOST: u16 = 12;
@@ -291,6 +423,7 @@ pub(crate) fn rises_with_a_cycle(config: &ShardConfig, rule: &CreatureSpawn) -> 
 /// every rule in order, the first [`MAX_SPAWNS_PER_TICK`] rise at once, the next ones a
 /// tick later, and so on until all have. How many live has no part in it.
 pub(crate) fn risen_by<'a>(
+    world: &EcsrWorld,
     terrain: Option<&ClientData>,
     rules: impl Iterator<Item = &'a CreatureSpawn>,
     since: u64,
@@ -307,7 +440,7 @@ pub(crate) fn risen_by<'a>(
         .filter_map(|(place, rule)| {
             let home = creatures::standable_home(terrain, rule)?;
             let seed = mix(mix(tick) ^ place as u64);
-            Some(creatures::birth(terrain, rule, home, seed))
+            Some(creatures::birth(world, terrain, rule, home, seed))
         })
         .collect()
 }
@@ -320,11 +453,37 @@ pub(crate) fn drop_chance(kills: u32) -> u32 {
 }
 
 impl ShardState {
-    /// Sends away what the cycle before left loose on the first floor: its creatures
-    /// ([`Self::clear_creatures`]) and what is left of its veins.
+    /// Takes away what the cycle before left on the first floor: what is left of its veins, and
+    /// all that lies loose ([`Self::clear_floor`]).
     pub(crate) async fn clear_floor1(&mut self) {
         self.clear_veins().await;
-        self.clear_creatures(FLOOR1).await;
+        self.clear_floor(FLOOR1).await;
+    }
+
+    /// `floor` starts anew (RFC-0033 §1): its creatures go ([`Self::clear_creatures`]), and
+    /// whatever lies on the ground, corpses and terrain marks too (a logged `ClearFloor`).
+    pub(crate) async fn clear_floor(&mut self, floor: Facet) {
+        self.clear_creatures(floor).await;
+        let lay: Vec<_> = self
+            .world
+            .loose_on(floor)
+            .into_iter()
+            .filter_map(|item| self.world.ground_item(item).ok())
+            .collect();
+        if lay.is_empty()
+            || self
+                .apply_command(GameCommand::ClearFloor { facet: floor })
+                .is_err()
+        {
+            return;
+        }
+        self.combat
+            .corpses_gone(&lay.iter().map(|item| item.serial).collect());
+        for item in lay {
+            self.law.corpse_gone(item.serial);
+            self.remove_ground_item_from_view(floor, item.pos, item.serial)
+                .await;
+        }
     }
 
     /// Sends away every creature with no master on `floor`, however it came there. The people
@@ -352,6 +511,7 @@ impl ShardState {
         let echo = echo(&self.world, cycle.cycle_id);
         let rules = &self.config.creatures;
         let risen = risen_by(
+            &self.world,
             self.config.terrain.as_deref(),
             rules
                 .iter()
@@ -389,7 +549,8 @@ impl ShardState {
         if !self.config.explorers || !explorers {
             return;
         }
-        let species = catalog().on_a_floor(&fallen.name);
+        let key = fallen.rule_key.as_ref();
+        let species = key.and_then(|key| catalog().on_a_floor(key.as_str()));
         let essence = species.and_then(|species| species.essence.as_deref());
         let Some(kind) = essence.and_then(|essence| catalog().essence(essence)) else {
             return;

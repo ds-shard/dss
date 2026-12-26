@@ -40,7 +40,7 @@ async fn full_login_relay_movement_war_mode_and_speech_loopback() -> Result<(), 
     assert!(matches!(
         a8_pkt,
         ServerPacket::ServerList { ref servers, .. }
-        if servers.len() == 1 && servers[0].name == "NotATree UO"
+        if servers.len() == 1 && servers[0].name == "DSS"
     ));
 
     let sel = encode_client_packet(&ClientPacket::SelectServer { shard_index: 0 })
@@ -165,15 +165,10 @@ async fn full_login_relay_movement_war_mode_and_speech_loopback() -> Result<(), 
         ServerPacket::GlobalLight { level: 0 },
         "a new world starts in the morning"
     );
-    assert_eq!(
-        reader.read_packet().await?,
-        ServerPacket::PlayMusic { music: 9 },
-        "Britain plays its tune (RFC-0024 §3); its sky is dry this early"
-    );
     assert_eq!(reader.read_packet().await?, ServerPacket::LoginComplete);
     assert!(matches!(
         reader.read_packet().await?,
-        ServerPacket::UnicodeMessage { ref text, .. } if text.contains("NotATree UO")
+        ServerPacket::UnicodeMessage { ref text, .. } if text.contains("DSS")
     ));
 
     // 4. Ping, WarMode, Movement (turn + step + reject + recover), Speech
@@ -215,7 +210,7 @@ async fn full_login_relay_movement_war_mode_and_speech_loopback() -> Result<(), 
         font: 3,
         lang: "ENU".to_string(),
         keywords: Vec::new(),
-        text: "Hail NotATree!".to_string(),
+        text: "Hail DSS!".to_string(),
     })
     .map_err(|e| e.to_string())?;
 
@@ -263,7 +258,7 @@ async fn full_login_relay_movement_war_mode_and_speech_loopback() -> Result<(), 
     assert!(matches!(
         reader.read_packet().await?,
         ServerPacket::UnicodeMessage { ref text, ref name, .. }
-        if text == "Hail NotATree!" && name == "Aldric"
+        if text == "Hail DSS!" && name == "Aldric"
     ));
 
     shard.shutdown_and_wait().await;
@@ -669,7 +664,7 @@ async fn without_auto_create_only_known_accounts_log_in() -> Result<(), String> 
     Ok(())
 }
 
-/// notatree-cuo RFC-0002 §4: a test shard makes its seed accounts and their characters at
+/// dss-client `testers/README.md`: a test shard makes its seed accounts and their characters at
 /// boot, once; a boot that finds them keeps them, and the account keeps its password.
 #[tokio::test]
 async fn seed_accounts_and_characters_are_made_once_at_boot() -> Result<(), String> {
@@ -1109,37 +1104,112 @@ fn auth_id_generator_avoids_reserved_sentinels() {
     }
 }
 
-/// The creation screen offers the place where characters are really born: the plaza on a shard
-/// that plays the Labyrinth, on the tile the shard was told, and New Haven elsewhere.
+/// The creation screen offers the place where characters are really born, on the tile the shard
+/// was told.
 #[tokio::test]
 async fn the_creation_screen_names_the_birthplace() -> Result<(), String> {
     let (mut state, mut rx, ..) = portals::plaza().await?;
     let version = ClientVersion::DEFAULT_CLASSIC_UO;
     let tile = Point3D::new(3595, 2069, 0);
     state.config.spawn = (Facet::Felucca, tile);
+    portals::sent(&mut rx);
+    state
+        .finish_game_login(SessionId(70), "Newcomer".to_string(), version, None)
+        .await;
     let mut offered = Vec::new();
-    for labyrinth in [state.config.labyrinth, None] {
-        state.config.labyrinth = labyrinth;
-        portals::sent(&mut rx);
-        state
-            .finish_game_login(SessionId(70), "Newcomer".to_string(), version, None)
-            .await;
-        for (_, packet) in portals::sent(&mut rx) {
-            if let ServerPacket::CharacterList { cities, .. } = packet {
-                assert!(
-                    cities
-                        .iter()
-                        .all(|c| (c.facet, c.location) == state.config.spawn)
-                );
-                offered.extend(cities.into_iter().map(|c| (c.city, c.building)));
-            }
+    for (_, packet) in portals::sent(&mut rx) {
+        if let ServerPacket::CharacterList { cities, .. } = packet {
+            offered.extend(cities);
         }
     }
-    let place = |city: &str, land: &str| (city.to_string(), land.to_string());
-    let expected = [
-        place("Dimensional Plaza", "Rafdonia"),
-        place("New Haven", "Britannia"),
+    let [born] = &offered[..] else {
+        return Err(format!("one place, not {offered:?}"));
+    };
+    assert_eq!((born.facet, born.location), state.config.spawn);
+    assert_eq!(
+        (born.city.as_str(), born.building.as_str()),
+        ("Dimensional Plaza", "Rafdonia")
+    );
+    Ok(())
+}
+
+/// A world saved on other land has its people where this land may be sea. Whoever has no ground
+/// to stand on comes in where characters are born; whoever has some stays. Pets come too, those
+/// that follow and those that have no ground of their own.
+#[tokio::test]
+async fn a_character_with_no_ground_under_it_comes_in_where_characters_are_born()
+-> Result<(), String> {
+    let (mut state, _rx) = law::law_shard(None, false)?;
+    let born = Point3D::new(5, 5, 0);
+    state.config.terrain = Some(tiny_terrain()?);
+    state.config.spawn = (Facet::Felucca, born);
+    let places = [
+        ((Facet::Felucca, Point3D::new(20, 20, 0)), None),
+        ((Facet::Felucca, Point3D::new(11, 10, 0)), Some(born)),
+        ((Facet::Felucca, Point3D::new(1495, 1629, 10)), Some(born)),
+        ((Facet::Malas, Point3D::new(20, 20, 0)), Some(born)),
     ];
-    assert_eq!(offered, expected);
+    let meadow = (Facet::Felucca, Point3D::new(22, 20, 0));
+    for (account, ((facet, at), moved)) in (1..).zip(places) {
+        let session = SessionId(account);
+        let made = GameCommand::CreateCharacter {
+            account,
+            slot: 0,
+            name: format!("Wanderer {account}"),
+            look: None,
+        };
+        let mobile = portals::run(&mut state, made)?.ok_or("a character")?;
+        let mut pets = Vec::new();
+        for order in [
+            uo_ecsr::PetOrder::Guard,
+            uo_ecsr::PetOrder::Stay,
+            uo_ecsr::PetOrder::Stay,
+        ] {
+            let horse = GameCommand::SpawnCreature {
+                name: "Dusk".to_string(),
+                key: None,
+                body: 0x00C8,
+                hue: 0,
+                facet: Facet::Felucca,
+                at: born,
+                home: born,
+                range: 0,
+                temper: uo_ecsr::Temper::Calm,
+                stats: None,
+            };
+            let creature = portals::run(&mut state, horse)?.ok_or("a horse")?;
+            let tame = GameCommand::Tame {
+                tamer: mobile,
+                creature,
+            };
+            portals::run(&mut state, tame)?;
+            let told = GameCommand::OrderPet {
+                master: mobile,
+                pet: creature,
+                order,
+            };
+            portals::run(&mut state, told)?;
+            pets.push(creature);
+        }
+        let there = (facet, at);
+        let places = [there, there, there, meadow];
+        for (who, (facet, to)) in [mobile].iter().chain(&pets).zip(places) {
+            let left = GameCommand::Teleport {
+                mobile: *who,
+                facet,
+                to,
+            };
+            portals::run(&mut state, left)?;
+        }
+        state.sessions.entry(session).or_default().account = Some(account);
+        state
+            .handle_login_character(session, String::new(), 0)
+            .await;
+        assert_eq!(state.session_to_serial.get(&session), Some(&mobile));
+        let came = moved.map_or(there, |to| (Facet::Felucca, to));
+        for (who, expected) in [mobile].iter().chain(&pets).zip([came, came, came, meadow]) {
+            assert_eq!(state.world.entity_placement(*who), Some(expected), "{at:?}");
+        }
+    }
     Ok(())
 }

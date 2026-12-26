@@ -52,11 +52,11 @@ const BOX_HEIGHT: u16 = 80;
 /// `NetState.ValidateAllTrades`).
 const RANGE: u16 = 2;
 
-const ALREADY_TRADING: &str = "You are already trading with someone else.";
-const PARTNER_DOWN: &str = "That person is knocked out.";
-const PARTNER_TRADING: &str = "That person is already involved in a trade.";
-const TRADING_ITEM: &str = "You cannot use that while it is offered in a trade.";
-const PARTNER_TOO_HEAVY: &str = "Their backpack cannot hold more weight.";
+const ALREADY_TRADING: &str = "Você já está em uma troca com outra pessoa.";
+const PARTNER_DOWN: &str = "Essa pessoa está desmaiada.";
+const PARTNER_TRADING: &str = "Essa pessoa já está em outra troca.";
+const TRADING_ITEM: &str = "Não dá para usar isso enquanto estiver na troca.";
+const PARTNER_TOO_HEAVY: &str = "A mochila da outra pessoa não aguenta mais peso.";
 
 /// One item a player offers, and where it lies in its box.
 #[derive(Debug, Clone, PartialEq, Eq)]

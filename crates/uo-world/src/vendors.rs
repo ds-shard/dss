@@ -24,7 +24,7 @@ use uo_types::{Layer, Serial};
 
 use crate::containers::gump_of;
 use crate::loot::GOLD;
-use crate::npcs::{self, NpcRole};
+use crate::npcs;
 use crate::{state::ShardState, weight};
 
 /// One ware a vendor sells (RFC-0026 §4).
@@ -173,26 +173,11 @@ impl ShardState {
         Some((graphic, hue, name))
     }
 
-    /// "buy" near a vendor within [`VENDOR_RANGE`]: the nearest one opens its buy gump.
-    pub(crate) async fn hear_buyer(&mut self, session: SessionId, mobile: Serial, text: &str) {
-        if !npcs::says(text, "buy") || self.world.dead(mobile).is_some() {
-            return;
+    /// `vendor` opens its buy gump for `mobile`, unless it will not deal with it.
+    pub(crate) async fn show_wares(&mut self, session: SessionId, mobile: Serial, vendor: Serial) {
+        if !self.refuses_to_trade(session, vendor, mobile).await {
+            self.open_buy_gump(session, vendor).await;
         }
-        let Ok(me) = self.world.mobile_snapshot(mobile) else {
-            return;
-        };
-        let Some(&vendor) = npcs::near(
-            &self.world,
-            &self.config.npcs,
-            NpcRole::Vendor,
-            me.facet,
-            me.pos,
-            VENDOR_RANGE,
-        )
-        .first() else {
-            return;
-        };
-        self.open_buy_gump(session, vendor).await;
     }
 
     /// Shows `vendor`'s wares to `session`'s player: its shop containers (`0x2E`), the wares in
@@ -309,7 +294,11 @@ impl ShardState {
             }
             _ => false,
         };
-        if !near || self.world.dead(buyer).is_some() || order.is_empty() {
+        if !near
+            || self.world.dead(buyer).is_some()
+            || order.is_empty()
+            || self.refuses_to_trade(session, vendor, buyer).await
+        {
             self.send_packet(session, ServerPacket::EndVendorBuy { vendor })
                 .await;
             return;
@@ -485,30 +474,12 @@ impl ShardState {
             .await;
     }
 
-    /// "sell" near a vendor within [`VENDOR_RANGE`] that buys something: the nearest one
-    /// offers to buy what in the backpack it lists (`0x9E`), or says it wants nothing.
-    pub(crate) async fn hear_seller(&mut self, session: SessionId, mobile: Serial, text: &str) {
-        if !npcs::says(text, "sell") || self.world.dead(mobile).is_some() {
+    /// `vendor` offers to buy what `mobile` has in its backpack and it lists (`0x9E`), or says it
+    /// wants nothing.
+    pub(crate) async fn show_offers(&mut self, session: SessionId, mobile: Serial, vendor: Serial) {
+        if self.refuses_to_trade(session, vendor, mobile).await {
             return;
         }
-        let Ok(me) = self.world.mobile_snapshot(mobile) else {
-            return;
-        };
-        let Some(vendor) = npcs::near(
-            &self.world,
-            &self.config.npcs,
-            NpcRole::Vendor,
-            me.facet,
-            me.pos,
-            VENDOR_RANGE,
-        )
-        .into_iter()
-        .find(|&vendor| {
-            npcs::rule_of(&self.world, &self.config.npcs, vendor)
-                .is_some_and(|npc| !npc.buys.is_empty())
-        }) else {
-            return;
-        };
         let offers = self.sell_offers(mobile, vendor);
         if offers.is_empty() {
             self.say_to(
@@ -599,6 +570,10 @@ impl ShardState {
             return;
         }
         let offers = self.sell_offers(seller, vendor);
+        // Whoever keeps no shop has nothing to refuse, and says nothing of what it holds.
+        if offers.is_empty() || self.refuses_to_trade(session, vendor, seller).await {
+            return;
+        }
         let mut sold: Vec<UnitsTaken> = Vec::new();
         let mut gold: u32 = 0;
         for (item, amount) in sale {
@@ -713,20 +688,20 @@ impl ShardState {
         let Ok(snapshot) = self.world.mobile_snapshot(npc) else {
             return;
         };
-        self.send_packet(
-            session,
-            ServerPacket::UnicodeMessage {
-                serial: npc,
-                graphic: snapshot.body,
-                msg_type: 0x00,
-                hue: 0x03B2,
-                font: 3,
-                lang: "ENU".to_string(),
-                name: snapshot.name,
-                text: text.to_string(),
-            },
-        )
-        .await;
+        let mut message = ServerPacket::UnicodeMessage {
+            serial: npc,
+            graphic: snapshot.body,
+            msg_type: 0x00,
+            hue: 0x03B2,
+            font: 3,
+            lang: "ENU".to_string(),
+            name: snapshot.name.clone(),
+            text: text.to_string(),
+        };
+        if let Some(&listener) = self.session_to_serial.get(&session) {
+            self.name_speaker(&mut message, listener, &snapshot);
+        }
+        self.send_packet(session, message).await;
     }
 }
 

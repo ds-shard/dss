@@ -13,7 +13,7 @@
 //! `GameCommand::DrinkMiasmaAntidote`. The protection is a component of its drinker that says
 //! when it ends, so it outlives a restart and nothing here keeps time.
 
-use uo_ecsr::GameCommand;
+use uo_ecsr::{EcsrWorld, GameCommand};
 use uo_net::SessionId;
 use uo_types::Serial;
 
@@ -165,20 +165,14 @@ pub(crate) const fn recipe_for(kind: AlchemyKind) -> &'static AlchemyRecipe {
     }
 }
 
-/// Identifies an alchemy draught from its graphic and name, avoiding collisions with unrelated
-/// blue/black bottles.
+/// The draught a bottle of `item_type` holds, if it is one of the alchemist's (RFC-0053). Its
+/// graphic would not do: other bottles share it.
 #[must_use]
-pub(crate) fn alchemy_of(graphic: u16, name: &str) -> Option<AlchemyKind> {
-    let trimmed = name.trim();
-    match graphic {
-        MAGIC_WATER_GRAPHIC if trimmed.eq_ignore_ascii_case("magic water") => {
-            Some(AlchemyKind::MagicWater)
-        }
-        MIASMA_ANTIDOTE_GRAPHIC if trimmed.eq_ignore_ascii_case("miasma antidote") => {
-            Some(AlchemyKind::MiasmaAntidote)
-        }
-        _ => None,
-    }
+pub(crate) fn alchemy_of(item_type: &str) -> Option<AlchemyKind> {
+    let mut recipes = ALCHEMY_RECIPES.iter();
+    recipes
+        .find(|recipe| recipe.item_type == item_type)
+        .map(|recipe| recipe.kind)
 }
 
 /// Built-in [`ItemType`] definition for an alchemy draught.
@@ -196,15 +190,13 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
     })
 }
 
-impl ShardState {
-    /// Returns whether an antidote keeps the miasma's dimming/corrosion off `mobile` at `tick`.
-    #[must_use]
-    pub(crate) fn has_miasma_protection(&self, mobile: Serial, tick: u64) -> bool {
-        self.world
-            .miasma_protection(mobile)
-            .is_some_and(|protection| tick < protection.until_tick)
-    }
+/// Whether an antidote keeps the miasma's dimming/corrosion off `mobile` at `tick`.
+pub(crate) fn is_shielded(world: &EcsrWorld, mobile: Serial, tick: u64) -> bool {
+    let protection = world.miasma_protection(mobile);
+    protection.is_some_and(|protection| tick < protection.until_tick)
+}
 
+impl ShardState {
     /// `own` drinks a Magic Water or Miasma Antidote bottle.
     pub(crate) async fn drink_alchemy(
         &mut self,

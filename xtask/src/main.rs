@@ -1,17 +1,19 @@
-//! Mechanical governance ratchets and local-CI parity runner for `notatree-uo`.
+//! Mechanical governance ratchets and local-CI parity runner for `dss`.
 //!
 //! Commands:
-//! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates, the RFC index)
+//! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates, the RFC index, the catalogs' tables)
 //! - `cargo xtask smoke` — real TCP ClassicUO wire-protocol end-to-end smoke test
 //! - `cargo xtask check [--skip-smoke]` — full local === CI parity gate
 //! - `cargo xtask swarm route|record|calibrate` — confidence-gated worker routing (RFC-0011)
 //! - `cargo xtask perf --base <rev> [--head <rev>] [--scenario <name>]...` — compare two revisions under load (RFC-0022)
+//! - `cargo xtask tables` — the catalogs of `data/` as Markdown tables (`docs/design/catalogs/`)
 //! - `cargo xtask fuzz [target]... [--time <secs>] [--build-only]` — libFuzzer targets for the wire layers (`fuzz/`)
 
 mod fuzz;
 mod perf;
 mod rfcs;
 mod swarm;
+mod tables;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -42,8 +44,9 @@ fn main() -> ExitCode {
         "swarm" => swarm::run(&args[1..]),
         "perf" => perf::run_perf(&root, &args[1..]),
         "fuzz" => fuzz::run_fuzz(&root, &args[1..]),
+        "tables" => tables::run(&root),
         other => Err(format!(
-            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf | fuzz"
+            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf | fuzz | tables"
         )),
     };
 
@@ -145,6 +148,7 @@ fn run_guards(root: &Path) -> Result<(), String> {
     guard_claude_pointer(root)?;
     guard_doc_sizes(root)?;
     rfcs::guard_rfc_index(root)?;
+    tables::guard_catalog_tables(root)?;
     guard_catalog_sync(root)?;
     guard_crate_boundaries(root)?;
     guard_sim_ordered_collections(root)?;
@@ -153,6 +157,7 @@ fn run_guards(root: &Path) -> Result<(), String> {
     guard_toolchain(root)?;
     guard_agent_configs(root)?;
     guard_agent_hooks(root)?;
+    guard_audit_register(root)?;
     println!("[xtask] All structural ratchets passed.");
     Ok(())
 }
@@ -426,6 +431,30 @@ if errors:
     }
 }
 
+/// Ratchet (RFC-0054): every audit recommendation keeps its two start dates, a deadline moves at most once
+/// and only with the audit's approval, and the script that enforces it passes its own tests.
+fn guard_audit_register(root: &Path) -> Result<(), String> {
+    for args in [
+        &["scripts/agent/audit.test.py"][..],
+        &["scripts/agent/audit", "check"][..],
+    ] {
+        let out = Command::new("python3")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .map_err(|e| format!("audit-guard: failed to run python3: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "audit-guard: {} failed:\n{}{}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Ratchet: agent hooks and helper scripts pass their self-tests under temp_dir.
 fn guard_agent_hooks(root: &Path) -> Result<(), String> {
     for rel in [
@@ -496,7 +525,7 @@ const MAX_SOURCE_LINES: usize = 2_000;
 /// Files that were already past [`MAX_SOURCE_LINES`] when the limit came in, each with the most
 /// lines it may hold. A ceiling only goes down: split the file by system, then lower or drop it.
 const SOURCE_SIZE_CEILINGS: [(&str, usize); 2] = [
-    ("crates/uo-protocol/src/packets.rs", 5_889),
+    ("crates/uo-protocol/src/packets.rs", 5_658),
     ("crates/uo-world/src/minds.rs", 2_116),
 ];
 

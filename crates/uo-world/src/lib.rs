@@ -31,7 +31,6 @@ mod creature_casts;
 mod creature_file;
 mod creatures;
 mod death;
-mod doors;
 mod drag_drop;
 #[cfg(test)]
 mod equivalence;
@@ -47,12 +46,14 @@ mod food;
 mod footwork;
 mod fragment;
 mod gains;
+mod gossip;
 mod grapple;
 mod guards;
 mod guide;
 mod harvest;
 mod headless;
 mod healing;
+mod hearsay;
 mod hiding;
 mod history;
 mod hurry;
@@ -68,7 +69,6 @@ mod metal_tiers;
 pub mod metrics;
 mod miasma;
 pub mod minds;
-mod moongates;
 mod mounts;
 mod movement;
 mod noise;
@@ -83,25 +83,31 @@ mod plaza;
 mod poison;
 mod portals;
 mod regen;
-mod regions;
 mod repairs;
 mod replay;
+mod requests;
 mod rift;
+mod rubble;
+mod rule_keys;
+mod senses;
 mod session;
+mod sheets;
 pub mod skills_catalog;
+mod skills_ext;
 mod sky;
 mod smelting;
 mod speech;
 mod stables;
 mod stacks;
+mod stand_in;
 mod state;
 mod status;
 mod stones;
 mod taming;
 mod targeting;
 mod taxes;
-mod teleporters;
 mod tester_box;
+mod testimony;
 #[cfg(test)]
 mod tests;
 mod threat;
@@ -115,14 +121,16 @@ mod weapons;
 mod weather;
 mod weight;
 mod wilds;
+mod windows;
+mod words;
 
 pub use accounts::{SeedAccount, add_account, reset_password};
 pub use boot::ShardHandle;
 pub use boot::spawn_shard;
-pub use boot::{lay_map_edits, open_client_data, open_rafdonia};
+pub use boot::{lay_map_edits, open_rafdonia};
 pub use chronicler::{CausalAudit, ChroniclerSidecar, verify_causal_record};
 pub use command::MAX_MIND_STALENESS_TICKS;
-pub use config::{LabyrinthPlaza, ShardConfig};
+pub use config::{LabyrinthPlaza, Landing, ShardConfig};
 pub use creature_file::CreatureFile;
 pub use creatures::CreatureSpawn;
 pub use headless::HeadlessShard;
@@ -134,7 +142,7 @@ pub use metal_tiers::{
     ALL_METAL_TIERS, MetalTier, MetalTierSpec, material_props_for, spec_for, tier_by_name,
     tier_for_ingot,
 };
-pub use metrics::{Histogram, MetricsLine, ShardMetrics};
+pub use metrics::{Histogram, LifeMetrics, MetricsLine, ShardMetrics};
 pub use minds::{
     BudgetMetrics, CalibratedChoiceProvider, DigestItem, DigestMobile, DigestRelation,
     MindBudgetConfig, MindDecision, MindProvider, MindScheduler, ObservationDigest, RulesProvider,
@@ -143,17 +151,21 @@ pub use minds::{
 pub use npcs::{NpcRole, NpcSpawn, default_outfit};
 pub use plaza::play_rafdonia_plaza;
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
+pub use rule_keys::required as required_rule_key;
 pub use skills_catalog::{
     DomainDef, SkillAttr, SkillCatalog, SkillCatalogError, SkillDef, SkillDefault, SkillDifficulty,
     SkillKind, SkillLayer,
 };
 pub use sky::{Season, SkyConfig};
+pub use stand_in::stand_in_rafdonia;
 pub use tester_box::TESTER_BOX_POS;
 pub use uo_db::{Branch, Fork, Retention};
-pub use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper, WornLook, is_valid_prefab_name};
+pub use uo_ecsr::{
+    CreatureStats, DamageRange, RuleKey, Stats, Temper, WornLook, is_valid_prefab_name,
+};
 pub use vendors::{MAX_WARES, Purchase, Ware};
 
-/// Default Felucca spawn point (Britain / New Haven plaza).
+/// Where characters are born on flat ground. On Rafdonia it is the plaza.
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
 /// Default Area-of-Interest tile radius (Chebyshev distance) for movement and removal broadcasts.
 pub const DEFAULT_AOI_RANGE: u16 = 18;

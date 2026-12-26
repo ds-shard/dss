@@ -14,6 +14,7 @@ use uo_ecsr::MobileSnapshot;
 use uo_ecsr::{EcsrWorld, GameCommand, Temper};
 use uo_types::{Facet, Layer, Point3D, Serial};
 
+use crate::combat::MELEE_REACH;
 use crate::law;
 use crate::state::ShardState;
 
@@ -40,6 +41,8 @@ const GUARD_GEAR: [(Layer, u16); 7] = [
 pub(crate) fn spawn_command(facet: Facet, at: Point3D) -> GameCommand {
     GameCommand::SpawnCreature {
         name: GUARD_NAME.to_string(),
+        // Its temper says what it is.
+        key: None,
         body: GUARD_BODY,
         hue: GUARD_HUE,
         facet,
@@ -87,6 +90,20 @@ impl Guards {
         self.on_duty.insert(guard, None);
     }
 
+    /// Whether a guard is at `target` already: it fights it and has it within its reach. One who
+    /// got away from its guard gets another, which comes onto its tile and strikes at once.
+    fn hold(&self, world: &EcsrWorld, target: Serial) -> bool {
+        let Some((facet, at)) = world.entity_placement(target) else {
+            return false;
+        };
+        self.on_duty.keys().any(|&guard| {
+            world.combatant(guard) == Some(target)
+                && world.entity_placement(guard).is_some_and(|(there, pos)| {
+                    there == facet && pos.chebyshev_distance(at) <= MELEE_REACH
+                })
+        })
+    }
+
     /// The guards that leave at `tick`, by serial: each one with no combatant for
     /// [`GUARD_LINGER`] ticks, and each one gone already is forgotten. The first call puts
     /// the guards already in the world on duty.
@@ -122,8 +139,8 @@ impl Guards {
 impl ShardState {
     /// Whether guards that `caller` calls now near `mobile` would come for it (ModernUO
     /// `IsGuardCandidate`): a living criminal whose crime in a guarded area is fresh, or,
-    /// inside a guarded area, a murderer, each known to `caller` as such, or an aggressive
-    /// creature. Never a guard.
+    /// inside a guarded area, a murderer, each seen at it by `caller`, someone the law holds a
+    /// charge against, or an aggressive creature. Never a guard.
     pub(crate) fn guard_candidate(&self, caller: Serial, mobile: Serial) -> bool {
         let Ok(snapshot) = self.world.mobile_snapshot(mobile) else {
             return false;
@@ -145,10 +162,12 @@ impl ShardState {
             return true;
         }
         self.always_callable(caller, &snapshot)
+            || (self.law.is_charged(mobile, self.tick)
+                && law::guarded(&self.config.guarded, snapshot.facet, snapshot.pos))
     }
 
     /// Whether `caller` can call guards on `mobile` for as long as it stays in a guarded area:
-    /// someone it knows as a murderer, or an aggressive creature, there. Never inside the Labyrinth (RFC-0033 inv. 5).
+    /// someone it saw murder, or an aggressive creature, there. Never inside the Labyrinth (RFC-0033 inv. 5).
     pub(crate) fn always_callable(&self, caller: Serial, mobile: &MobileSnapshot) -> bool {
         !law::is_labyrinth_facet(&self.world, mobile.facet)
             && law::guarded(&self.config.guarded, mobile.facet, mobile.pos)
@@ -161,7 +180,8 @@ impl ShardState {
 
     /// `caller` shouted "guards" (RFC-0027). Alive and in a guarded area outside the Labyrinth,
     /// it brings a guard onto every guard candidate within [`law::GUARD_CALL_RANGE`] tiles
-    /// ([`Self::guard_candidate`]), by serial.
+    /// ([`Self::guard_candidate`]), by serial, unless one is at it already or it is hidden: a
+    /// guard finds nobody it cannot see, and what the law holds against it stands.
     pub(crate) async fn call_guards(&mut self, caller: Serial) {
         let Ok(me) = self.world.mobile_snapshot(caller) else {
             return;
@@ -177,18 +197,13 @@ impl ShardState {
             .mobiles_in_range(me.facet, me.pos, law::GUARD_CALL_RANGE)
             .into_iter()
             .filter(|&mobile| self.guard_candidate(caller, mobile))
+            .filter(|&mobile| self.world.hidden(mobile).is_none())
+            .filter(|&mobile| !self.guards.hold(&self.world, mobile))
             .collect();
         for target in candidates {
             self.law.called(target);
             self.dispatch_guard(target).await;
-            let always = self
-                .world
-                .mobile_snapshot(target)
-                .is_ok_and(|snapshot| self.always_callable(caller, &snapshot));
-            if !always {
-                self.tell_mobile(target, "Guards can no longer be called on you.")
-                    .await;
-            }
+            self.tell_guards_cannot_be_called(target).await;
         }
     }
 

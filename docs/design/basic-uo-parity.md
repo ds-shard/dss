@@ -23,7 +23,7 @@ Every front but magic has landed on `main`; paralysis, half of front 12, waits f
 | 7 | Human NPCs and vendors | On `main` (#129, #130, #131). RFC-0026. |
 | 8 | Targeting and using things | On `main` (#113, #118, #128). RFC-0004 §1.8 (the cursor), RFC-0033 §7. |
 | 9 | Magic | **On hold by the owner's word** (2026-12-18). RFC-0033 §7 replaces the OSI circles with essence actives on the same cast machinery. |
-| 10 | Doors, travel, light and weather | On `main` (#111, #125, #126, #127, #135). RFC-0024. |
+| 10 | Doors, travel, light and weather | On `main` (#111, #125, #126, #127, #135); since 2026-12-25 Britannia's doors, teleporters, moongates and music are gone. RFC-0024. |
 | 11 | Notoriety and guards | On `main` (#114). RFC-0027. |
 | 12 | Poison and paralysis | Poison on `main` (#134, #137, #141); paralysis waits for front 9. RFC-0029. |
 | 13 | Mounts and taming | On `main` (#138, #142, #146). RFC-0032. |
@@ -104,13 +104,15 @@ Delivers the world's decoration (doors, signs, ankhs and teleporters placed from
 
 Depends on: front 8 for double-click use of doors. Lands in [RFC-0024](../rfcs/0024-a-world-to-walk.md): regions, the clock, light and season first.
 
+> Since 2026-12-25 the classic maps are not played: Britannia's doors, teleporters, moongates, regions and music are gone (RFC-0024). Rafdonia's decoration comes with its own land.
+
 ### 11. Notoriety and guards (M)
 
 Delivers who may attack whom (innocent, criminal, murderer, attackable), name colors from it, the criminal flag on attacking innocents and on looting, kill counts, and guarded town regions where a guard kills criminals on call ("guards").
 
 Depends on: fronts 5 and 7.
 
-Decided in RFC-0027 (2026-12-17): per-viewer notoriety in the classic packets, crimes for attacking innocents and looting their corpses, murder counts reported at death, guarded areas from `[[guarded]]` (Britain by default) and guards that come on "guards", kill with one blow and leave. NPCs who call the guards wait for front 7.
+Decided in RFC-0027 (2026-12-17): per-viewer notoriety in the classic packets, crimes for attacking innocents and looting their corpses, murder counts reported at death, guarded areas from `[[guarded]]` (none by default) and guards that come on "guards", kill with one blow and leave. NPCs who call the guards wait for front 7.
 
 ### 12. States: poison and paralysis (S–M)
 

@@ -4,11 +4,11 @@
 //!
 //! An NPC is a creature that wanders like a calm one, spawned by [`GameCommand::SpawnNpc`]
 //! with yellow notoriety. What it does for players (its [`NpcRole`]) is the shard's config, not
-//! world state: the shard finds an NPC's rule by its name, facet and home tile, the way the
-//! creature spawner counts its creatures.
+//! world state: the shard finds an NPC's rule by its key, facet and home tile (RFC-0053), the way
+//! the creature spawner counts its creatures.
 
 use uo_data::ClientData;
-use uo_ecsr::{EcsrWorld, GameCommand, WornLook};
+use uo_ecsr::{Creature, EcsrWorld, GameCommand, MobileSnapshot, RuleKey, WornLook};
 use uo_types::{Facet, Layer, Notoriety, Point3D, Serial};
 
 use crate::creatures::snapped;
@@ -87,8 +87,11 @@ impl NpcRole {
 /// A person the shard keeps at its post.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NpcSpawn {
-    /// Name, title included (`"Ada the banker"`).
+    /// Name, title included (`"Ada the banker"`). Text only: no rule reads it.
     pub name: String,
+    /// What the shard knows whoever keeps this post by (RFC-0053). Two posts may share one, unless
+    /// they share their tile too.
+    pub key: RuleKey,
     /// What it does for players; `None` for a townsperson who only stands around.
     pub role: Option<NpcRole>,
     /// Body graphic (`0x0190` a man, `0x0191` a woman).
@@ -147,7 +150,7 @@ pub fn default_outfit(body: u16) -> Vec<WornLook> {
 }
 
 /// The [`GameCommand::SpawnNpc`]s that bring back every person missing from its post: one
-/// whose name, facet and home tile no living NPC has. A post with no place to stand spawns
+/// whose key, facet and home tile no living NPC has. A post with no place to stand spawns
 /// nobody.
 pub(crate) fn spawn_commands(
     world: &EcsrWorld,
@@ -165,6 +168,7 @@ pub(crate) fn spawn_commands(
             let home = snapped(terrain, npc.facet, npc.home);
             GameCommand::SpawnNpc {
                 name: npc.name.clone(),
+                key: Some(npc.key.clone()),
                 body: npc.body,
                 hue: npc.hue,
                 facet: npc.facet,
@@ -177,20 +181,31 @@ pub(crate) fn spawn_commands(
         .collect()
 }
 
+impl NpcSpawn {
+    /// Whether `mobile`, a `creature`, is a person of the shard with this post.
+    pub(crate) fn is_the_post_of(&self, creature: &Creature, mobile: &MobileSnapshot) -> bool {
+        mobile.notoriety == Notoriety::Invulnerable
+            && (creature.home.x, creature.home.y) == (self.home.x, self.home.y)
+            && mobile.facet == self.facet
+    }
+
+    /// Whether `mobile`, a `creature`, is the one who keeps this post, whatever it is called.
+    fn is_kept_by(&self, creature: &Creature, mobile: &MobileSnapshot) -> bool {
+        self.is_the_post_of(creature, mobile) && mobile.rule_key.as_ref() == Some(&self.key)
+    }
+}
+
 /// The living NPC that keeps `npc`'s post, if any.
 fn at_post(world: &EcsrWorld, npc: &NpcSpawn) -> Option<Serial> {
-    world
-        .creatures()
-        .into_iter()
-        .find(|&(serial, creature)| {
-            (creature.home.x, creature.home.y) == (npc.home.x, npc.home.y)
-                && world.mobile_snapshot(serial).is_ok_and(|snapshot| {
-                    snapshot.notoriety == Notoriety::Invulnerable
-                        && snapshot.facet == npc.facet
-                        && snapshot.name == npc.name
-                })
-        })
-        .map(|(serial, _)| serial)
+    let mut creatures = world.creatures().into_iter();
+    let keeper = creatures.find(|(serial, creature)| {
+        // Most creatures have their home elsewhere, and a look at each of them costs more.
+        (creature.home.x, creature.home.y) == (npc.home.x, npc.home.y)
+            && world
+                .mobile_snapshot(*serial)
+                .is_ok_and(|mobile| npc.is_kept_by(creature, &mobile))
+    });
+    keeper.map(|(serial, _)| serial)
 }
 
 /// The rule of `mobile` among `npcs`, when it is an NPC at one of their posts.
@@ -202,18 +217,25 @@ pub(crate) fn rule_of<'a>(
     index_of(world, npcs, mobile).map(|index| &npcs[index])
 }
 
+/// Everyone who keeps one of the posts of `npcs` and where its rule stands there, by serial.
+pub(crate) fn at_their_posts(world: &EcsrWorld, npcs: &[NpcSpawn]) -> Vec<(Serial, usize)> {
+    let mut kept = world.creatures();
+    // Most creatures have their home elsewhere, and a look at each of them costs more.
+    kept.retain(|(_, creature)| {
+        let home = (creature.home.x, creature.home.y);
+        npcs.iter().any(|npc| (npc.home.x, npc.home.y) == home)
+    });
+    kept.into_iter()
+        .filter_map(|(serial, _)| Some((serial, index_of(world, npcs, serial)?)))
+        .collect()
+}
+
 /// Where the rule of `mobile` stands in `npcs`, when it is an NPC at one of their posts.
 pub(crate) fn index_of(world: &EcsrWorld, npcs: &[NpcSpawn], mobile: Serial) -> Option<usize> {
     let creature = world.creature(mobile)?;
     let snapshot = world.mobile_snapshot(mobile).ok()?;
-    if snapshot.notoriety != Notoriety::Invulnerable {
-        return None;
-    }
-    npcs.iter().position(|npc| {
-        (npc.home.x, npc.home.y) == (creature.home.x, creature.home.y)
-            && npc.facet == snapshot.facet
-            && npc.name == snapshot.name
-    })
+    npcs.iter()
+        .position(|npc| npc.is_kept_by(&creature, &snapshot))
 }
 
 /// The NPCs with `role` within `range` tiles of `pos`, nearest first.
@@ -238,70 +260,15 @@ pub(crate) fn near(
     found.into_iter().map(|(_, mobile)| mobile).collect()
 }
 
-/// Whether `text` says `word` as a word of its own, in any case ("Bank!" says "bank").
-pub(crate) fn says(text: &str, word: &str) -> bool {
-    text.split(|c: char| !c.is_alphanumeric())
-        .any(|said| said.eq_ignore_ascii_case(word))
-}
-
-/// Whether `text` asks something, or says not to, instead of ordering it ("Do I have to pay the
-/// tax", "exchange?", "Sir, how much to recover"):
-/// who takes stones for a service tells its price then, and takes nothing.
-pub(crate) fn asks(text: &str) -> bool {
-    // "don" is what is left of "don't".
-    const OPENINGS: [&str; 22] = [
-        "am", "are", "can", "could", "did", "do", "does", "don", "have", "is", "may", "must",
-        "shall", "should", "what", "when", "where", "which", "who", "why", "will", "would",
-    ];
-    let first = text
-        .split(|c: char| !c.is_alphanumeric())
-        .find(|w| !w.is_empty());
-    text.contains('?')
-        || says(text, "how")
-        || first.is_some_and(|word| OPENINGS.iter().any(|o| word.eq_ignore_ascii_case(o)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_question_is_no_order() {
-        for asked in [
-            "Do I have to pay the tax",
-            "exchange?",
-            "  What do I offer",
-            "Sir, how much to recover",
-            "Don't I have to pay the tax",
-            "Have I got to pay the tax",
-        ] {
-            assert!(asks(asked), "{asked}");
-        }
-        for said in [
-            "pay tax",
-            "I'll pay my tax",
-            "exchange",
-            "I do offer",
-            "domino",
-            "",
-        ] {
-            assert!(!asks(said), "{said}");
-        }
-    }
 
     #[test]
     fn a_role_is_read_back_from_its_name() {
         for &role in NpcRole::ALL {
             assert_eq!(NpcRole::parse(role.as_str()), Some(role));
         }
-    }
-
-    #[test]
-    fn keywords_are_whole_words_in_any_case() {
-        assert!(says("Bank!", "bank"));
-        assert!(says("I want my BANK please", "bank"));
-        assert!(!says("banker", "bank"));
-        assert!(!says("", "bank"));
     }
 
     #[test]

@@ -15,7 +15,7 @@ on:
         required: false
         default: ""
       scenarios:
-        description: "Scenarios, separated by spaces (smoke, town, items, shard, rafdonia-portal)"
+        description: "Scenarios, separated by spaces (smoke, town, items, shard, rafdonia-portal, floor1-nests)"
         required: false
         default: "smoke town"
       repeat:
@@ -24,7 +24,9 @@ on:
         default: "3"
 
 concurrency:
-  group: perf-${{ github.ref }}
+  # Another label (`land`, say) starts a run that skips its job: in a group of its own, or it would
+  # cancel the one at work.
+  group: perf-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'perf' && github.run_id || 'report' }}
   cancel-in-progress: true
 
 permissions:

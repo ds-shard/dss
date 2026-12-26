@@ -12,7 +12,7 @@ use crate::plaza::play_rafdonia_plaza;
 use crate::weapons;
 use crate::weight;
 
-const PLAZA: Point3D = Point3D::new(1200, 1200, 0);
+pub(super) const PLAZA: Point3D = Point3D::new(1200, 1200, 0);
 
 /// The plaza's config on a flat world, born in its middle.
 fn config() -> ShardConfig {
@@ -90,6 +90,10 @@ async fn every_ware_exists_and_does_what_its_shop_says() -> Result<(), String> {
                 "Goran the weaponsmith" => {
                     assert!(tool || weapons::weapon_of(graphic).is_some(), "{name}");
                 }
+                "Nadia the apothecary" if name == crate::alchemy::MORTAR => {
+                    let craft = crate::crafting::Craft::of_tool(graphic);
+                    assert_eq!(craft, Some(crate::crafting::Craft::Alchemy));
+                }
                 _ => {}
             }
         }
@@ -98,7 +102,7 @@ async fn every_ware_exists_and_does_what_its_shop_says() -> Result<(), String> {
 }
 
 /// The plaza on a flat world with Ann, an explorer with a session, in its middle.
-fn shard() -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial), String> {
+pub(super) fn shard() -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial), String> {
     let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
     let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
     let (tx, rx) = mpsc::channel(65_536);
@@ -212,9 +216,13 @@ async fn the_stones_of_an_expedition_buy_what_the_next_one_needs() -> Result<(),
     };
     let mut left = 400;
     for (at, wanted, cost) in [
-        ((-6, 3), ["ringmail tunic", "helmet"], 121 + 31),
-        ((0, 4), ["mace", "smith's hammer"], 28 + 21),
-        ((6, 3), ["clean bandage", "heal potion"], 5 + 30),
+        ((-6, 3), &["ringmail tunic", "helmet"][..], 121 + 31),
+        ((0, 4), &["mace", "smith's hammer"], 28 + 21),
+        (
+            (6, 3),
+            &["clean bandage", "heal potion", "mortar and pestle"],
+            5 + 30 + 8,
+        ),
     ] {
         let _ = sent(&mut rx);
         go_and_say(&mut state, ann, at, "buy").await?;
@@ -251,9 +259,107 @@ async fn the_stones_of_an_expedition_buy_what_the_next_one_needs() -> Result<(),
         "SmithHammer",
         "Bandage",
         "HealPotion",
+        "MortarPestle",
     ] {
         assert!(carried.iter().any(|t| t == bought), "{bought}: {carried:?}");
     }
+    Ok(())
+}
+
+/// `0x9F`: an offer to sell `item`.
+fn sale_of(vendor: Serial, item: Serial) -> Vec<u8> {
+    let mut raw = vec![0x9F, 0, 15];
+    raw.extend_from_slice(&vendor.raw().to_be_bytes());
+    raw.extend_from_slice(&1u16.to_be_bytes());
+    raw.extend_from_slice(&item.raw().to_be_bytes());
+    raw.extend_from_slice(&1u16.to_be_bytes());
+    raw
+}
+
+/// A gump left open from before does not get a murderer served (RFC-0038 §8).
+#[tokio::test]
+async fn a_shop_takes_no_order_of_whom_it_holds_for_a_murderer() -> Result<(), String> {
+    let (mut state, mut rx, ann) = shard()?;
+    let shop = state.config.npcs.iter().position(|npc| {
+        let mut sells = npc.sells.iter();
+        sells.any(|ware| ware.item_type == "Mace")
+    });
+    let shop = shop.ok_or("who sells maces")?;
+    state.config.npcs[shop].buys = vec![crate::vendors::Purchase {
+        item_type: "Mace".to_string(),
+        price: 5,
+    }];
+    state.run_tick(0.05).await;
+    let pack = state.worn_backpack(ann).ok_or("a backpack")?;
+    let maces = [(); 2].map(|()| super::lodes::give(&mut state, pack, "Mace"));
+    let [sold, kept] = maces;
+    let (sold, kept) = (sold?, kept?);
+    assert!(state.ensure_builtin_type(crate::loot::GOLD));
+    let gold = GameCommand::SpawnItemIn {
+        item_type: crate::loot::GOLD.to_string(),
+        container: pack,
+        at: Point3D::new(60, 80, 0),
+        amount: 500,
+        hue: None,
+    };
+    run(&mut state, gold)?;
+    go_and_say(&mut state, ann, (0, 4), "buy").await?;
+    let packets = sent(&mut rx).into_iter().map(|(_, packet)| packet);
+    let packets: Vec<ServerPacket> = packets.collect();
+    let vendor = packets.iter().find_map(|packet| match packet {
+        ServerPacket::OpenContainer { serial, gump, .. } if *gump == 0x30 => Some(*serial),
+        _ => None,
+    });
+    let vendor = vendor.ok_or("no shop opens")?;
+    let mace = *shown(&packets).get("mace").ok_or("a mace")?;
+
+    let order = order_of(vendor, &[mace]);
+    state.handle_buy_order(ANN, &order).await;
+    assert_eq!(weight::gold_inside(&state.world, pack), 500 - 28);
+    state.handle_sell_order(ANN, &sale_of(vendor, sold)).await;
+    assert_eq!(weight::gold_inside(&state.world, pack), 500 - 28 + 5);
+
+    let bob = super::law::spawn_player(&mut state, 77, "Bob", SessionId(77))?;
+    let tell = |state: &mut ShardState, teller, hearers| {
+        let tale = GameCommand::Tell {
+            teller,
+            hearers,
+            said: super::gossip::murder(ann, bob),
+            stance: uo_ecsr::Stance::Swears,
+            tick: state.tick,
+        };
+        run(state, tale)
+    };
+    tell(&mut state, vendor, Vec::new())?;
+    let before = state.world.snapshot();
+    let refuses = |packets: &[(SessionId, ServerPacket)]| {
+        let mut packets = packets.iter();
+        packets.any(|(_, packet)| {
+            matches!(packet, ServerPacket::UnicodeMessage { serial, text, .. }
+                if *serial == vendor && text == "Não faço negócio com assassinos.")
+        })
+    };
+    sent(&mut rx);
+    state.handle_buy_order(ANN, &order).await;
+    assert!(refuses(&sent(&mut rx)));
+    state.handle_sell_order(ANN, &sale_of(vendor, kept)).await;
+    assert!(refuses(&sent(&mut rx)));
+    assert_eq!(state.world.snapshot(), before);
+
+    // Bob keeps no shop: a forged order does not get out of him what he heard.
+    tell(&mut state, bob, Vec::new())?;
+    let beside = state.world.mobile_snapshot(ann);
+    let beside = beside.map_err(|e| e.to_string())?.pos;
+    let go = GameCommand::Teleport {
+        mobile: bob,
+        facet: Facet::Felucca,
+        to: beside,
+    };
+    run(&mut state, go)?;
+    sent(&mut rx);
+    let to_bob = sale_of(bob, kept);
+    state.handle_sell_order(ANN, &to_bob).await;
+    assert!(sent(&mut rx).is_empty());
     Ok(())
 }
 

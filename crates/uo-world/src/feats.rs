@@ -129,7 +129,7 @@ impl ShardState {
                 species_prefab: essence.to_string(),
                 xp_awarded,
             };
-            let why = format!("You learn how {name} fights and dies.");
+            let why = format!("Você aprende como {name} luta e morre.");
             self.earn(explorer, first, xp_awarded, &why).await;
         }
         let count = GameCommand::CountSpeciesKill {
@@ -184,9 +184,9 @@ impl ShardState {
     async fn award(&mut self, explorer: Serial, feat: Feat, species: &str) {
         let xp_awarded = feat.xp();
         let why = match feat {
-            Feat::FirstReturn => "You came back from the Labyrinth.".to_string(),
-            Feat::Unfallen(cycles) => format!("{cycles} cycles in a row without a fall."),
-            Feat::Slayer(kills) => format!("You have killed {species} {kills} times."),
+            Feat::FirstReturn => "Você voltou do Labirinto.".to_string(),
+            Feat::Unfallen(cycles) => format!("{cycles} ciclos seguidos sem cair."),
+            Feat::Slayer(kills) => format!("Você já matou {species} {kills} vezes."),
         };
         let award = GameCommand::AwardAchievement {
             explorer,
@@ -207,15 +207,14 @@ impl ShardState {
         if self.apply_command(earning).is_err() {
             return;
         }
-        self.tell_mobile(explorer, &format!("{why} (+{xp} experience)"))
+        self.tell_mobile(explorer, &format!("{why} (+{xp} de experiência)"))
             .await;
         let after = level(self);
         if after != before
             && let Some((level, soul)) = after
         {
             let text = format!(
-                "You are now level {level}: you can hold {level} essences, and up to {soul} soul \
-                 power."
+                "Você chegou ao nível {level}: pode ter {level} essências e até {soul} de poder da alma."
             );
             self.tell_mobile(explorer, &text).await;
         }

@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use uo_data::{RafdoniaTerrain, StepOutcome};
+use uo_ecsr::{NarrowPassage, RelationKind, RelationTarget};
 
 use super::*;
 use crate::command::CommandRules;
@@ -14,7 +15,11 @@ const FLOOR: Facet = Facet::Trammel;
 
 /// A shard on the database at `path`, with Rafdonia's plaza and the first floor as `opened`
 /// has it, that sends clients its land or not.
-fn boot(path: &Path, opened: &Arc<ClientData>, live_map: bool) -> Result<ShardState, String> {
+pub(super) fn boot(
+    path: &Path,
+    opened: &Arc<ClientData>,
+    live_map: bool,
+) -> Result<ShardState, String> {
     let (mut db, recovery) =
         open_db(Some(path), TimelineStart::default()).map_err(|e| e.to_string())?;
     let (world, tick) =
@@ -199,7 +204,152 @@ async fn each_cycle_has_a_floor_of_its_own_that_a_restart_and_a_replay_find_agai
     Ok(())
 }
 
-/// Clients that are sent no land walk on map files somebody gave them, so the floor stays.
+/// The narrow passages of the first floor, with their serials.
+fn passages(state: &ShardState) -> Vec<(Serial, NarrowPassage)> {
+    let all = state.world.narrow_passages().into_iter();
+    let ours = all.filter(|&(_, facet, _)| facet == FLOOR);
+    ours.map(|(serial, _, passage)| (serial, passage)).collect()
+}
+
+/// A place before a narrow passage: a step east leads into it, and one more along it.
+fn mouth(state: &ShardState) -> Result<Point3D, String> {
+    let floor = land(state)?;
+    let narrow = |at: Point3D| state.world.is_narrow_passage(FLOOR, at);
+    let passages = passages(state).into_iter();
+    let tiles = passages.flat_map(|(_, passage)| {
+        (passage.0.min_y..=passage.0.max_y).map(move |y| Point3D::new(passage.0.min_x - 1, y, 0))
+    });
+    let mut mouths = tiles.filter(|&at| {
+        let (first, second) = (
+            Point3D::new(at.x + 1, at.y, 0),
+            Point3D::new(at.x + 2, at.y, 0),
+        );
+        !narrow(at) && narrow(second) && open_east(floor, at) && open_east(floor, first)
+    });
+    mouths.next().ok_or("no way into a passage".to_string())
+}
+
+/// Each floor marks where a giant does not pass (RFC-0040 §2, RFC-0041 §1), whoever grew in
+/// there walks out, and a replay of the log finds the same passages.
+#[tokio::test]
+async fn a_giant_stops_before_the_narrow_passages_of_each_floor() -> Result<(), String> {
+    let (dir, path) = temp_db("floor1-narrow")?;
+    let opened = floor_lands()?.swap_remove(0);
+    let mut state = boot(&path, &opened, true)?;
+    let ann = state.apply_command(GameCommand::CreateCharacter {
+        account: 7,
+        slot: 0,
+        name: "Ann".to_string(),
+        look: None,
+    });
+    let ann = ann.map_err(|e| format!("{e:?}"))?.ok_or("a character")?;
+    let size = |state: &mut ShardState, scale_pct| {
+        let grown = GameCommand::SetBodyScale {
+            mobile: ann,
+            scale_pct,
+        };
+        let done = state.apply_command(grown).map(|_| ());
+        done.map_err(|e| format!("{e:?}"))
+    };
+    let mut before: Vec<NarrowPassage> = Vec::new();
+    for _ in 0..2 {
+        state.run_tick(0.05).await;
+        let now: Vec<_> = passages(&state).into_iter().map(|(_, at)| at).collect();
+        assert!(!now.is_empty() && now != before, "the new floor's own");
+        for passage in &now {
+            let at = Point3D::new(passage.0.min_x, passage.0.min_y, 0);
+            let ground = land(&state)?.steps_from(FLOOR, at);
+            assert!(ground.is_ok_and(|ways| ways.iter().any(Option::is_some)));
+        }
+        before = now;
+
+        let mouth = mouth(&state)?;
+        size(&mut state, 150)?;
+        let stopped = walk(&mut state, ann, mouth);
+        assert!(stopped.is_err_and(|why| why.contains("Blocked")));
+        size(&mut state, 100)?;
+        let within = walk(&mut state, ann, mouth)?;
+        assert_eq!((within.x, within.y), (mouth.x + 1, mouth.y));
+        size(&mut state, 150)?;
+        let on = walk(&mut state, ann, within)?;
+        assert_eq!((on.x, on.y), (mouth.x + 2, mouth.y), "grown in there");
+
+        let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
+        state.tick = cycle.floor1_expulsion_tick - 1;
+        state.run_tick(0.05).await;
+    }
+    state.run_tick(0.05).await;
+    replays(&state, &opened, 10)?;
+    drop(state);
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+/// The world knows each floor's chambers and what joins them (RFC-0040 §1): the chambers stay, the
+/// tunnels are the new floor's, and one gets from the Monument Hall to every chamber by them. A
+/// replay of the log finds the same graph.
+#[tokio::test]
+async fn the_world_has_the_plan_of_each_floor() -> Result<(), String> {
+    let (dir, path) = temp_db("floor1-plan")?;
+    let opened = floor_lands()?.swap_remove(0);
+    let mut state = boot(&path, &opened, true)?;
+    let mut before = uo_ecsr::FloorPlan::default();
+    for _ in 0..2 {
+        state.run_tick(0.05).await;
+        let now = state.world.floor_plan(FLOOR);
+        assert_ne!(now.openings, before.openings, "tunnels of its own");
+        if !before.spaces.is_empty() {
+            assert_eq!(now.spaces, before.spaces, "the same chambers");
+        }
+        before = now;
+
+        let entities = state.world.snapshot().entities.into_iter();
+        let names: BTreeMap<Serial, String> = entities
+            .filter_map(|it| {
+                state
+                    .world
+                    .entity_name(it.serial)
+                    .map(|name| (it.serial, name))
+            })
+            .collect();
+        let mut ways: BTreeMap<Serial, BTreeSet<Serial>> = BTreeMap::new();
+        for relation in state.world.snapshot().relations {
+            if let (RelationKind::ConnectedVia, RelationTarget::Entity(opening)) =
+                (relation.kind, relation.target)
+            {
+                ways.entry(relation.subject).or_default().insert(opening);
+                ways.entry(opening).or_default().insert(relation.subject);
+            }
+        }
+        let hall = names.iter().find(|(_, name)| *name == "monument_hall");
+        let (&hall, _) = hall.ok_or("the Monument Hall")?;
+        let (mut reached, mut next) = (BTreeSet::from([hall]), vec![hall]);
+        while let Some(at) = next.pop() {
+            next.extend(ways[&at].iter().filter(|&&way| reached.insert(way)));
+        }
+        let chambers: Vec<String> = crate::cavern::plan()
+            .map_err(|e| e.to_string())?
+            .spaces
+            .into_keys()
+            .collect();
+        for chamber in chambers {
+            let there = reached.iter().any(|at| names.get(at) == Some(&chamber));
+            assert!(there, "no way to {chamber}");
+        }
+
+        let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
+        state.tick = cycle.floor1_expulsion_tick - 1;
+        state.run_tick(0.05).await;
+    }
+    state.run_tick(0.05).await;
+    replays(&state, &opened, 10)?;
+    drop(state);
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+/// Clients that are sent no land walk on map files somebody gave them, so the floor stays, and
+/// its narrow passages with it.
 #[tokio::test]
 async fn without_live_maps_the_floor_keeps_its_shape() -> Result<(), String> {
     let (dir, path) = temp_db("floor1-same")?;
@@ -209,6 +359,14 @@ async fn without_live_maps_the_floor_keeps_its_shape() -> Result<(), String> {
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
     assert_eq!(cycle.floor1_seed, 0);
     assert!(Arc::ptr_eq(land(&state)?, &opened));
+    let marked = passages(&state);
+    mouth(&state)?;
+    state.tick = cycle.floor1_expulsion_tick - 1;
+    state.run_tick(0.05).await;
+    state.run_tick(0.05).await;
+    let (_, cycle) = state.world.active_cycle().ok_or("the second cycle")?;
+    assert_eq!(cycle.cycle_id, 2);
+    assert_eq!(passages(&state), marked, "none was marked again");
     drop(state);
     let _ = std::fs::remove_dir_all(dir);
     Ok(())

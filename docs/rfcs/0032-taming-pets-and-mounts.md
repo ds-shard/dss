@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
 - **Amends:** [RFC-0019](0019-creatures-that-wander.md) §1 and §3 (a creature with a master is not counted by its rule; the default rules include horses)
-- **Amended by:** [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§3: someone knocked out gives no orders, and no pet attacks one)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (§4: no default horses), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§3: someone knocked out gives no orders, and no pet attacks one), [RFC-0053](0053-a-name-is-only-text.md) §3 (§6: spawn rules know their creatures by key, not by the name a pet gets back)
 - **Owner:** `uo-world` (taming, the pet planner, speech orders, mounting by double-click, the stablemaster), `uo-ecsr` (`ControlledBy`, `RiddenBy`, `StabledBy`, `PetOrder`, `Tame`, `OrderPet`, `ReleasePet`, `Mount`, `Dismount`, `StablePet`, `ClaimPet`, `RenamePet`), `uo-db` (storage, `CommandKind` 220 to 227), `uo-server` (default horses)
 - **Depends on:** RFC-0001 (relationships), RFC-0008 (op-log, command replay), RFC-0015 (skills and gains), RFC-0019 (creatures), RFC-0023 (combat), RFC-0027 (notoriety)
 
@@ -49,6 +49,8 @@ The pet planner (`pets::Pets`) walks only controlled creatures, like the combat 
 
 Horses, llamas and ostards are mountable (`uo_ecsr::mount_item`, ModernUO's body to mount-item table). A living master double-clicks its own mountable pet within one tile and not already riding: `GameCommand::Mount { rider, mount }` (`CommandKind` 223) relates `(mount, RiddenBy, rider)`, takes the mount out of the spatial grid (like an offline character, it keeps its place) and gives the rider a worn mount item on layer `0x19` with the mount's graphic and name. ClassicUO draws the rider mounted and moves it at riding speed. Double-clicking oneself while riding dismounts: `GameCommand::Dismount { rider }` (`CommandKind` 224) deletes the mount item, drops the pair and puts the mount on the rider's tile facing its way. A rider dismounts when it dies (`kill` first gets it off, so the mount is not left in the corpse) or is deleted; logging out keeps it mounted. While ridden, the mount cannot be a combatant, hears no orders, is not walked by the pet planner and cannot be released. The default shard spawns two calm horses near the birth tile.
 
+> Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1: there are no default horses any more. The island has its own herds.
+
 ### 5. Stables
 
 A stablemaster (`role = "stablemaster"`; Hugo, on the plaza of Rafdonia) keeps pets. Its words and rules are ModernUO's `AnimalTrainer`:
@@ -64,6 +66,8 @@ Whoever leaves the world for good (a deleted character, a guest who disconnects)
 ### 6. Names
 
 A master types a pet's name on its health bar (`0x75`; the shard says who may in `0x11`): `GameCommand::RenamePet { master, pet, name }` (`CommandKind` 227), within 12 tiles, 1 to 16 ASCII letters (ModernUO `ValidatePetName`). "all" is refused, since "all follow me" speaks to every pet. Everyone who sees the pet is sent its status with the new name. A released pet goes by its old name again (`WildName`): spawn rules know their creatures by name, and one that kept a pet's name would be counted by none. There is no list of rude words yet, as there is none for characters.
+
+> Amended by [RFC-0053](0053-a-name-is-only-text.md) §3: spawn rules know their creatures by key. A released pet still goes by its old name again, for people to read.
 
 ### 7. Packs and the party
 

@@ -1,6 +1,8 @@
 //! What a floor is carved from: rects at a height or along a ramp, and which of them wins a tile.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use uo_types::TileRect;
 
 use super::heights::Tile;
 
@@ -13,7 +15,8 @@ pub(super) enum RectKind {
     CorridorFloor,
     /// Flooded miasma corridor floor (walkable, marked with miasma floor tile).
     MiasmaFloor,
-    /// Collapsed opening rubble (blocks walkability outside anchor spaces and open paths).
+    /// Where a collapsed opening fell in, on its corridor's floor (not walkable until somebody
+    /// clears it, outside anchor spaces and open paths).
     CollapsedRubble,
 }
 
@@ -60,8 +63,8 @@ pub(super) struct CarvedRect {
 }
 
 impl CarvedRect {
-    pub(super) const fn bounds(&self) -> (u16, u16, u16, u16) {
-        (self.x0, self.y0, self.x1, self.y1)
+    pub(super) const fn bounds(&self) -> TileRect {
+        TileRect::new(self.x0, self.y0, self.x1, self.y1)
     }
 
     pub(super) const fn overlaps(&self, min_x: u16, min_y: u16, max_x: u16, max_y: u16) -> bool {
@@ -70,6 +73,14 @@ impl CarvedRect {
 
     pub(super) const fn contains(&self, x: u16, y: u16) -> bool {
         x >= self.x0 && x <= self.x1 && y >= self.y0 && y <= self.y1
+    }
+
+    /// Whether a step north, south, west or east goes from this rect to `other`, or they overlap.
+    pub(super) fn touches(&self, other: &Self) -> bool {
+        let (left, right) = (self.x0.saturating_sub(1), self.x1.saturating_add(1));
+        let (top, bottom) = (self.y0.saturating_sub(1), self.y1.saturating_add(1));
+        other.overlaps(left, self.y0, right, self.y1)
+            || other.overlaps(self.x0, top, self.x1, bottom)
     }
 
     pub(super) fn z_at(&self, x: u16, y: u16) -> i8 {
@@ -163,4 +174,29 @@ pub(super) fn sample_from_refs(rects: &[&CarvedRect], x: u16, y: u16) -> Option<
         }
     }
     best
+}
+
+/// Inclusive tile bounds `(min_x, min_y, max_x, max_y)`.
+pub(super) type Bounds = (u16, u16, u16, u16);
+
+/// The floor only narrow passages lead over, as rects in order: not where one crosses a room or a
+/// wider tunnel. Where one fell in is floor too, once it is cleared.
+pub(super) fn narrow_floor(rects: &[CarvedRect]) -> Vec<Bounds> {
+    let (narrow, wide): (Vec<&CarvedRect>, Vec<&CarvedRect>) =
+        rects.iter().partition(|rect| rect.is_narrow);
+    let wide = wide.into_iter().filter(|rect| rect.kind.is_walkable());
+    let wide: Vec<&CarvedRect> = wide.collect();
+    let mut floor = BTreeSet::new();
+    for passage in narrow {
+        let mut pieces = vec![passage.bounds()];
+        for rect in &wide {
+            pieces = pieces
+                .into_iter()
+                .flat_map(|piece| piece.without(rect.bounds()))
+                .collect();
+        }
+        floor.extend(pieces);
+    }
+    let floor = floor.into_iter().map(TileRect::edges);
+    floor.map(|[x0, y0, x1, y1]| (x0, y0, x1, y1)).collect()
 }

@@ -15,6 +15,7 @@ fn actor_is_the_mobile_that_acts() {
     assert_eq!(
         GameCommand::SpawnCreature {
             name: "a rabbit".to_string(),
+            key: None,
             body: 0x00CD,
             hue: 0,
             facet: Facet::Felucca,
@@ -175,6 +176,13 @@ fn actor_is_the_mobile_that_acts() {
             mobile,
         ),
         (
+            GameCommand::SetResting {
+                explorer: mobile,
+                resting: true,
+            },
+            mobile,
+        ),
+        (
             GameCommand::CountSpeciesKill {
                 explorer: mobile,
                 species_prefab: "Goblin".to_string(),
@@ -266,6 +274,22 @@ fn actor_is_the_mobile_that_acts() {
         },
         GameCommand::StandDescent {
             at: Point3D::new(1, 1, 0),
+        },
+        GameCommand::ClearFloor {
+            facet: Facet::Trammel,
+        },
+        GameCommand::SetNarrowPassages {
+            facet: Facet::Trammel,
+            passages: Vec::new(),
+        },
+        GameCommand::RaiseBarrier {
+            item_type: "stone_pillar".to_string(),
+            facet: Facet::Trammel,
+            tiles: Vec::new(),
+        },
+        GameCommand::SetFloorPlan {
+            facet: Facet::Trammel,
+            plan: crate::FloorPlan::default(),
         },
         GameCommand::ExpelFloor {
             facet: Facet::Trammel,

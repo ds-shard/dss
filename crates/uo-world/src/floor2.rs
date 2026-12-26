@@ -18,7 +18,7 @@ use crate::state::ShardState;
 use crate::wilds;
 
 /// What a player hears on the first floor when the ways down open.
-pub(crate) const DESCENTS_OPEN: &str = "The ways down to the second floor open.";
+pub(crate) const DESCENTS_OPEN: &str = "As descidas para o segundo andar se abrem.";
 
 /// The spawn rules of the floor's creatures, one for each nest, added when the shard runs
 /// explorers. The guardian has a nest of its own.
@@ -51,6 +51,7 @@ impl ShardState {
         };
         let rules = self.config.creatures.iter();
         let risen = risen_by(
+            &self.world,
             self.config.terrain.as_deref(),
             rules.filter(|rule| rises_on(2, &self.config, rule)),
             since,
@@ -68,7 +69,7 @@ impl ShardState {
     }
 
     /// Expels the floors below the first whose hour has come back to the Blue portal's tile on
-    /// the plaza, shows those it sends where they arrive, sends its creatures away, and lets the
+    /// the plaza, shows those it sends where they arrive, clears the floor, and lets the
     /// floor take the next cycle's explorers.
     pub(crate) async fn run_lower_floors(&mut self) {
         let Some(plaza) = self.config.labyrinth else {
@@ -94,12 +95,12 @@ impl ShardState {
                 for player in leaving {
                     self.show_moved(
                         player,
-                        "The second floor closes, and the Labyrinth casts you back to the plaza.",
+                        "O segundo andar se fecha, e o Labirinto devolve você à praça.",
                     )
                     .await;
                 }
                 self.cast_out_pets(facet, plaza.facet, plaza.blue_at).await;
-                self.clear_creatures(facet).await;
+                self.clear_floor(facet).await;
                 self.welcome_back(returning).await;
             }
         }

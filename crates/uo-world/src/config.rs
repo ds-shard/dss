@@ -78,13 +78,12 @@ pub struct ShardConfig {
     /// Items the shard keeps lying on the ground, by type (RFC-0021). Empty by default.
     pub items: Vec<ItemPlacement>,
     /// Where guards answer a "guards" call (RFC-0027). Empty by default: no guards anywhere.
-    /// [`GuardedArea::britain`] gives Britain.
     pub guarded: Vec<GuardedArea>,
     /// People the shard keeps at their posts, bankers among them (RFC-0026). Empty by default.
     pub npcs: Vec<NpcSpawn>,
     /// Accounts and characters made at boot when missing; the characters through logged
     /// commands, so a replay from the boot checkpoint covers them (a test shard's testers,
-    /// notatree-cuo RFC-0002 §4). Needs [`Self::db_path`] when not empty.
+    /// dss-client `testers/README.md`). Needs [`Self::db_path`] when not empty.
     pub seed_accounts: Vec<SeedAccount>,
     /// The season and light the shard shows (RFC-0024 §2): summer and the clock by default.
     pub sky: SkyConfig,
@@ -106,6 +105,20 @@ pub struct ShardConfig {
     /// timetable lasts before the shard's tick leaps to the end of it (`hurry.rs`). `None` by
     /// default: a cycle takes its two hours. Needs [`Self::labyrinth`].
     pub labyrinth_hurry: Option<u16>,
+    /// A test aid for testers and load runs: where everyone who goes down to the first floor
+    /// arrives, in every cycle, instead of on a drawn tile. `None` by default, and a cycle in
+    /// which nobody can stand there, or a tile off the cavern, draws as ever.
+    pub labyrinth_landing: Option<Landing>,
+}
+
+/// Where [`ShardConfig::labyrinth_landing`] takes those who go down to the first floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Landing {
+    /// Everyone around this tile.
+    Tile(u16, u16),
+    /// Each party in one of the creatures' nests, shared out among them all, so that a crowd
+    /// wakes the floor and fights at once.
+    Nests,
 }
 
 /// The plaza tiles where each cycle's portals stand (RFC-0033 §2.2).
@@ -122,7 +135,7 @@ pub struct LabyrinthPlaza {
 impl Default for ShardConfig {
     fn default() -> Self {
         Self {
-            shard_name: "NotATree UO".to_string(),
+            shard_name: "DSS".to_string(),
             net: NetConfig::default(),
             advertise_ip: None,
             tick_interval: Duration::from_millis(50),
@@ -148,6 +161,7 @@ impl Default for ShardConfig {
             explorers: false,
             labyrinth: None,
             labyrinth_hurry: None,
+            labyrinth_landing: None,
         }
     }
 }

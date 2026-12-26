@@ -21,6 +21,7 @@ use crate::creatures::{self, mix};
 use crate::floor1::{FLOOR1_HOME, VEIN_ORE, VEINS};
 use crate::items::ItemType;
 use crate::metal_tiers::{ALL_METAL_TIERS, MetalTier, prefix_for, spec_for};
+use crate::rubble::way_round;
 use crate::state::ShardState;
 use crate::veins::FLOOR1;
 
@@ -132,8 +133,7 @@ impl ShardState {
             let free = self.world.items_in_range(floor, at, 0).is_empty();
             let walked_to = || {
                 terrain.is_none_or(|terrain| {
-                    let way = terrain.find_path(floor, middle, at, PATH_NODES);
-                    matches!(way, Ok(Some(_)))
+                    way_round(&self.world, terrain, floor, (middle, at), PATH_NODES).is_some()
                 })
             };
             (free && walked_to()).then_some(at)

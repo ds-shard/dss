@@ -1,13 +1,18 @@
-//! Flecs v4 components and Entity-Entity relationship markers for `notatree-uo`.
+//! Flecs v4 components and Entity-Entity relationship markers for `dss`.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
 
 use flecs_ecs::prelude::*;
 use uo_types::{
     BODY_SCALE_DEFAULT, BODY_SCALE_MAX, BODY_SCALE_MIN, Direction, Facet, Layer, Notoriety,
     Point3D, SKILL_CAP, SKILL_DECAY_FLOOR, STAT_CAP, STAT_FLOOR, STAT_MAX, Serial, SizeCategory,
-    SkillLock, Stat,
+    SkillLock, Stat, TileRect,
 };
+
+mod floor_plan;
+pub use floor_plan::{ConnectedVia, FloorPlan, Opening, Space};
 
 /// Per-mobile visual and physical scale percentage (`50..=250`, default `100`; RFC-0041 §1).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -72,48 +77,33 @@ impl Default for BodyScale {
 /// `BodyScale > 135` (RFC-0040, RFC-0041 §1). Stored on a non-wire entity (`SpawnSocial`) with an
 /// `(InFacet, _)` pair so it never appears in `items_in_range`.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct NarrowPassage {
-    /// Westernmost X coordinate (inclusive).
-    pub min_x: u16,
-    /// Northernmost Y coordinate (inclusive).
-    pub min_y: u16,
-    /// Easternmost X coordinate (inclusive).
-    pub max_x: u16,
-    /// Southernmost Y coordinate (inclusive).
-    pub max_y: u16,
-}
+pub struct NarrowPassage(pub TileRect);
 
 impl NarrowPassage {
     /// Single-tile narrow passage at `(x, y)`.
     #[must_use]
     pub const fn tile(x: u16, y: u16) -> Self {
-        Self {
-            min_x: x,
-            min_y: y,
-            max_x: x,
-            max_y: y,
-        }
+        Self::rect(x, y, x, y)
     }
 
-    /// Rectangular narrow passage spanning both corners (normalized so `min <= max`).
+    /// Rectangular narrow passage spanning both corners, whichever they are.
     #[must_use]
     pub const fn rect(x1: u16, y1: u16, x2: u16, y2: u16) -> Self {
-        let (min_x, max_x) = if x1 <= x2 { (x1, x2) } else { (x2, x1) };
-        let (min_y, max_y) = if y1 <= y2 { (y1, y2) } else { (y2, y1) };
-        Self {
-            min_x,
-            min_y,
-            max_x,
-            max_y,
-        }
+        Self(TileRect::new(x1, y1, x2, y2))
     }
 
     /// Whether tile `(x, y)` lies inside this narrow passage.
     #[must_use]
     pub const fn contains(self, x: u16, y: u16) -> bool {
-        x >= self.min_x && x <= self.max_x && y >= self.min_y && y <= self.max_y
+        self.0.contains(x, y)
     }
 }
+
+/// Marks an item that stands in the way where it lies (RFC-0040 §1): fallen rock, a barricade.
+/// Nobody passes over it or sees past it, and nobody lifts it. It is gone once its
+/// [`MaterialState`] has no integrity left. Instance-only.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Barrier;
 
 /// Marker tag identifying a Mobile entity.
 #[derive(Component, Debug, Default, Clone, Copy)]
@@ -267,8 +257,8 @@ impl Owes {
 }
 
 /// Non-fragmenting relationship `(Knower, KnownMurders, Murderer)`: how many murders of the
-/// target's the subject knows of (RFC-0038 §8). It is what the subject saw, not how many there
-/// were: those are the target's [`Murders`].
+/// target's the subject saw (RFC-0038 §8), never what it was told, and not how many there were:
+/// those are the target's [`Murders`].
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct KnownMurders(pub u16);
 
@@ -348,6 +338,47 @@ pub struct SerialComponent(pub Serial);
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 #[flecs(traits((OnInstantiate, Inherit)))]
 pub struct Name(pub String);
+
+/// What the shard's rules know an entity by, whatever it is called (RFC-0053): the species of a
+/// creature, the post of a townsperson, the collective of a town. A [`Name`] is text for people to
+/// read and may change, be translated or be given by a master; no rule reads it.
+///
+/// It is given once and never changes, and what is saved goes by it, so a key in use is never
+/// renamed. Instance-only.
+#[derive(Component, Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RuleKey(Arc<str>);
+
+impl RuleKey {
+    /// The key `text`, or `None` when it is not one: 1 to 64 lowercase ASCII letters, digits or
+    /// underscores, starting with a letter.
+    #[must_use]
+    pub fn new(text: &str) -> Option<Self> {
+        let valid = crate::is_valid_prefab_name(text) && !text.contains(char::is_uppercase);
+        valid.then(|| Self(text.into()))
+    }
+
+    /// A key written in the code.
+    ///
+    /// # Panics
+    /// If `text` is no key ([`Self::new`]).
+    #[must_use]
+    pub fn of(text: &'static str) -> Self {
+        assert!(Self::new(text).is_some(), "{text:?} is no rule key");
+        Self(text.into())
+    }
+
+    /// The key as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for RuleKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 /// 3D tile coordinates inside the entity's `InFacet` target.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -700,17 +731,14 @@ pub struct Dead {
     pub hue: u16,
 }
 
-/// How many murders a mobile was reported for (RFC-0027 §4). Five or more make it a murderer,
-/// whose name shows red. Saved, logged and rewound with the mobile; a mobile with none has no
+/// How many murders a mobile did (RFC-0027 §4). It alone knows: anyone else sees its name red for
+/// the murders they know of (RFC-0038 §8). Saved, logged and rewound with the mobile; a mobile with none has no
 /// such component.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Murders {
     /// Murders reported.
     pub count: u16,
 }
-
-/// Murders that make a mobile a murderer (red), as ModernUO's `Mobile.Murderer` (`Kills >= 5`).
-pub const MURDERER_COUNT: u16 = 5;
 
 /// The most a mobile can eat: it is full (ModernUO `Mobile.Hunger`).
 pub const HUNGER_MAX: u8 = 20;
@@ -745,8 +773,8 @@ pub enum PetOrder {
     Stop,
 }
 
-/// What a pet its master renamed was called in the wild (RFC-0032 §6): its spawn rule knows its
-/// creatures by name, so it goes by this one again once released.
+/// What a pet its master renamed was called in the wild (RFC-0032 §6): it goes by this name again
+/// once released.
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub struct WildName(pub String);
 
@@ -1579,6 +1607,26 @@ pub struct Downed {
     pub since_tick: u64,
     /// First tick it may wake by itself.
     pub wake_tick: u64,
+}
+
+/// A rest being taken by an innkeeper (RFC-0033 §6.2). Only the time in the world counts: whoever
+/// logs out, by itself or because the shard stopped, keeps what it rested and goes on from there.
+/// Instance-only.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InnRest {
+    /// Ticks rested before `since_tick`.
+    pub rested_ticks: u64,
+    /// Since when it rests again, or `None` while it is logged out.
+    pub since_tick: Option<u64>,
+}
+
+impl InnRest {
+    /// Ticks rested in all by tick `now`.
+    #[must_use]
+    pub fn rested_by(self, now: u64) -> u64 {
+        let running = self.since_tick.map_or(0, |since| now.saturating_sub(since));
+        self.rested_ticks.saturating_add(running)
+    }
 }
 
 /// What is left of an explorer of an account that died for good (RFC-0033 §6.3), on an entity of

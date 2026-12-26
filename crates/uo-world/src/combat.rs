@@ -341,6 +341,11 @@ impl Combat {
         self.decay.insert((tick, corpse));
     }
 
+    /// `corpses` are gone before their time: they do not decay.
+    pub(crate) fn corpses_gone(&mut self, corpses: &BTreeSet<Serial>) {
+        self.decay.retain(|(_, queued)| !corpses.contains(queued));
+    }
+
     /// The corpses that decay at `tick`, by serial. The first call gives every corpse already in
     /// the world a full [`CORPSE_DECAY`] from `tick`, since the decay clock is never saved.
     pub(crate) fn decayed(&mut self, world: &EcsrWorld, tick: u64) -> Vec<Serial> {
@@ -925,8 +930,7 @@ impl ShardState {
                         let Some(&viewer) = self.session_to_serial.get(&other) else {
                             continue;
                         };
-                        let moving = self.moving_packet(&after, viewer);
-                        self.send_packet(other, moving).await;
+                        self.show_moving(other, viewer, &after).await;
                     } else {
                         self.send_mobile_incoming(other, serial).await;
                     }

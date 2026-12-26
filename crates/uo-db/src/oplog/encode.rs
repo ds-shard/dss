@@ -280,6 +280,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         }
         GameCommand::SpawnCreature {
             name,
+            key,
             body,
             hue,
             facet,
@@ -290,6 +291,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             stats,
         } => serde_json::to_vec(&SpawnCreatureJson {
             name: name.clone(),
+            key: key.as_ref().map(ToString::to_string),
             body: *body,
             hue: *hue,
             facet: facet.id(),
@@ -302,6 +304,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         }),
         GameCommand::SpawnNpc {
             name,
+            key,
             body,
             hue,
             facet,
@@ -311,6 +314,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             outfit,
         } => serde_json::to_vec(&SpawnNpcJson {
             name: name.clone(),
+            key: key.as_ref().map(ToString::to_string),
             body: *body,
             hue: *hue,
             facet: facet.id(),
@@ -737,7 +741,8 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::CountSpeciesKill { .. }
         | GameCommand::AwardAchievement { .. }
         | GameCommand::EnlistExplorer { .. }
-        | GameCommand::RestoreSoulPower { .. }) => explorers::encode(command, result),
+        | GameCommand::RestoreSoulPower { .. }
+        | GameCommand::SetResting { .. }) => explorers::encode(command, result),
         command @ (GameCommand::SpawnMirrorSpirit { .. }
         | GameCommand::EntangleEntities { .. }
         | GameCommand::SeverEntanglement { .. }
@@ -750,7 +755,8 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::OpenRift { .. }
         | GameCommand::CloseRift { .. }
         | GameCommand::OpenRiftExit { .. }
-        | GameCommand::StandDescent { .. }) => labyrinth::encode(command, result),
+        | GameCommand::StandDescent { .. }
+        | GameCommand::ClearFloor { .. }) => labyrinth::encode(command, result),
         command @ (GameCommand::DefineEssence { .. }
         | GameCommand::DefineMagicStone { .. }
         | GameCommand::SpawnEssenceDrop { .. }
@@ -765,7 +771,12 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::AssessAnnualTax { .. }
         | GameCommand::PayTax { .. }
         | GameCommand::RepairGear { .. }) => essences::encode(command, result),
-        command @ GameCommand::SetBodyScale { .. } => super::body_scale::encode(command, result),
+        command @ (GameCommand::SetBodyScale { .. }
+        | GameCommand::SetNarrowPassages { .. }
+        | GameCommand::RaiseBarrier { .. }
+        | GameCommand::SetFloorPlan { .. }) => super::body_scale::encode(command, result),
+        command @ GameCommand::SetRuleKey { .. } => super::rule_keys::encode(command, result),
+        command @ GameCommand::Tell { .. } => super::tales::encode(command, result),
         command @ GameCommand::PerformAction { .. } => {
             super::physical_verbs::encode(command, result)
         }

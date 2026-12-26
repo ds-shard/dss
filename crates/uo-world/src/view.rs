@@ -9,8 +9,9 @@ use uo_net::SessionId;
 use uo_protocol::{GroundItem, MobileItem, ServerPacket, WorldItemLayout};
 use uo_types::{Facet, Layer, MobileFlags, Notoriety, Point3D, Serial};
 
+use crate::DEFAULT_AOI_RANGE;
+use crate::senses::{SHAPE_HUE, SHAPE_NOTORIETY};
 use crate::state::ShardState;
-use crate::{DEFAULT_AOI_RANGE, doors, moongates};
 
 impl ShardState {
     /// Mobiles other than `snapshot`'s own within its view range, sorted by serial.
@@ -24,8 +25,9 @@ impl ShardState {
 
     /// Sends `0x78` MobileIncoming for `mobile`, with what it wears, in the item format the
     /// session's client reads. Nothing is sent when the session's player does not see `mobile`
-    /// (a ghost, see [`Self::sees`]).
-    pub(crate) async fn send_mobile_incoming(&self, session: SessionId, mobile: Serial) {
+    /// (a ghost, see [`Self::sees`]), and one it does not make out is a shape (`senses.rs`): its
+    /// body and what it rides, in black.
+    pub(crate) async fn send_mobile_incoming(&mut self, session: SessionId, mobile: Serial) {
         let snapshot = match self.world.mobile_snapshot(mobile) {
             Ok(snapshot) => snapshot,
             Err(err) => {
@@ -33,11 +35,12 @@ impl ShardState {
                 return;
             }
         };
-        if let Some(&viewer) = self.session_to_serial.get(&session)
-            && !self.sees(viewer, &snapshot)
-        {
+        let viewer = self.session_to_serial.get(&session).copied();
+        if viewer.is_some_and(|viewer| !self.sees(viewer, &snapshot)) {
             return;
         }
+        let shape = viewer.is_some_and(|viewer| !self.makes_out(viewer, &snapshot));
+        self.note_shape(session, mobile, shape);
         let item_hues = self
             .sessions
             .get(&session)
@@ -48,11 +51,12 @@ impl ShardState {
             .unwrap_or_default()
             .into_iter()
             .filter(|worn| worn.graphic & 0x8000 == 0 && worn.layer != Layer::Bank)
+            .filter(|worn| !shape || worn.layer == Layer::Mount)
             .map(|worn| MobileItem {
                 serial: worn.serial,
                 graphic: worn.graphic,
                 layer: worn.layer,
-                hue: worn.hue,
+                hue: if shape { SHAPE_HUE } else { worn.hue },
             })
             .collect();
         self.send_packet(
@@ -62,10 +66,13 @@ impl ShardState {
                 body: snapshot.body,
                 pos: snapshot.pos,
                 direction: snapshot.direction,
-                hue: snapshot.hue,
+                hue: if shape { SHAPE_HUE } else { snapshot.hue },
                 flags: mobile_flags(&snapshot),
-                notoriety: self
-                    .notoriety_for(self.session_to_serial.get(&session).copied(), mobile),
+                notoriety: if shape {
+                    SHAPE_NOTORIETY
+                } else {
+                    self.notoriety_for(viewer, mobile)
+                },
                 items,
                 item_hues,
             },
@@ -120,22 +127,11 @@ impl ShardState {
         }
     }
 
-    /// Items lying on the ground within `snapshot`'s view range, doors included (RFC-0024 §4),
-    /// sorted by serial.
+    /// Items lying on the ground within `snapshot`'s view range, sorted by serial.
     pub(crate) fn items_in_view(&self, snapshot: &MobileSnapshot) -> BTreeSet<Serial> {
         self.world
             .items_in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
             .into_iter()
-            .chain(
-                doors::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
-                    .filter(|_| self.is_britannia())
-                    .map(doors::serial_of),
-            )
-            .chain(
-                moongates::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
-                    .filter(|_| self.is_britannia())
-                    .map(moongates::Gate::serial),
-            )
             .collect()
     }
 
@@ -143,14 +139,6 @@ impl ShardState {
     /// layout, which every client the shard serves reads (from `7.0.18.0`, RFC-0036).
     pub(crate) async fn send_world_item(&mut self, session: SessionId, item: Serial) {
         self.filling.shown(session, item);
-        if let Some(door) = doors::index_of(item) {
-            self.send_door(session, door).await;
-            return;
-        }
-        if let Some(gate) = moongates::gate_of(item) {
-            self.send_moongate(session, gate).await;
-            return;
-        }
         let ground = match self.world.ground_item(item) {
             Ok(ground) => ground,
             Err(err) => {
@@ -207,10 +195,9 @@ impl ShardState {
         let sees: BTreeSet<SessionId> = self.sessions_seeing(&after).into_iter().collect();
         for &other in sees.iter().filter(|&&other| Some(other) != own) {
             if saw.contains(&other) {
-                // Through `moving_packet`, as every `0x77`: its color is the viewer's (RFC-0027).
+                // Through `show_moving`, as every `0x77`: its color is the viewer's (RFC-0027).
                 if let Some(&viewer) = self.session_to_serial.get(&other) {
-                    let moving = self.moving_packet(&after, viewer);
-                    self.send_packet(other, moving).await;
+                    self.show_moving(other, viewer, &after).await;
                 }
             } else {
                 self.send_mobile_incoming(other, mobile).await;
@@ -226,7 +213,7 @@ impl ShardState {
 
     /// Shows the ghosts in `viewer`'s view that do not manifest (see [`Self::sees`]) to its
     /// player after it died (`0x78`), or hides them after it came back to life (`0x1D`).
-    pub(crate) async fn reshow_ghosts_to(&self, viewer: &MobileSnapshot) {
+    pub(crate) async fn reshow_ghosts_to(&mut self, viewer: &MobileSnapshot) {
         let Some(&session) = self.serial_to_session.get(&viewer.serial) else {
             return;
         };
@@ -257,7 +244,8 @@ impl ShardState {
         }
     }
 
-    /// `0x2E` for an item `wearer` now wears, to everyone who sees `wearer`.
+    /// `0x2E` for an item `wearer` now wears, to everyone who makes out `wearer`; and what it
+    /// rides, in black, to those who see but a shape of it.
     pub(crate) async fn show_worn_item(&self, wearer: Serial, item: Serial) {
         self.show_worn_item_except(wearer, item, None).await;
     }
@@ -276,9 +264,20 @@ impl ShardState {
             return;
         };
         for session in self.sessions_seeing(&snapshot) {
-            if Some(session) != except {
-                self.send_packet(session, worn.clone()).await;
+            if Some(session) == except {
+                continue;
             }
+            let viewer = self.session_to_serial.get(&session);
+            let mut shown = worn.clone();
+            if viewer.is_some_and(|&viewer| !self.makes_out(viewer, &snapshot))
+                && let ServerPacket::WornItem { layer, hue, .. } = &mut shown
+            {
+                if *layer != Layer::Mount {
+                    continue;
+                }
+                *hue = SHAPE_HUE;
+            }
+            self.send_packet(session, shown).await;
         }
     }
 
@@ -319,7 +318,8 @@ impl ShardState {
 
     /// Whether `session`'s player sees `item`, wherever it is: on the ground in view, worn by a
     /// mobile in view, carried by the player itself (its bank box only while that is open), or in
-    /// a container or a trade window it has open. Nothing is seen on a mobile it does not see.
+    /// a container or a trade window it has open. Nothing is seen on a mobile it does not see, and
+    /// on a shape (`senses.rs`) either.
     pub(crate) fn sees_item(&self, session: SessionId, item: Serial) -> bool {
         let (Some(&own), Some(state), Ok(root)) = (
             self.session_to_serial.get(&session),
@@ -332,7 +332,10 @@ impl ShardState {
             if mobile == own {
                 return self.in_bank(item).is_none() || self.bank_is_open(own);
             }
-            if self.visible_to(session, mobile).is_none() {
+            let Some((_, wearer)) = self.visible_to(session, mobile) else {
+                return false;
+            };
+            if !self.makes_out(own, &wearer) {
                 return false;
             }
         }
@@ -354,17 +357,27 @@ impl ShardState {
         }
     }
 
-    /// `0x77` for `mobile` as `viewer` sees it, in its notoriety color for that viewer.
-    pub(crate) fn moving_packet(&self, mobile: &MobileSnapshot, viewer: Serial) -> ServerPacket {
+    /// `0x77` for `mobile` as `viewer` sees it, in its notoriety color for that viewer, or as a
+    /// `shape`. Send it through [`Self::show_moving`].
+    pub(crate) fn moving_packet(
+        &self,
+        mobile: &MobileSnapshot,
+        viewer: Serial,
+        shape: bool,
+    ) -> ServerPacket {
         ServerPacket::MobileMoving {
             serial: mobile.serial,
             body: mobile.body,
             pos: mobile.pos,
             direction: mobile.direction,
             running: mobile.running,
-            hue: mobile.hue,
+            hue: if shape { SHAPE_HUE } else { mobile.hue },
             flags: mobile_flags(mobile),
-            notoriety: self.notoriety_for(Some(viewer), mobile.serial),
+            notoriety: if shape {
+                SHAPE_NOTORIETY
+            } else {
+                self.notoriety_for(Some(viewer), mobile.serial)
+            },
         }
     }
 

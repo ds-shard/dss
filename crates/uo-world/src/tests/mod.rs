@@ -22,8 +22,10 @@ mod floor1_fights;
 mod floor1_shape;
 mod floor2;
 mod floor2_fights;
+mod floor_anew;
 mod footwork;
 mod fragment;
+mod gossip;
 mod grapple;
 mod guide;
 mod healing;
@@ -49,16 +51,25 @@ mod planned;
 mod plaza;
 mod portals;
 mod repairs;
+mod requests;
 mod rescue;
+mod restarts;
 mod rift;
+mod rubble;
+mod rule_keys;
+mod senses;
 mod session;
+mod skills_ext;
 mod sky;
+mod speech;
 mod stables;
 mod status;
 mod taxes;
+mod testimony;
 mod threat;
 mod trade;
 mod veins;
+mod windows;
 mod witness;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -104,7 +115,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use uo_crypto::huffman::HuffmanDecoder;
 use uo_data::FacetImages;
-use uo_ecsr::{PlayerCharacter, SnapshotComponent, Temper};
+use uo_ecsr::{PlayerCharacter, RuleKey, SnapshotComponent, Temper};
 use uo_protocol::{
     ContainedItem, PartyRequest, TradeAction, decode_server_packet, encode_client_packet,
 };
@@ -335,8 +346,7 @@ struct Entry {
     /// The season `0xBC` and the global light `0x4F` the client was sent.
     season: u8,
     light: Option<u8>,
-    /// The region music `0x6D` and the weather `0x65` the client was sent, if any.
-    music: Option<u16>,
+    /// The weather `0x65` the client was sent, if any.
     weather: Option<(u8, u8, u8)>,
 }
 
@@ -377,7 +387,6 @@ async fn read_entry(reader: &mut GameReader) -> Result<Entry, String> {
     let mut ground = Vec::new();
     let mut backpack = None;
     let mut light = None;
-    let mut music = None;
     let mut weather = None;
     loop {
         let packet = reader.read_packet().await?;
@@ -404,7 +413,6 @@ async fn read_entry(reader: &mut GameReader) -> Result<Entry, String> {
             ServerPacket::WorldItem { item, layout } => ground.push((item, layout)),
             ServerPacket::GlobalLight { level } if others.is_empty() => light = Some(level),
             ServerPacket::PersonalLight { serial: own, .. } if own == serial => {}
-            ServerPacket::PlayMusic { music: tune } if others.is_empty() => music = Some(tune),
             ServerPacket::SetWeather {
                 kind,
                 density,
@@ -426,7 +434,6 @@ async fn read_entry(reader: &mut GameReader) -> Result<Entry, String> {
         backpack,
         season,
         light,
-        music,
         weather,
     })
 }
@@ -1084,42 +1091,31 @@ async fn sell(
         .map_err(|e| e.to_string())
 }
 
-/// Tile data where only void, walls, rubble and whatever grows stand in the way and everything past
-/// them stacks, as ore does. `worn` lists the graphics that are worn instead, each with its layer,
-/// and `piles` those that stack among the walls.
+/// [`stand_in::tiles`], for a test.
 fn bare_land(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, String> {
-    const IMPASSABLE: u64 = 0x40;
-    const STACKABLE: u64 = 0x800;
-    const WEARABLE: u64 = 0x40_0000;
-    const VOID: u16 = 2;
-    let mut tiledata = Vec::new();
-    for id in 0..0x4000_u16 {
-        if id % 32 == 0 {
-            tiledata.extend_from_slice(&[0; 4]);
-        }
-        let flags = if id == VOID { IMPASSABLE } else { 0 };
-        tiledata.extend_from_slice(&flags.to_le_bytes());
-        tiledata.extend_from_slice(&[0; 22]);
-    }
-    for id in 0..0x2000_u16 {
-        if id % 32 == 0 {
-            tiledata.extend_from_slice(&[0; 4]);
-        }
-        let layer = worn.iter().find(|&&(graphic, _)| graphic == id);
-        let solid = id < 0x1400 && layer.is_none() && !piles.contains(&id);
-        let flags = match layer {
-            Some(_) => WEARABLE,
-            None if solid => IMPASSABLE,
-            None => STACKABLE,
-        };
-        let mut entry = [0; 41];
-        entry[..8].copy_from_slice(&flags.to_le_bytes());
-        entry[9] = layer.map_or(0, |(_, layer)| layer.to_wire()); // its quality
-        entry[20] = if solid { 20 } else { 0 }; // its height
-        tiledata.extend_from_slice(&entry);
-    }
-    ClientData::from_memory(&tiledata, Vec::new()).map_err(|e| e.to_string())
+    crate::stand_in::tiles(worn, piles).map_err(|e| e.to_string())
 }
+
+/// The rule key a test gives something it calls `name`: `ghoul` for "a ghoul".
+fn key_of(name: &str) -> RuleKey {
+    RuleKey::new(&crate::rule_keys::suggested(name)).unwrap_or_else(|| RuleKey::of("nobody"))
+}
+
+/// A guarded town, with the birth tile of flat ground in it.
+fn town() -> GuardedArea {
+    GuardedArea {
+        name: "The town".to_string(),
+        key: RuleKey::of("town"),
+        facet: Facet::Felucca,
+        x1: 1385,
+        y1: 1498,
+        x2: 1740,
+        y2: 1907,
+    }
+}
+
+/// What the first floor of each of [`floor_lands`] was dug from.
+const FLOOR_SEEDS: [u64; 3] = [42, 7, 42];
 
 /// The Labyrinth's floors as two seeds make them (`floor1::map`, `wilds::map`), on [`bare_land`];
 /// and, with a real install (`UO_DATA_DIR`), as a shard on Rafdonia opens them.
@@ -1127,7 +1123,7 @@ fn floor_lands() -> Result<Vec<Arc<ClientData>>, String> {
     let text = |err: &dyn std::fmt::Display| err.to_string();
     let bare = bare_land(&[], &[])?;
     let mut lands = Vec::new();
-    for seed in [42, 7] {
+    for seed in FLOOR_SEEDS.into_iter().take(2) {
         let mut land = bare.clone();
         for (facet, floor) in [
             (Facet::Trammel, crate::floor1::map(seed)),
@@ -1139,8 +1135,38 @@ fn floor_lands() -> Result<Vec<Arc<ClientData>>, String> {
         lands.push(Arc::new(land));
     }
     if let Some(dir) = std::env::var_os("UO_DATA_DIR") {
-        let opened = crate::open_rafdonia(std::path::Path::new(&dir), 42);
+        let opened = crate::open_rafdonia(std::path::Path::new(&dir), FLOOR_SEEDS[2]);
         lands.push(opened.map_err(|e| text(&e))?.0);
     }
     Ok(lands)
+}
+
+impl ShardState {
+    /// Moves a player at once to `to` on `facet` and shows it there, as a portal does.
+    /// `in_view_before` and `items_before` are what it saw before. Whether it moved.
+    pub(crate) async fn move_player(
+        &mut self,
+        session: SessionId,
+        serial: Serial,
+        facet: Facet,
+        to: Point3D,
+        in_view_before: &BTreeSet<Serial>,
+        items_before: &BTreeSet<Serial>,
+    ) -> bool {
+        let from = self
+            .world
+            .mobile_snapshot(serial)
+            .map(|s| (s.facet, s.pos))
+            .ok();
+        let go = GameCommand::Teleport {
+            mobile: serial,
+            facet,
+            to,
+        };
+        if self.apply_command(go).is_err() {
+            return false;
+        }
+        self.show_arrival(session, serial, from, in_view_before, items_before)
+            .await
+    }
 }

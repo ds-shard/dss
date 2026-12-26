@@ -9,7 +9,7 @@ use uo_types::ClientVersion;
 
 use crate::accounts::AfterCheck;
 use crate::state::{PendingAuth, SessionState, ShardState};
-use crate::{crafting, law, moongates};
+use crate::{crafting, law, words};
 
 impl ShardState {
     pub(crate) async fn handle_event(&mut self, event: NetEvent) {
@@ -248,13 +248,9 @@ impl ShardState {
                 serial,
                 gump_id,
                 button,
-                switches,
                 ..
             } => {
-                if gump_id == moongates::GUMP_ID {
-                    self.answer_moongate(session, serial, button, &switches)
-                        .await;
-                } else if gump_id == crafting::CRAFT_GUMP {
+                if gump_id == crafting::CRAFT_GUMP {
                     self.answer_craft_menu(session, serial, button).await;
                 } else {
                     debug!(?session, %serial, gump_id, "0xB1 to a gump this shard never sends");
@@ -268,10 +264,11 @@ impl ShardState {
                 keywords,
                 text,
             } => {
-                let shouts_guards = keywords.contains(&law::GUARDS_KEYWORD)
-                    || text.to_ascii_lowercase().contains("guards");
+                let shouts_guards =
+                    keywords.contains(&law::GUARDS_KEYWORD) || words::cries_for_guards(&text);
                 self.handle_unicode_speech(session, speech_type, hue, font, lang, text)
                     .await;
+                // Whoever has no breath left to speak is still helped.
                 if shouts_guards && let Some(&caller) = self.session_to_serial.get(&session) {
                     self.call_guards(caller).await;
                 }
@@ -279,12 +276,16 @@ impl ShardState {
             ClientPacket::Capabilities { announced } => {
                 self.handle_capabilities(session, announced).await;
             }
+            ClientPacket::SkillsExt(req) => {
+                self.handle_skills_ext(session, req).await;
+            }
             ClientPacket::SecureTrade { container, action } => {
                 self.handle_trade_action(session, container, action).await;
             }
             ClientPacket::Party(request) => {
                 self.handle_party_request(session, request).await;
             }
+            ClientPacket::Ui(event) => self.handle_ui_event(session, event).await,
             ClientPacket::GeneralInfo {
                 subcommand,
                 payload,

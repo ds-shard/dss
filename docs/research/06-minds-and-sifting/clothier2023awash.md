@@ -26,7 +26,7 @@ reading: "pass 1 from the abstract on the Southampton eprint page and the descri
 - Per abstract: intervention increases narrative completeness and does not appear to compromise key emergent narrative aesthetics. The numbers are in the full text, which was not read.
 - Measurable here: share of partial crisis patterns that reach completion, with and without intervention, and share of player-visible events with no logged cause.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Crisis stages (social-world §3) as story patterns: a `Slow` crisis mind or a chronicler could nudge a partial pattern toward its next stage.
 - Only indirect intervention, or direct intervention issued as a logged command with a causal record, fits RFC-0018 and B5 legibility. Generative intervention creates effects with no in-world cause and is out.
 - Pairs with `kreminski2021winnow` (incremental matching) and `lyu2026narrative` (pattern-guided intervention).

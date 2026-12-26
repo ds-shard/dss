@@ -10,14 +10,15 @@
 use uo_types::{Facet, Serial};
 
 use crate::components::{
-    AbsorbedEssence, Amount, AuthoritySeal, Body, BodyScale, ChronicleEntry, ClaimRecord,
+    AbsorbedEssence, Amount, AuthoritySeal, Barrier, Body, BodyScale, ChronicleEntry, ClaimRecord,
     Collective, CollectiveRole, Creature, Crisis, CycleEntry, Dead, Downed, Epitaph, EquipSlot,
     EssenceDrop, EssenceProps, ExecuteCooldown, ExplorerProgress, Facing, FloorRule, FragmentStone,
-    Hidden, Hue, Hunger, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState,
-    MiasmaProtection, Mind, MirrorSpirit, Murders, Name, NarrowPassage, Permadead, PetOrder,
-    PlayerCharacter, Poisoned, PortalGate, Position, Skills, StatLocks, Stats, TerrainMark, Vitals,
-    WarMode, Weight, WildName,
+    Hidden, Hue, Hunger, InnRest, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps,
+    MaterialState, MiasmaProtection, Mind, MirrorSpirit, Murders, Name, NarrowPassage, Opening,
+    Permadead, PetOrder, PlayerCharacter, Poisoned, PortalGate, Position, RuleKey, Skills, Space,
+    StatLocks, Stats, TerrainMark, Vitals, WarMode, Weight, WildName,
 };
+use crate::tales::{Holding, Tale};
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
 pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
@@ -27,6 +28,8 @@ pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
 pub enum SnapshotComponent {
     /// Display name.
     Name(Name),
+    /// What the shard's rules know it by (RFC-0053).
+    RuleKey(RuleKey),
     /// 3D tile position.
     Position(Position),
     /// Facing direction and running state.
@@ -93,6 +96,8 @@ pub enum SnapshotComponent {
     Poisoned(Poisoned),
     /// A mobile the miasma does not dim (RFC-0033 §7).
     MiasmaProtection(MiasmaProtection),
+    /// An item that stands in the way (RFC-0040 §1).
+    Barrier(Barrier),
     /// An explorer's progression and knockout charges (RFC-0033 §3.1).
     ExplorerProgress(ExplorerProgress),
     /// A knocked-out mobile (RFC-0033 §6).
@@ -103,6 +108,8 @@ pub enum SnapshotComponent {
     Epitaph(Epitaph),
     /// A downed victim that cannot be executed yet (RFC-0033 §6).
     ExecuteCooldown(ExecuteCooldown),
+    /// A rest being taken at an inn (RFC-0033 §6.2).
+    InnRest(InnRest),
     /// A cycle of the Labyrinth (RFC-0033 §2).
     LabyrinthCycle(LabyrinthCycle),
     /// A portal to the Labyrinth (RFC-0033 §2).
@@ -123,6 +130,12 @@ pub enum SnapshotComponent {
     BodyScale(BodyScale),
     /// Narrow-passage region blocking giant mobiles (RFC-0040, RFC-0041 §1).
     NarrowPassage(NarrowPassage),
+    /// A chamber of a floor (RFC-0040 §1).
+    Space(Space),
+    /// What joins a floor's chambers (RFC-0040 §1).
+    Opening(Opening),
+    /// Something people say (RFC-0038 §7).
+    Tale(Tale),
 }
 
 impl SnapshotComponent {
@@ -188,11 +201,19 @@ pub enum RelationKind {
     /// `DontFragment` relation `(Knower, KnownMurders, Murderer)` with
     /// [`RelationData::KnownMurders`] (RFC-0038).
     KnownMurders,
+    /// `(Space, ConnectedVia, Opening)` a chamber and a way out of it (RFC-0040 §1).
+    ConnectedVia,
+    /// `DontFragment` tag relation `(Tale, About, Whom)`: who is said to have done it (RFC-0038).
+    About,
+    /// `DontFragment` tag relation `(Tale, Against, Victim)`: to whom (RFC-0038).
+    Against,
+    /// `DontFragment` relation `(Listener, Holds, Tale)` with [`RelationData::Holds`] (RFC-0038).
+    Holds,
 }
 
 impl RelationKind {
     /// Every relationship kind, in canonical order.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 28] = [
         Self::InFacet,
         Self::ContainedIn,
         Self::EquippedBy,
@@ -217,6 +238,10 @@ impl RelationKind {
         Self::SpeciesKills,
         Self::AbsorbedEssence,
         Self::KnownMurders,
+        Self::ConnectedVia,
+        Self::About,
+        Self::Against,
+        Self::Holds,
     ];
 
     /// Whether this relation carries a [`RelationData`] payload.
@@ -230,6 +255,7 @@ impl RelationKind {
                 | Self::SpeciesKills
                 | Self::AbsorbedEssence
                 | Self::KnownMurders
+                | Self::Holds
         )
     }
 
@@ -247,6 +273,9 @@ impl RelationKind {
                 | Self::SpeciesKills
                 | Self::AbsorbedEssence
                 | Self::KnownMurders
+                | Self::About
+                | Self::Against
+                | Self::Holds
         )
     }
 
@@ -278,6 +307,10 @@ impl RelationKind {
             Self::SpeciesKills => "SpeciesKills",
             Self::AbsorbedEssence => "AbsorbedEssence",
             Self::KnownMurders => "KnownMurders",
+            Self::ConnectedVia => "ConnectedVia",
+            Self::About => "About",
+            Self::Against => "Against",
+            Self::Holds => "Holds",
         }
     }
 
@@ -301,8 +334,10 @@ pub enum RelationData {
     SpeciesKills(u32),
     /// How far an absorbed essence is tamed, for [`RelationKind::AbsorbedEssence`].
     AbsorbedEssence(AbsorbedEssence),
-    /// How many of someone's murders the subject knows of, for [`RelationKind::KnownMurders`].
+    /// How many of someone's murders the subject saw, for [`RelationKind::KnownMurders`].
     KnownMurders(u16),
+    /// What the subject was told of a tale, for [`RelationKind::Holds`].
+    Holds(Holding),
 }
 
 impl RelationData {
@@ -316,6 +351,7 @@ impl RelationData {
             Self::SpeciesKills(_) => RelationKind::SpeciesKills,
             Self::AbsorbedEssence(_) => RelationKind::AbsorbedEssence,
             Self::KnownMurders(_) => RelationKind::KnownMurders,
+            Self::Holds(_) => RelationKind::Holds,
         }
     }
 }

@@ -13,7 +13,7 @@ use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::{Layer, Serial};
 
-use crate::npcs::{self, BANK_BOX, BANKER_RANGE, NpcRole};
+use crate::npcs::{BANK_BOX, BANKER_RANGE};
 use crate::{state::ShardState, weight};
 
 impl ShardState {
@@ -43,45 +43,18 @@ impl ShardState {
             .is_some_and(|state| state.bank_with.is_some())
     }
 
-    /// What `mobile` says near people the shard plays: a banker within
-    /// [`BANKER_RANGE`] opens its bank box on "bank" and tells its gold on "balance".
-    pub(crate) async fn hear(&mut self, session: SessionId, mobile: Serial, text: &str) {
-        let (says_bank, says_balance) = (npcs::says(text, "bank"), npcs::says(text, "balance"));
-        if !says_bank && !says_balance {
-            return;
-        }
-        let Ok(me) = self.world.mobile_snapshot(mobile) else {
-            return;
-        };
-        let Some(&banker) = npcs::near(
-            &self.world,
-            &self.config.npcs,
-            NpcRole::Banker,
-            me.facet,
-            me.pos,
-            BANKER_RANGE,
-        )
-        .first() else {
-            return;
-        };
-        if self.world.dead(mobile).is_some() {
-            return;
-        }
-        if says_bank {
-            self.open_bank(session, mobile, banker).await;
-        }
-        if says_balance {
-            let gold = self
-                .bank_box_of(mobile)
-                .map_or(0, |bank| weight::gold_inside(&self.world, bank));
-            self.npc_say(banker, &format!("Thy current bank balance is {gold} gold."))
-                .await;
-        }
+    /// `banker` tells `mobile` the gold in its bank box.
+    pub(crate) async fn tell_balance(&self, mobile: Serial, banker: Serial) {
+        let gold = self
+            .bank_box_of(mobile)
+            .map_or(0, |bank| weight::gold_inside(&self.world, bank));
+        self.npc_say(banker, &format!("Thy current bank balance is {gold} gold."))
+            .await;
     }
 
     /// Gives `mobile` a bank box if it has none, shows it to its owner alone (`0x2E`), and
     /// opens it (`0x24` and `0x3C`).
-    async fn open_bank(&mut self, session: SessionId, mobile: Serial, banker: Serial) {
+    pub(crate) async fn open_bank(&mut self, session: SessionId, mobile: Serial, banker: Serial) {
         if self.bank_box_of(mobile).is_none()
             && let Err(err) = self.apply_command(GameCommand::GiveWornItem {
                 mobile,
@@ -180,7 +153,9 @@ impl ShardState {
                 .mobiles_in_range(snapshot.facet, snapshot.pos, crate::DEFAULT_SPEECH_RANGE)
         {
             if let Some(&session) = self.serial_to_session.get(&listener) {
-                self.send_packet(session, message.clone()).await;
+                let mut heard = message.clone();
+                self.name_speaker(&mut heard, listener, &snapshot);
+                self.send_packet(session, heard).await;
             }
         }
     }

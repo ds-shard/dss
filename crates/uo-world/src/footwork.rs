@@ -18,6 +18,7 @@ use uo_types::{Direction, Facet, Point3D, Serial};
 use crate::combat::toward;
 use crate::creatures::{STEP_PERIOD, Step, mix};
 use crate::fight_numbers::*;
+use crate::rubble::way_round;
 use crate::threat::threat_of;
 
 /// Salt that keeps these rolls apart from the other planners'.
@@ -149,6 +150,9 @@ impl<'a> Ground<'a> {
             for (way, lands) in ways {
                 let far = lands.chebyshev_distance(foe);
                 if far > furthest || !free(lands) || !seen.insert((lands.x, lands.y)) {
+                    continue;
+                }
+                if self.world.barrier_at(me.facet, lands.x, lands.y).is_some() {
                     continue;
                 }
                 tiles.push((lands, Some((way, looked))));
@@ -408,8 +412,9 @@ impl Footwork {
         }
         ground.searches -= 1;
         feet.search_from = tick + SEARCH_PERIOD;
-        let found = terrain.find_path(me.facet, me.pos, foe, CHASE_PATH_NODES);
-        let Some(way) = found.ok().flatten().filter(|way| !way.is_empty()) else {
+        let ends = (me.pos, foe);
+        let found = way_round(ground.world, terrain, me.facet, ends, CHASE_PATH_NODES);
+        let Some(way) = found.filter(|way| !way.is_empty()) else {
             feet.lost += 1;
             if feet.lost < SEARCHES {
                 return None;

@@ -26,7 +26,7 @@ reading: "pass 1 done"
 - Playability rate = solvable / generated; novelty = share of outputs whose edit distance to every training level exceeds a threshold.
 - Observable here: share of LLM-proposed room layouts that pass walk-Z and LOS checks in `uo-data`.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Possible authoring aid for dungeons and interiors, generated offline and committed as data. RFC-0018 forbids a model on the tick, so no runtime LLM terrain.
 - Reject as a runtime generator; keep as an offline content tool behind a validator.
 

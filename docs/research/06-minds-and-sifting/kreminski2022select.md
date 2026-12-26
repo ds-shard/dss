@@ -24,7 +24,7 @@ reading: "pass 1 done (title, framing)"
 ## Quantifiable metric / invariant
 - Surprisal-style score, e.g. `-log p(match)` under background frequencies of its events.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Chronicler budgets (RFC-0018 §1): only the top-k unexpected matches per window get an LLM chronicle entry.
 - Pairs with `aubret2023information` (surprise) and `kreminski2021winnow` (matching).
 

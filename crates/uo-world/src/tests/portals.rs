@@ -5,7 +5,7 @@
 use super::*;
 use crate::cavern;
 use crate::command::CommandRules;
-use crate::config::LabyrinthPlaza;
+use crate::config::{LabyrinthPlaza, Landing};
 use crate::floor1::FLOOR1_HOME;
 use crate::replay::replay;
 
@@ -371,86 +371,6 @@ async fn the_plaza_sees_its_portals_come_and_go() -> Result<(), String> {
     Ok(())
 }
 
-/// The Labyrinth's facets are Britannia's by number only: none of its ways out stands there
-/// (RFC-0045 §5).
-#[tokio::test]
-async fn britannias_gates_and_teleporters_do_not_work_with_the_labyrinth() -> Result<(), String> {
-    let (mut state, _rx, ann, _) = plaza().await?;
-    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    let gate = crate::moongates::in_range(floor, FLOOR1_HOME, u16::MAX)
-        .next()
-        .ok_or("a gate of Trammel's")?;
-    let (_, gate_at) = gate.place().ok_or("a place")?;
-    let teleporter = crate::teleporters::TELEPORTERS
-        .iter()
-        .find(|t| t.facet == floor)
-        .ok_or("a teleporter of Trammel's")?;
-    for at in [gate_at, teleporter.at] {
-        // One step west of it, facing it.
-        run(
-            &mut state,
-            GameCommand::Teleport {
-                mobile: ann,
-                facet: floor,
-                to: Point3D::new(at.x - 1, at.y, at.z),
-            },
-        )?;
-        let seen = state
-            .world
-            .mobile_snapshot(ann)
-            .map_err(|e| e.to_string())?;
-        assert!(!state.items_in_view(&seen).contains(&gate.serial()));
-        for _ in 0..2 {
-            let sequence = state.sessions[&ANN].expected_move_seq.raw();
-            let here = state.world.mobile_snapshot(ann).map(|s| s.pos);
-            if here != Ok(at) {
-                state
-                    .handle_move_request(ANN, Direction::East, false, sequence)
-                    .await;
-            }
-        }
-        let now = state
-            .world
-            .mobile_snapshot(ann)
-            .map_err(|e| e.to_string())?;
-        assert_eq!((now.facet, now.pos), (floor, at), "she stands on it");
-        assert_eq!(state.sessions[&ANN].moongate, None, "no list opened");
-    }
-    Ok(())
-}
-
-/// Nor do its doors, on the island or on the first floor, nor the tunes of its towns.
-#[tokio::test]
-async fn britannias_doors_and_towns_are_not_there_with_the_labyrinth() -> Result<(), String> {
-    let (mut state, mut rx, ann, _) = plaza().await?;
-    for facet in [Facet::Felucca, Facet::Trammel] {
-        let mut doors = crate::doors::DOORS.iter().enumerate();
-        let (door, stands) = doors.find(|(_, d)| d.facet == facet).ok_or("a door")?;
-        let by = GameCommand::Teleport {
-            mobile: ann,
-            facet,
-            to: Point3D::new(stands.at.x, stands.at.y + 1, stands.at.z),
-        };
-        run(&mut state, by)?;
-        let me = state.world.mobile_snapshot(ann);
-        let me = me.map_err(|e| e.to_string())?;
-        let serial = crate::doors::serial_of(door);
-        sent(&mut rx);
-        state.use_door(ANN, door).await;
-        assert!(!state.items_in_view(&me).contains(&serial), "{facet:?}");
-        assert!(!state.doors.is_open(door) && sent(&mut rx).is_empty());
-
-        // The same places in Britannia have both.
-        let ocllo = Point3D::new(3650, 2500, 0);
-        assert!(state.region(facet, ocllo).is_none());
-        let labyrinth = state.config.labyrinth.take();
-        assert!(state.items_in_view(&me).contains(&serial), "{facet:?}");
-        assert_eq!(state.region(facet, ocllo).map(|r| r.name), Some("Ocllo"));
-        state.config.labyrinth = labyrinth;
-    }
-    Ok(())
-}
-
 /// How many tiles [`ShardState::arrival`] may draw within `spread` of `home`, and those of them
 /// with no way to `home`.
 pub(super) fn arrivals(
@@ -477,6 +397,71 @@ pub(super) fn arrivals(
     Ok((drawn, stuck))
 }
 
+/// A tester's shard takes everyone to the tile it asks for, but not onto a barrier.
+#[tokio::test]
+async fn a_tester_says_where_everyone_lands() -> Result<(), String> {
+    let (mut state, _rx, ann, bob) = plaza().await?;
+    let drawn = state.landing(7, ann);
+    let asked = Point3D::new(drawn.x + 100, drawn.y, drawn.z);
+    state.config.labyrinth_landing = Some(Landing::Tile(asked.x, asked.y));
+    for (cycle, who) in [(7, ann), (7, bob), (8, ann)] {
+        assert_eq!(state.landing(cycle, who), asked);
+    }
+    assert!(state.ensure_builtin_type("FallenRock"));
+    let raise = GameCommand::RaiseBarrier {
+        item_type: "FallenRock".to_string(),
+        facet: uo_ecsr::floor_facet(1).ok_or("floor 1")?,
+        tiles: vec![(asked, 0x134F)],
+    };
+    run(&mut state, raise)?;
+    assert_eq!(state.landing(7, ann), drawn, "drawn as ever");
+    state.config.labyrinth_landing = Some(Landing::Tile(2328, 1016));
+    assert_eq!(state.landing(7, ann), drawn, "past the cavern's edge");
+    Ok(())
+}
+
+/// Nobody arrives on a piece of a barrier: not where a party lands, though its tile is drawn, nor
+/// around it, though one could walk off from the edge of a fall.
+#[tokio::test]
+async fn nobody_arrives_on_a_barrier() -> Result<(), String> {
+    use crate::portals::ARRIVAL_SPREAD;
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let (mut state, _rx, ann, _) = plaza().await?;
+    state.config.terrain = Some(floor_lands()?.swap_remove(0));
+    assert!(state.ensure_builtin_type("FallenRock"));
+    for leader in 0..20 {
+        let leader = Serial::new(leader);
+        run(&mut state, GameCommand::ClearFloor { facet: floor })?;
+        let drawn = state.landing(7, leader);
+        // A row of rock over where the party would land, each piece with open floor beside it.
+        let row = (drawn.y - 4..=drawn.y + 4).map(|y| (Point3D::new(drawn.x, y, drawn.z), 0x134F));
+        let raise = GameCommand::RaiseBarrier {
+            item_type: "FallenRock".to_string(),
+            facet: floor,
+            tiles: row.collect(),
+        };
+        run(&mut state, raise)?;
+        let landing = state.landing(7, leader);
+        assert_ne!(landing, drawn);
+        assert!(
+            state
+                .world
+                .barrier_at(floor, landing.x, landing.y)
+                .is_none()
+        );
+        for tick in 0..20 {
+            state.tick = tick;
+            let beside = Point3D::new(drawn.x + 1, drawn.y, drawn.z);
+            let at = state.arrival(ann, floor, beside, ARRIVAL_SPREAD);
+            assert!(
+                state.world.barrier_at(floor, at.x, at.y).is_none(),
+                "{at:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Wherever a portal of the plaza leads, companions can walk to each other and none is by a nest
 /// (RFC-0045 §3, #257). Tunnels, where the next one may be a few tiles away, and chambers are
 /// tried alike.
@@ -486,8 +471,10 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let plan = cavern::plan().map_err(|e| e.to_string())?;
     let (mut state, _rx, ann, bob) = plaza().await?;
-    for terrain in floor_lands()? {
+    for (terrain, seed) in floor_lands()?.into_iter().zip(FLOOR_SEEDS) {
         state.config.terrain = Some(Arc::clone(&terrain));
+        super::rubble::raise_falls(&mut state, seed)?;
+        let barriers = state.world.barriers(floor);
         let mut tried = [0; 2];
         for leader in 0..200 {
             let landing = state.landing(7, Serial::new(leader));
@@ -503,7 +490,8 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
                 continue;
             }
             let way = |from, to, nodes| {
-                let path = terrain.find_path(floor, from, to, nodes);
+                let barred = |x, y| barriers.contains(&(x, y));
+                let path = terrain.find_path_around(floor, from, to, nodes, barred);
                 path.map(|way| way.is_some()).map_err(|e| e.to_string())
             };
             for tick in 0..4 {
@@ -511,6 +499,7 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
                 let [hers, his] =
                     [ann, bob].map(|who| state.arrival(who, floor, landing, ARRIVAL_SPREAD));
                 for at in [hers, his] {
+                    assert!(!barriers.contains(&(at.x, at.y)), "on a rock at {at:?}");
                     assert!(at.chebyshev_distance(landing) <= ARRIVAL_SPREAD);
                     assert!(
                         !cavern::by_a_nest(at.x, at.y, cavern::CLEAR_OF_NESTS),
@@ -532,7 +521,9 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
 async fn no_arrival_on_the_first_floor_is_cut_off() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let (mut state, _rx, _, _) = plaza().await?;
-    for terrain in floor_lands()? {
+    for (terrain, seed) in floor_lands()?.into_iter().zip(FLOOR_SEEDS) {
+        super::rubble::raise_falls(&mut state, seed)?;
+        let barriers = state.world.barriers(floor);
         let mut walked = std::collections::BTreeSet::from([(FLOOR1_HOME.x, FLOOR1_HOME.y)]);
         let mut ends = vec![FLOOR1_HOME];
         while let Some(from) = ends.pop() {
@@ -545,6 +536,7 @@ async fn no_arrival_on_the_first_floor_is_cut_off() -> Result<(), String> {
                 let step = terrain.resolve_step(floor, from, way);
                 if let uo_data::StepOutcome::Stepped { position, .. } =
                     step.map_err(|e| e.to_string())?
+                    && !barriers.contains(&(position.x, position.y))
                     && walked.insert((position.x, position.y))
                 {
                     ends.push(position);
@@ -645,6 +637,7 @@ fn keeper(state: &ShardState, name: &str, role: NpcRole, dy: u16) -> NpcSpawn {
     let (facet, at) = state.config.spawn;
     NpcSpawn {
         name: name.to_string(),
+        key: key_of(name),
         role: Some(role),
         body: 0x0190,
         hue: 0x83EA,
@@ -771,8 +764,8 @@ async fn stones_paid_leave_the_payers_screen() -> Result<(), String> {
         }
         sent(&mut rx);
         match word {
-            "recover" => state.hear_priest(ann, word).await,
-            _ => state.hear_collector(ann, word).await,
+            "recover" => state.hear(ann, word).await,
+            _ => state.hear(ann, word).await,
         }
         assert!(!state.world.contains(piles[0]), "{word}: 100 of 110 paid");
         let shown = sent(&mut rx);
@@ -813,6 +806,7 @@ async fn an_essence_a_kill_leaves_is_shown() -> Result<(), String> {
             &mut state,
             GameCommand::SpawnCreature {
                 name: "a goblin".to_string(),
+                key: Some(RuleKey::of("goblin")),
                 body: 0x0004,
                 hue: 0,
                 facet: floor,
@@ -886,6 +880,7 @@ async fn following_pets_go_through_the_portal_and_come_back() -> Result<(), Stri
         state
             .apply_command(GameCommand::SpawnCreature {
                 name: name.to_string(),
+                key: Some(key_of(name)),
                 body: 0x00C8,
                 hue: 0,
                 facet,
@@ -982,6 +977,7 @@ pub(super) fn pet_left_at(
 ) -> Result<Serial, String> {
     let horse = GameCommand::SpawnCreature {
         name: "a horse".to_string(),
+        key: Some(RuleKey::of("horse")),
         body: 0x00C8,
         hue: 0,
         facet,

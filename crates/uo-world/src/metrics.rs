@@ -260,8 +260,23 @@ impl CensusMetrics {
     }
 }
 
+/// Who was up and fighting when a snapshot was taken: a tick's cost follows these, not how many
+/// creatures there are, for one no player is near is asleep and costs next to nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LifeMetrics {
+    /// Creatures with a player near enough to be played.
+    pub creatures_awake: u64,
+    /// Creatures with somebody to fight.
+    pub creatures_fighting: u64,
+    /// Players on their feet with somebody to fight.
+    pub players_fighting: u64,
+    /// Players who lie knocked out.
+    pub players_down: u64,
+}
+
 /// What the shard has measured since boot. Counters and histograms are cumulative; gauges
-/// (`sessions`, `players_in_world`, `census`) are as of the snapshot.
+/// (`sessions`, `players_in_world`, `census`, `life`) are as of the snapshot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShardMetrics {
@@ -298,6 +313,8 @@ pub struct ShardMetrics {
     pub players_in_world: u64,
     /// The world's sizes.
     pub census: CensusMetrics,
+    /// Who is up and fighting. `None` from a shard older than this field.
+    pub life: Option<LifeMetrics>,
 }
 
 impl Default for ShardMetrics {
@@ -319,6 +336,7 @@ impl Default for ShardMetrics {
             sessions: 0,
             players_in_world: 0,
             census: CensusMetrics::default(),
+            life: None,
         }
     }
 }
@@ -365,11 +383,13 @@ impl ShardMetrics {
         sessions: usize,
         players_in_world: usize,
         census: WorldCensus,
+        life: LifeMetrics,
     ) {
         self.tick = tick;
         self.sessions = u64::try_from(sessions).unwrap_or(u64::MAX);
         self.players_in_world = u64::try_from(players_in_world).unwrap_or(u64::MAX);
         self.census = CensusMetrics::from_census(census);
+        self.life = Some(life);
     }
 
     /// What happened between `earlier` (an older snapshot of the same shard) and this one.
@@ -405,6 +425,7 @@ impl ShardMetrics {
             sessions: self.sessions,
             players_in_world: self.players_in_world,
             census: self.census,
+            life: self.life,
         }
     }
 }

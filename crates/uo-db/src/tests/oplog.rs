@@ -758,6 +758,46 @@ fn malformed_command_rows_are_errors_that_name_the_row() -> Result<(), DbError> 
             ),
             "unknown temper \"angry\"",
         ),
+        (
+            "352",
+            r#"{"facet":9,"passages":[],"result":"ok"}"#,
+            "unknown facet 9",
+        ),
+        (
+            "352",
+            r#"{"facet":1,"passages":[[11,20,10,30]],"result":"ok"}"#,
+            "edges the wrong way round",
+        ),
+        (
+            "353",
+            r#"{"item_type":"FallenRock","facet":9,"tiles":[],"result":"ok"}"#,
+            "unknown facet 9",
+        ),
+        (
+            "353",
+            r#"{"item_type":"FallenRock","facet":1,"tiles":[[1,2]],"result":"ok"}"#,
+            "malformed payload",
+        ),
+        (
+            "354",
+            r#"{"facet":9,"spaces":[],"openings":[],"result":"ok"}"#,
+            "unknown facet 9",
+        ),
+        (
+            "354",
+            r#"{"facet":1,"spaces":[["hall",[19,10,10,19],700]],"openings":[],"result":"ok"}"#,
+            "edges the wrong way round",
+        ),
+        (
+            "354",
+            r#"{"facet":1,"spaces":[],"openings":[["grate",[[20,15,23,14]],900]],"result":"ok"}"#,
+            "edges the wrong way round",
+        ),
+        (
+            "354",
+            r#"{"facet":1,"spaces":[],"openings":[],"flooded":[0],"result":"ok"}"#,
+            "no opening 0 to flood",
+        ),
     ];
     for (kind, json, expected) in planted {
         let db = WorldDb::open_in_memory()?;

@@ -3,12 +3,14 @@
 
 use super::*;
 use crate::components::{
-    AbsorbedEssence, CycleEntry, Downed, Epitaph, EssenceDrop, EssenceProps, ExecuteCooldown,
-    ExplorerProgress, FirstKill, FloorRule, FragmentStone, LabyrinthCycle, MagicStone,
-    MiasmaProtection, NarrowPassage, Permadead, PortalGate, SpeciesKills,
+    AbsorbedEssence, ConnectedVia, CycleEntry, Downed, Epitaph, EssenceDrop, EssenceProps,
+    ExecuteCooldown, ExplorerProgress, FirstKill, FloorRule, FragmentStone, InnRest,
+    LabyrinthCycle, MagicStone, MiasmaProtection, NarrowPassage, Opening, Permadead, PortalGate,
+    Space, SpeciesKills,
 };
+use crate::tales::{About, Against, Holding, Tale};
 
-pub(super) const TAG_RELATIONS: [RelationKind; 18] = [
+pub(super) const TAG_RELATIONS: [RelationKind; 21] = [
     RelationKind::InFacet,
     RelationKind::ContainedIn,
     RelationKind::EquippedBy,
@@ -27,6 +29,9 @@ pub(super) const TAG_RELATIONS: [RelationKind; 18] = [
     RelationKind::StabledBy,
     RelationKind::GrappledBy,
     RelationKind::FirstKill,
+    RelationKind::ConnectedVia,
+    RelationKind::About,
+    RelationKind::Against,
 ];
 
 impl EcsrWorld {
@@ -425,7 +430,8 @@ pub(super) fn validate_relation_data(
         | (RelationKind::CollectiveMember, Some(RelationData::CollectiveMember(_)))
         | (RelationKind::SpeciesKills, Some(RelationData::SpeciesKills(_)))
         | (RelationKind::AbsorbedEssence, Some(RelationData::AbsorbedEssence(_)))
-        | (RelationKind::KnownMurders, Some(RelationData::KnownMurders(_))) => Ok(()),
+        | (RelationKind::KnownMurders, Some(RelationData::KnownMurders(_)))
+        | (RelationKind::Holds, Some(RelationData::Holds(_))) => Ok(()),
         (k, Some(d)) if k.has_data() => Err(format!(
             "relation {} expected its own payload, got {:?}",
             k.as_str(),
@@ -470,6 +476,10 @@ pub(super) fn relation_target(
         RelationKind::SpeciesKills => view.target(SpeciesKills::id(), index),
         RelationKind::AbsorbedEssence => view.target(AbsorbedEssence::id(), index),
         RelationKind::KnownMurders => view.target(KnownMurders::id(), index),
+        RelationKind::ConnectedVia => view.target(ConnectedVia::id(), index),
+        RelationKind::About => view.target(About::id(), index),
+        RelationKind::Against => view.target(Against::id(), index),
+        RelationKind::Holds => view.target(Holding::id(), index),
     }
 }
 
@@ -499,6 +509,10 @@ pub(super) fn has_relation(view: EntityView<'_>, kind: RelationKind, target: Ent
         RelationKind::SpeciesKills => view.has((SpeciesKills::id(), target)),
         RelationKind::AbsorbedEssence => view.has((AbsorbedEssence::id(), target)),
         RelationKind::KnownMurders => view.has((KnownMurders::id(), target)),
+        RelationKind::ConnectedVia => view.has((ConnectedVia::id(), target)),
+        RelationKind::About => view.has((About::id(), target)),
+        RelationKind::Against => view.has((Against::id(), target)),
+        RelationKind::Holds => view.has((Holding::id(), target)),
     }
 }
 
@@ -528,6 +542,10 @@ pub(super) fn remove_relation(view: EntityView<'_>, kind: RelationKind, target: 
         RelationKind::SpeciesKills => view.remove((SpeciesKills::id(), target)),
         RelationKind::AbsorbedEssence => view.remove((AbsorbedEssence::id(), target)),
         RelationKind::KnownMurders => view.remove((KnownMurders::id(), target)),
+        RelationKind::ConnectedVia => view.remove((ConnectedVia::id(), target)),
+        RelationKind::About => view.remove((About::id(), target)),
+        RelationKind::Against => view.remove((Against::id(), target)),
+        RelationKind::Holds => view.remove((Holding::id(), target)),
     };
 }
 
@@ -544,6 +562,7 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
     }
     match kind {
         ComponentKind::Name => remove_owned!(Name),
+        ComponentKind::RuleKey => remove_owned!(RuleKey),
         ComponentKind::Position => remove_owned!(Position),
         ComponentKind::Facing => remove_owned!(Facing),
         ComponentKind::Body => remove_owned!(Body),
@@ -589,11 +608,13 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
         ComponentKind::Hidden => remove_owned!(Hidden),
         ComponentKind::Poisoned => remove_owned!(Poisoned),
         ComponentKind::MiasmaProtection => remove_owned!(MiasmaProtection),
+        ComponentKind::Barrier => remove_owned!(Barrier),
         ComponentKind::ExplorerProgress => remove_owned!(ExplorerProgress),
         ComponentKind::Downed => remove_owned!(Downed),
         ComponentKind::Permadead => remove_owned!(Permadead),
         ComponentKind::Epitaph => remove_owned!(Epitaph),
         ComponentKind::ExecuteCooldown => remove_owned!(ExecuteCooldown),
+        ComponentKind::InnRest => remove_owned!(InnRest),
         ComponentKind::LabyrinthCycle => remove_owned!(LabyrinthCycle),
         ComponentKind::PortalGate => remove_owned!(PortalGate),
         ComponentKind::FloorRule => remove_owned!(FloorRule),
@@ -604,6 +625,9 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
         ComponentKind::FragmentStone => remove_owned!(FragmentStone),
         ComponentKind::BodyScale => remove_owned!(BodyScale),
         ComponentKind::NarrowPassage => remove_owned!(NarrowPassage),
+        ComponentKind::Space => remove_owned!(Space),
+        ComponentKind::Opening => remove_owned!(Opening),
+        ComponentKind::Tale => remove_owned!(Tale),
     }
 }
 
@@ -703,6 +727,21 @@ pub(super) fn add_relation_with_data(
         }
         (RelationKind::AbsorbedEssence, _) => {
             view.set_first(AbsorbedEssence::default(), target);
+        }
+        (RelationKind::ConnectedVia, _) => {
+            view.add((ConnectedVia::id(), target));
+        }
+        (RelationKind::About, _) => {
+            view.add((About::id(), target));
+        }
+        (RelationKind::Against, _) => {
+            view.add((Against::id(), target));
+        }
+        (RelationKind::Holds, Some(RelationData::Holds(holding))) => {
+            view.set_first(holding, target);
+        }
+        (RelationKind::Holds, _) => {
+            view.set_first(Holding::default(), target);
         }
     }
 }

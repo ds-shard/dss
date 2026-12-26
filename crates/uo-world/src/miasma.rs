@@ -1,10 +1,10 @@
-//! The witch's miasma on Rafdonia (RFC-0033 §1): a player standing in a grey cell sees the
-//! world dimmed.
+//! The witch's miasma on Rafdonia (RFC-0033 §1) and in the Labyrinth's flooded tunnels
+//! (RFC-0040 §2): a player standing in the grey sees the world dimmed.
 //!
 //! The island ([`uo_data::RafdoniaTerrain`]) says how thick the miasma is over each 8x8 cell;
-//! from [`MIASMA_GREY_THRESHOLD`] up the cell is grey. Whether a player is in the grey is read
-//! from the island and where it stands, never stored in the world, so nothing here is saved
-//! or logged (like the sky, RFC-0024 §2).
+//! from [`MIASMA_GREY_THRESHOLD`] up the cell is grey. In a tunnel the floor's plan says it
+//! ([`EcsrWorld::is_flooded`]). Whether a player is in the grey is read from them and where it
+//! stands, never stored, so nothing here is saved or logged (like the sky, RFC-0024 §2).
 //!
 //! The dimming rides on the global light `0x4F`: in the grey a player sees at least
 //! [`MIASMA_LIGHT`], whatever the hour. ClassicUO draws `max(personal, 32 - global)`, so a
@@ -18,25 +18,39 @@
 
 use uo_data::BlockPos;
 pub(crate) use uo_data::rafdonia::MIASMA_GREY_THRESHOLD;
-use uo_ecsr::MobileSnapshot;
+use uo_ecsr::{EcsrWorld, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
-use uo_types::{Capabilities, Facet, Point3D};
+use uo_types::{Capabilities, Facet, Point3D, Serial};
 
+use crate::alchemy::is_shielded;
 use crate::config::ShardConfig;
 use crate::state::ShardState;
 
-/// The darkest the global light gets kept in the grey: a dusk at noon, still short of a
-/// dungeon's [`crate::sky::DUNGEON_LIGHT`].
+/// The darkest the global light gets kept in the grey: a dusk at noon, darker than
+/// any night ([`crate::sky::NIGHT_LIGHT`]).
 pub(crate) const MIASMA_LIGHT: u8 = 20;
 
-/// Whether `pos` of `facet` lies in a grey cell of the island the shard runs, if any. The
-/// island is mounted on facet 0 ([`Facet::Felucca`]).
-pub(crate) fn grey_at(config: &ShardConfig, facet: Facet, pos: Point3D) -> bool {
-    config.rafdonia.as_ref().is_some_and(|island| {
+/// Whether `pos` of `facet` lies in a grey cell of the island the shard runs, if any, or in a
+/// flooded tunnel. The island is mounted on facet 0 ([`Facet::Felucca`]).
+pub(crate) fn grey_at(config: &ShardConfig, world: &EcsrWorld, facet: Facet, pos: Point3D) -> bool {
+    let on_the_island = config.rafdonia.as_ref().is_some_and(|island| {
         facet == Facet::Felucca
             && island.cell_miasma(BlockPos::of_tile(pos.x, pos.y)) >= MIASMA_GREY_THRESHOLD
-    })
+    });
+    on_the_island || world.is_flooded(facet, pos)
+}
+
+/// Whether the grey dims what `who` sees, standing at `pos` of `facet`: it does not when an
+/// antidote shields it.
+pub(crate) fn greys(
+    config: &ShardConfig,
+    world: &EcsrWorld,
+    tick: u64,
+    who: Serial,
+    (facet, pos): (Facet, Point3D),
+) -> bool {
+    !is_shielded(world, who, tick) && grey_at(config, world, facet, pos)
 }
 
 /// The global light a player sees: `level` dimmed to at least [`MIASMA_LIGHT`] in the grey.
@@ -55,8 +69,13 @@ impl ShardState {
         session: SessionId,
         snapshot: &MobileSnapshot,
     ) -> bool {
-        let protected = self.has_miasma_protection(snapshot.serial, self.tick);
-        let grey = !protected && grey_at(&self.config, snapshot.facet, snapshot.pos);
+        let grey = greys(
+            &self.config,
+            &self.world,
+            self.tick,
+            snapshot.serial,
+            (snapshot.facet, snapshot.pos),
+        );
         let Some(state) = self.sessions.get_mut(&session) else {
             return grey;
         };
@@ -102,12 +121,14 @@ mod tests {
         assert_eq!(dim(0, false), 0);
         assert_eq!(dim(0, true), MIASMA_LIGHT);
         assert_eq!(dim(26, true), 26, "a darker light stays");
-        const { assert!(MIASMA_LIGHT < crate::sky::DUNGEON_LIGHT) };
+        const { assert!(MIASMA_LIGHT > crate::sky::NIGHT_LIGHT) };
     }
 
     #[test]
     fn without_an_island_nothing_is_grey() {
         let config = ShardConfig::default();
-        assert!(!grey_at(&config, Facet::Felucca, Point3D::new(10, 10, 0)));
+        let world = EcsrWorld::new();
+        let at = Point3D::new(10, 10, 0);
+        assert!(!grey_at(&config, &world, Facet::Felucca, at));
     }
 }

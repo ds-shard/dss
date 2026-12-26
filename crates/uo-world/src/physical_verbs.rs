@@ -11,7 +11,7 @@ use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
     CommandRejection, EcsrError, EcsrWorld, GRAPPLE_STAMINA, GameCommand, ItemRoot, LEAP_RANGE,
-    LEAP_STAMINA, MobileSnapshot, PhysicalAction, TAUNT_STAMINA,
+    LEAP_STAMINA, PhysicalAction, TAUNT_STAMINA,
 };
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
@@ -23,7 +23,8 @@ use crate::packets_out::can_see;
 use crate::state::ShardState;
 use crate::targeting::{Picked, Purpose};
 use crate::threat::threat_of;
-use crate::{doors, moongates, teleporters, weight};
+use crate::weight;
+use crate::words;
 
 const ASK_THROW_TARGET: &str = "What do you wish to throw?";
 const ASK_THROW_DEST: &str = "Where do you wish to throw it?";
@@ -65,37 +66,38 @@ pub(crate) enum SpokenVerb {
     LetGo,
 }
 
-/// Parses a direction word or compass abbreviation (`n`/`north`, `ne`/`northeast`, etc.).
+/// Parses a direction word or compass abbreviation in Portuguese or English (`n`/`norte`/`north`,
+/// `no`/`noroeste`/`northwest`), as [`words::plain`] writes it.
 pub(crate) fn parse_direction(raw: &str) -> Option<Direction> {
     match raw {
-        "n" | "north" => Some(Direction::North),
-        "ne" | "northeast" | "right" => Some(Direction::Right),
-        "e" | "east" => Some(Direction::East),
-        "se" | "southeast" | "down" => Some(Direction::Down),
-        "s" | "south" => Some(Direction::South),
-        "sw" | "southwest" | "left" => Some(Direction::Left),
-        "w" | "west" => Some(Direction::West),
-        "nw" | "northwest" | "up" => Some(Direction::Up),
+        "n" | "norte" | "north" => Some(Direction::North),
+        "ne" | "nordeste" | "northeast" | "direita" | "right" => Some(Direction::Right),
+        "l" | "leste" | "e" | "east" => Some(Direction::East),
+        "se" | "sudeste" | "southeast" | "baixo" | "down" => Some(Direction::Down),
+        "s" | "sul" | "south" => Some(Direction::South),
+        "so" | "sudoeste" | "sw" | "southwest" | "esquerda" | "left" => Some(Direction::Left),
+        "o" | "oeste" | "w" | "west" => Some(Direction::West),
+        "no" | "noroeste" | "nw" | "northwest" | "cima" | "up" => Some(Direction::Up),
         _ => None,
     }
 }
 
-/// Parses exact player speech commands for physical verbs: `throw`, `shove [dir]`,
-/// `scrutinize`, `leap`, `taunt`, `grapple` and `let go`.
+/// Parses exact player speech commands for physical verbs: "arremessar", "empurrar [direção]",
+/// "examinar", "saltar", "provocar", "agarrar" and "soltar", or their English words.
 pub(crate) fn parse_speech(text: &str) -> Option<SpokenVerb> {
-    let lower = text.trim().to_ascii_lowercase();
-    let mut parts = lower.split_whitespace();
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some("throw"), None, None) => Some(SpokenVerb::Throw),
-        (Some("shove"), None, None) => Some(SpokenVerb::Shove { direction: None }),
-        (Some("shove"), Some(dir), None) => Some(SpokenVerb::Shove {
-            direction: Some(parse_direction(dir)?),
+    let said = words::plain(text);
+    let said: Vec<&str> = said.split_whitespace().collect();
+    match said.as_slice() {
+        ["arremessar" | "atirar" | "jogar" | "throw"] => Some(SpokenVerb::Throw),
+        ["empurrar" | "shove"] => Some(SpokenVerb::Shove { direction: None }),
+        ["empurrar" | "shove", direction] => Some(SpokenVerb::Shove {
+            direction: Some(parse_direction(direction)?),
         }),
-        (Some("scrutinize"), None, None) => Some(SpokenVerb::Scrutinize),
-        (Some("leap"), None, None) => Some(SpokenVerb::Leap),
-        (Some("taunt"), None, None) => Some(SpokenVerb::Taunt),
-        (Some("grapple"), None, None) => Some(SpokenVerb::Grapple),
-        (Some("let"), Some("go"), None) => Some(SpokenVerb::LetGo),
+        ["examinar" | "scrutinize"] => Some(SpokenVerb::Scrutinize),
+        ["saltar" | "pular" | "leap"] => Some(SpokenVerb::Leap),
+        ["provocar" | "taunt"] => Some(SpokenVerb::Taunt),
+        ["agarrar" | "grapple"] => Some(SpokenVerb::Grapple),
+        ["soltar" | "largar"] | ["let", "go"] => Some(SpokenVerb::LetGo),
         _ => None,
     }
 }
@@ -185,8 +187,8 @@ pub(crate) fn execute_perform_action(
     }
 }
 
-/// Refuses a `target` on another facet than `actor`'s, or behind something, when there is terrain
-/// to tell.
+/// Refuses a `target` on another facet than `actor`'s, or behind something: a barrier, or what the
+/// terrain has there, when there is any to tell.
 ///
 /// # Errors
 /// [`CommandRejection::Blocked`] with something in the way, `Failed` for the rest.
@@ -196,9 +198,6 @@ pub(crate) fn in_sight(
     actor: Serial,
     target: Serial,
 ) -> Result<(), CommandRejection> {
-    let Some(terrain) = terrain else {
-        return Ok(());
-    };
     let me = world
         .mobile_snapshot(actor)
         .map_err(|_| CommandRejection::Failed)?;
@@ -208,6 +207,12 @@ pub(crate) fn in_sight(
     if facet != me.facet {
         return Err(CommandRejection::Failed);
     }
+    if world.barred_between(facet, me.pos, pos) {
+        return Err(CommandRejection::Blocked);
+    }
+    let Some(terrain) = terrain else {
+        return Ok(());
+    };
     match terrain.mobiles_see(facet, me.pos, pos) {
         Ok(true) => Ok(()),
         Ok(false) => Err(CommandRejection::Blocked),
@@ -245,8 +250,9 @@ fn entity_visible_to(world: &EcsrWorld, actor: Serial, target: Serial) -> bool {
     true
 }
 
-/// Clamps a requested throw landing tile against loaded terrain/LOS along the line from `actor`
-/// to `dest`, stopping at the last clear tile before a wall or blocked edge.
+/// Clamps a requested throw landing tile against barriers and loaded terrain/LOS along the line
+/// from `actor` to `dest`, stopping at the last clear tile before a wall or blocked edge. An item
+/// lands on the barrier that stops it, and strikes it; a body, before it.
 fn clamp_throw_dest(
     world: &EcsrWorld,
     terrain: Option<&ClientData>,
@@ -254,28 +260,42 @@ fn clamp_throw_dest(
     target: Serial,
     dest: Point3D,
 ) -> Result<Point3D, CommandRejection> {
-    let Some(terrain) = terrain else {
-        return Ok(dest);
-    };
     let Ok(actor_snap) = world.mobile_snapshot(actor) else {
         return Ok(dest);
     };
     let facet = actor_snap.facet;
+    let struck = |x, y| world.barrier_at(facet, x, y);
+    let max_range = world.max_throw_range(actor);
+    if actor_snap.pos.chebyshev_distance(dest) > max_range {
+        return Err(CommandRejection::Failed);
+    }
+    let Some(terrain) = terrain else {
+        let mut before = actor_snap.pos;
+        for (x, y) in actor_snap.pos.line_to(dest) {
+            match struck(x, y) {
+                Some(at) if !target.is_mobile() => return Ok(at),
+                Some(_) => return Ok(before),
+                None => before = Point3D::new(x, y, dest.z),
+            }
+        }
+        return Ok(dest);
+    };
     let (width, height) = terrain
         .dimensions(facet)
         .unwrap_or_else(|| facet.dimensions());
     if dest.x >= width || dest.y >= height {
         return Err(CommandRejection::Failed);
     }
-    let max_range = world.max_throw_range(actor);
-    if actor_snap.pos.chebyshev_distance(dest) > max_range {
-        return Err(CommandRejection::Failed);
-    }
-    let _ = target;
     let mut last_clear = actor_snap.pos;
     for (x, y) in actor_snap.pos.line_to(dest) {
         if (x, y) == (actor_snap.pos.x, actor_snap.pos.y) {
             continue;
+        }
+        if let Some(at) = struck(x, y) {
+            if !target.is_mobile() {
+                last_clear = at;
+            }
+            break;
         }
         // Impassable land or solid unroofed wall has no standable surface.
         let Some(z) = terrain
@@ -347,7 +367,7 @@ fn resolve_shove_terrain(
 
 fn map_err(actor: Serial, action: PhysicalAction, err: &EcsrError) -> CommandRejection {
     match err {
-        EcsrError::NarrowPassageBlocked(_) => CommandRejection::Blocked,
+        EcsrError::NarrowPassageBlocked(_) | EcsrError::Barred(_) => CommandRejection::Blocked,
         _ => {
             warn!(%actor, ?action, %err, "physical verb rejected");
             CommandRejection::Failed
@@ -356,22 +376,8 @@ fn map_err(actor: Serial, action: PhysicalAction, err: &EcsrError) -> CommandRej
 }
 
 impl ShardState {
-    /// Speech entry point for physical verbs ([`parse_speech`]).
-    pub(crate) async fn hear_physical_verbs(
-        &mut self,
-        session: SessionId,
-        actor: Serial,
-        text: &str,
-    ) {
-        if self.world.dead(actor).is_some()
-            || self.world.downed(actor).is_some()
-            || self.world.permadead(actor).is_some()
-        {
-            return;
-        }
-        let Some(verb) = parse_speech(text) else {
-            return;
-        };
+    /// `actor` begins `verb`: most ask at whom or where with a target cursor.
+    pub(crate) async fn begin_verb(&mut self, session: SessionId, actor: Serial, verb: SpokenVerb) {
         match verb {
             SpokenVerb::Throw => {
                 self.ask_target(session, Purpose::ThrowSelect, TargetFlags::Neutral, false)
@@ -445,8 +451,6 @@ impl ShardState {
             CANNOT_LEAP
         } else if self.too_tired(actor, away * LEAP_STAMINA) {
             TOO_TIRED
-        } else if self.door_in_the_way(&me, dest) {
-            PATH_BLOCKED
         } else {
             match self
                 .perform_action(actor, PhysicalAction::Leap { dest })
@@ -502,24 +506,13 @@ impl ShardState {
         }
     }
 
-    /// Whether a closed door stands where a leap of `me` to `dest` passes. A client stops its
-    /// player at one, but not at the end of a leap. Which doors stand open is not in the world
-    /// (`doors.rs`), so a replay could not tell: this is asked before the command, not by it.
-    pub(crate) fn door_in_the_way(&self, me: &MobileSnapshot, dest: Point3D) -> bool {
-        let way = me.pos.way_to(dest);
-        doors::in_range(me.facet, me.pos, LEAP_RANGE[1])
-            .filter(|&door| self.is_britannia() && !self.doors.is_open(door))
-            .map(|door| doors::DOORS[door].at)
-            .any(|at| way.contains(&(at.x, at.y)) && at.z.abs_diff(me.pos.z) < doors::HEIGHT)
-    }
-
     /// Whether `mobile` has less stamina than the `cost` of an effort.
     fn too_tired(&self, mobile: Serial, cost: u16) -> bool {
         self.world.vitals_of(mobile).map_or(0, |v| v.stam) < cost
     }
 
     /// Shows a leap that took `actor` off the tile `from`, and what its landing brings, as for a
-    /// step: a portal, a teleporter or a moongate there takes it on, and it is out of hiding.
+    /// step: a portal there takes it on, and it is out of hiding.
     async fn show_leap(
         &mut self,
         actor: Serial,
@@ -542,21 +535,10 @@ impl ShardState {
             self.reveal(actor).await;
             return;
         }
-        if self.is_britannia()
-            && let Some(teleporter) = teleporters::at(landed.facet, landed.pos)
-        {
-            self.take_teleporter(session, actor, teleporter, in_view_before, items_before)
-                .await;
-            self.reveal(actor).await;
-            return;
-        }
         self.show_arrival(session, actor, Some(from), in_view_before, items_before)
             .await;
         self.reveal(actor).await;
         self.step_is_heard(actor, true);
-        if let Some(gate) = moongates::at(landed.facet, landed.pos) {
-            self.open_moongate(session, gate).await;
-        }
     }
 
     /// Handles the `0x6C` pick for `Scrutinize`.
@@ -716,7 +698,6 @@ impl ShardState {
         ) {
             // `send_draw_game_player` sends `0x20` and resets `expected_move_seq` to `0`.
             self.send_draw_game_player(target_session, &snapshot).await;
-            self.send_light(target_session, &snapshot).await;
             self.announce_move(target, in_view_before).await;
             self.close_bank_if_far(target_session, target).await;
             self.refresh_items_in_view(target_session, items_before, &snapshot)

@@ -1,5 +1,6 @@
 //! Flecs v4 world wrapper implementing Not-a-Tree relational RPG operations and Serial indexing.
 
+mod barriers;
 mod body_scale;
 mod characters;
 mod chronicle;
@@ -12,6 +13,7 @@ mod entities;
 mod epitaphs;
 mod essences;
 mod explorers;
+mod floor_plan;
 mod grapple;
 mod items;
 mod labyrinth;
@@ -25,10 +27,12 @@ mod physical_verbs;
 mod prefabs;
 mod queries;
 mod repairs;
+mod rests;
 mod skills;
 mod social;
 mod stables;
 mod systems;
+mod tales;
 mod taxes;
 use entities::{
     TAG_RELATIONS, add_relation_with_data, has_relation, relation_target, remove_owned_component,
@@ -66,15 +70,15 @@ use crate::command::{
     DocumentPlacement, ItemMade, NewStack, SocialRelation, TradeSide, UnitsTaken,
 };
 use crate::components::{
-    AlliedWith, Amount, AuthoritySeal, BackedBy, Body, BodyScale, ChronicleEntry, ClaimRecord,
-    Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, ControlledBy,
-    Creature, Crisis, CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing,
-    GrappledBy, HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag,
-    KnownMurders, Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier,
-    MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
-    POISON_LEVEL_MAX, PetOrder, PlayerCharacter, Poisoned, Position, RiddenBy, SerialComponent,
-    Skills, StabledBy, StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode,
-    Weight, WildName, mount_item,
+    AlliedWith, Amount, AuthoritySeal, BackedBy, Barrier, Body, BodyScale, ChronicleEntry,
+    ClaimRecord, Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn,
+    ControlledBy, Creature, Crisis, CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot,
+    EquippedBy, Facing, GrappledBy, HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet,
+    IssuedBy, ItemTag, KnownMurders, Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf,
+    Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN,
+    Opinion, Owes, POISON_LEVEL_MAX, PetOrder, PlayerCharacter, Poisoned, Position, RiddenBy,
+    RuleKey, SerialComponent, Skills, StabledBy, StatLocks, Stats, Targeting, TerrainMark,
+    TradesWith, Vitals, WarMode, Weight, WildName, mount_item,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -309,9 +313,15 @@ pub enum EcsrError {
     /// A pet's name is a few letters (RFC-0032 §6).
     #[error("{0:?} is no name for a pet")]
     NotAPetName(String),
+    /// What the rules know something by never changes (RFC-0053).
+    #[error("{0} has a rule key already")]
+    HasRuleKey(Serial),
     /// A mobile with `BodyScale > 135` cannot enter a narrow passage (RFC-0040, RFC-0041 §1).
     #[error("{0} is too large to enter a narrow passage")]
     NarrowPassageBlocked(Serial),
+    /// Something stands in the way (RFC-0040 §1).
+    #[error("something bars the way of {0}")]
+    Barred(Serial),
     /// Whoever is held takes no step, and nobody is in two holds at once (RFC-0041 §3).
     #[error("{0} is in a hold")]
     Grappled(Serial),
@@ -563,6 +573,8 @@ pub struct MobileSnapshot {
     pub serial: Serial,
     /// Display name.
     pub name: String,
+    /// What the shard's rules know it by, if by anything (RFC-0053).
+    pub rule_key: Option<RuleKey>,
     /// Body graphic ID.
     pub body: u16,
     /// Body hue.
@@ -693,7 +705,8 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 29] = [
+const INSTANCE_ONLY: [ComponentKind; 35] = [
+    ComponentKind::RuleKey,
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -711,11 +724,13 @@ const INSTANCE_ONLY: [ComponentKind; 29] = [
     ComponentKind::Hidden,
     ComponentKind::Poisoned,
     ComponentKind::MiasmaProtection,
+    ComponentKind::Barrier,
     ComponentKind::ExplorerProgress,
     ComponentKind::Downed,
     ComponentKind::Permadead,
     ComponentKind::Epitaph,
     ComponentKind::ExecuteCooldown,
+    ComponentKind::InnRest,
     ComponentKind::LabyrinthCycle,
     ComponentKind::PortalGate,
     ComponentKind::FloorRule,
@@ -723,6 +738,9 @@ const INSTANCE_ONLY: [ComponentKind; 29] = [
     ComponentKind::EssenceDrop,
     ComponentKind::FragmentStone,
     ComponentKind::NarrowPassage,
+    ComponentKind::Space,
+    ComponentKind::Opening,
+    ComponentKind::Tale,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021), and the grade of a magic
@@ -852,6 +870,7 @@ impl EcsrWorld {
             .add(flecs::DontFragment);
         explorers::register_components(&world);
         essences::register_components(&world);
+        tales::register_components(&world);
 
         // Create facet entities so `(InFacet, facet_entity)` is a real Entity-Entity pair.
         let mut facets = BTreeMap::new();

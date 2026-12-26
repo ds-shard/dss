@@ -26,7 +26,7 @@ reading: "pass 1 done (abstract)"
 - Synergy from time-delayed mutual information between agents, above coordination-free baselines (exact estimator to confirm in pass 2).
 - Observable here: synergy of a collective's members' actions over ticks against a shuffled-membership baseline.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - The same test as `rosas2020reconciling`, already applied to LLM agents, which is what `Prominent` minds are (RFC-0018).
 - Gives a measure for B2 collectives made of minds: is the guild a macro-actant or a set of individuals?
 - Found as a paper citing `rosas2020reconciling` (OpenAlex forward citations, 2026-12-15).

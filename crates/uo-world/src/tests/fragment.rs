@@ -347,6 +347,7 @@ async fn a_fragment_stone_tells_of_falls_deaths_and_waking() -> Result<(), Strin
     let rat = r
         .apply(GameCommand::SpawnCreature {
             name: "a rat".to_string(),
+            key: Some(RuleKey::of("rat")),
             body: 0x00EE,
             hue: 0,
             facet,
@@ -654,6 +655,25 @@ async fn a_fragment_stone_knows_what_lay_on_the_ground_all_along() -> Result<(),
     Ok(())
 }
 
+/// A bag that lay on a floor of the Labyrinth and went with its cycle was in the open too.
+#[tokio::test]
+async fn a_fragment_stone_knows_what_lay_on_a_floor_that_was_cleared() -> Result<(), String> {
+    let mut r = Reader::new("cleared").await?;
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let (_, here) = r.here()?;
+    let (ann, bag, trinket, pack) = r.bag_and_trinket()?;
+    r.put(ann, floor, here)?;
+    let laid = r.state.world.place_item_on_ground(bag, floor, here);
+    laid.map_err(|e| e.to_string())?;
+    r.forget(4).await?;
+    r.apply(lift(ann, trinket))?;
+    r.apply(drop_in(ann, trinket, pack))?;
+    r.apply(GameCommand::ClearFloor { facet: floor })?;
+    assert!(!r.state.world.contains(bag));
+    assert_eq!(r.read().await?, [SHOWN, "Ann picked up a trinket."]);
+    Ok(())
+}
+
 /// What moves after the log was read and before the reading is shown is not where it was: the
 /// bag that Ann sets down then was in her pack, and Bob, carried here then, was somewhere else.
 #[tokio::test]
@@ -697,6 +717,7 @@ async fn a_fragment_stone_places_the_dead_by_their_corpse() -> Result<(), String
     for (name, at) in [("a rat", here), ("a far rat", far)] {
         let rat = r.apply(GameCommand::SpawnCreature {
             name: name.to_string(),
+            key: Some(key_of(name)),
             body: 0x00EE,
             hue: 0,
             facet,

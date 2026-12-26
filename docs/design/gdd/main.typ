@@ -1,9 +1,9 @@
 // =============================================================================
-// notatree-uo — Documento de Game Design (Monografia Editorial em Typst)
+// dss — Documento de Game Design (Monografia Editorial em Typst)
 // Alinhado à RFC-0033 (Ilha de Rafdonia & Labirinto de Dois Portais).
 //
-// Compilação: typst compile docs/design/gdd/main.typ docs/design/gdd/notatree-uo-gdd.pdf
-// Live watch: typst watch   docs/design/gdd/main.typ docs/design/gdd/notatree-uo-gdd.pdf
+// Compilação: typst compile docs/design/gdd/main.typ docs/design/gdd/dss-gdd.pdf
+// Live watch: typst watch   docs/design/gdd/main.typ docs/design/gdd/dss-gdd.pdf
 // =============================================================================
 
 #import "theme.typ": *

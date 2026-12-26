@@ -10,7 +10,7 @@ use uo_types::{Layer, Point3D, Serial};
 
 use crate::chemistry::Place;
 use crate::state::ShardState;
-use crate::{DEFAULT_AOI_RANGE, ITEM_REACH, doors, moongates, weight};
+use crate::{DEFAULT_AOI_RANGE, ITEM_REACH, weight};
 
 /// What a player reads when a drop would put more in a backpack than it holds (cliloc 1080016).
 pub(crate) const CONTAINER_TOO_HEAVY: &str = "That container cannot hold more weight.";
@@ -224,12 +224,8 @@ impl ShardState {
     /// refusal came, or an item that burned or that a ghost let go of. A `0x27` then would take
     /// off the client's cursor whatever the player has lifted since, which the shard holds.
     pub(crate) async fn show_where_it_is(&mut self, session: SessionId, item: Serial) {
-        // The doors and gates of the map are no items of the world and stay where they are, and
-        // so does what another player offers in a trade window.
-        if doors::index_of(item).is_some()
-            || moongates::gate_of(item).is_some()
-            || self.trades.offered_by(item).is_some()
-        {
+        // What another player offers in a trade window stays where it is.
+        if self.trades.offered_by(item).is_some() {
             return;
         }
         let shown = match self
@@ -269,8 +265,8 @@ impl ShardState {
         self.place_of(item, root)
     }
 
-    /// Whether `session`'s player has in view the tile or the mobile that `item` is on, itself or
-    /// in a container.
+    /// Whether `session`'s player has in view the tile that `item` is on, or makes out the mobile
+    /// that wears it, itself or in a container.
     fn has_in_view(&self, session: SessionId, item: Serial) -> bool {
         match self.world.item_root(item) {
             Ok(ItemRoot::Ground { facet, pos, .. }) => self
@@ -280,7 +276,9 @@ impl ShardState {
                 .is_some_and(|me| {
                     me.facet == facet && me.pos.chebyshev_distance(pos) <= DEFAULT_AOI_RANGE
                 }),
-            Ok(ItemRoot::Worn { mobile, .. }) => self.visible_to(session, mobile).is_some(),
+            Ok(ItemRoot::Worn { mobile, .. }) => self
+                .visible_to(session, mobile)
+                .is_some_and(|(own, wearer)| self.makes_out(own, &wearer)),
             Ok(ItemRoot::Held { .. } | ItemRoot::Nowhere) | Err(_) => false,
         }
     }

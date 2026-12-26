@@ -235,9 +235,13 @@ async fn an_antidote_needs_an_adept_and_shields_who_drinks_it() -> Result<(), St
     };
     assert_eq!(amount, made);
     let tick = lab.state.tick;
-    assert!(!lab.state.has_miasma_protection(lab.ann, tick));
+    assert!(!crate::alchemy::is_shielded(
+        &lab.state.world,
+        lab.ann,
+        tick
+    ));
     assert!(lab.state.use_item(lab.session, antidote).await);
-    assert!(lab.state.has_miasma_protection(lab.ann, tick));
+    assert!(crate::alchemy::is_shielded(&lab.state.world, lab.ann, tick));
     assert_eq!(lab.state.world.amount_of(antidote), Ok(made - 1));
     Ok(())
 }

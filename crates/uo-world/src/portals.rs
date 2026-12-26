@@ -12,9 +12,11 @@ use uo_protocol::ServerPacket;
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::cavern;
+use crate::config::Landing;
 use crate::creatures::mix;
 use crate::floor1::FLOOR1_HOME;
 use crate::rift::{CITADEL, CITADEL_SPREAD};
+use crate::rubble::way_round;
 use crate::state::ShardState;
 use crate::wilds;
 
@@ -44,13 +46,6 @@ impl Leaving {
 }
 
 impl ShardState {
-    /// Whether this world is Britannia, with its towns, doors, public moongates and teleporters
-    /// where ModernUO puts them. A shard that plays the Labyrinth has land of its own, where they
-    /// would stand in the open.
-    pub(crate) fn is_britannia(&self) -> bool {
-        self.config.labyrinth.is_none()
-    }
-
     /// Opens the next cycle when the shard has a plaza and no cycle runs, shows its portals to
     /// whoever is near, and tells the players in the world that the Blue portal stands open. What
     /// the last cycle left loose on the first floor goes, and the floor's creatures rise as the
@@ -74,20 +69,21 @@ impl ShardState {
             .max()
             .unwrap_or(0)
             + 1;
-        let (floor1_seed, land) = self.next_floor1(next);
+        let floor = self.next_floor1(next);
         let opened = self.apply_command(GameCommand::StartLabyrinthCycle {
             cycle_id: next,
             plaza: plaza.facet,
             blue_at: plaza.blue_at,
             red_at: plaza.red_at,
-            floor1_seed,
+            floor1_seed: floor.seed,
         });
         if opened.is_ok() {
             // First of all, as a replay does: whatever follows happens on this cycle's floor.
-            if let Some(land) = land {
+            if let Some(land) = floor.land {
                 self.lay_floor1(land);
             }
             self.clear_floor1().await;
+            self.build_floor1(floor.built);
             // Before the veins, which keep off a tile with an item on it.
             self.ensure_monument();
             if let Some((_, cycle)) = self.world.active_cycle() {
@@ -206,14 +202,34 @@ impl ShardState {
     }
 
     /// The tile of the first floor the party `leader` stands for arrives around, or `leader`
-    /// alone, in the cycle that started at `start_tick` ([`cavern::landing`]).
+    /// alone, in the cycle that started at `start_tick` ([`cavern::landing`]), or the one the
+    /// config asks for ([`crate::ShardConfig::labyrinth_landing`]).
     pub(crate) fn landing(&self, start_tick: u64, leader: Serial) -> Point3D {
         let floor = uo_ecsr::floor_facet(1);
-        let terrain = self.config.terrain.as_deref().zip(floor);
-        cavern::landing(start_tick, leader, |x, y| match terrain {
-            Some((terrain, floor)) => terrain.walk_height(floor, x, y, FLOOR1_HOME.z).ok()?,
+        let ground = |x, y| match floor {
+            Some(floor) => self.free_ground(floor, Point3D::new(x, y, FLOOR1_HOME.z)),
             None => Some(FLOOR1_HOME.z),
-        })
+        };
+        let asked = match self.config.labyrinth_landing {
+            Some(Landing::Tile(x, y)) if cavern::is_on_the_plan(x, y) => {
+                ground(x, y).map(|z| Point3D::new(x, y, z))
+            }
+            Some(Landing::Nests) => cavern::landing_in_a_nest(start_tick, leader, ground),
+            Some(Landing::Tile(..)) | None => None,
+        };
+        asked.unwrap_or_else(|| cavern::landing(start_tick, leader, ground))
+    }
+
+    /// The height somebody put near `at` stands at on its tile: `None` where the land has no
+    /// ground, or a barrier stands (RFC-0040 §1).
+    fn free_ground(&self, floor: Facet, at: Point3D) -> Option<i8> {
+        if self.world.barrier_at(floor, at.x, at.y).is_some() {
+            return None;
+        }
+        match self.config.terrain.as_deref() {
+            Some(terrain) => terrain.walk_height(floor, at.x, at.y, at.z).ok()?,
+            None => Some(at.z),
+        }
     }
 
     /// Where `mobile` arrives on the floor on `floor`: a tile it can stand on, and walk to `home`
@@ -234,13 +250,13 @@ impl ShardState {
             .find_map(|draw| {
                 let roll = mix(u64::from(mobile.raw()) ^ mix(self.tick ^ draw));
                 let (x, y) = (near(home.x, roll), near(home.y, roll >> 16));
-                let Some(terrain) = self.config.terrain.as_deref() else {
-                    return Some(Point3D::new(x, y, home.z));
-                };
-                let z = terrain.walk_height(floor, x, y, home.z).ok()??;
+                let z = self.free_ground(floor, Point3D::new(x, y, home.z))?;
                 let at = Point3D::new(x, y, z);
+                let Some(terrain) = self.config.terrain.as_deref() else {
+                    return Some(at);
+                };
                 // The next tunnel may be a few tiles away and a long walk.
-                let way = terrain.find_path(floor, at, home, ARRIVAL_NODES).ok()?;
+                let way = way_round(&self.world, terrain, floor, (at, home), ARRIVAL_NODES);
                 way.map(|_| at)
             })
             .unwrap_or(home)

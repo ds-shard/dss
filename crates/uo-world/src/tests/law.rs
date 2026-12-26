@@ -4,7 +4,7 @@ use super::*;
 use crate::command::CommandRules;
 use crate::guards;
 use crate::knockout::EXECUTE_CAST_TICKS;
-use crate::law::{CrimeClaimKind, EVIDENCE_RANGE, GUARDS_KEYWORD};
+use crate::law::{CRIMINAL_TICKS, CrimeClaimKind, EVIDENCE_RANGE, GUARDS_KEYWORD};
 use crate::replay::replay;
 use crate::state::SessionState;
 use crate::targeting::Purpose;
@@ -20,12 +20,13 @@ pub(super) fn law_shard(
 ) -> Result<(ShardState, mpsc::Receiver<NetCommand>), String> {
     let (world, tick) = build_world(db.as_mut(), None, None).map_err(|e| e.to_string())?;
     let (tx, rx) = mpsc::channel(4_096);
-    let mut guarded = GuardedArea::britain();
+    let mut guarded = vec![super::town()];
     // Intentionally mirror the guarded rectangle onto Floor 1 to prove Labyrinth isolation
     // never depends on config omitting the floor facet.
     if let Some(floor1) = uo_ecsr::floor_facet(1) {
         guarded.push(GuardedArea {
             name: "Misconfigured Floor 1".to_string(),
+            key: RuleKey::of("misconfigured_floor_1"),
             facet: floor1,
             x1: 0,
             y1: 0,
@@ -39,6 +40,7 @@ pub(super) fn law_shard(
         spawn: (Facet::Felucca, PLAZA),
         npcs: vec![NpcSpawn {
             name: "Gwen the guild officer".to_string(),
+            key: RuleKey::of("gwen_the_guild_officer"),
             role: Some(NpcRole::GuildOfficer),
             body: 0x0191,
             hue: 0x83EA,
@@ -106,6 +108,7 @@ fn spawn_guild_officer(state: &mut ShardState) -> Result<Serial, String> {
     state
         .apply_command(GameCommand::SpawnNpc {
             name: officer.name,
+            key: Some(officer.key),
             body: officer.body,
             hue: officer.hue,
             facet: officer.facet,
@@ -451,9 +454,6 @@ async fn authentic_evidence_in_rafdonia_triggers_lawful_enforcement_and_replays(
         pack,
         true,
     )?;
-    // The witness already saw another crime of theirs, and sees them gray.
-    state.harm(accused, victim).await;
-    state.run_tick(0.05).await;
     let _ = drain_packets(&mut rx, SessionId(1));
 
     state
@@ -493,26 +493,15 @@ async fn authentic_evidence_in_rafdonia_triggers_lawful_enforcement_and_replays(
         )
         .await;
 
-    assert_eq!(state.world.murders(accused), 1, "murder count raised");
-    let red = |packet: &ServerPacket| {
-        matches!(packet, ServerPacket::MobileMoving { serial, notoriety: Notoriety::Murderer, .. }
-            if *serial == accused)
-    };
-    assert!(
-        drain_packets(&mut rx, SessionId(1)).iter().any(red),
-        "redrawn"
-    );
-    assert!(state.law.is_criminal(accused, state.tick));
-    assert!(state.law.is_callable(accused, state.tick));
-    assert_eq!(
-        state.notoriety_for(Some(witness), accused),
-        Notoriety::Murderer
-    );
-    assert_eq!(
-        state.notoriety_for(Some(victim), accused),
-        Notoriety::Criminal,
-        "the document tells its bearer alone"
-    );
+    assert!(state.law.is_charged(accused, state.tick));
+    assert_eq!(state.world.murders(accused), 0, "a paper kills nobody");
+    for viewer in [witness, victim, accused] {
+        assert_eq!(
+            state.notoriety_for(Some(viewer), accused),
+            Notoriety::Innocent,
+            "{viewer} saw no crime"
+        );
+    }
     assert!(
         state
             .world
@@ -522,14 +511,13 @@ async fn authentic_evidence_in_rafdonia_triggers_lawful_enforcement_and_replays(
         "accepted evidence seal is broken so it cannot be reused"
     );
 
-    // Presenting the same document a second time is rejected without a second murder count.
+    // Presenting the same document a second time is rejected.
     assert!(
         state
             .present_evidence(witness, officer, murder_doc)
             .await
             .is_err()
     );
-    assert_eq!(state.world.murders(accused), 1, "no double counting");
 
     // 2. Authentic criminal/bounty claim sealed by a social Collective, presented to a Guard.
     let bounty_doc = issue_and_optionally_seal(
@@ -545,16 +533,21 @@ async fn authentic_evidence_in_rafdonia_triggers_lawful_enforcement_and_replays(
         state.present_evidence(witness, guard, bounty_doc).await,
         Ok(CrimeClaimKind::Criminal)
     );
-    assert_eq!(
-        state.world.murders(accused),
-        1,
-        "non-murder claim does not increment murders"
+    assert!(
+        state
+            .law
+            .is_charged(accused, state.tick + 10 * CRIMINAL_TICKS),
+        "a lesser charge leaves the murder's standing"
     );
 
-    // 3. Shouting "guards" in Rafdonia now dispatches a guard onto the accused.
+    // 3. Anyone who shouts "guards" in Rafdonia now brings a guard onto the accused, which
+    // answers the charge.
     let before_guards = guard_count(&state);
-    state.call_guards(witness).await;
+    state.call_guards(victim).await;
     assert_eq!(guard_count(&state), before_guards + 1);
+    assert!(!state.law.is_charged(accused, state.tick));
+    state.call_guards(victim).await;
+    assert_eq!(guard_count(&state), before_guards + 1, "one guard a charge");
 
     // 4. Persist and verify deterministic replay with zero divergence.
     state.run_tick(0.05).await;
@@ -738,7 +731,7 @@ async fn forged_revoked_unsealed_self_sealed_unrelated_or_unheld_evidence_is_rej
         );
     }
 
-    assert_eq!(state.world.murders(innocent), 0);
+    assert!(!state.law.is_charged(innocent, state.tick));
     assert!(!state.law.is_criminal(innocent, state.tick));
     assert!(!state.law.is_callable(innocent, state.tick));
     assert_eq!(
@@ -758,7 +751,7 @@ async fn forged_revoked_unsealed_self_sealed_unrelated_or_unheld_evidence_is_rej
         state.present_evidence(witness, officer, by_the_crown).await,
         Ok(CrimeClaimKind::Murder)
     );
-    assert_eq!(state.world.murders(innocent), 1);
+    assert!(state.law.is_charged(innocent, state.tick));
     // Its seal is spent, and it takes no other.
     let again = GameCommand::SealDocument {
         issuer: officer,
@@ -767,7 +760,55 @@ async fn forged_revoked_unsealed_self_sealed_unrelated_or_unheld_evidence_is_rej
     assert!(state.apply_command(again).is_err());
     let twice = state.present_evidence(witness, officer, by_the_crown).await;
     assert!(twice.is_err());
-    assert_eq!(state.world.murders(innocent), 1);
+    Ok(())
+}
+
+/// Someone charged hears of it as it walks into town and as the charge fades, and guards come
+/// for it only there.
+#[tokio::test]
+async fn the_charged_are_called_on_in_town_alone_and_told_so() -> Result<(), String> {
+    let (mut state, mut rx) = law_shard(None, false)?;
+    let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
+    let bob = spawn_player(&mut state, 2, "Bob", SessionId(2))?;
+    let town = &state.config.guarded[0];
+    let gate = Point3D::new(town.x1, town.y1, PLAZA.z);
+    let outside = Point3D::new(town.x1 - 1, town.y1, PLAZA.z);
+    let floor1 = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let (can, cannot) = (
+        "Guards can now be called on you!",
+        "Guards can no longer be called on you.",
+    );
+    state.law.charge(bob, CrimeClaimKind::Criminal, state.tick);
+    for (facet, at, comes) in [
+        (Facet::Felucca, outside, false),
+        (floor1, FLOOR1_POS, false),
+        (Facet::Felucca, gate, true),
+    ] {
+        let stands = state.world.set_mobile_position(bob, facet, at);
+        stands.map_err(|e| e.to_string())?;
+        assert_eq!(state.guard_candidate(ann, bob), comes, "{at:?}");
+    }
+    let now = state.world.mobile_snapshot(bob);
+    let now = now.map_err(|e| e.to_string())?;
+    let before = (Facet::Felucca, outside);
+    state.warn_murderer_entering(bob, before, &now).await;
+    assert!(said(&drain_packets(&mut rx, SessionId(2)), can));
+
+    state.tick += CRIMINAL_TICKS;
+    state.run_law().await;
+    assert!(!state.guard_candidate(ann, bob));
+    assert!(said(&drain_packets(&mut rx, SessionId(2)), cannot));
+
+    // Whoever saw a murderer kill can still call guards on it, so it is not told otherwise.
+    let count = GameCommand::CountMurder {
+        murderer: bob,
+        victim: ann,
+    };
+    state.apply_command(count).map_err(|e| format!("{e:?}"))?;
+    state.law.charge(bob, CrimeClaimKind::Criminal, state.tick);
+    state.tick += CRIMINAL_TICKS;
+    state.run_law().await;
+    assert!(!said(&drain_packets(&mut rx, SessionId(2)), cannot));
     Ok(())
 }
 
@@ -779,13 +820,11 @@ async fn guards_do_not_answer_in_the_labyrinth() -> Result<(), String> {
     let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
     let bob = spawn_player(&mut state, 2, "Bob", SessionId(2))?;
     let floor1 = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    for _ in 0..uo_ecsr::MURDERER_COUNT {
-        let count = GameCommand::CountMurder {
-            murderer: bob,
-            victim: ann,
-        };
-        state.apply_command(count).map_err(|e| format!("{e:?}"))?;
-    }
+    let count = GameCommand::CountMurder {
+        murderer: bob,
+        victim: ann,
+    };
+    state.apply_command(count).map_err(|e| format!("{e:?}"))?;
     let knows = SocialRelation::KnownMurders(1);
     let ann_knows = state.world.set_social_relation(ann, bob, knows);
     ann_knows.map_err(|e| e.to_string())?;
@@ -805,6 +844,49 @@ async fn guards_do_not_answer_in_the_labyrinth() -> Result<(), String> {
         assert_eq!(state.always_callable(ann, &bobs), guards > 0, "{facet:?}");
         state.call_guards(ann).await;
         assert_eq!(guard_count(&state), guards, "{facet:?}");
+    }
+    Ok(())
+}
+
+/// Shouting on brings no second guard onto somebody who has one, and brings one onto somebody who
+/// got away from it, and onto somebody beside them, but none onto somebody hidden.
+#[tokio::test]
+async fn one_guard_is_enough_until_its_prey_gets_away() -> Result<(), String> {
+    let (mut state, _rx) = law_shard(None, false)?;
+    let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
+    let tile = |tiles| Point3D::new(PLAZA.x + tiles, PLAZA.y, PLAZA.z);
+    let wolf = |at| GameCommand::SpawnCreature {
+        name: "a wolf".to_string(),
+        key: Some(RuleKey::of("wolf")),
+        body: 0x00E1,
+        hue: 0,
+        facet: Facet::Felucca,
+        at,
+        home: at,
+        range: 0,
+        temper: Temper::Aggressive,
+        stats: None,
+    };
+    let first = super::portals::run(&mut state, wolf(tile(1)))?.ok_or("a wolf")?;
+    for (tiles, guards) in [(1, 1), (1, 1), (2, 1), (3, 2), (3, 2)] {
+        let moved = (state.world).set_mobile_position(first, Facet::Felucca, tile(tiles));
+        moved.map_err(|e| e.to_string())?;
+        state.call_guards(ann).await;
+        assert_eq!(guard_count(&state), guards, "the wolf {tiles} tiles off");
+    }
+    let second = super::portals::run(&mut state, wolf(tile(3)))?.ok_or("a second wolf")?;
+    let hide = GameCommand::Hide {
+        mobile: second,
+        stealth_steps: 0,
+    };
+    super::portals::run(&mut state, hide)?;
+    state.call_guards(ann).await;
+    assert_eq!(guard_count(&state), 2, "no guard finds the hidden wolf");
+    let reveal = GameCommand::Reveal { mobile: second };
+    super::portals::run(&mut state, reveal)?;
+    for _ in 0..2 {
+        state.call_guards(ann).await;
+        assert_eq!(guard_count(&state), 3, "one for the second wolf");
     }
     Ok(())
 }
@@ -847,7 +929,7 @@ async fn evidence_presented_inside_labyrinth_is_rejected_and_silent_when_accused
             .await
             .is_err()
     );
-    assert_eq!(state.world.murders(accused), 0);
+    assert!(!state.law.is_charged(accused, state.tick));
 
     // Move witness + officer back to Rafdonia while accused stays inside Floor 1.
     state
@@ -876,7 +958,7 @@ async fn evidence_presented_inside_labyrinth_is_rejected_and_silent_when_accused
             .await
             .is_err()
     );
-    assert_eq!(state.world.murders(accused), 0);
+    assert!(!state.law.is_charged(accused, state.tick));
     assert!(!state.law.is_criminal(accused, state.tick));
     assert!(
         drain_packets(&mut rx, SessionId(2)).is_empty(),
@@ -909,12 +991,10 @@ async fn evidence_presented_inside_labyrinth_is_rejected_and_silent_when_accused
         state.present_evidence(witness, officer, doc_below).await,
         Ok(CrimeClaimKind::Murder)
     );
-    assert_eq!(state.world.murders(accused), 1);
-    assert!(state.law.is_callable(accused, state.tick));
-    assert_eq!(
-        state.notoriety_for(Some(witness), accused),
-        Notoriety::Murderer
-    );
+    assert!(state.law.is_charged(accused, state.tick));
+    let guards_before = guard_count(&state);
+    state.call_guards(witness).await;
+    assert_eq!(guard_count(&state), guards_before + 1);
     Ok(())
 }
 
@@ -1033,12 +1113,9 @@ async fn evidence_offered_in_a_trade_is_refused_with_its_seal_whole() -> Result<
             seal.is_ok_and(|seal| seal.is_some_and(|seal| seal.intact)),
             "in a bag: {in_bag}: the buyer gets it sealed"
         );
-        assert_eq!(state.world.murders(accused), 0, "in a bag: {in_bag}");
+        assert!(!state.law.is_charged(accused, state.tick), "{in_bag}");
         assert!(
-            said(
-                &shown,
-                "You cannot use that while it is offered in a trade."
-            ),
+            said(&shown, "Não dá para usar isso enquanto estiver na troca."),
             "in a bag: {in_bag}: {shown:?}"
         );
 
@@ -1046,7 +1123,7 @@ async fn evidence_offered_in_a_trade_is_refused_with_its_seal_whole() -> Result<
             .handle_trade_action(SessionId(1), own_box, TradeAction::Cancel)
             .await;
         present(&mut state, SessionId(1), document).await;
-        assert_eq!(state.world.murders(accused), 1, "in a bag: {in_bag}");
+        assert!(state.law.is_charged(accused, state.tick), "{in_bag}");
     }
     Ok(())
 }

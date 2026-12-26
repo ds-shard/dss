@@ -2,6 +2,8 @@
 
 * **Status:** Accepted (2026-12-21)
 
+* **Amends:** [RFC-0014](0014-mobiles-in-view.md) §1 e §2 (quem está longe, no escuro, chega como silhueta), [RFC-0016](0016-names-paperdolls-status.md) §2 e §3 (a silhueta não tem nome nem paperdoll)
+
 * **Owner:** `uo-types`, `uo-protocol`, `uo-ecsr`, `uo-world`, `dss-client`
 
 * **Depends on:** RFC-0001 (ECSR), RFC-0004 (projeção cliente/servidor), RFC-0008 (op-log e replay), RFC-0017 (cliente do shard e capacidades), RFC-0018 (mentes e `ObservationDigest`), RFC-0033 (Rafdonia e Labirinto), RFC-0040 (`NarrowPassage` declarativo)
@@ -20,6 +22,7 @@ Este documento fixa três contratos transversais entre servidor (`ds-shard/dss`)
 * **Projeção de rede (capability-gated):** a negociação de capacidade permanece em `0xBF 0x4E54` (bit **8**, `BODY_SCALE`, RFC-0017); as atualizações por móbile trafegam em **`0xBF 0x4E55`** (`BODY_SCALE_SUBCOMMAND`, 11 bytes BE: `serial: 4B`, `scale_pct: 2B`). Clientes clássicos sem o bit continuam funcionando sem alteração.
 * **Cliente (`dss-client`):** escala o corpo do móbile e todos os layers vestíveis a partir do **pivô nos pés**, usando shader *sharp bilinear* em escalas fracionárias.
 * **Regras autoritativas no servidor:** o peso do corpo cresce com o quadrado de `BodyScale` e o ruído (§2), em proporção direta. O alcance corpo a corpo e a `NarrowPassage` (1–2 tiles, RFC-0040) dependem da categoria abaixo. Além do tile vizinho, o golpe só alcança quem está à vista: um braço longo não atravessa parede. Quem cresce dentro de uma passagem estreita continua a andar nela e consegue sair.
+* **Onde há passagens:** quando um ciclo começa e as do 1º andar mudam, o shard marca as novas (`SetNarrowPassages`, código 352, logo depois de `StartLabyrinthCycle`). O gigante que esbarra numa delas lê uma vez que é grande demais para passar. Um mundo salvo no meio de um ciclo por uma versão anterior só as tem a partir do próximo.
 * **Categorias de tamanho (decisão do dono de 2026-12-24: várias; os limites são provisórios):**
 
   | Categoria (`SizeCategory`) | `BodyScale` | Alcance corpo a corpo | Passa por `NarrowPassage` |
@@ -42,11 +45,17 @@ Este documento fixa três contratos transversais entre servidor (`ds-shard/dss`)
 O servidor é a única fonte de verdade do que cada ator (jogador ou mente IA) percebe:
 
 * **Visão dividida:** `Senses` separa Alcance ($R_{\max}$) de Nitidez ($R_{\text{sharp}}$). Entre $R_{\text{sharp}}$ e $R_{\max}$, o servidor projeta **silhuetas mascaradas** — nunca enviando detalhes reais para clientes modificados esconderem ou filtrarem depois.
+  * Provisório (2026-12-25): a nitidez vem da luz que se tem (`crates/uo-world/src/senses.rs`). De dia ela cobre os 18 tiles da visão; à noite, 12; no cinza do miasma, 8, a menos que se esteja protegido dele. Ainda não há `Senses` por raça ou essência.
+  * De uma silhueta vê-se onde está, para onde anda, o corpo, o tamanho, o quanto está ferida e a montaria, tudo em preto. O nome (lê-se "a shape"), a roupa, as armas, a cor da lei e o paperdoll o servidor não manda, nem quem fala quando ela fala.
+  * Cada um sempre reconhece a si mesmo, os do seu grupo e os seus bichos.
+  * Quem só viu a silhueta de quem cometeu um crime não sabe quem foi (RFC-0038 §6). A vítima sabe.
+  * Limite conhecido: o `Serial` da silhueta é o mesmo de sempre, e um cliente modificado liga a silhueta a quem já viu de perto. O corpo de quem morre longe, no escuro, ainda mostra o nome e a roupa.
 * **Audição (`NoiseImpulse`):** acopla marcha (`Sneak`/`Walk`/`Run`), peso carregado e `BodyScale` à propagação acústica.
   * Provisório (2026-12-24): quem anda é ouvido a 4 tiles e quem corre ou salta, a 10. Carga cheia soma até 4. O total é multiplicado por `BodyScale` e não passa de 16. Quem dá passos furtivos não faz barulho, nem um fantasma.
-  * Provisório: o que estiver no caminho (parede, pedra) corta a distância pela metade, até o grafo de aberturas da RFC-0040 dizer quanto cada passagem abafa.
+  * Sem linha reta até quem ouve, o som dá a volta pelo grafo da RFC-0040 §2, e a distância cai para a parte que a passagem deixa: a acústica da sala (`acoustics_permille`), quando os dois estão nela; a do túnel, da porta ou da grade (`sound_transmission_permille`), quando há uma só passagem entre eles; o produto das duas, entre dois túneis que se cruzam ou dão na mesma sala. Mais longe que isso, é rocha, e nada se ouve.
+  * Provisório: uma pilha que fecha a passagem de lado a lado corta pela metade o que ela deixa passar, esteja ou não na linha reta entre os dois. Aberta uma trilha por ela, o som volta a passar inteiro. Onde não há planta (cidades, campo), qualquer obstáculo corta a distância pela metade.
   * Provisório: uma criatura agressiva sem luta que ouve alguém que não vê anda até de onde veio o som, a até 16 tiles do seu território, e ataca quem encontrar (RFC-0020 §5). Ela atende a um som por segundo.
-* **Condições sensoriais anti-tédio (`SensoryCondition`):**
+* **Condições sensoriais anti-tédio (`SensoryCondition`):** `Blinded` e `Deafened` são efeitos muito raros, só de magias ou habilidades de nível alto (decisão do dono, 2026-12-25).
   * `Blinded`: bloqueia projeção visual, mas ativa *pings* acústicos diegéticos.
   * `Deafened`: suprime pacotes de som (`0x54`) e fala acima de `3` tiles, preservando gestos/fala próxima em `≤ 3` tiles.
   * `Dazzled`, `Disoriented` e `Concussed`: degradam temporariamente nitidez, orientação ou estabilidade tática.
@@ -68,8 +77,8 @@ Todas as manobras físicas passam por um único comando logado no op-log (RFC-00
     * Provisório: vale como ataque para a lei (RFC-0027), e a criatura agarrada que não foge nem está em outra luta revida.
   * `Leap`: salto sobre obstáculos ou brechas validado contra `walk Z` e folga vertical.
     * Provisório: 2 ou 3 tiles, a 5 de vigor por tile; montado ou sobrecarregado (RFC-0025 §2), ninguém salta. Um gigante não salta por cima de uma `NarrowPassage`.
-    * Provisório: passa por cima de água, de buraco e do que tem até 10 de altura (cerca, mesa). Parede, janela, porta fechada e quina param o salto, que cai numa superfície a até um passo de altura de onde saiu.
-    * Provisório: vale como um passo para o que há no tile de chegada (portal, teleporte, moongate), e quem salta escondido aparece.
+    * Provisório: passa por cima de água, de buraco e do que tem até 10 de altura (cerca, mesa). Parede, janela e quina param o salto, que cai numa superfície a até um passo de altura de onde saiu.
+    * Provisório: vale como um passo para o que há no tile de chegada (um portal), e quem salta escondido aparece.
   * `Taunt`: redirecionamento de ameaça/postura nos reflexos de combate.
     * Provisório: a criatura provocada, a até 8 tiles e à vista, larga quem estiver atacando e ataca quem a provocou. Custa 10 de vigor e não falha. Quem provoca escondido aparece.
     * Provisório: não funciona com pessoa, morador, guarda, animal domado nem criatura que foge.

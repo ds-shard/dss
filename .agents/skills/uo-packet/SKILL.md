@@ -1,6 +1,6 @@
 ---
 name: uo-packet
-description: Playbook for implementing or modifying a Ultima Online wire packet safely in notatree-uo.
+description: Playbook for implementing or modifying a Ultima Online wire packet safely in dss.
 ---
 
 # Adding or Modifying a UO Packet

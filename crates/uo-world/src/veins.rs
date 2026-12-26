@@ -121,8 +121,8 @@ mod tests {
         for boulder in uo_data::rafdonia::BOULDERS.map(Tile::Static) {
             assert!(island_rock(&rafdonia, Facet::Felucca, boulder));
             assert!(!island_rock(&rafdonia, floor, boulder), "on floor 1");
-            let britannia = ShardConfig::default();
-            assert!(!island_rock(&britannia, Facet::Felucca, boulder));
+            let flat = ShardConfig::default();
+            assert!(!island_rock(&flat, Facet::Felucca, boulder));
         }
         assert!(!island_rock(
             &rafdonia,

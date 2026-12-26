@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use uo_ecsr::{OPINION_MAX, OPINION_MIN, RelationData, RelationKind};
 
+use super::tales::HoldingPayloadJson;
 use super::{collective_role_from_name, collective_role_name};
 use crate::error::DbError;
 
@@ -89,6 +90,9 @@ pub(crate) fn encode_relation_data(
                 absorbed_tick: held.absorbed_tick,
             })?))
         }
+        (RelationKind::Holds, Some(RelationData::Holds(holding))) => Ok(Some(
+            serde_json::to_value(HoldingPayloadJson::from_domain(holding))?,
+        )),
         (k, None) if !k.has_data() => Ok(None),
         (k, None) => Err(DbError::invalid(
             k.as_str(),
@@ -205,6 +209,17 @@ pub(crate) fn decode_relation_data(
             let parsed: KnownMurdersPayloadJson = serde_json::from_value(val)
                 .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
             Ok(Some(RelationData::KnownMurders(parsed.count)))
+        }
+        (RelationKind::Holds, Some(val)) => {
+            if !val.is_object() {
+                return Err(DbError::invalid(
+                    context,
+                    "malformed JSON (expected an object)",
+                ));
+            }
+            let parsed: HoldingPayloadJson = serde_json::from_value(val)
+                .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
+            Ok(Some(RelationData::Holds(parsed.into_domain(context)?)))
         }
         (RelationKind::AbsorbedEssence, Some(val)) => {
             if !val.is_object() {

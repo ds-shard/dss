@@ -9,11 +9,12 @@
 use std::collections::BTreeSet;
 
 use uo_ecsr::{
-    Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, EcsrWorld,
-    EssenceColor, Fact, Hue, MindTier, Name, NarrowPassage, PetOrder, RelationKind, SkillValue,
-    Skills, SnapshotComponent, SocialRelation, Stats, Temper, Weight,
+    Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, EcsrError,
+    EcsrWorld, EssenceColor, Fact, FloorPlan, Hue, MindTier, Name, NarrowPassage, Opening,
+    PetOrder, RelationKind, RuleKey, Said, SkillValue, Skills, SnapshotComponent, SocialRelation,
+    Space, Stance, Stats, TaleKind, Temper, Weight,
 };
-use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
+use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat, TileRect};
 
 /// Small deterministic generator (64-bit LCG); no `rand` dependency, same walk on every run.
 struct Lcg(u64);
@@ -82,7 +83,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(68) {
+    match rng.below(70) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -556,7 +557,14 @@ fn step(
             // (RFC-0033): components and non-fragmenting pairs to prefabs.
             let now = u64::try_from(rng.below(4_000)).unwrap_or(0);
             let species = rng.pick(&["Human", "IronLongsword", "NoSuchPrefab"]);
-            match rng.below(9) {
+            match rng.below(11) {
+                // A rest at an inn: only a tired explorer begins one, logging out pauses it.
+                9 => w.begin_rest(mobile, now).is_ok(),
+                10 => match rng.below(3) {
+                    0 => matches!(w.pause_rest(mobile, now), Ok(true)),
+                    1 => matches!(w.resume_rest(mobile, now), Ok(true)),
+                    _ => w.end_rest(mobile).is_ok(),
+                },
                 7 => w.enlist_explorer(mobile).is_ok(),
                 8 => {
                     let amount = rng.pick(&[0u16, 5, 20]);
@@ -679,7 +687,13 @@ fn step(
             }
         }
         50 => {
-            let ok = w.decay_corpse(item).is_ok();
+            // A corpse decays, or a floor of the Labyrinth starts anew (RFC-0033 §1): one with
+            // nothing loose on it is as it was.
+            let floor = rng.pick(&FACETS);
+            let ok = match rng.below(8) {
+                0 => !w.loose_on(floor).is_empty() && w.clear_floor(floor).is_ok(),
+                _ => w.decay_corpse(item).is_ok(),
+            };
             if ok {
                 items.retain(|s| w.contains(*s));
             }
@@ -703,6 +717,20 @@ fn step(
                     origin.x.saturating_add(w_span),
                     origin.y.saturating_add(h_span),
                 );
+                if rng.below(4) == 0 {
+                    // All those of a facet at once. The same again changes nothing.
+                    let before = w.narrow_passages();
+                    let ok = w.set_narrow_passages(facet, &[passage]).is_ok();
+                    let now = w.narrow_passages();
+                    let gone = |s: &Serial| {
+                        let was = before.iter().any(|(serial, ..)| serial == s);
+                        was && !now.iter().any(|(serial, ..)| serial == s)
+                    };
+                    socials.retain(|s| !gone(s));
+                    let new = now.iter().filter(|new| !before.contains(new));
+                    socials.extend(new.map(|&(serial, ..)| serial));
+                    return ok && now != before;
+                }
                 match w.mark_narrow_passage(facet, passage) {
                     Ok(serial) => {
                         socials.push(serial);
@@ -723,6 +751,40 @@ fn step(
                 }
                 ok
             }
+        }
+        68 => {
+            // A piece in the way is an item like others, but that nobody takes it.
+            let facet = rng.pick(&FACETS);
+            let tiles = [(tile(rng), 0x1352)];
+            match w.raise_barrier("stone_pillar", facet, &tiles) {
+                Ok(raised) => {
+                    items.extend(raised);
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+        69 => {
+            // A floor gets another plan (RFC-0040 §1): a hall and what leads out of it.
+            let facet = rng.pick(&FACETS);
+            let (hall, end) = (tile(rng), tile(rng));
+            let area = TileRect::new(hall.x, hall.y, 20, 20);
+            let sound_permille = rng.pick(&[0u16, 300, 1_000, 1_001]);
+            let corridor = vec![TileRect::new(hall.x, hall.y, end.x, end.y)];
+            let space = Space {
+                area,
+                sound_permille,
+            };
+            let opening = Opening {
+                corridor,
+                sound_permille,
+                flooded: sound_permille == 300,
+            };
+            let plan = FloorPlan {
+                spaces: vec![("hall".to_string(), space)],
+                openings: vec![("tunnel".to_string(), opening)],
+            };
+            w.set_floor_plan(facet, &plan).is_ok()
         }
         67 => {
             // An antidote is used up, and never shortens the last one (RFC-0033 §7).
@@ -1762,6 +1824,34 @@ fn a_tamed_creature_follows_its_master_and_replays() {
 }
 
 #[test]
+fn a_rule_key_is_given_once_and_replays() {
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let at = Point3D::new(30, 30, 0);
+    let goblin = w
+        .spawn_mobile("a goblin", None, Facet::Felucca, at, None)
+        .expect("spawn");
+    let crown = w.spawn_collective("the Crown", "polity").expect("crown");
+    assert_eq!(w.rule_key(goblin), None);
+    let (species, polity) = (RuleKey::of("goblin"), RuleKey::of("crown"));
+    w.set_rule_key(goblin, species.clone()).expect("a key");
+    w.set_rule_key(crown, polity.clone()).expect("a key");
+    w.set_rule_key(goblin, species.clone()).expect("the same");
+    assert_eq!(
+        w.set_rule_key(goblin, polity),
+        Err(EcsrError::HasRuleKey(goblin)),
+        "it never changes"
+    );
+    let snapshot = w.mobile_snapshot(goblin).expect("a mobile");
+    assert_eq!(snapshot.rule_key, Some(species));
+    let replayed = replay(&start, &w.drain_facts());
+    assert_same_world(&w, &replayed, "keys");
+    let restored = EcsrWorld::from_snapshot(&w.snapshot()).expect("restore");
+    assert_same_world(&w, &restored, "restored");
+}
+
+#[test]
 fn a_named_horse_goes_into_a_stable_and_out_and_all_of_it_replays() {
     let mut w = EcsrWorld::new();
     w.set_fact_recording(true);
@@ -2414,6 +2504,16 @@ fn social_minds_mirror_and_documents_replay() {
 
     w.set_trades_with(ann, bob).expect("set trades with");
     check_step(&mut w, &start, &mut facts, "set_trades_with");
+
+    let said = Said {
+        kind: TaleKind::Assault,
+        about: ann,
+        against: bob,
+    };
+    for (teller, hearer, stance) in [(bob, ann, Stance::Swears), (ann, bob, Stance::Denies)] {
+        w.tell(teller, &[hearer], said, stance, 9).expect("tell");
+        check_step(&mut w, &start, &mut facts, "tell");
+    }
 
     w.set_mind(
         ann,

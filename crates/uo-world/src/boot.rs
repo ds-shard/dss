@@ -60,20 +60,9 @@ impl Drop for ShardHandle {
     }
 }
 
-/// Opens the client data of Felucca from a UO install (`map0LegacyMUL.uop` or `map0.mul`,
-/// `staidx0.mul`, `statics0.mul`, `tiledata.mul`).
-///
-/// # Errors
-/// Missing or malformed client files, reported as [`io::ErrorKind::InvalidData`].
-pub fn open_client_data(dir: &Path) -> io::Result<Arc<ClientData>> {
-    ClientData::open(dir, &[Facet::Felucca])
-        .map(Arc::new)
-        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))
-}
-
 /// Opens the tile data of a UO install (`tiledata.mul`) and mounts the island of Rafdonia
-/// grown from `seed` as facet 0 (RFC-0033 §1), in the middle of a sea as big as Felucca so
-/// exports stay readable by clients. The Labyrinth's first floor lies on facet 1, dug from the
+/// grown from `seed` as facet 0 (RFC-0033 §1), in the middle of a sea as big as a
+/// client's map 0, so exports stay readable by clients. The Labyrinth's first floor lies on facet 1, dug from the
 /// same seed (`floor1::map`), and the second on facet 2, grown from it (`wilds::map`).
 /// Returns the client data for
 /// [`ShardConfig::terrain`] and the island for [`ShardConfig::rafdonia`]; new characters belong
@@ -83,8 +72,16 @@ pub fn open_client_data(dir: &Path) -> io::Result<Arc<ClientData>> {
 /// A missing or malformed `tiledata.mul`, or a seed whose layout leaves a district (see [`RafdoniaTerrain::new`]) or a chamber of the first floor cut off, reported as
 /// [`io::ErrorKind::InvalidData`].
 pub fn open_rafdonia(dir: &Path, seed: u64) -> io::Result<(Arc<ClientData>, Arc<RafdoniaTerrain>)> {
+    let data = ClientData::open(dir, &[]).map_err(|err| invalid_data(err.to_string()))?;
+    grow(data, seed)
+}
+
+/// Mounts on `data` the land a shard on Rafdonia plays on, grown from `seed` ([`open_rafdonia`]).
+pub(crate) fn grow(
+    mut data: ClientData,
+    seed: u64,
+) -> io::Result<(Arc<ClientData>, Arc<RafdoniaTerrain>)> {
     let invalid = |err: uo_data::DataError| invalid_data(err.to_string());
-    let mut data = ClientData::open(dir, &[]).map_err(invalid)?;
     let (width, height) = Facet::Felucca.dimensions();
     let island = Arc::new(RafdoniaTerrain::new(seed, width, height).map_err(invalid)?);
     data.mount(Facet::Felucca, island.clone())
@@ -97,7 +94,7 @@ pub fn open_rafdonia(dir: &Path, seed: u64) -> io::Result<(Arc<ClientData>, Arc<
 }
 
 /// Lays the map edits of GUO's world editor, kept in the world project in `dir`, over land just
-/// opened with [`open_client_data`] or [`open_rafdonia`]. Clients need the same land as map
+/// opened with [`open_rafdonia`]. Clients need the same land as map
 /// files. Returns the facets edited and how many 8x8 blocks of each.
 ///
 /// # Errors

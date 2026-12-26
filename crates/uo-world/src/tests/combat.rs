@@ -166,6 +166,7 @@ async fn a_healer_resurrects_a_ghost_nearby() -> Result<(), String> {
     let (facet, spawn) = config.spawn;
     config.npcs = vec![NpcSpawn {
         name: "Hal the healer".to_string(),
+        key: RuleKey::of("hal_the_healer"),
         role: Some(NpcRole::Healer),
         body: 0x0190,
         hue: 0x83EA,
@@ -366,14 +367,14 @@ async fn a_corpse_wears_what_its_mobile_wore() -> Result<(), String> {
     Ok(())
 }
 
-/// RFC-0027: attacking an innocent in Britain makes the attacker a criminal, gray to the
+/// RFC-0027: attacking an innocent in a guarded town makes the attacker a criminal, gray to the
 /// victim; the victim shouts "guards", a guard appears on the attacker and kills it with
 /// one blow, then leaves.
 #[tokio::test]
 async fn guards_called_on_a_criminal_in_town_kill_it_and_leave() -> Result<(), String> {
     let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
     cfg.tick_interval = Duration::from_millis(5);
-    cfg.guarded = GuardedArea::britain();
+    cfg.guarded = vec![town()];
     let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
     let ver = ClientVersion::DEFAULT_CLASSIC_UO;
     let (mut thief, thief_entry) = login_entry(shard.local_addr, "Thief", "pw", ver).await?;

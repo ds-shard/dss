@@ -47,22 +47,22 @@ impl ShardState {
             return false;
         }
         if self.world.dead(own).is_some() {
-            self.tell(session, "You can't do that while dead.").await;
+            self.tell(session, "Os mortos não fazem isso.").await;
             return true;
         }
         if self.world.controlled_by(target) != Some(own) {
-            self.tell(session, "You don't own that mount.").await;
+            self.tell(session, "Essa montaria não é sua.").await;
             return true;
         }
         let Ok(me) = self.world.mobile_snapshot(own) else {
             return true;
         };
         if me.facet != it.facet || me.pos.chebyshev_distance(it.pos) > MOUNT_RANGE {
-            self.tell(session, "That is too far away.").await;
+            self.tell(session, "Isso está longe demais.").await;
             return true;
         }
         if self.world.mount_of(own).is_some() {
-            self.tell(session, "You are already riding.").await;
+            self.tell(session, "Você já está numa montaria.").await;
             return true;
         }
         let viewers = self.sessions_near(&it);
@@ -110,7 +110,7 @@ impl ShardState {
 
     /// Tells `viewers` a rider got off: the mount item goes, and the mount appears.
     pub(crate) async fn show_dismounted(
-        &self,
+        &mut self,
         viewers: &[SessionId],
         item: Serial,
         mount: Option<Serial>,

@@ -17,18 +17,19 @@ use uo_types::{Capabilities, ClientVersion, MoveSequence, Serial};
 
 use crate::accounts::{PasswordCheck, PasswordDigest};
 use crate::config::ShardConfig;
-use crate::creatures::Wander;
+use crate::creatures::{Wander, is_awake};
 use crate::fragment::{Reading, Readings};
 use crate::login_guard::LoginGuard;
-use crate::metrics::ShardMetrics;
+use crate::metrics::{LifeMetrics, ShardMetrics};
 use crate::minds::{
     CalibratedChoiceProvider, MindBudgetConfig, MindDecision, MindProvider, MindScheduler,
     ObservationDigest, RulesProvider,
 };
+use crate::speech::Breath;
+use crate::windows::{Shown, Window};
 use crate::{
-    combat, crafting, doors, essences, filling, food, gains, guards, harvest, healing, inn_temple,
-    knockout, law, live_map, moongates, party, pets, poison, regen, taming, targeting, threat,
-    trade, vendors, weather,
+    combat, crafting, essences, filling, food, gains, guards, harvest, healing, knockout, law,
+    live_map, party, pets, poison, regen, taming, targeting, threat, trade, vendors, weather,
 };
 
 /// How long a relay `auth_id` handed out by `0xA0` may be used for the `0x91` game login.
@@ -111,15 +112,19 @@ pub(crate) struct SessionState {
     pub(crate) capabilities_answered: bool,
     /// The global light level this client was last sent (`0x4F`), once in the world.
     pub(crate) light: Option<u8>,
+    /// What breath its player has left to speak with (`speech.rs`).
+    pub(crate) breath: Breath,
+    /// Those in view this client was last told to draw as shapes (`senses.rs`).
+    pub(crate) shapes: BTreeSet<Serial>,
     /// Whether this client's player stood in the miasma's grey at its last light (RFC-0033 §1).
     pub(crate) grey: bool,
-    /// The region music this client was last sent (`0x6D`); `None` outside a region that has
-    /// music.
-    pub(crate) music: Option<u16>,
-    /// The weather this client was last sent (`0x65`), `None` when it stands under no front.
+    /// The weather this client was last sent (`0x65`), `None` when it stands under no storm.
     pub(crate) weather: Option<weather::Weather>,
-    /// The moongate whose list this client was last sent and has not answered (RFC-0024 §6).
-    pub(crate) moongate: Option<moongates::Gate>,
+    /// Whether this client's player was told it is too big for the narrow passage before it, and
+    /// has not stepped or turned since.
+    pub(crate) told_too_big: bool,
+    /// The windows of the shard's this client has open, as it was last told (RFC-0010 §2).
+    pub(crate) windows: BTreeMap<Window, Shown>,
 }
 
 impl Default for SessionState {
@@ -140,10 +145,12 @@ impl Default for SessionState {
             capabilities: Capabilities::NONE,
             capabilities_answered: false,
             light: None,
+            breath: Breath::default(),
+            shapes: BTreeSet::new(),
             grey: false,
-            music: None,
             weather: None,
-            moongate: None,
+            told_too_big: false,
+            windows: BTreeMap::new(),
         }
     }
 }
@@ -193,6 +200,9 @@ pub(crate) struct ShardState {
     /// Simulation clock: ticks completed since the world was created (RFC-0008 §1). Facts
     /// are logged with the number of the tick they happened in.
     pub(crate) tick: u64,
+    /// The time that went by since the shard started, in ticks: those that ran and those skipped
+    /// after a stall. What a client counts by itself is counted by this, not by [`Self::tick`].
+    pub(crate) elapsed: u64,
     /// Player mobiles spawned for a session, whose facts are not logged.
     pub(crate) session_mobiles: SessionMobiles,
     /// The first tick whose batch could be neither appended nor covered by a checkpoint. While
@@ -268,8 +278,6 @@ pub(crate) struct ShardState {
     pub(crate) executions: knockout::Executions,
     /// Essence active cast wind-ups and cooldowns (RFC-0033 §3.1): planner state, never saved.
     pub(crate) essence_casts: essences::EssenceCasts,
-    /// Rests being taken at inns (RFC-0033 §6.2): planner state, never saved.
-    pub(crate) rests: inn_temple::Rests,
     /// What each vendor has left, by its place in `config.npcs` (RFC-0026 §4): never saved.
     pub(crate) vendor_stock: BTreeMap<usize, vendors::Stock>,
     /// The tick at which the spawner next tops the creature rules up.
@@ -282,8 +290,6 @@ pub(crate) struct ShardState {
     pub(crate) next_light_check: u64,
     /// The tick at which the shard next looks at every player's weather (RFC-0024 §3).
     pub(crate) next_weather_check: u64,
-    /// Which doors stand open (RFC-0024 §4); never saved.
-    pub(crate) doors: doors::OpenDoors,
     /// What the shard measures about itself (RFC-0022). Write-only: the simulation never
     /// reads it.
     pub(crate) metrics: ShardMetrics,
@@ -382,6 +388,7 @@ impl ShardState {
             serial_to_session: BTreeMap::new(),
             commands_tx,
             tick,
+            elapsed: 0,
             session_mobiles: SessionMobiles::default(),
             lost_since: None,
             pending: Vec::new(),
@@ -418,14 +425,12 @@ impl ShardState {
             parties: party::Parties::default(),
             executions: knockout::Executions::default(),
             essence_casts: essences::EssenceCasts::default(),
-            rests: inn_temple::Rests::default(),
             vendor_stock: BTreeMap::new(),
             next_spawn_check: 0,
             next_item_check: 0,
             next_tester_box_check: 0,
             next_light_check: 0,
             next_weather_check: 0,
-            doors: doors::OpenDoors::default(),
             metrics,
             mind_scheduler: MindScheduler::new(),
             mind_provider: ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(
@@ -438,13 +443,35 @@ impl ShardState {
 
     /// A snapshot of the metrics with the gauges set from the world as it is now.
     pub(crate) fn metrics_snapshot(&mut self) -> ShardMetrics {
+        let life = self.life();
         self.metrics.set_gauges(
             self.tick,
             self.sessions.len(),
             self.serial_to_session.len(),
             self.world.census(),
+            life,
         );
         self.metrics.clone()
+    }
+
+    /// Who is up and fighting now.
+    fn life(&self) -> LifeMetrics {
+        let world = &self.world;
+        let players = &self.serial_to_session;
+        let mut life = LifeMetrics::default();
+        for (creature, _) in world.creatures() {
+            let at = world.mobile_snapshot(creature);
+            let awake = at.is_ok_and(|at| is_awake(world, players, at.facet, at.pos));
+            life.creatures_awake += u64::from(awake);
+        }
+        for (fighter, _) in world.combatants() {
+            life.creatures_fighting += u64::from(world.creature(fighter).is_some());
+            let up = players.contains_key(&fighter) && world.downed(fighter).is_none();
+            life.players_fighting += u64::from(up);
+        }
+        let down = world.downed_mobiles().into_iter();
+        life.players_down = down.map(|one| u64::from(players.contains_key(&one))).sum();
+        life
     }
 }
 

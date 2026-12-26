@@ -40,18 +40,23 @@ impl ShardState {
                 && let Some(&session) = self.serial_to_session.get(&mobile)
             {
                 let after = self.world.skills_of(mobile).unwrap_or_default();
-                let moved = after
-                    .iter()
-                    .chain(before.iter())
-                    .map(|(id, _)| id)
-                    .collect::<std::collections::BTreeSet<_>>();
-                for id in moved {
-                    let now = after.get(id);
-                    if before.get(id) != now
-                        && let Some(entry) = skill_entry(id, now, gains::effective_in(&after, id))
-                    {
-                        self.send_packet(session, ServerPacket::SkillUpdate { skill: entry })
-                            .await;
+                if self.session_has_skills_ext(session) {
+                    self.send_skills_ext_delta(session, &before, &after).await;
+                } else {
+                    let moved = after
+                        .iter()
+                        .chain(before.iter())
+                        .map(|(id, _)| id)
+                        .collect::<std::collections::BTreeSet<_>>();
+                    for id in moved {
+                        let now = after.get(id);
+                        if before.get(id) != now
+                            && let Some(entry) =
+                                skill_entry(id, now, gains::effective_in(&after, id))
+                        {
+                            self.send_packet(session, ServerPacket::SkillUpdate { skill: entry })
+                                .await;
+                        }
                     }
                 }
             }
@@ -92,17 +97,19 @@ impl ShardState {
                     GameCommand::DecaySkill { skill, .. } => skill,
                     _ => continue,
                 };
+                let before = self.world.skills_of(mobile).unwrap_or_default();
                 if self.apply_command(command).is_ok()
                     && let Some(&session) = self.serial_to_session.get(&mobile)
-                    && let Ok(skills) = self.world.skills_of(mobile)
-                    && let Some(entry) = skill_entry(
-                        skill,
-                        skills.get(skill),
-                        gains::effective_in(&skills, skill),
-                    )
+                    && let Ok(after) = self.world.skills_of(mobile)
                 {
-                    self.send_packet(session, ServerPacket::SkillUpdate { skill: entry })
-                        .await;
+                    if self.session_has_skills_ext(session) {
+                        self.send_skills_ext_delta(session, &before, &after).await;
+                    } else if let Some(entry) =
+                        skill_entry(skill, after.get(skill), gains::effective_in(&after, skill))
+                    {
+                        self.send_packet(session, ServerPacket::SkillUpdate { skill: entry })
+                            .await;
+                    }
                 }
             }
         }
@@ -129,6 +136,10 @@ impl ShardState {
         }
         if request != StatusRequest::Skills || serial != own {
             debug!(?session, ?request, %serial, "0x34 status request ignored");
+            return;
+        }
+        if self.session_has_skills_ext(session) {
+            self.send_skills_ext_snapshot(session, own).await;
             return;
         }
         let Ok(skills) = self.world.skills_of(own) else {
@@ -199,7 +210,7 @@ impl ShardState {
             };
             ServerPacket::MobileStatus {
                 serial: target,
-                name: seen.name,
+                name: self.name_to(own, &seen),
                 hits,
                 hits_max,
                 can_rename: self.world.controlled_by(target) == Some(own),
@@ -221,7 +232,7 @@ impl ShardState {
                 .map(|name| (self.world.item_graphic(serial).unwrap_or(0), name))
         } else {
             self.visible_to(session, serial)
-                .map(|(_, seen)| (seen.body, seen.name))
+                .map(|(own, seen)| (seen.body, self.name_to(own, &seen)))
         };
         let Some((graphic, name)) = seen else {
             debug!(?session, %serial, "0x09 click on nothing in view ignored");
@@ -233,9 +244,7 @@ impl ShardState {
                 serial,
                 graphic,
                 msg_type: LABEL_MESSAGE,
-                hue: notoriety_hue(
-                    self.notoriety_for(self.session_to_serial.get(&session).copied(), serial),
-                ),
+                hue: notoriety_hue(self.notoriety_made_out(session, serial)),
                 font: 3,
                 lang: "ENU".to_string(),
                 name: name.clone(),
@@ -288,13 +297,26 @@ impl ShardState {
         let Some(&mobile) = self.session_to_serial.get(&session) else {
             return;
         };
-        // The window names the classic skills; each stands for a catalog skill (RFC-0046).
-        let Some(skill) = u8::try_from(skill).ok().and_then(skill_ids::from_legacy) else {
-            warn!(
-                ?session,
-                skill, "0x3A lock change for an unknown skill ignored"
-            );
-            return;
+        let has_ext = self.session_has_skills_ext(session);
+        let skill = if has_ext {
+            if SkillCatalog::embedded().get(skill).is_none() {
+                warn!(
+                    ?session,
+                    skill, "0x3A lock change for an unknown skill ignored"
+                );
+                return;
+            }
+            skill
+        } else {
+            // The window names the classic skills; each stands for a catalog skill (RFC-0046).
+            let Some(skill) = u8::try_from(skill).ok().and_then(skill_ids::from_legacy) else {
+                warn!(
+                    ?session,
+                    skill, "0x3A lock change for an unknown skill ignored"
+                );
+                return;
+            };
+            skill
         };
         if self
             .apply_command(GameCommand::SetSkillLock {
@@ -304,6 +326,10 @@ impl ShardState {
             })
             .is_err()
         {
+            return;
+        }
+        if has_ext {
+            self.send_skills_ext_entry(session, mobile, skill).await;
             return;
         }
         let Ok(skills) = self.world.skills_of(mobile) else {

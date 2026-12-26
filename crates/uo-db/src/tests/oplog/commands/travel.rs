@@ -1,4 +1,4 @@
-//! Op-log cases: Teleporters and moongates.
+//! Op-log cases: moves to another place at once.
 
 use uo_ecsr::GameCommand;
 use uo_types::Serial;

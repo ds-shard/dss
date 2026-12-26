@@ -8,6 +8,7 @@ pub mod components;
 pub mod fact;
 pub mod snapshot;
 pub mod spatial;
+pub mod tales;
 pub mod visibility;
 pub mod world;
 
@@ -21,22 +22,23 @@ pub use command::{
 };
 pub use components::{
     AMBIENT_TEMPERATURE_C, AbsorbedEssence, AlliedWith, Amount, AuthoritySeal, BLUE_CLOSES_TICKS,
-    BackedBy, Body, BodyScale, ChronicleEntry, ClaimRecord, Collective, CollectiveMember,
-    CollectiveRole, CollectiveTag, ContainedIn, ControlledBy, Creature, CreatureStats, Crisis,
-    CrisisStage, CrisisTag, CycleEntry, DESCENT_OPENS_TICKS, DOWNED_TICKS, DamageRange, Dead,
-    Downed, ESSENCE_TAMING_MAX, EXECUTE_COOLDOWN_TICKS, EntangledWith, Epitaph, EquipSlot,
-    EquippedBy, EssenceColor, EssenceDrop, EssenceProps, ExecuteCooldown, ExplorerProgress,
-    FIXED_WEIGHT, FLOOR1_EXPULSION_TICKS, FLOOR2_EXPULSION_TICKS, Facing, FirstKill, FloorRule,
-    FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, GrappledBy, HUNGER_MAX, HeldBy, Hidden, HostileTo,
-    Hue, Hunger, InFacet, IssuedBy, ItemTag, KNOCKOUT_CHARGES_DEFAULT, KnownMurders, Knows,
-    LabyrinthCycle, LiftOrigin, MATERIAL_SCALE_MAX, MURDERER_COUNT, MagicStone, MarkKind,
-    MaterialProps, MaterialState, MemberOf, MiasmaProtection, Mind, MindTier, MirrorPhase,
-    MirrorSpirit, MobileTag, Murders, Name, NarrowPassage, OPINION_MAX, OPINION_MIN, Opinion, Owes,
-    POISON_LEVEL_MAX, Permadead, PetOrder, PlayerCharacter, Poisoned, PortalGate, PortalKind,
-    Position, RED_CLOSES_TICKS, RED_OPENS_TICKS, REPAIR_PER_STONE, RiddenBy, SerialComponent,
-    SkillValue, Skills, SpeciesKills, StabledBy, StatLocks, Stats, StimulusKind, Targeting, Temper,
-    TerrainMark, TradesWith, Vitals, WarMode, Weight, WildName, grade_rank, mount_item, repair_fee,
-    soul_power_for_level, temple_fee, xp_for_level,
+    BackedBy, Barrier, Body, BodyScale, ChronicleEntry, ClaimRecord, Collective, CollectiveMember,
+    CollectiveRole, CollectiveTag, ConnectedVia, ContainedIn, ControlledBy, Creature,
+    CreatureStats, Crisis, CrisisStage, CrisisTag, CycleEntry, DESCENT_OPENS_TICKS, DOWNED_TICKS,
+    DamageRange, Dead, Downed, ESSENCE_TAMING_MAX, EXECUTE_COOLDOWN_TICKS, EntangledWith, Epitaph,
+    EquipSlot, EquippedBy, EssenceColor, EssenceDrop, EssenceProps, ExecuteCooldown,
+    ExplorerProgress, FIXED_WEIGHT, FLOOR1_EXPULSION_TICKS, FLOOR2_EXPULSION_TICKS, Facing,
+    FirstKill, FloorPlan, FloorRule, FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, GrappledBy,
+    HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet, InnRest, IssuedBy, ItemTag,
+    KNOCKOUT_CHARGES_DEFAULT, KnownMurders, Knows, LabyrinthCycle, LiftOrigin, MATERIAL_SCALE_MAX,
+    MagicStone, MarkKind, MaterialProps, MaterialState, MemberOf, MiasmaProtection, Mind, MindTier,
+    MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, NarrowPassage, OPINION_MAX, OPINION_MIN,
+    Opening, Opinion, Owes, POISON_LEVEL_MAX, Permadead, PetOrder, PlayerCharacter, Poisoned,
+    PortalGate, PortalKind, Position, RED_CLOSES_TICKS, RED_OPENS_TICKS, REPAIR_PER_STONE,
+    RiddenBy, RuleKey, SerialComponent, SkillValue, Skills, Space, SpeciesKills, StabledBy,
+    StatLocks, Stats, StimulusKind, Targeting, Temper, TerrainMark, TradesWith, Vitals, WarMode,
+    Weight, WildName, grade_rank, mount_item, repair_fee, soul_power_for_level, temple_fee,
+    xp_for_level,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{
@@ -44,6 +46,9 @@ pub use snapshot::{
     SerialCursors, SnapshotComponent, SnapshotEntity, SnapshotRelation, WorldSnapshot,
 };
 pub use spatial::{CELL_SIZE, GridCell, GridEntry, GridKind, SpatialGrid};
+pub use tales::{
+    About, Against, CONVICTION, Holding, MAX_VOICES, Said, Stance, Tale, TaleKind, Word, Words,
+};
 pub use visibility::{ViewDiff, VisibilityTracker};
 pub use world::{
     BASE_MOBILE_WEIGHT, BLUE_PORTAL_HUE, CORPSE_GRAPHIC, CORPSE_NAME_PREFIX, ClaimControl,

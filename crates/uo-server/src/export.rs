@@ -8,25 +8,24 @@
 //! the client shows them only to a shard that sets bit `0x8000` of the character list flags
 //! (`0xA9`), and this one does not.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use uo_types::{Facet, Point3D};
-use uo_world::{lay_map_edits, open_client_data, open_rafdonia};
+use uo_world::{lay_map_edits, open_rafdonia};
 
 /// The list of replaced files, `name=path` a line, that both clients take as `files_override`.
 pub(crate) const OVERRIDE_FILE: &str = "files_override.txt";
 
 /// The land the shard is set to run on.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Land<'a> {
     /// The client install the shard reads.
     pub(crate) data_dir: Option<&'a Path>,
-    /// The seed of Rafdonia, when it is facet 0.
-    pub(crate) rafdonia_seed: Option<u64>,
+    /// The seed of Rafdonia.
+    pub(crate) rafdonia_seed: u64,
     /// The world project laid over the land.
     pub(crate) map_edits: Option<&'a Path>,
 }
@@ -38,8 +37,8 @@ struct Exported {
     files: Vec<PathBuf>,
     /// The [`OVERRIDE_FILE`] that names them.
     overrides: PathBuf,
-    /// Where new characters are born, when that is on Rafdonia.
-    plaza: Option<Point3D>,
+    /// Where new characters are born.
+    plaza: Point3D,
 }
 
 /// Runs the mode and prints what it wrote, or why it wrote nothing.
@@ -57,57 +56,30 @@ pub(crate) fn run(dir: &Path, land: &Land<'_>) -> ExitCode {
     }
     println!("wrote {}", exported.overrides.display());
     println!("Give the last one to the client as its files_override.");
-    if let Some(plaza) = exported.plaza {
-        println!("Characters are born at ({}, {}).", plaza.x, plaza.y);
-    }
+    let plaza = exported.plaza;
+    println!("Characters are born at ({}, {}).", plaza.x, plaza.y);
     ExitCode::SUCCESS
 }
 
-/// Writes the files of every facet whose land is not the client's own into `dir`, made when
-/// missing, and the [`OVERRIDE_FILE`] that names them: facets 0 to 2 when they are Rafdonia and
-/// the Labyrinth's floors, and the ones the map edits change. The client install the shard reads
-/// is never written into.
+/// Writes the files of every facet with land into `dir`, made when missing, and the
+/// [`OVERRIDE_FILE`] that names them: facets 0 to 2, Rafdonia and the Labyrinth's floors, as the
+/// map edits leave them. The client install the shard reads is never written into.
 fn export_maps(dir: &Path, land: &Land<'_>) -> Result<Exported, String> {
-    if land.rafdonia_seed.is_none() && land.map_edits.is_none() {
-        return Err(
-            "nothing to write: the shard grows no land without rafdonia_seed (or --rafdonia \
-             <seed>) and changes none without map_edits (or --map-edits <dir>), and clients \
-             have every other map"
-                .to_string(),
-        );
-    }
     let data_dir = land
         .data_dir
         .ok_or("the land needs data_dir (or --data-dir <path>)")?;
     let dir = target(dir, data_dir)?;
 
     let text = |err: io::Error| err.to_string();
-    let mut origin = Vec::new();
-    let (mut terrain, plaza) = match land.rafdonia_seed {
-        Some(seed) => {
-            origin.push(format!("Rafdonia grown from seed {seed}"));
-            let (terrain, island) = open_rafdonia(data_dir, seed).map_err(text)?;
-            (terrain, Some(island.plaza()))
-        }
-        None => (open_client_data(data_dir).map_err(text)?, None),
-    };
-    let mut facets = BTreeSet::new();
-    if plaza.is_some() {
-        // The island and the Labyrinth's floors.
-        let grown = [Facet::Felucca, Facet::Trammel, Facet::Ilshenar];
-        facets.extend(grown.map(Facet::id));
-    }
+    let seed = land.rafdonia_seed;
+    let mut origin = vec![format!("Rafdonia grown from seed {seed}")];
+    let (mut terrain, island) = open_rafdonia(data_dir, seed).map_err(text)?;
+    // The island and the Labyrinth's floors.
+    let grown = [Facet::Felucca, Facet::Trammel, Facet::Ilshenar];
     if let Some(project) = land.map_edits {
         let edited = lay_map_edits(&mut terrain, project).map_err(text)?;
         let blocks: usize = edited.iter().map(|(_, blocks)| blocks).sum();
         origin.push(format!("{blocks} blocks edited by hand"));
-        facets.extend(edited.iter().map(|(facet, _)| facet.id()));
-        if facets.is_empty() {
-            return Err(format!(
-                "nothing to write: {} edits no block",
-                project.display()
-            ));
-        }
     }
 
     let failed = |what: &Path, err: io::Error| format!("cannot write {}: {err}", what.display());
@@ -119,7 +91,7 @@ fn export_maps(dir: &Path, land: &Land<'_>) -> Result<Exported, String> {
         _ => {}
     }
     let mut files = Vec::new();
-    for facet in facets.into_iter().filter_map(Facet::from_id) {
+    for facet in grown {
         let written = terrain
             .export_client_files(facet, &dir)
             .map_err(|err| err.to_string())?;
@@ -135,7 +107,7 @@ fn export_maps(dir: &Path, land: &Land<'_>) -> Result<Exported, String> {
     Ok(Exported {
         files,
         overrides,
-        plaza,
+        plaza: island.plaza(),
     })
 }
 
@@ -294,7 +266,7 @@ mod tests {
     fn rafdonia(install: &Path) -> Land<'_> {
         Land {
             data_dir: Some(install),
-            rafdonia_seed: Some(SEED),
+            rafdonia_seed: SEED,
             map_edits: None,
         }
     }
@@ -367,7 +339,7 @@ mod tests {
         assert!(listed.iter().map(|(_, path)| path).eq(&exported.files));
 
         let (shard, island) = open_rafdonia(&install, SEED).map_err(text)?;
-        assert_eq!(exported.plaza, Some(island.plaza()));
+        assert_eq!(exported.plaza, island.plaza());
         let client = scratch.client(&overrides)?;
 
         let (west, north, east, south) = island.plaza_bounds();
@@ -529,14 +501,14 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_written_without_land_to_grow_or_into_a_client_install() -> Result<(), String> {
+    fn nothing_is_written_without_tile_data_or_into_a_client_install() -> Result<(), String> {
         let scratch = Scratch::new("export-refused")?;
         let install = scratch.install();
         let maps = scratch.0.join("maps");
-        let refused = |dir: &Path, data_dir: Option<&Path>, seed: Option<u64>, why: &str| {
+        let refused = |dir: &Path, data_dir: Option<&Path>, why: &str| {
             let land = Land {
                 data_dir,
-                rafdonia_seed: seed,
+                rafdonia_seed: SEED,
                 map_edits: None,
             };
             match export_maps(dir, &land) {
@@ -545,15 +517,9 @@ mod tests {
                 Err(err) => Err(format!("expected '{why}' for {}: {err}", dir.display())),
             }
         };
-        refused(&maps, Some(&install), None, "nothing to write")?;
-        refused(&maps, None, Some(SEED), "needs data_dir")?;
+        refused(&maps, None, "needs data_dir")?;
         // No client data there: refused before the folder is made.
-        refused(
-            &maps,
-            Some(&scratch.0.join("gone")),
-            Some(SEED),
-            "tiledata.mul",
-        )?;
+        refused(&maps, Some(&scratch.0.join("gone")), "tiledata.mul")?;
 
         // The install itself, a folder in it, and the ways round: links, and '..'.
         let link = scratch.0.join("link");
@@ -567,8 +533,8 @@ mod tests {
             scratch.0.join("new/../install/maps"),
             scratch.0.join("new/../link/maps"),
         ] {
-            refused(&dir, Some(&install), Some(SEED), inside)?;
-            refused(&dir, Some(&link), Some(SEED), inside)?;
+            refused(&dir, Some(&install), inside)?;
+            refused(&dir, Some(&link), inside)?;
         }
         // Installs that are not the shard's, in either spelling the loader takes.
         let others = [("lower", "tiledata.mul"), ("mixed", "TileData.mul")];
@@ -576,16 +542,16 @@ mod tests {
             let other = scratch.0.join(dir);
             fs::create_dir(&other).map_err(text)?;
             fs::write(other.join(tiledata), []).map_err(text)?;
-            refused(&other, Some(&install), Some(SEED), "holds a client install")?;
+            refused(&other, Some(&install), "holds a client install")?;
         }
         // What cannot be listed may be an install.
         let unlisted = scratch.0.join("file");
         fs::write(&unlisted, []).map_err(text)?;
-        refused(&unlisted, Some(&install), Some(SEED), "cannot list")?;
+        refused(&unlisted, Some(&install), "cannot list")?;
 
         for odd in ["seed=24301", "two\nlines"] {
             let dir = scratch.0.join(odd).join("maps");
-            refused(&dir, Some(&install), Some(SEED), "clients cannot read")?;
+            refused(&dir, Some(&install), "clients cannot read")?;
         }
 
         let mut left: Vec<_> = fs::read_dir(&scratch.0)

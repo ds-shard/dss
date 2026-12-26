@@ -25,6 +25,7 @@ fn animal(state: &mut ShardState, name: &str, body: u16) -> Result<Serial, Strin
     let (facet, at) = state.config.spawn;
     let spawn = GameCommand::SpawnCreature {
         name: name.to_string(),
+        key: Some(key_of(name)),
         body,
         hue: 0,
         facet,
@@ -42,6 +43,7 @@ async fn yard() -> Result<Yard, String> {
     let (facet, at) = state.config.spawn;
     state.config.npcs = vec![NpcSpawn {
         name: "Hugo the stablemaster".to_string(),
+        key: RuleKey::of("hugo_the_stablemaster"),
         role: Some(NpcRole::Stablemaster),
         body: 0x0190,
         hue: 0x83EA,
@@ -104,7 +106,7 @@ impl Yard {
     /// What Ann's client is sent when she says `text` by the stablemaster.
     async fn says(&mut self, text: &str) -> Vec<ServerPacket> {
         sent(&mut self.rx);
-        self.state.hear_stablemaster(ANN, self.ann, text).await;
+        self.state.hear(self.ann, text).await;
         to(ANN, &sent(&mut self.rx))
     }
 
@@ -345,6 +347,14 @@ async fn a_pet_is_claimed_only_where_it_was_left() -> Result<(), String> {
     assert_eq!(texts(&yard.says("claim pack horse").await), [whereabouts]);
     let other = "I keep no animal of thine by that name.";
     assert_eq!(texts(&yard.says("claim Dusk").await), [other]);
+    assert_eq!(texts(&yard.says("vou buscar água").await), [other]);
+    for hers in [
+        "quero buscar meus animais",
+        "buscar a pack horse",
+        "Buscar!",
+    ] {
+        assert_eq!(texts(&yard.says(hers).await), [whereabouts], "{hers}");
+    }
     assert!(yard.state.world.stabled_by(horse).is_some());
 
     // What she leaves with Greta comes back there, and Hugo still has the horse.

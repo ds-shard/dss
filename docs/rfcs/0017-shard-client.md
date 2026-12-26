@@ -32,7 +32,7 @@ The protocol and asset details of anima-client, UOTerm and UOMapWeaver were read
 
 ### 1. Two tracks, one protocol
 
-| | Track A: `notatree-cuo` | Track B: `notatree-client` |
+| | Track A: the ClassicUO fork | Track B: the Rust client |
 | :--- | :--- | :--- |
 | Language | C# / FNA (ClassicUO via Navrey) | Rust |
 | Purpose | A playable shard client soon, with raised limits and the rich UI tier | The long-term client: shares the server's codec, runs headless for agents and tests, GPUI for windows. Scope is the client machinery and the classic assets, not OSI's game systems (§9) |
@@ -43,7 +43,7 @@ Both tracks speak the same wire protocol and announce the same capability bits (
 
 > Amended by [RFC-0036](0036-clients-served.md) §4: vanilla ClassicUO and its forks, such as TazUO, stay playable at the vanilla limits; CrossUO is no longer kept so.
 
-> Amended by [RFC-0042](0042-the-only-client-is-dss-client.md): neither track is the shard's client. It is `dss-client`, which is GUO with the shard's features and takes over from `notatree-cuo`; track B stays an idea, and no vanilla client is kept playable.
+> Amended by [RFC-0042](0042-the-only-client-is-dss-client.md): neither track is the shard's client. It is `dss-client`, which is GUO with the shard's features and takes over from track A; track B stays an idea, and no vanilla client is kept playable.
 
 ### 2. Limits the shard raises
 
@@ -58,7 +58,7 @@ Each raised limit is a capability bit. Without the bit, the server clamps to the
 | Character slots | 5 (`CHARACTER_SLOTS`); vanilla clients show up to 7 | Server-declared | Up to 7 needs no bit: `0xA9` already carries the count. More than 7 needs the selection screen relaid, behind `slots_ext` |
 | Names and labels | 30-byte name fields, Latin-1 in `0x11` and `0x88` | Unicode names | New packets inside the capability family; old packets keep the 30-byte form |
 | Graphic, body and hue ids | `u16` on the wire | Unchanged for now | Raising them touches every item and mobile packet; deferred until art needs it (open question) |
-| Packet size | 64 KiB | Unchanged | UI trees and patches are split into chunks instead |
+| Packet size | 64 KiB | Unchanged | A window too big for one packet goes in several (RFC-0010 §2) |
 
 **Mixed view ranges.** RFC-0014 keeps seeing mutual: the shard never shows A to B without showing B to A. That rule stays. When two sessions have different ranges, the pair uses the smaller one, so a player at 32 and a player at 18 see each other at 18 tiles or less. A wider range then never shows one player something the other cannot see back; the extra tiles show terrain, items and mobiles that are not sessions with a shorter range. The arrival and departure code keeps one range check per pair, now with `min(range_a, range_b)` in place of `DEFAULT_AOI_RANGE`.
 
@@ -68,10 +68,10 @@ RFC-0010 §2 introduced a capability bitset sent after `0x91`. This RFC names th
 
 | Bit | Name | Meaning |
 | :--- | :--- | :--- |
-| 0 | `ui_tree` | Renders the rich UI tier |
+| 0 | `ui_tree` | Renders the windows the shard sends in `0xBF` `0x4E58` and answers in `0x4E59` (RFC-0010 §2) |
 | 1 | `map_defs` | Accepts `0x10` server map definitions |
 | 2 | `patches` | Fetches content-addressed client-data patches |
-| 3 | `skills_ext` | Accepts skill ids ≥ 58 from the skills patch |
+| 3 | `skills_ext` | Accepts the extended 2-layer skills catalog and progressive-discovery state/deltas via `0xBF 0x4E57` ([RFC-0046](0046-original-skills-catalog.md) Phase C) |
 | 4 | `view_ext` | Accepts a view range above 18 |
 | 5 | `unicode_names` | Accepts the Unicode name packets |
 | 6 | `agent_surface` | Exposes state and commands to a local agent (§5) |
