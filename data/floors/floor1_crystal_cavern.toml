@@ -328,7 +328,7 @@ acoustics_permille = 700
 base_miasma = 10
 
 # ---------------------------------------------------------------------------
-# Semantic Openings / Boundaries (IfcWall / IfcDoor equivalent)
+# Semantic Openings: the ways between chambers, and what may bar them (RFC-0040 §1)
 # Width <= 2 marks a NarrowPassage restricting BodyScale > 135% (RFC-0041).
 # ---------------------------------------------------------------------------
 
