@@ -42,7 +42,7 @@ impl CommandRules<'_> {
         let (facet, pos) = self.spawn;
         let z = self
             .terrain
-            .and_then(|terrain| terrain.top_z(facet, pos.x, pos.y).ok().flatten())
+            .and_then(|terrain| terrain.rest_z(facet, pos.x, pos.y, pos.z).ok().flatten())
             .unwrap_or(pos.z);
         (facet, Point3D::new(pos.x, pos.y, z))
     }
