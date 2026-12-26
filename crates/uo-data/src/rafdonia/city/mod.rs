@@ -1,0 +1,407 @@
+//! The city inside the walls (RFC-0040 §4): streets, houses, shops, public buildings, squares
+//! and gardens, grown from the island's seed and `data/rafdonia/city.toml`.
+//!
+//! A district is laid out whole, the first time anything asks for one of its blocks, and kept:
+//! a block is then cut out of it. So the city costs nothing to a program that never looks inside
+//! the walls, and the same block comes out in whatever order blocks are asked for.
+
+mod art;
+mod building;
+mod canvas;
+mod layout;
+mod manifest;
+mod outdoors;
+#[cfg(test)]
+mod tests;
+
+use std::sync::{Arc, OnceLock};
+
+use crate::error::DataError;
+use crate::procgen::hash;
+use crate::statics::StaticTile;
+
+pub(crate) use self::art::{is_underfoot, piece as city_piece};
+pub use self::building::{BuildingKind, Fixture};
+use self::canvas::{Area, Canvas, Ground, Piece, Tile};
+use self::layout::{Plan, Site};
+use self::manifest::{CityManifest, Program};
+use super::core::{Core, SIDE};
+use super::{DISTRICT_COUNT, PLAZA_HALF, Zone, palette};
+
+/// Block side of the core.
+const BLOCK: i32 = 8;
+
+const SALT_PEOPLE: u64 = 0x1F1D_36F1_A54F_F53A;
+
+/// Whoever serves in a building.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keeper {
+    /// Their name.
+    pub name: String,
+    /// Whether the manifest lists them among the women.
+    pub woman: bool,
+}
+
+/// A building of the city, in facet tiles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Building {
+    /// What it is.
+    pub kind: BuildingKind,
+    /// What its sign says; `None` for a home.
+    pub name: Option<String>,
+    /// Who serves there; `None` for a home.
+    pub keeper: Option<Keeper>,
+    /// The district it stands in.
+    pub district: u8,
+    /// West, north, east and south of its walls, inclusive.
+    pub bounds: (u16, u16, u16, u16),
+    /// Its storeys.
+    pub storeys: u8,
+    /// The tile just outside its door.
+    pub door: (u16, u16),
+    /// Where whoever serves there stands.
+    pub post: Option<(u16, u16)>,
+    /// Where its sign hangs, and the graphic of the sign.
+    pub sign: Option<((u16, u16), u16)>,
+    /// What the shard has to stand in it, on tiles kept clear for them.
+    pub fixtures: Vec<(Fixture, (u16, u16))>,
+}
+
+/// What an open place of the city is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PlaceKind {
+    /// The square in the middle of a district.
+    Square,
+    /// A garden.
+    Garden,
+    /// A market.
+    Market,
+    /// A yard.
+    Yard,
+    /// Beds of vegetables.
+    Allotment,
+    /// A graveyard.
+    Graveyard,
+}
+
+/// An open place of the city, in facet tiles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// What it is.
+    pub kind: PlaceKind,
+    /// Its name, when it has one.
+    pub name: Option<String>,
+    /// The district it lies in.
+    pub district: u8,
+    /// West, north, east and south, inclusive.
+    pub bounds: (u16, u16, u16, u16),
+}
+
+/// The city of one seed.
+#[derive(Debug, Clone)]
+pub(super) struct City {
+    seed: u64,
+    /// Facet tile of core `(0, 0)`.
+    origin: (i32, i32),
+    manifest: Arc<CityManifest>,
+    drawn: Arc<Drawn>,
+}
+
+/// What has been laid out so far.
+#[derive(Debug, Default)]
+struct Drawn {
+    /// District of every tile of the core, 0 where none has land or a deck covers it.
+    land: OnceLock<Vec<u8>>,
+    districts: [OnceLock<District>; DISTRICT_COUNT],
+    buildings: OnceLock<Vec<Building>>,
+    places: OnceLock<Vec<Place>>,
+}
+
+/// A district laid out, ready to have blocks cut out of it.
+#[derive(Debug)]
+struct District {
+    plan: Plan,
+    /// The first piece of each block of the canvas, column-major; one more at the end.
+    blocks: Vec<u32>,
+    /// West and north of the canvas, and its size, in blocks of the core.
+    corner: (i32, i32),
+    size: (i32, i32),
+}
+
+/// What the city needs to know of the land it stands on.
+pub(super) struct Land<'a> {
+    pub(super) core: &'a Core,
+    /// Decks in core tiles: west, north, east, south.
+    pub(super) decks: Vec<(i32, i32, i32, i32)>,
+}
+
+impl City {
+    pub(super) fn new(seed: u64, origin: (i32, i32)) -> Result<Self, DataError> {
+        Ok(Self {
+            seed,
+            origin,
+            manifest: Arc::new(CityManifest::embedded()?),
+            drawn: Arc::default(),
+        })
+    }
+
+    /// What the district `id` is called.
+    pub(super) fn district_name(&self, id: u8) -> &str {
+        let index = usize::from(id).checked_sub(1);
+        let spec = index.and_then(|index| self.manifest.districts.get(index));
+        spec.map_or("", |spec| &spec.name)
+    }
+
+    fn land(&self, land: &Land<'_>) -> &[u8] {
+        self.drawn.land.get_or_init(|| {
+            let mut ids = vec![0; (SIDE * SIDE) as usize];
+            for y in (0..SIDE).step_by(BLOCK as usize) {
+                for x in (0..SIDE).step_by(BLOCK as usize) {
+                    for (cell, zone) in (0..).zip(land.core.block_zones(x, y)) {
+                        if let Zone::District(id) = zone {
+                            let (x, y) = (x + cell % BLOCK, y + cell / BLOCK);
+                            ids[(y * SIDE + x) as usize] = id;
+                        }
+                    }
+                }
+            }
+            for &(west, north, east, south) in &land.decks {
+                let core = Area::new(0, 0, SIDE - 1, SIDE - 1);
+                for (x, y) in Area::new(west, north, east, south).meet(&core).tiles() {
+                    ids[(y * SIDE + x) as usize] = 0;
+                }
+            }
+            ids
+        })
+    }
+
+    fn district(&self, land: &Land<'_>, id: u8) -> &District {
+        self.drawn.districts[usize::from(id - 1)].get_or_init(|| self.lay_out(land, id))
+    }
+
+    fn lay_out(&self, land: &Land<'_>, id: u8) -> District {
+        let ids = self.land(land);
+        let of = |(x, y): Tile| {
+            let inside = (0..SIDE).contains(&x) && (0..SIDE).contains(&y);
+            if inside {
+                ids[(y * SIDE + x) as usize]
+            } else {
+                0
+            }
+        };
+        let mut area = Area::new(SIDE, SIDE, 0, 0);
+        for tile in Area::new(0, 0, SIDE - 1, SIDE - 1).tiles() {
+            if of(tile) == id {
+                area = Area::new(
+                    area.west.min(tile.0),
+                    area.north.min(tile.1),
+                    area.east.max(tile.0),
+                    area.south.max(tile.1),
+                );
+            }
+        }
+        let mut canvas = Canvas::new(area, |tile| of(tile) == id);
+        for &(west, north, east, south) in &land.decks {
+            for tile in Area::new(west, north, east, south).grown(6).tiles() {
+                canvas.keep(tile);
+            }
+        }
+        let spec = &self.manifest.districts[usize::from(id) - 1];
+        let mut plan = layout::plan(Site {
+            seed: hash(self.seed, u64::from(id), 0, 0),
+            canvas,
+            center: land.core.seed_of(id),
+            plaza: (id == super::PLAZA_DISTRICT).then_some(PLAZA_HALF),
+            spec,
+            character: self.manifest.character_of(spec),
+            manifest: &self.manifest,
+        });
+        let area = plan.canvas.area;
+        let corner = (area.west.div_euclid(BLOCK), area.north.div_euclid(BLOCK));
+        let size = (
+            area.east.div_euclid(BLOCK) - corner.0 + 1,
+            area.south.div_euclid(BLOCK) - corner.1 + 1,
+        );
+        let block_of = |piece: &Piece| {
+            let (y, x) = piece.at;
+            (x.div_euclid(BLOCK) - corner.0) * size.1 + y.div_euclid(BLOCK) - corner.1
+        };
+        plan.canvas
+            .pieces
+            .sort_by_key(|piece| (block_of(piece), *piece));
+        let mut blocks = Vec::with_capacity((size.0 * size.1) as usize + 1);
+        let mut next = 0;
+        for block in 0..=size.0 * size.1 {
+            while plan
+                .canvas
+                .pieces
+                .get(next)
+                .is_some_and(|it| block_of(it) < block)
+            {
+                next += 1;
+            }
+            blocks.push(next as u32);
+        }
+        District {
+            plan,
+            blocks,
+            corner,
+            size,
+        }
+    }
+
+    /// The ground of core tile `(x, y)` of the district `id`.
+    pub(super) fn ground(&self, land: &Land<'_>, id: u8, tile: Tile) -> &'static [u16; 4] {
+        match self.district(land, id).plan.canvas.ground(tile) {
+            Ground::Cobbles => &palette::COBBLES,
+            Ground::Flagstone => &palette::FLAGSTONE,
+            Ground::Dirt => &palette::DIRT,
+            Ground::Grass => &palette::GRASS,
+            Ground::Water => &palette::WATER,
+        }
+    }
+
+    /// What stands on the 8x8 block whose north-west tile is core `(x, y)` in the district `id`.
+    pub(super) fn statics(
+        &self,
+        land: &Land<'_>,
+        id: u8,
+        (x, y): Tile,
+    ) -> impl Iterator<Item = StaticTile> + '_ {
+        let district = self.district(land, id);
+        let (column, row) = (x / BLOCK - district.corner.0, y / BLOCK - district.corner.1);
+        let (columns, rows) = district.size;
+        let inside = (0..columns).contains(&column) && (0..rows).contains(&row);
+        let block = (column * rows + row) as usize;
+        let range = if inside {
+            district.blocks[block] as usize..district.blocks[block + 1] as usize
+        } else {
+            0..0
+        };
+        district.plan.canvas.pieces[range]
+            .iter()
+            .map(|piece| StaticTile {
+                id: piece.id,
+                x: piece.at.1.rem_euclid(BLOCK) as u8,
+                y: piece.at.0.rem_euclid(BLOCK) as u8,
+                z: piece.z,
+                hue: 0,
+            })
+    }
+
+    /// Everything that stands in the city, by id: whether it stops whoever walks into it.
+    #[cfg(test)]
+    pub(super) fn static_ids(&self, land: &Land<'_>) -> std::collections::BTreeMap<u16, bool> {
+        let mut ids = std::collections::BTreeMap::new();
+        for id in 1..=DISTRICT_COUNT as u8 {
+            for piece in &self.district(land, id).plan.canvas.pieces {
+                ids.insert(piece.id, !art::is_underfoot(piece.id));
+            }
+        }
+        ids
+    }
+
+    fn facet(&self, (x, y): Tile) -> (u16, u16) {
+        ((self.origin.0 + x) as u16, (self.origin.1 + y) as u16)
+    }
+
+    fn bounds(&self, area: Area) -> (u16, u16, u16, u16) {
+        let (west, north) = self.facet((area.west, area.north));
+        let (east, south) = self.facet((area.east, area.south));
+        (west, north, east, south)
+    }
+
+    /// Every building of the city, district by district.
+    pub(super) fn buildings(&self, land: &Land<'_>) -> &[Building] {
+        self.drawn.buildings.get_or_init(|| {
+            let people = [(true, &self.manifest.women), (false, &self.manifest.men)];
+            let mut people: Vec<Keeper> = people
+                .into_iter()
+                .flat_map(|(woman, names)| {
+                    names.iter().map(move |name| Keeper {
+                        name: name.clone(),
+                        woman,
+                    })
+                })
+                .collect();
+            canvas::Dice::new(self.seed, SALT_PEOPLE, (0, 0)).shuffle(&mut people);
+            let mut keepers = people.into_iter().cycle();
+            let mut served = [0; BuildingKind::ALL.len()];
+            let mut buildings = Vec::new();
+            for id in 1..=DISTRICT_COUNT as u8 {
+                for raised in &self.district(land, id).plan.buildings {
+                    let design = &raised.design;
+                    let public = !design.kind.is_home();
+                    let name = public.then(|| {
+                        let nth = &mut served[design.kind as usize];
+                        *nth += 1;
+                        self.name(design.kind, *nth - 1, id)
+                    });
+                    let lot = design.lot;
+                    // The walls of the north and west sides stand one tile out.
+                    let walls = Area::new(lot.west - 1, lot.north - 1, lot.east, lot.south);
+                    buildings.push(Building {
+                        kind: design.kind,
+                        name,
+                        keeper: raised.post.and_then(|_| keepers.next()),
+                        district: id,
+                        bounds: self.bounds(walls),
+                        storeys: design.storeys as u8,
+                        door: self.facet(raised.step),
+                        post: raised.post.map(|tile| self.facet(tile)),
+                        sign: raised.sign.map(|(tile, sign)| (self.facet(tile), sign)),
+                        fixtures: raised
+                            .fixtures
+                            .iter()
+                            .map(|&(fixture, tile)| (fixture, self.facet(tile)))
+                            .collect(),
+                    });
+                }
+            }
+            buildings
+        })
+    }
+
+    fn name(&self, kind: BuildingKind, nth: usize, district: u8) -> String {
+        let spec = self.manifest.building(kind);
+        spec.map_or_else(String::new, |spec| {
+            spec.names
+                .get(nth)
+                .cloned()
+                .unwrap_or_else(|| format!("{}, {}", spec.title, self.district_name(district)))
+        })
+    }
+
+    /// Every square, garden and other open place of the city, district by district.
+    pub(super) fn places(&self, land: &Land<'_>) -> &[Place] {
+        self.drawn.places.get_or_init(|| {
+            let mut places = Vec::new();
+            for (id, spec) in (1..).zip(&self.manifest.districts) {
+                let plan = &self.district(land, id).plan;
+                places.push(Place {
+                    kind: PlaceKind::Square,
+                    name: Some(spec.square.clone()),
+                    district: id,
+                    bounds: self.bounds(plan.square),
+                });
+                places.extend(plan.places.iter().filter_map(|&(program, area)| {
+                    let kind = match program {
+                        Program::Garden => PlaceKind::Garden,
+                        Program::Market => PlaceKind::Market,
+                        Program::Yard => PlaceKind::Yard,
+                        Program::Allotment => PlaceKind::Allotment,
+                        Program::Graveyard => PlaceKind::Graveyard,
+                        Program::Terrace | Program::Estate => return None,
+                    };
+                    Some(Place {
+                        kind,
+                        name: None,
+                        district: id,
+                        bounds: self.bounds(area),
+                    })
+                }));
+            }
+            places
+        })
+    }
+}

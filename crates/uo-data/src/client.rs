@@ -649,6 +649,19 @@ impl ClientData {
         Ok(physics::top_z(&objects).map(|z| z as i8))
     }
 
+    /// Where someone or something put on tile `(x, y)` from around `z` comes to rest: on the
+    /// surface within a step of `z`, so that a thing set down indoors stays under the roof, or on
+    /// the highest where there is none. `None` when nothing is standable.
+    ///
+    /// # Errors
+    /// Unknown facet, out-of-bounds coordinate, or malformed data.
+    pub fn rest_z(&self, facet: Facet, x: u16, y: u16, z: i8) -> Result<Option<i8>, DataError> {
+        let data = self.facet(facet)?;
+        let objects = self.walk_objects(data, x, y)?;
+        let near = physics::walk_height(&objects, i32::from(z));
+        Ok(near.or_else(|| physics::top_z(&objects)).map(|z| z as i8))
+    }
+
     /// Surface a mobile at `z` lands on at tile `(x, y)`: the highest within one step of `z`
     /// with headroom, or `None`.
     ///

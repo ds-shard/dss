@@ -176,8 +176,9 @@ Each leaf uses the same fields:
 
 ### 4.3 Terrain sources
 
-- **Now:** `TerrainSource` trait (`terrain.rs`): client files, the seeded integer fractal generator (`procgen.rs`, biomes from height), and copy-on-write `TerrainOverlay` edits with dirty blocks (`overlay.rs`). `writer.rs` exports any source back to client files, byte-identically.
+- **Now:** `TerrainSource` trait (`terrain.rs`): client files, the seeded integer fractal generator (`procgen.rs`, biomes from height), and copy-on-write `TerrainOverlay` edits with dirty blocks (`overlay.rs`). `writer.rs` exports any source back to client files, byte-identically, and `atlas.rs` draws any of them as pictures (RFC-0040 §5). Inside Rafdonia's walls, `rafdonia/city` lays out streets, some 2,700 furnished buildings, squares and gardens from `data/rafdonia/city.toml` and the seed (RFC-0040 §4); `townsfolk.rs` keeps its shops and public buildings.
 - **Gaps:** the shard does not edit terrain at runtime yet; there are no simulated terrain cells yet, and they will be 8×8 (RFC-0033 §1, amending RFC-0009 §3).
+- **Gaps in the city:** upper storeys are only seen from outside, doorways have no doors, and nobody lives in or owns the houses.
 - **To decide:** how far procgen replaces authored maps.
 
 ### 4.4 Walk physics

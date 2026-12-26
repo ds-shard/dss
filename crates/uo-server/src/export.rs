@@ -7,6 +7,8 @@
 //! also holds (`map0xLegacyMUL.uop`, `staidx0x.mul`, `statics0x.mul`) need no line of their own:
 //! the client shows them only to a shard that sets bit `0x8000` of the character list flags
 //! (`0xA9`), and this one does not.
+//!
+//! `--export-atlas <dir>`: draws the same land as pictures, for people ([`uo_world::write_atlas`]).
 
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -14,7 +16,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use uo_types::{Facet, Point3D};
-use uo_world::{lay_map_edits, open_rafdonia};
+use uo_world::{lay_map_edits, open_rafdonia, stand_in_rafdonia, write_atlas};
 
 /// The list of replaced files, `name=path` a line, that both clients take as `files_override`.
 pub(crate) const OVERRIDE_FILE: &str = "files_override.txt";
@@ -59,6 +61,31 @@ pub(crate) fn run(dir: &Path, land: &Land<'_>) -> ExitCode {
     let plaza = exported.plaza;
     println!("Characters are born at ({}, {}).", plaza.x, plaza.y);
     ExitCode::SUCCESS
+}
+
+/// Draws the atlas into `dir` and prints what it wrote, or why it wrote nothing.
+pub(crate) fn run_atlas(dir: &Path, land: &Land<'_>) -> ExitCode {
+    let drawn = || {
+        // What a tile is made of never shows, so a client install has nothing to add.
+        let (mut terrain, island) = stand_in_rafdonia(land.rafdonia_seed)?;
+        if let Some(project) = land.map_edits {
+            lay_map_edits(&mut terrain, project)?;
+        }
+        write_atlas(dir, &terrain, &island)
+    };
+    match drawn() {
+        Ok(files) => {
+            for file in &files {
+                println!("wrote {}", file.display());
+            }
+            println!("Open the last one in a browser.");
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: --export-atlas: {err}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Writes the files of every facet with land into `dir`, made when missing, and the
