@@ -2,19 +2,21 @@
 
 Used by guard-git.sh. Reads the command on stdin, the session cwd as argv[1] and
 the guarded project directory as argv[2].
-Follows `cd <dir>` and `git -C <dir>` so the guard judges the repository the
-command really touches, not the session's working directory. One line per
-tree-switching invocation: checkout, switch, restore, reset --hard, clean -f,
+Follows `cd <dir>`, `git -C <dir>` and plain `NAME=value` variables so the guard judges
+the repository the command really touches, not the session's working directory. One line
+per tree-switching invocation: checkout, switch, restore, reset --hard, clean -f,
 rebase, pull --rebase.
 
 It fails closed: whenever it cannot positively resolve a command, it prints the
 directory it would run in if known, else both the session cwd and the guarded
 project directory. That covers git behind
 a wrapper (`bash -c`, `eval`, `env`, `xargs`, `then`, `do`, `{`), targets built
-from variables or substitutions (`cd $X`, `git -C "$(...)"`), and repository
-options it does not follow (`--git-dir`, `--work-tree`).
-Exit 3 when a line cannot be tokenized (the caller then falls back to a pattern
+from substitutions or variables it cannot be sure of (`git -C "$(...)"`), a `cd` that
+may not run or may fail, and repository options it does not follow (`--git-dir`,
+`--work-tree`).
+Exit 3 when the command cannot be tokenized (the caller then falls back to a pattern
 match on the session cwd).
+Tests: guard_git_targets.test.py.
 """
 
 import os
@@ -22,9 +24,18 @@ import re
 import shlex
 import sys
 
-SEPARATORS = {";", "&&", "||", "|", "&", "(", ")"}
+PUNCTUATION = ";&|()<>"
+# A run of punctuation, split into redirections, parentheses and separators.
+PARTS = re.compile(r"&>>?|[<>]+[&|]?|\(|\)|[;&|]+")
+PIPES = {"|", "|&"}
+# After these the command goes on, even on the next line.
+CONTINUES = PIPES | {"&&", "||"}
+# After these the next command runs whatever the one before did.
+STARTS = {";", "&", "("}
 # Words that may precede the command itself in a segment.
 PREFIXES = {"then", "do", "else", "elif", "{", "}", "!", "time", "nohup", "command", "exec"}
+OPENERS = {"if", "while", "until", "for", "case", "select"}
+CLOSERS = {"fi", "done", "esac"}
 # Commands whose arguments are data, not commands that run.
 DATA_COMMANDS = {"echo", "printf", "grep", "rg", "printenv", "true", "false", "#"}
 # Global git options that take a separate value.
@@ -37,6 +48,17 @@ SWITCHING = re.compile(
 UNRESOLVED = re.compile(r"[$`*?~]")
 # `git` as a word of its own (not git-rebase.md), possibly a path (/usr/bin/git).
 GIT_WORD = re.compile(r"(?:^|[\s'\"`/(])git\s")
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+# A command that runs what it reads (`bash <<EOF`), not a file named x.sh.
+RUNS_ITS_INPUT = re.compile(r"(?:^|[\s;&|(/\"'])(?:(?:ba|z|da|s)?sh|eval|source|xargs)(?=[\s<]|$)")
+SUBSTITUTED_GIT = re.compile(r"(?:\$\(|`)[^)`]*\bgit\s")
+ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
+VARIABLE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})")
+MID_WORD_HASH = "\ue000"
+
+
+class Unbalanced(ValueError):
+    """The command has a quote that never closes, and mentions git."""
 
 
 def is_switching(sub, args):
@@ -62,88 +84,181 @@ def resolve(base, path):
     return os.path.normpath(os.path.join(base, path))
 
 
-def tokenize(cmd):
-    """Yield (words, separator) per simple command; separators include "(" and ")"."""
-    items = []
-    for line in cmd.splitlines():
-        try:
-            lex = shlex.shlex(line, posix=True, punctuation_chars=";&|()")
-            lex.whitespace_split = True
-            tokens = list(lex)
-        except ValueError:
-            # Heredoc bodies and multi-line quotes do not tokenize per line. They are
-            # data unless they mention git, in which case let the caller decide.
-            if "git" in line:
-                sys.exit(3)
+def can_enter(path):
+    return path is not None and os.path.isdir(path) and os.access(path, os.X_OK)
+
+
+def strip_heredocs(lines):
+    """Drop heredoc bodies: they are data, unless a shell reads them."""
+    out, i = [], 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        i += 1
+        if RUNS_ITS_INPUT.search(line):
             continue
-        current = []
+        for match in HEREDOC.finditer(line):
+            end = next((j for j in range(i, len(lines)) if lines[j].strip() == match[2]), None)
+            if end is None:  # not a heredoc after all: drop nothing
+                break
+            # Without quotes around the delimiter, the shell runs `$(...)` in the body.
+            if not match[1] and any(SUBSTITUTED_GIT.search(b) and SWITCHING.search(b) for b in lines[i:end]):
+                out.append("eval git switch")
+            i = end + 1
+    return out
+
+
+def lex(text):
+    # shlex takes any `#` for a comment; the shell only one that starts a word (`.#pkg` does not).
+    text = re.sub(r"(?<=[^\s;&|()])#", MID_WORD_HASH, text)
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=PUNCTUATION)
+    lexer.whitespace_split = True
+    return [tok.replace(MID_WORD_HASH, "#") for tok in lexer]
+
+
+def is_continued(text):
+    """Whether a backslash at the end of `text` (already cut) joins the next line: not in a comment."""
+    try:
+        return lex(text + " _")[-1:] == ["_"]
+    except ValueError:
+        return True
+
+
+def logical_lines(lines):
+    """Yield the tokens of each line, joined with those a quote or a backslash continues it on."""
+    text, in_quote = "", False
+    for line in lines:
+        text += line
+        if (len(text) - len(text.rstrip("\\"))) % 2 and is_continued(text[:-1]):
+            text, in_quote = text[:-1], False
+            continue
+        if in_quote and "'" not in line and '"' not in line:
+            text += "\n"
+            continue
+        try:
+            tokens = lex(text)
+        except ValueError:
+            text, in_quote = text + "\n", True
+            continue
+        yield tokens
+        text, in_quote = "", False
+    if "git" in text:
+        raise Unbalanced(text)
+
+
+def tokenize(lines):
+    """The (words, separator) of each simple command, without redirections; separators include "(" and ")"."""
+    items = []
+    for tokens in logical_lines(lines):
+        words, is_file = [], False
         for tok in tokens:
-            if tok in SEPARATORS or set(tok) <= set(";&|()"):
-                # "((" or ");" arrive as one token: split parentheses out.
-                for part in re.findall(r"\(|\)|[;&|]+", tok):
-                    items.append((current, part))
-                    current = []
+            if tok and set(tok) <= set(PUNCTUATION):
+                for part in PARTS.findall(tok):
+                    if part[0] in "<>" or part.startswith("&>"):
+                        if words and words[-1].isdigit():  # the 2 of `2>&1`
+                            words.pop()
+                        is_file = True
+                    else:
+                        items.append((words, part))
+                        words, is_file = [], False
+            elif is_file:
+                is_file = False
             else:
-                current.append(tok)
-        items.append((current, ";"))
+                words.append(tok)
+        if words or not items or items[-1][1] not in CONTINUES:
+            items.append((words, ";"))
     return items
 
 
-def main():
-    cmd = sys.stdin.read()
-    cwd = sys.argv[1] if len(sys.argv) > 1 else os.getcwd()
-    project = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else cwd
+def is_settled(name, text):
+    """Whether `name` has one value in the whole command: set once, by a plain assignment."""
+    word = re.escape(name)
+    return (
+        len(re.findall(rf"(?<![\w$-]){word}\+?=", text)) == 1
+        and not re.search(rf"\b(?:for|select)\s+{word}\b", text)
+        and not re.search(rf"\b(?:read|unset|getopts|mapfile|readarray|printf\s+-v)\b[^;\n|&]*(?<![\w${{]){word}\b", text)
+        and not re.search(rf"'\$\{{?{word}\b", text)  # quoted, it is no variable
+    )
+
+
+def expand(path, known):
+    return VARIABLE.sub(lambda m: known.get(m[1] or m[2], m[0]), path)
+
+
+def merge(*dirs):
+    return list(dict.fromkeys(d for group in dirs for d in group))
+
+
+def switch_targets(cmd, cwd, project):
+    """The directories the tree-switching git commands of `cmd` run in, or may run in."""
+    lines = strip_heredocs(cmd.split("\n"))
+    text = "\n".join(lines)
     # Every directory the shell may be in at this point; None means unknown.
     here = [cwd]
-    stack = []  # saved `here` at each "(" (subshell `cd` does not leak out)
+    known = {}  # variables with a value that is sure
     chain_base = None  # `here` before a `cd x && ...` chain narrowed it
+    stack = []  # the three above, saved at each "(": a subshell leaks nothing out
+    depth = 0  # open `if`, loops, `case` and `{`: what they hold may not run
+    removes = False  # a directory seen on disk now may be gone when `cd` runs
+    before = ";"
     out = []
 
     def emit(targets):
         for t in targets:
             out.extend([t] if t is not None else [cwd, project])
 
-    for words, sep in tokenize(cmd):
+    for words, sep in tokenize(lines):
         i = 0
-        while i < len(words) and (words[i] in PREFIXES or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[i])):
+        while i < len(words) and (words[i] in PREFIXES or ASSIGNMENT.match(words[i])):
+            depth += {"{": 1, "}": -1}.get(words[i], 0)
             i += 1
-        words = words[i:]
+        assigned, words = words[:i], words[i:]
         head = words[0] if words else ""
+        # It runs whatever came before, and in this shell rather than in a subshell of its own.
+        runs_here = before in STARTS and depth <= 0 and sep not in PIPES and sep != "&"
+        if not words and runs_here and sep != "(":
+            for match in filter(None, map(ASSIGNMENT.match, assigned)):
+                value = expand(match[2], known)
+                if "$" not in value and "`" not in value and is_settled(match[1], text):
+                    known[match[1]] = value
         if head == "env":  # env [-i] [NAME=value]... git ...
             j = 1
             while j < len(words) and (words[j].startswith("-") or "=" in words[j]):
                 j += 1
             words, head = words[j:], (words[j] if j < len(words) else "")
         if head == "cd":
-            arg = words[1] if len(words) > 1 else "~"
+            arg = expand(words[1], known) if len(words) > 1 else "~"
             moved = [None if arg == "-" else resolve(d, arg) for d in here]
-            # Only `cd x && ...` is sure to run the next command in x; after `;`, `||`
-            # or `&` a failed cd leaves the shell where it was.
-            if sep == "&&":
+            if runs_here and not removes and all(map(can_enter, moved)):
+                here = merge(moved)
+            # Any other `cd` may fail or not run at all: only `cd x && ...` is sure to run the
+            # next command in x; after `;`, `||` or `&` the shell may still be where it was.
+            elif sep == "&&":
                 if chain_base is None:
-                    chain_base = list(here)
-                here = moved
+                    chain_base = here
+                here = merge(moved)
             else:
-                here = here + moved
+                here = merge(here, moved)
         elif head in ("pushd", "popd"):
             here = [None]
         elif head == "git":
-            targets, j, known = list(here), 1, True
+            targets, j, resolvable = here, 1, True
             while j < len(words) and words[j].startswith("-"):
                 opt = words[j].split("=", 1)[0]
                 takes_value = "=" not in words[j]
                 if opt == "-C" and j + 1 < len(words):
-                    targets = [resolve(t, words[j + 1]) for t in targets]
+                    targets = [resolve(t, expand(words[j + 1], known)) for t in targets]
                     j += 2
                 elif opt in REPO_OPTS:
-                    known = False
+                    resolvable = False
                     j += 2 if takes_value else 1
                 elif opt in VALUE_OPTS and takes_value:
                     j += 2
                 else:
                     j += 1
             if j < len(words) and is_switching(words[j], words[j + 1 :]):
-                emit(targets if known else [None])
+                emit(targets if resolvable else [None])
+            removes |= words[j : j + 2] in (["worktree", "remove"], ["worktree", "move"])
         elif head == "gh":
             # gh pr checkout / gh co / gh repo sync run git checkout in the cwd.
             rest = words[1:3]
@@ -151,19 +266,36 @@ def main():
                 emit(here)
         elif head and head not in DATA_COMMANDS:
             # git behind a wrapper (bash -c, eval, xargs, sudo, ssh, ...): judge it by its text.
-            text = " ".join(words)
-            if GIT_WORD.search(text) and SWITCHING.search(text):
+            wrapped = " ".join(words)
+            if GIT_WORD.search(wrapped) and SWITCHING.search(wrapped):
                 emit(here)
+            depth += (head in OPENERS) - (head in CLOSERS)
+            removes |= head in ("rmdir", "mv") or (
+                head == "rm" and any(re.match(r"-\w*[rR]|--recursive$", a) for a in words[1:])
+            )
+            if head in (".", "source", "eval"):  # may set any variable
+                known = {}
         if sep == "(":
-            stack.append(list(here))
+            stack.append((here, known, chain_base))
+            known, chain_base = dict(known), None
         elif sep == ")" and stack:
-            here = stack.pop()
+            here, known, chain_base = stack.pop()
         elif sep != "&&" and chain_base is not None:
             # The `&&` chain ends here; the `cd` that narrowed it may have failed.
-            here = chain_base + here
+            here = merge(chain_base, here)
             chain_base = None
+        before = sep
 
-    print("\n".join(dict.fromkeys(out)))
+    return merge(out)
+
+
+def main():
+    cwd = sys.argv[1] if len(sys.argv) > 1 else os.getcwd()
+    project = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else cwd
+    try:
+        print("\n".join(switch_targets(sys.stdin.read(), cwd, project)))
+    except Unbalanced:
+        sys.exit(3)
 
 
 if __name__ == "__main__":
