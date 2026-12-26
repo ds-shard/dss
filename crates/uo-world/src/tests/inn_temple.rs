@@ -133,7 +133,9 @@ async fn the_priest_takes_the_fee_and_the_inn_rests_for_free() -> Result<(), Str
     state.hear(ann, "rest").await;
     state.run_tick(0.05).await;
     assert_eq!(charges(&state), Some(2), "a day's rest first");
-    state.tick += INN_REST_TICKS;
+    state.tick += INN_REST_TICKS / 2;
+    state.hear(ann, "rest").await;
+    state.tick += INN_REST_TICKS / 2;
     state.run_tick(0.05).await;
     assert_eq!(charges(&state), Some(3), "rested");
     assert_eq!(

@@ -499,10 +499,31 @@ impl Law {
         self.corpses.remove(&corpse);
     }
 
-    /// `looter` lifted something out of `corpse` at `tick`. Looting the corpse of someone you
-    /// know no crime of is a crime, unless it is your own, you were fighting them, or you are in
-    /// the party they let loot it (ModernUO `CorpseNotoriety`, `Corpse.IsCriminalAction`).
-    /// Returns the act, or `None` when it was no crime.
+    /// Whether `looter` would commit a crime by lifting something out of `corpse`: that of someone
+    /// it knows no crime of, unless it is its own, it was fighting them, or it is in the party they
+    /// let loot it (ModernUO `CorpseNotoriety`, `Corpse.IsCriminalAction`).
+    pub(crate) fn looting_is_a_crime(
+        &self,
+        world: &EcsrWorld,
+        parties: &Parties,
+        looter: Serial,
+        corpse: Serial,
+    ) -> bool {
+        let Some(rights) = self.corpses.get(&corpse) else {
+            return false;
+        };
+        !in_labyrinth(world, looter)
+            && !corpse_in_labyrinth(world, corpse)
+            && !rights.knew_a_crime.contains(&looter)
+            && !knows_murderer(world, looter, rights.owner)
+            && rights.owner != looter
+            && !rights.aggressors.contains(&looter)
+            && !parties.may_loot(rights.owner, looter)
+            && is_person(world, looter)
+    }
+
+    /// `looter` lifted something out of `corpse` at `tick`. Returns the act, or `None` when it was
+    /// no crime ([`Self::looting_is_a_crime`]).
     pub(crate) fn loot(
         &mut self,
         world: &EcsrWorld,
@@ -511,17 +532,7 @@ impl Law {
         corpse: Serial,
         tick: u64,
     ) -> Option<Act> {
-        let rights = self.corpses.get(&corpse)?;
-        if in_labyrinth(world, looter) || corpse_in_labyrinth(world, corpse) {
-            return None;
-        }
-        let crime = !rights.knew_a_crime.contains(&looter)
-            && !knows_murderer(world, looter, rights.owner)
-            && rights.owner != looter
-            && !rights.aggressors.contains(&looter)
-            && !parties.may_loot(rights.owner, looter)
-            && is_person(world, looter);
-        if !crime {
+        if !self.looting_is_a_crime(world, parties, looter, corpse) {
             return None;
         }
         let became_criminal = self.commit_crime(looter, tick);
@@ -656,7 +667,7 @@ impl ShardState {
     }
 
     /// Whether `viewer`, near `doer`, sees it: it is not hidden and nothing is in the way.
-    fn watches(&self, viewer: Serial, doer: Serial) -> bool {
+    pub(crate) fn watches(&self, viewer: Serial, doer: Serial) -> bool {
         let terrain = self.config.terrain.as_deref();
         self.world
             .mobile_snapshot(doer)

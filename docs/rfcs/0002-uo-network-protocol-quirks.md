@@ -55,6 +55,7 @@ This RFC pins the exact wire quirks verified directly against **ModernUO**, **Cl
    - Packets beyond the classic protocol are `0xBF` General Information subcommands, not new packet IDs. `0xBF` is dynamic and every server, proxy and assistant already frames it, so an unknown subcommand is skipped instead of breaking the stream. Stock ClassicUO logs `Unhandled 0xBF` and goes on.
    - `0xBF` sub `0x4E54` ("NT", 9 bytes) is the capability handshake in both directions: `[0xBF, len: u16 BE = 9, 0x4E54: u16 BE, bits: u32 BE]`. The shard client sends it once right after `0x91`; the server answers once with the announced bits it uses, after the `0xA9` character list (it may arrive while the password is still being checked). A client that announces nothing gets nothing. Any other payload length is malformed. The IDs live in `crates/uo-types/src/packet_table.rs`.
    - `0xBF` sub `0x4E58` ("NX") and `0x4E59` ("NY") carry the windows the shard draws and what the player does with them; both vary in length. The layout is in RFC-0010 §2.
+   - `0xBF` sub `0x4E5A` ("NZ") is a context menu in the shard's own words, server to client. The layout is in RFC-0010 §3.
 
 ## Architecture
 

@@ -19,12 +19,6 @@ impl ShardState {
     /// `0x07`: lifts an item within reach (see [`Self::reach`]) onto the player's cursor, or
     /// refuses it with `0x27`. Who saw it on the ground or worn is sent `0x1D`.
     pub(crate) async fn handle_lift_request(&mut self, session: SessionId, raw: &[u8]) {
-        let Some(&mobile) = self.session_to_serial.get(&session) else {
-            return;
-        };
-        let Ok(actor) = self.world.mobile_snapshot(mobile) else {
-            return;
-        };
         let mut r = PacketReader::new(raw);
         let Ok(0x07) = r.read_u8() else {
             return;
@@ -33,6 +27,17 @@ impl ShardState {
             return;
         };
         let Ok(amount) = r.read_u16_be() else {
+            return;
+        };
+        self.lift(session, item, amount).await;
+    }
+
+    /// Lifts `amount` of `item` onto the cursor of `session`'s player, or refuses it.
+    pub(crate) async fn lift(&mut self, session: SessionId, item: Serial, amount: u16) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Ok(actor) = self.world.mobile_snapshot(mobile) else {
             return;
         };
         if self.world.held_item(mobile).is_some() {
@@ -288,12 +293,6 @@ impl ShardState {
     /// `GameActions.DropItem` callers that name no container do (RunUO reads both as ground). A refused drop sends the item back (`0x27`); an accepted one is
     /// confirmed with `0x29`.
     pub(crate) async fn handle_drop_request(&mut self, session: SessionId, raw: &[u8]) {
-        let Some(&mobile) = self.session_to_serial.get(&session) else {
-            return;
-        };
-        let Ok(actor) = self.world.mobile_snapshot(mobile) else {
-            return;
-        };
         let mut r = PacketReader::new(raw);
         let Ok(0x08) = r.read_u8() else {
             return;
@@ -311,6 +310,26 @@ impl ShardState {
         let Ok(target_serial) = r.read_serial() else {
             return;
         };
+        self.drop_held(session, item, Point3D::new(x, y, z), target_serial)
+            .await;
+    }
+
+    /// Drops `item`, which `session`'s player holds, at `at` on `target_serial`: the ground, a
+    /// container, a stack or a mobile, which for the player itself is its backpack.
+    pub(crate) async fn drop_held(
+        &mut self,
+        session: SessionId,
+        item: Serial,
+        at: Point3D,
+        target_serial: Serial,
+    ) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Ok(actor) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let Point3D { x, y, z } = at;
         if self.world.held_item(mobile) != Some(item) {
             debug!(?session, %item, "0x08 drop of an item not on the cursor refused");
             self.show_where_it_is(session, item).await;
@@ -448,15 +467,26 @@ impl ShardState {
     /// puts the item back. Everyone who sees the player gets `0x2E`, and the player gets `0x29`,
     /// which also lets ClassicUO forget the item it was holding.
     pub(crate) async fn handle_equip_request(&mut self, session: SessionId, raw: &[u8]) {
-        let Some(&mobile) = self.session_to_serial.get(&session) else {
-            return;
-        };
         let mut r = PacketReader::new(raw);
         let Ok(0x13) = r.read_u8() else {
             return;
         };
         let (Ok(item), Ok(layer), Ok(wearer)) = (r.read_serial(), r.read_u8(), r.read_serial())
         else {
+            return;
+        };
+        self.wear_held(session, item, layer, wearer).await;
+    }
+
+    /// Puts `item`, which `session`'s player holds, on its own `layer`, as a client numbers them.
+    pub(crate) async fn wear_held(
+        &mut self,
+        session: SessionId,
+        item: Serial,
+        layer: u8,
+        wearer: Serial,
+    ) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
             return;
         };
         if self.world.held_item(mobile) != Some(item) {

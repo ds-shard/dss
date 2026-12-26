@@ -16,6 +16,7 @@ use crate::creatures::CreatureSpawn;
 use crate::history::TimelineStart;
 use crate::items::{ItemPlacement, ItemType};
 use crate::law::GuardedArea;
+use crate::minds::thinkers::MindsConfig;
 use crate::npcs::NpcSpawn;
 use crate::sky::SkyConfig;
 
@@ -81,6 +82,9 @@ pub struct ShardConfig {
     pub guarded: Vec<GuardedArea>,
     /// People the shard keeps at their posts, bankers among them (RFC-0026). Empty by default.
     pub npcs: Vec<NpcSpawn>,
+    /// Which of [`Self::npcs`] think, who is asked for them and how often (RFC-0018 §4). Nobody
+    /// by default; the plaza of Rafdonia names a few.
+    pub minds: MindsConfig,
     /// Accounts and characters made at boot when missing; the characters through logged
     /// commands, so a replay from the boot checkpoint covers them (a test shard's testers,
     /// dss-client `testers/README.md`). Needs [`Self::db_path`] when not empty.
@@ -155,6 +159,7 @@ impl Default for ShardConfig {
             items: Vec::new(),
             guarded: Vec::new(),
             npcs: Vec::new(),
+            minds: MindsConfig::default(),
             seed_accounts: Vec::new(),
             sky: SkyConfig::default(),
             tester_box: None,

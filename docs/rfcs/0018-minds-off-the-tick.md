@@ -1,7 +1,7 @@
 # RFC-0018: Minds Off the Tick — Tiered AI Actors, Wake-Ups and Dense Relations
 
 - **Status:** Accepted (2026-12-22)
-- **Owner:** `uo-ecsr` (`Mind`, digests, relation storage), `uo-world` (wake queue, mind commands), a future `uo-mind` crate (the broker)
+- **Owner:** `uo-ecsr` (`Mind`, relation storage), `uo-world` (wake queue, digests, mind commands), `uo-mind` (the broker)
 - **Depends on:** [RFC-0006](0006-design-pillars.md) pillars A5, B5 and B6, [RFC-0008](0008-op-log-ledger.md) (commands, causality, replay), [RFC-0011](0011-confidence-gated-swarm-routing.md) (Jev as a calibrated decision source)
 - **Origin:** Owner's long-term target (2026-12-11)
 
@@ -67,6 +67,8 @@ A new crate, `uo-mind` (tokio, no `flecs_ecs`), receives digests through a chann
 - **Budgets as hard caps per window.** An exhausted budget degrades the request (LLM to Jev, Jev to `Rules`); it never blocks the tick and never queues without bound.
 - **Fallbacks** when a provider is down: the same degradation path.
 
+**As built (Phase 2).** What crosses the channel is a question, not the digest itself: the shard puts the digest into words and lists what the mind may do, and a provider picks from the list with odds. So a model can do nothing the shard did not offer, every provider answers the same form (Jev's *Choice*), and the words of the world stay the shard's. No name or line of a player goes into a question, because whoever serves the model reads it. The rules are not a provider of the broker: it declines, with the reason, and the shard goes by its rules on the world as it stands then.
+
 ### 5. Answers come back as logged commands
 
 An answer becomes a `GameCommand` (new mind variants, such as setting a plan or choosing an action), pushed into the shard inbox like a player's packet and applied at a tick boundary.
@@ -128,12 +130,14 @@ An illustration of the owner's budgets, assuming the window is one real day, 20 
 1. **Phase 0 — relation storage:** pick the first many-target relations, mark them `DontFragment`, and add a test that fails if building the reference world of §6 grows the table count beyond a bound.
 2. **Phase 1 — minds without models:** `Mind` and tiers, the wake queue fed by the fact stream and by observers, digest building, and the `Rules` provider only. Tests cover coalescing, cadence and stale-command rejection.
 3. **Phase 2 — the broker and Jev:** the `uo-mind` crate (catalog row and `AGENTS.md` in the same PR), budgets, timeouts, degradation, mind commands with causal records in the op-log.
+   - **Built:** the broker, with a played model in Jev's place, and the first minds of the live shard: three `Notable` townsfolk of Rafdonia's plaza, who decide what to do about a player who comes near (`MindAction::Address`). Cost and delay are measured in [experiment 0003](../experiments/0003-minds-asked-off-the-tick.md).
+   - **Left:** a provider that asks Jev, once the owner picks the model and its budget, with the books kept on disk before it is paid for. Minds decided on the tick (crises, heroes, the `jev-sim` of the experiments) still go by `MindProvider`.
 4. **Phase 3 — LLM plans:** replans for `Prominent` minds and the monthly cadence of `Slow` minds from aggregates.
 5. **Phase 4 — chroniclers:** WAL sidecar readers that write chronicle entries.
 
 ## Open questions
 
-- **The budget window:** the owner's figures (about 20, about 1, almost never) need a unit of time. This RFC assumes one real day until the owner says otherwise.
+- **The budget window:** the owner's figures (about 20, about 1, almost never) need a unit of time. This RFC, and the shard, assume one real day until the owner says otherwise.
 - **How long is a game day and a game month**, for cadences.
 - **Which LLM** and its token cap per window.
 - **Who decides promotions:** a rule, a Jev question, or both.

@@ -93,6 +93,11 @@ pub const UI_UPDATE_SUBCOMMAND: u16 = 0x4E58;
 /// window (`0x4E59`, "NY"; RFC-0010 §2). Its length varies.
 pub const UI_EVENT_SUBCOMMAND: u16 = 0x4E59;
 
+/// `0xBF` General Information subcommand that lists what may be done with something in the shard's
+/// own words, server to client (`0x4E5A`, "NZ"; RFC-0010 §3, gated behind
+/// [`crate::Capabilities::MENU_TEXT`]). Its length varies.
+pub const TEXT_MENU_SUBCOMMAND: u16 = 0x4E5A;
+
 /// Complete 256-entry UO packet length table calibrated for a specific client version.
 #[derive(Debug, Clone)]
 pub struct PacketLengthTable {

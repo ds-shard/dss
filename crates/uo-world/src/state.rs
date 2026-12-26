@@ -21,6 +21,7 @@ use crate::creatures::{Wander, is_awake};
 use crate::fragment::{Reading, Readings};
 use crate::login_guard::LoginGuard;
 use crate::metrics::{LifeMetrics, ShardMetrics};
+use crate::minds::thinkers::Thinkers;
 use crate::minds::{
     CalibratedChoiceProvider, MindBudgetConfig, MindDecision, MindProvider, MindScheduler,
     ObservationDigest, RulesProvider,
@@ -125,6 +126,9 @@ pub(crate) struct SessionState {
     pub(crate) told_too_big: bool,
     /// The windows of the shard's this client has open, as it was last told (RFC-0010 §2).
     pub(crate) windows: BTreeMap<Window, Shown>,
+    /// The things whose tooltip this client asked for last, the newest at the end, each with the
+    /// version it was sent (RFC-0010 §3).
+    pub(crate) tooltips: Vec<(Serial, u32)>,
 }
 
 impl Default for SessionState {
@@ -151,6 +155,7 @@ impl Default for SessionState {
             weather: None,
             told_too_big: false,
             windows: BTreeMap::new(),
+            tooltips: Vec::new(),
         }
     }
 }
@@ -297,6 +302,8 @@ pub(crate) struct ShardState {
     pub(crate) mind_scheduler: MindScheduler,
     /// Model-agnostic decision provider (RFC-0018 §4).
     pub(crate) mind_provider: ActiveMindProvider,
+    /// The townsfolk who think, and what they are thinking about: never saved.
+    pub(crate) thinkers: Thinkers,
     /// Maximum coalesced mind dispatches served per tick.
     pub(crate) mind_dispatch_per_tick: usize,
 }
@@ -437,6 +444,7 @@ impl ShardState {
                 0x0018_2026,
                 MindBudgetConfig::default(),
             )),
+            thinkers: Thinkers::default(),
             mind_dispatch_per_tick: 16,
         }
     }

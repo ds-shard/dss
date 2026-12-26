@@ -525,8 +525,8 @@ const MAX_SOURCE_LINES: usize = 2_000;
 /// Files that were already past [`MAX_SOURCE_LINES`] when the limit came in, each with the most
 /// lines it may hold. A ceiling only goes down: split the file by system, then lower or drop it.
 const SOURCE_SIZE_CEILINGS: [(&str, usize); 2] = [
-    ("crates/uo-protocol/src/packets.rs", 5_658),
-    ("crates/uo-world/src/minds.rs", 2_116),
+    ("crates/uo-protocol/src/packets.rs", 5_521),
+    ("crates/uo-world/src/minds.rs", 2_053),
 ];
 
 /// Ratchet: no Rust source file grows past [`MAX_SOURCE_LINES`] (or its old ceiling).
@@ -683,6 +683,7 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
         ("uo-protocol", &["uo-types"][..]),
         ("uo-net", &["uo-types", "uo-crypto", "uo-protocol"][..]),
         ("uo-ecsr", &["uo-types"][..]),
+        ("uo-mind", &["uo-types", "uo-ecsr"][..]),
         (
             "uo-world",
             &[
@@ -690,6 +691,7 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
                 "uo-protocol",
                 "uo-net",
                 "uo-ecsr",
+                "uo-mind",
                 "uo-data",
                 "uo-db",
             ][..],
@@ -713,6 +715,7 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
         ("uo-protocol", &["tokio", "flecs_ecs"][..]),
         ("uo-net", &["flecs_ecs"][..]),
         ("uo-ecsr", &["tokio"][..]),
+        ("uo-mind", &["flecs_ecs"][..]),
     ]);
 
     for (crate_name, allowed_internal) in &allowed {

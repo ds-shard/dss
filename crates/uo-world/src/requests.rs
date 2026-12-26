@@ -155,9 +155,9 @@ impl Request {
         asked
     }
 
-    /// How near whoever does it must be, in tiles.
-    const fn reach(&self) -> u16 {
-        match self {
+    /// How near whoever does it must be, in tiles; `None` for what the player does itself.
+    pub(crate) const fn reach(&self) -> Option<u16> {
+        Some(match self {
             Self::OpenBank | Self::TellBalance => npcs::BANKER_RANGE,
             Self::Buy | Self::Sell => vendors::VENDOR_RANGE,
             Self::Accuse => law::EVIDENCE_RANGE,
@@ -169,8 +169,9 @@ impl Request {
             Self::Offer(_) => rift::MONUMENT_RANGE,
             Self::News => gossip::NEWS_RANGE,
             Self::Help => guide::HELP_RANGE,
-            Self::Show(_) | Self::Cast { .. } | Self::Perform(_) | Self::Order { .. } => 0,
-        }
+            Self::Order { .. } => pets::ORDER_RANGE,
+            Self::Show(_) | Self::Cast { .. } | Self::Perform(_) => return None,
+        })
     }
 
     /// The post whose keeper does it, for what only one kind of post does.
@@ -189,7 +190,7 @@ impl Request {
     }
 
     /// Whether only an explorer asks it.
-    const fn is_for_explorers(&self) -> bool {
+    pub(crate) const fn is_for_explorers(&self) -> bool {
         matches!(
             self,
             Self::Recover(_) | Self::Remove(_) | Self::Rest | Self::Tax(_) | Self::Offer(_)
@@ -302,6 +303,12 @@ impl ShardState {
         }
     }
 
+    /// Whether `of` does `request` and is near enough to hear `mobile` ask it, for a menu that
+    /// shows in grey what is asked in vain.
+    pub(crate) fn answers(&self, mobile: Serial, request: &Request, of: Serial) -> bool {
+        self.who_does(mobile, request, Some(of)).is_some()
+    }
+
     /// Who does what `request` asks, near enough to hear `mobile`: `of`, if that one does it, or
     /// else the nearest.
     fn who_does(&self, mobile: Serial, request: &Request, of: Option<Serial>) -> Option<Keeper> {
@@ -315,7 +322,7 @@ impl ShardState {
             _ => {
                 let me = self.world.mobile_snapshot(mobile).ok()?;
                 self.world
-                    .mobiles_in_range(me.facet, me.pos, request.reach())
+                    .mobiles_in_range(me.facet, me.pos, request.reach()?)
                     .into_iter()
                     .filter(|&other| of.is_none_or(|of| of == other))
                     .filter(|&other| self.does(other, request))
@@ -330,7 +337,7 @@ impl ShardState {
     }
 
     /// Whether `other` is somebody the shard plays who does what `request` asks.
-    fn does(&self, other: Serial, request: &Request) -> bool {
+    pub(crate) fn does(&self, other: Serial, request: &Request) -> bool {
         let post = npcs::rule_of(&self.world, &self.config.npcs, other);
         match request {
             Request::Accuse => self.hears_charges(other),

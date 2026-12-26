@@ -96,7 +96,7 @@ Each leaf uses the same fields:
 
 ### 1.5 Capabilities
 
-- **Now:** `crates/uo-types/src/capabilities.rs`: a `u32` bitset exchanged once after `0x91` as `0xBF 0x4E54` (RFC-0017 §3, which names the bits). The shard uses `body_scale` and `miasma_grey` (`SHARD_CAPABILITIES`). A client that announces nothing (the shard's headless tools) gets no answer and keeps the classic limits.
+- **Now:** `crates/uo-types/src/capabilities.rs`: a `u32` bitset exchanged once after `0x91` as `0xBF 0x4E54` (RFC-0017 §3, which names the bits). The shard uses those in `SHARD_CAPABILITIES`. A client that announces nothing (the shard's headless tools) gets no answer and keeps the classic limits.
 - **To decide:** which bit is next; fine movement would need one (RFC-0031).
 
 ### 1.6 Session state
@@ -343,6 +343,8 @@ Each leaf uses the same fields:
 
 - **Now:** `MindProvider` trait (`decide(digest) -> MindDecision`). `RulesProvider` (deterministic, no I/O, always available) and `CalibratedChoiceProvider` (seeded, budgeted, degrades to rules). `MindBudgetConfig`: window length, per-mind, per-tier and per-shard caps.
 - **Gaps:** no external model (Jev, ML, LLM) is called from the shard yet.
+- **Since the snapshot:** `uo-mind` asks models off the tick, under caps for a day of calls and tokens and a wait of 2 s; past either, the shard's rules decide. The only model is a played one. Three of the plaza's townsfolk (`THINKERS`, `plaza.rs`) are the live shard's first minds: they decide what to say to a player who comes within 4 tiles (`minds/thinkers.rs`; `[minds]` in the config). Nobody promotes them.
+- **To decide:** which model, its budget and the budget's window (RFC-0018, open questions).
 
 ### 9.5 Actions
 
