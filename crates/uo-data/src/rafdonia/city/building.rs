@@ -175,7 +175,7 @@ impl BuildingKind {
     }
 
     /// Whether it serves over a counter.
-    const fn has_counter(self) -> bool {
+    pub(super) const fn has_counter(self) -> bool {
         self.is_trade() || matches!(self, Self::Bank | Self::Exchange | Self::Inn)
     }
 
@@ -291,7 +291,7 @@ impl Design {
         std::iter::once((self.lot, across)).chain(self.wing.map(|wing| (wing, !across)))
     }
 
-    fn all(&self) -> Area {
+    pub(super) fn all(&self) -> Area {
         self.wing.map_or(self.lot, |wing| {
             Area::new(
                 self.lot.west.min(wing.west),
@@ -735,7 +735,7 @@ pub(super) fn wall_in(canvas: &mut Canvas, buildings: &[Raised]) {
 
 /// Whether the wall on `tile` has a window: every third one along a straight run, clear of the
 /// doors and the corners.
-fn has_window(
+pub(super) fn has_window(
     canvas: &Canvas,
     (x, y): Tile,
     south: bool,
