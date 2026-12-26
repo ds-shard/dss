@@ -41,6 +41,8 @@ const GUARD_GEAR: [(Layer, u16); 7] = [
 pub(crate) fn spawn_command(facet: Facet, at: Point3D) -> GameCommand {
     GameCommand::SpawnCreature {
         name: GUARD_NAME.to_string(),
+        // Its temper says what it is.
+        key: None,
         body: GUARD_BODY,
         hue: GUARD_HUE,
         facet,

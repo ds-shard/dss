@@ -26,7 +26,7 @@ reading: "pass 1 done (abstract)"
 - Sifter cost per tick against agent count and map size; stability of match counts across runs.
 - Observable here: compound facts per tick and sifter time per tick in `ChroniclerSidecar`.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Compound events fit the op-log directly: a matched pattern writes a new fact that later patterns read, so the chronicler builds stories in layers (RFC-0018 §7).
 - The prior work that `lyu2026narrative` builds on.
 - Found as a paper citing `kreminski2021winnow` (OpenAlex forward citations, 2026-12-15).

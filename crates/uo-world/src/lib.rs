@@ -89,6 +89,7 @@ mod replay;
 mod requests;
 mod rift;
 mod rubble;
+mod rule_keys;
 mod senses;
 mod session;
 mod sheets;
@@ -99,6 +100,7 @@ mod smelting;
 mod speech;
 mod stables;
 mod stacks;
+mod stand_in;
 mod state;
 mod status;
 mod stones;
@@ -130,7 +132,7 @@ pub use boot::spawn_shard;
 pub use boot::{lay_map_edits, open_rafdonia};
 pub use chronicler::{CausalAudit, ChroniclerSidecar, verify_causal_record};
 pub use command::MAX_MIND_STALENESS_TICKS;
-pub use config::{LabyrinthPlaza, ShardConfig};
+pub use config::{LabyrinthPlaza, Landing, ShardConfig};
 pub use creature_file::CreatureFile;
 pub use creatures::CreatureSpawn;
 pub use headless::HeadlessShard;
@@ -142,7 +144,7 @@ pub use metal_tiers::{
     ALL_METAL_TIERS, MetalTier, MetalTierSpec, material_props_for, spec_for, tier_by_name,
     tier_for_ingot,
 };
-pub use metrics::{Histogram, MetricsLine, ShardMetrics};
+pub use metrics::{Histogram, LifeMetrics, MetricsLine, ShardMetrics};
 pub use minds::{
     BudgetMetrics, CalibratedChoiceProvider, DigestItem, DigestMobile, DigestRelation,
     MindBudgetConfig, MindDecision, MindProvider, MindScheduler, ObservationDigest, RulesProvider,
@@ -151,14 +153,18 @@ pub use minds::{
 pub use npcs::{NpcRole, NpcSpawn, default_outfit};
 pub use plaza::play_rafdonia_plaza;
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
+pub use rule_keys::required as required_rule_key;
 pub use skills_catalog::{
     DomainDef, SkillAttr, SkillCatalog, SkillCatalogError, SkillDef, SkillDefault, SkillDifficulty,
     SkillKind, SkillLayer,
 };
 pub use sky::{Season, SkyConfig};
+pub use stand_in::stand_in_rafdonia;
 pub use tester_box::TESTER_BOX_POS;
 pub use uo_db::{Branch, Fork, Retention};
-pub use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper, WornLook, is_valid_prefab_name};
+pub use uo_ecsr::{
+    CreatureStats, DamageRange, RuleKey, Stats, Temper, WornLook, is_valid_prefab_name,
+};
 pub use vendors::{MAX_WARES, Purchase, Ware};
 
 /// Where characters are born on flat ground. On Rafdonia it is the plaza.

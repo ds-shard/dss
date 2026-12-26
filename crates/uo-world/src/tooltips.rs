@@ -145,8 +145,12 @@ fn look_lines(look: &Look) -> Vec<String> {
         lines.push(format!("Armor {}", rating.saturating_add(bonus)));
     }
     let made_of_iron = look.stack.item_type.as_deref() == Some(smelting::INGOT);
-    if let Some(what) =
-        uses::use_of(graphic, &look.name).filter(|&what| what != ItemUse::Ingots || made_of_iron)
+    if let Some(what) = look
+        .stack
+        .item_type
+        .as_deref()
+        .and_then(|kind| uses::use_of(graphic, kind))
+        .filter(|&what| what != ItemUse::Ingots || made_of_iron)
     {
         lines.push(told_use(what).to_string());
     }
@@ -461,7 +465,11 @@ impl ShardState {
         if !self.world.is_explorer(own) {
             return Vec::new();
         }
-        let Some(kind) = catalog().essence_of(seen.facet.id(), &seen.name) else {
+        let Some(kind) = seen
+            .rule_key
+            .as_ref()
+            .and_then(|key| catalog().essence_of(seen.facet.id(), key))
+        else {
             return Vec::new();
         };
         if !self.world.species_known_to(own).contains(&kind.id) {

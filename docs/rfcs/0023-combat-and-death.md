@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-16)
 - **Amends:** [RFC-0005](0005-pol-lessons-for-rhizomatic-ecsr.md) §3 (a corpse's `0x89` is sent before its `0x3C`), [RFC-0014](0014-mobiles-in-view.md) §2 (invariant 2: the living do not all see a ghost), [RFC-0016](0016-names-paperdolls-status.md) §4 (damage and armor on the status bar), [RFC-0019](0019-creatures-that-wander.md) §1 and §3 (the `Creature` component; what a spawn rule holds and counts by)
-- **Amended by:** [RFC-0026](0026-people-and-vendors.md) §5 (a healer resurrects a ghost that walks up to it), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6 and §7 (three knockout charges, then permanent death, instead of ghosts raised at an ankh; Magic Stones, parts and essences as loot), [RFC-0051](0051-threat-and-how-creatures-fight.md) §3–5 (whom a creature fights, when it turns on someone else, and how it chases)
+- **Amended by:** [RFC-0026](0026-people-and-vendors.md) §5 (a healer resurrects a ghost that walks up to it), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6 and §7 (three knockout charges, then permanent death, instead of ghosts raised at an ankh; Magic Stones, parts and essences as loot), [RFC-0051](0051-threat-and-how-creatures-fight.md) §3–5 (whom a creature fights, when it turns on someone else, and how it chases), [RFC-0053](0053-a-name-is-only-text.md) §3 (§8: a corpse finds its loot by the creature's key)
 - **Owner:** `uo-world` (combat planner, swings, chasing, telling players), `uo-ecsr` (combatant, `Attack`, `Strike`, death), `uo-protocol` (`0x05`, `0xAA`, `0x2F`, `0x6E`, `0x0B`, `0xA1`; `0xAF` and `0x2C` in phase 2; `0xA2` and `0xA3` in phase 3), `uo-db` (storage, `CommandKind` 113 and 114; 115 and 116 in phase 2; 117 for loot; 118 for regeneration)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0015 (skills), RFC-0016 (hidden hits), RFC-0019 (creatures, spawn rules), RFC-0020 (tempers, the planner pattern)
 
@@ -85,6 +85,8 @@ The table is not world state and nothing in the op-log names it: the planner rea
 
 A spawn rule (RFC-0019) can list loot: lines of an item type, a chance in percent and an amount range (`loot = [{ type = "GoldCoin", min = 10, max = 25 }]` in `[[creatures]]`). When `Strike` kills a creature and makes its corpse, the shard finds the creature's rule the way the spawner counts it (home tile, temper, facet, name and body), rolls each line on `mix(corpse ^ tick ^ salt ^ line)` and fills the corpse with one `SpawnItemIn { item_type, container, at, amount, hue }` (`CommandKind` 117) per line that comes up, before anyone is shown the corpse. The command carries the amount and the spot in the corpse gump it rolled, so a replay never rolls (invariant 2). A line whose type the world does not define gives nothing, and a rule changed since the creature spawned gives no loot. The gold coin (`GoldCoin`, graphic `0x0EED`, weightless) is defined by the shard when a rule loots it and the config does not define it. The default undead carry gold: skeletons 10 to 25 coins, zombies 15 to 35.
 
+> Amended by [RFC-0053](0053-a-name-is-only-text.md) §3: the rule is the one with the creature's key, facet and home tile, so a rule that changed since still gives its loot.
+
 A corpse opens with double-click like any container, and what it holds is lifted out as from any container on the ground in reach (RFC-0021); the corpse itself still cannot be lifted. Players' corpses get no loot. Item loot beyond gold (bones, reagents, weapons) waits for those item types; ~~looting rights (who may take from whose corpse) wait for notoriety~~ ([RFC-0027](0027-notoriety-and-guards.md) §3).
 
 > Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (front 5): creatures drop Magic Stones, parts and essences, not gold. Until RFC-0033's phase 1 lands, the default undead still carry gold.
@@ -136,4 +138,4 @@ Notoriety (who may attack whom, criminals, murderers, looting rights and guards)
 - Line-of-sight checks for melee once ranged weapons arrive.
 - Ghost speech: the living should read a ghost's words as "OoOoo" unless they know Spirit Speak.
 - Pets and followers fighting for their owner.
-- Combat in the client's testers (`notatree-cuo`), once the testers can script a fight with a creature.
+- Combat in the client's testers (`dss-client`), once the testers can script a fight with a creature.

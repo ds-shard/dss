@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use uo_ecsr::{
-    EcsrWorld, GameCommand, MAX_SEAL_QUALITY, MobileSnapshot, SealVerdict, SocialRelation,
+    EcsrWorld, GameCommand, MAX_SEAL_QUALITY, MobileSnapshot, RuleKey, SealVerdict, SocialRelation,
     TaleKind, Temper,
 };
 use uo_net::SessionId;
@@ -156,8 +156,10 @@ fn corpse_in_labyrinth(world: &EcsrWorld, corpse: Serial) -> bool {
 /// exclusive, as ModernUO's region rectangles.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuardedArea {
-    /// The town or place, for logs.
+    /// The town or place, for people to read.
     pub name: String,
+    /// What the shard knows the town by (RFC-0053). Areas of one town share it.
+    pub key: RuleKey,
     /// The facet it lies in.
     pub facet: Facet,
     /// West edge, included.
@@ -1531,6 +1533,7 @@ mod tests {
     fn a_guarded_area_holds_its_own_facet_up_to_its_far_edge() {
         let area = GuardedArea {
             name: "The gate".to_string(),
+            key: RuleKey::of("gate"),
             facet: Facet::Felucca,
             x1: 100,
             y1: 200,

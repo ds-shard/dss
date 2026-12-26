@@ -1,4 +1,4 @@
-# Game Design Document (Typst) — `notatree-uo`
+# Game Design Document (Typst) — `dss`
 
 Documento vivo, editável e versionável em **Typst** (100% offline, zero pacotes externos) que consolida a visão de game design do servidor seguindo práticas modernas de GDD sistêmico (*One-Page Pitch*, pilares + anti-pilares, *MDA*, *Core Loops* multiescala, evidência por simulação, registro de riscos, decisões abertas e matriz de rastreabilidade).
 
@@ -29,13 +29,13 @@ docs/design/gdd/
 
 ```bash
 # Gerar PDF (compila offline em < 1s)
-typst compile docs/design/gdd/main.typ docs/design/gdd/notatree-uo-gdd.pdf
+typst compile docs/design/gdd/main.typ docs/design/gdd/dss-gdd.pdf
 
 # Prévia visual por página (PNG)
 typst compile --format png --ppi 110 docs/design/gdd/main.typ /tmp/gdd-pages/page-{0p}-of-{t}.png
 
 # Modo live-reload enquanto edita
-typst watch docs/design/gdd/main.typ docs/design/gdd/notatree-uo-gdd.pdf
+typst watch docs/design/gdd/main.typ docs/design/gdd/dss-gdd.pdf
 ```
 
 > **Snapshot e fluxo `data.toml`-first:** o conteúdo atual está sincronizado com a `RFC-0033` (Accepted) e `main@2168c1f`. Atualize primeiro metas, pilares, frentes, perguntas abertas, riscos e changelog em `data.toml`; edite prosa em `chapters/*.typ`.

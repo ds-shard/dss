@@ -1,6 +1,6 @@
 //! What a player asks for, however it asks (RFC-0052).
 //!
-//! A line said aloud, a button of a window and a context menu only say which [`Request`] is made, and so does
+//! A line said aloud and a button of a window only say which [`Request`] is made, and so does
 //! whatever else a client may ask with. [`ShardState::ask`] is the one place that decides whether
 //! anybody hears it: who does that, how near, and whether the one who asks is fit to. What the
 //! service then costs and does is in the file of whoever gives it, which checks none of that.
@@ -189,7 +189,7 @@ impl Request {
     }
 
     /// Whether only an explorer asks it.
-    pub(crate) const fn is_for_explorers(&self) -> bool {
+    const fn is_for_explorers(&self) -> bool {
         matches!(
             self,
             Self::Recover(_) | Self::Remove(_) | Self::Rest | Self::Tax(_) | Self::Offer(_)
@@ -277,9 +277,7 @@ impl ShardState {
             (Request::Claim { named }, Keeper::Person(keeper)) => {
                 self.claim_pets(mobile, keeper, named.as_deref()).await;
             }
-            (Request::Rest, Keeper::Person(innkeeper)) => {
-                self.take_a_room(mobile, innkeeper).await;
-            }
+            (Request::Rest, Keeper::Person(_)) => self.take_a_room(mobile).await,
             (Request::Tax(want), Keeper::Person(_)) => self.settle_tax(mobile, want).await,
             (Request::News, Keeper::Person(teller)) => self.tell_news(mobile, teller).await,
             (Request::Help, Keeper::Person(other)) => self.tell_its_post(session, other).await,
@@ -302,12 +300,6 @@ impl ShardState {
             Keeper::Person(person) => Some(person),
             Keeper::Itself | Keeper::Monument => None,
         }
-    }
-
-    /// Whether `of` does `request` and is near enough to hear `mobile` ask it, for a menu that
-    /// shows in grey what is asked in vain.
-    pub(crate) fn answers(&self, mobile: Serial, request: &Request, of: Serial) -> bool {
-        self.who_does(mobile, request, Some(of)).is_some()
     }
 
     /// Who does what `request` asks, near enough to hear `mobile`: `of`, if that one does it, or
@@ -338,7 +330,7 @@ impl ShardState {
     }
 
     /// Whether `other` is somebody the shard plays who does what `request` asks.
-    pub(crate) fn does(&self, other: Serial, request: &Request) -> bool {
+    fn does(&self, other: Serial, request: &Request) -> bool {
         let post = npcs::rule_of(&self.world, &self.config.npcs, other);
         match request {
             Request::Accuse => self.hears_charges(other),

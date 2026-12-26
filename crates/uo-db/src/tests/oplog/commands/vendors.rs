@@ -12,6 +12,7 @@ pub(super) fn cases() -> Vec<Case> {
             record: record(
                 GameCommand::SpawnNpc {
                     name: "Ada the banker".to_string(),
+                    key: None,
                     body: 0x0191,
                     hue: 0x83EA,
                     facet: Facet::Felucca,

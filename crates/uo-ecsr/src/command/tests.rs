@@ -15,6 +15,7 @@ fn actor_is_the_mobile_that_acts() {
     assert_eq!(
         GameCommand::SpawnCreature {
             name: "a rabbit".to_string(),
+            key: None,
             body: 0x00CD,
             hue: 0,
             facet: Facet::Felucca,
@@ -171,6 +172,13 @@ fn actor_is_the_mobile_that_acts() {
             GameCommand::RestoreSoulPower {
                 explorer: mobile,
                 amount: 10,
+            },
+            mobile,
+        ),
+        (
+            GameCommand::SetResting {
+                explorer: mobile,
+                resting: true,
             },
             mobile,
         ),

@@ -11,6 +11,7 @@ use crate::replay::replay;
 fn npc(name: &str, role: NpcRole, facet: Facet, home: Point3D) -> NpcSpawn {
     NpcSpawn {
         name: name.to_string(),
+        key: key_of(name),
         role: Some(role),
         body: 0x0190,
         hue: 0x83EA,

@@ -39,5 +39,5 @@ Um menu de contexto que chamasse os serviços por conta própria teria de copiar
 
 ## Follow-ups
 
-- ~~O menu de contexto (`0xBF` `0x13` a `0x15`) entra por `ask` com `of`, e na tabela do teste.~~ Feito (`context_menu.rs`, RFC-0010 §3).
+- O menu de contexto (`0xBF` `0x13` a `0x15`) entra por `ask` com `of`, e na tabela do teste.
 - A ordem de compra e a de venda (`0x3B`, `0x9F`) são a segunda metade de um pedido já aceito e seguem com a distância delas (10 tiles, como no ModernUO).

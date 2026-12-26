@@ -347,6 +347,7 @@ async fn a_fragment_stone_tells_of_falls_deaths_and_waking() -> Result<(), Strin
     let rat = r
         .apply(GameCommand::SpawnCreature {
             name: "a rat".to_string(),
+            key: Some(RuleKey::of("rat")),
             body: 0x00EE,
             hue: 0,
             facet,
@@ -716,6 +717,7 @@ async fn a_fragment_stone_places_the_dead_by_their_corpse() -> Result<(), String
     for (name, at) in [("a rat", here), ("a far rat", far)] {
         let rat = r.apply(GameCommand::SpawnCreature {
             name: name.to_string(),
+            key: Some(key_of(name)),
             body: 0x00EE,
             hue: 0,
             facet,

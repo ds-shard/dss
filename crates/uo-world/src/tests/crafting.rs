@@ -102,17 +102,17 @@ async fn a_miner_digs_ore_and_a_lumberjack_chops_logs_into_the_backpack() -> Res
     let packets = sent(&mut rx);
     let (ground, cursor, flags) = cursor_of(&packets).ok_or("a target cursor")?;
     assert_eq!((ground, flags), (true, uo_protocol::TargetFlags::Neutral));
-    assert!(said(&packets).contains(&"Where do you wish to dig?".to_string()));
+    assert!(said(&packets).contains(&"Onde você quer cavar?".to_string()));
     state
         .handle_target_response(session, spot(cursor, 1, 0x0004))
         .await;
-    assert!(said(&sent(&mut rx)).contains(&"You can't mine there.".to_string()));
+    assert!(said(&sent(&mut rx)).contains(&"Não dá para minerar aí.".to_string()));
     state.handle_double_click(session, pickaxe, false).await;
     let (_, cursor, _) = cursor_of(&sent(&mut rx)).ok_or("a second cursor")?;
     state
         .handle_target_response(session, spot(cursor, 3, 0x053B))
         .await;
-    assert!(said(&sent(&mut rx)).contains(&"That is too far away.".to_string()));
+    assert!(said(&sent(&mut rx)).contains(&"Isso está longe demais.".to_string()));
     assert!(state.harvesting.is_idle());
 
     // A cave floor next to the miner: each swing either fails or gives one ore.
@@ -186,7 +186,7 @@ async fn a_miner_digs_ore_and_a_lumberjack_chops_logs_into_the_backpack() -> Res
     state
         .handle_target_response(session, spot(cursor, 1, 0x053B))
         .await;
-    assert!(said(&sent(&mut rx)).contains(&"You can't use an axe on that.".to_string()));
+    assert!(said(&sent(&mut rx)).contains(&"Não dá para usar um machado nisso.".to_string()));
     let mut logs = None;
     for _ in 0..30 {
         state.handle_double_click(session, hatchet, false).await;
@@ -650,7 +650,7 @@ async fn a_miner_smelts_ore_into_ingots_at_a_forge() -> Result<(), String> {
     state
         .handle_target_response(session, pick(cursor, far))
         .await;
-    assert!(said(&sent(&mut rx)).contains(&"That is too far away.".to_string()));
+    assert!(said(&sent(&mut rx)).contains(&"Isso está longe demais.".to_string()));
     assert_eq!(state.world.amount_of(ore), Ok(5));
 
     // At 80.0 Mining iron never fails: five large ore make ten ingots.
@@ -663,7 +663,7 @@ async fn a_miner_smelts_ore_into_ingots_at_a_forge() -> Result<(), String> {
     assert!(
         said(&packets)
             .iter()
-            .any(|text| text.starts_with("You smelt the ore"))
+            .any(|text| text.starts_with("Você funde o minério"))
     );
     assert!(!state.world.contains(ore));
     let ingots = state

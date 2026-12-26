@@ -142,9 +142,16 @@ fn lies(state: &mut ShardState, item_type: &str, dx: u16) -> Result<Serial, Stri
     run(state, item)?.ok_or_else(|| item_type.to_string())
 }
 
-fn beast(state: &mut ShardState, name: &str, body: u16, dx: u16) -> Result<Serial, String> {
+fn beast(
+    state: &mut ShardState,
+    key: &str,
+    name: &str,
+    body: u16,
+    dx: u16,
+) -> Result<Serial, String> {
     let at = Point3D::new(PLAZA.x + dx, PLAZA.y, PLAZA.z);
     let spawn = GameCommand::SpawnCreature {
+        key: uo_ecsr::RuleKey::new(key),
         name: name.to_string(),
         body,
         hue: 0,
@@ -342,7 +349,7 @@ async fn food_is_eaten_and_a_chest_opened() -> Result<(), String> {
 #[tokio::test]
 async fn an_animal_is_tamed_and_told_what_to_do() -> Result<(), String> {
     let (mut state, mut rx, ann) = plaza().await?;
-    let horse = beast(&mut state, "a horse", 0x00C8, 1)?;
+    let horse = beast(&mut state, "horse", "a horse", 0x00C8, 1)?;
     let wild = reads(&mut state, &mut rx, horse).await?;
     assert!(
         !wild.contains(&"Tame".to_string()),
@@ -430,7 +437,7 @@ async fn another_player_is_no_prey() -> Result<(), String> {
 async fn the_fallen_do_nothing_from_a_menu_either() -> Result<(), String> {
     let (mut state, mut rx, ann) = plaza().await?;
     let bread = lies(&mut state, "Bread", 0)?;
-    let wolf = beast(&mut state, "a wolf", 0x00E1, 1)?;
+    let wolf = beast(&mut state, "wolf", "a wolf", 0x00E1, 1)?;
     let blow = GameCommand::Strike {
         attacker: wolf,
         defender: ann,

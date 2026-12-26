@@ -26,7 +26,7 @@ reading: "pass 1 done"
 - Per-scenario pass rate and an aggregated physical-reasoning quotient.
 - Observable here: share of material-chemistry puzzles a rules mind solves on unseen combinations of `MaterialProps`.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Gives a method to test B1 'multiplicative chemistry': if outcomes emerge from properties, minds that learned on some materials should generalise to new ones.
 - Benchmark for `Notable`-tier rules or Jev decisions that use fire, water or conductance.
 

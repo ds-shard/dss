@@ -70,7 +70,7 @@ Testes unitários (Fase A) validarão o `data/skills.toml` real (IDs sequenciais
 **Contrato `0xBF 0x4E57` (`skills_ext`, Fase C servidor implementada):**
 
 - **C→S:** `0x01 RequestCatalog { known_hash: u32 }`, `0x02 RequestState`, `0x03 SetLock { skill: u16, lock }`, `0x04 UseSkill { skill: u16 }`.
-- **S→C:** `0x00 CatalogUpToDate { catalog_hash: u32 }`, `0x01 CatalogChunk { catalog_hash, decay_floor_tenths, chunk_index, chunk_count, domains, skills }` (`<= 32 KiB`, hash FNV-1a com `0` reservado para não-cacheado, `parent_id = 0xFFFF` para `None`), `0x02 StateSnapshot { entries }` (somente entradas não-default — *"Minhas Skills"*), `0x03 StateDelta { entries }` (`11 B` por `WireSkillState`: `id, base, effective, peak_base, cap, lock`).
+- **S→C:** `0x00 CatalogUpToDate { catalog_hash: u32 }`, `0x01 CatalogChunk { catalog_hash, decay_floor_tenths, chunk_index, chunk_count, domains, skills }` (`<= 32 KiB`, hash FNV-1a com `0` reservado para não-cacheado, `parent_id = 0xFFFF` para `None`), `0x02 StateSnapshot { entries }` (somente entradas não-default — *"Minhas Skills"*), `0x03 StateDelta { entries }` (`11 B` por `WireSkillState`: `id, base, effective, peak_base, cap, lock`), `0x04 Usable { skills: [u16] }` (as skills para as quais `UseSkill` faz algo hoje; segue toda resposta a `RequestCatalog`, fora do hash, porque muda com o código e não com o catálogo).
 - Clientes sem `Capabilities::SKILLS_EXT` permanecem em `0x3A` (`id < 58`) e têm `0xBF 0x4E57` ignorado; `0x3A` `SkillLockRequest` para `id >= 58` também é recusado sem a bit.
 
 ## Resumo dos 12 Domínios (262 Skills em `data/skills.toml`)

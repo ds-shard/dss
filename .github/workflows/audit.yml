@@ -1,0 +1,40 @@
+name: Audit Monitoring
+
+# RFC-0054. Every hour, compares the audit register (docs/audit/) with the issues and keeps one
+# issue labelled `audit-monitor` with what is due, late, stalled or waiting on the audit. Reports,
+# never gates: the register's own rules are checked by `cargo xtask guards`.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  push:
+    branches: [main]
+    paths:
+      - "docs/audit/**"
+      - "scripts/agent/audit"
+      - ".github/workflows/audit.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: audit-monitoring
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  monitor:
+    name: Monitor audit recommendations
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Compare the register with the issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TZ: America/Recife # the dates in the register are the owner's
+        run: |
+          status=0
+          python3 scripts/agent/audit monitor --publish >> "$GITHUB_STEP_SUMMARY" || status=$?
+          # 3 means it found something for a team, which is its job.
+          [ "$status" -eq 0 ] || [ "$status" -eq 3 ]

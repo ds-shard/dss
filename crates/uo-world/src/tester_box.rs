@@ -111,7 +111,7 @@ pub(crate) const BAGS: [Bag; 4] = [
 
 /// The item types of the box that no other system defines: the box, its bags, the anvil and
 /// the forge, potions and food (graphics as `food::potion_of` and `food::food_fill` read them;
-/// a potion's strength is the first word of its name), and the bandage and gold types, which
+/// a potion's strength is what its type starts with), and the bandage and gold types, which
 /// their systems define only when they first need them.
 pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
     if item_type == uses::BANDAGE_TYPE {
@@ -394,12 +394,12 @@ mod tests {
         let potion = |t: &str| builtin_type(t).expect("a potion");
         let greater = potion("GreaterCurePotion");
         assert_eq!(
-            crate::food::potion_of(greater.graphic, &greater.name),
+            crate::food::potion_of(greater.graphic, &greater.item_type),
             Some(crate::food::Potion::Cure(2))
         );
         let heal = potion("HealPotion");
         assert_eq!(
-            crate::food::potion_of(heal.graphic, &heal.name),
+            crate::food::potion_of(heal.graphic, &heal.item_type),
             Some(crate::food::Potion::Heal)
         );
         assert!(builtin_type("Anvil").is_some_and(|t| blacksmithy::is_anvil(t.graphic)));

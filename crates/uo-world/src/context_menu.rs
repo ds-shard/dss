@@ -387,15 +387,22 @@ impl ShardState {
         } else if containers::gump_of(graphic).is_some() {
             offers.push((Act::Open, self.reachable_container(own, item).is_some()));
         } else {
-            let name = self.world.entity_name(item).unwrap_or_default();
-            let act = uses::use_of(graphic, &name).map(|what| match what {
-                ItemUse::Food(_) => Act::Eat,
-                ItemUse::Potion(
-                    Potion::Heal | Potion::Refresh | Potion::Cure(_) | Potion::Poison(_),
-                )
-                | ItemUse::Alchemy(_) => Act::Drink,
-                _ => Act::Use,
-            });
+            let item_type = self
+                .world
+                .item_stack(item)
+                .ok()
+                .and_then(|stack| stack.item_type);
+            let act = item_type
+                .as_deref()
+                .and_then(|kind| uses::use_of(graphic, kind))
+                .map(|what| match what {
+                    ItemUse::Food(_) => Act::Eat,
+                    ItemUse::Potion(
+                        Potion::Heal | Potion::Refresh | Potion::Cure(_) | Potion::Poison(_),
+                    )
+                    | ItemUse::Alchemy(_) => Act::Drink,
+                    _ => Act::Use,
+                });
             if let Some(act) = act {
                 offers.push((act, self.usable_graphic(own, item).is_some()));
             }

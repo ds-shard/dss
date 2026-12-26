@@ -147,6 +147,7 @@ async fn counterfactual_mirror_entanglement_rupture_vs_severing() -> Result<(), 
     let warden = shard
         .apply_command(GameCommand::SpawnCreature {
             name: "Warden Aldric".to_string(),
+            key: None,
             body: 0x0190,
             hue: 0x03EA,
             facet: Facet::Felucca,

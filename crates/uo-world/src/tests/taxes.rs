@@ -17,6 +17,7 @@ async fn a_residence_year_owes_the_crown_and_the_collector_takes_stones() -> Res
     let (facet, at) = config.spawn;
     config.npcs = vec![NpcSpawn {
         name: "Odo the Crown's collector".to_string(),
+        key: RuleKey::of("odo_the_crown_s_collector"),
         role: Some(NpcRole::TaxCollector),
         body: 0x0190,
         hue: 0x83EA,
@@ -121,6 +122,7 @@ async fn a_tax_half_paid_outlives_a_restart() -> Result<(), String> {
     let post = Point3D::new(at.x, at.y + 2, at.z);
     state.config.npcs = vec![NpcSpawn {
         name: "Odo the Crown's collector".to_string(),
+        key: RuleKey::of("odo_the_crown_s_collector"),
         role: Some(NpcRole::TaxCollector),
         body: 0x0190,
         hue: 0x83EA,

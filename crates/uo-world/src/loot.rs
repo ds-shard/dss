@@ -62,21 +62,15 @@ pub(crate) fn with_gold(mut types: Vec<ItemType>, rules: &[CreatureSpawn]) -> Ve
     types
 }
 
-/// The rule `creature` belongs to, the way the spawner counts it: the same home tile, temper,
-/// facet, name and body. `fallen` is the creature as it stood before it died. `None` when the
-/// rule was changed or removed since the creature spawned.
+/// The rule `creature` belongs to, the way the spawner counts it ([`CreatureSpawn::owns`]).
+/// `fallen` is the creature as it stood before it died. `None` when the rule was removed since the
+/// creature spawned.
 pub(crate) fn rule_of<'a>(
     rules: &'a [CreatureSpawn],
     creature: &Creature,
     fallen: &MobileSnapshot,
 ) -> Option<&'a CreatureSpawn> {
-    rules.iter().find(|rule| {
-        (rule.home.x, rule.home.y) == (creature.home.x, creature.home.y)
-            && rule.temper == creature.temper
-            && rule.facet == fallen.facet
-            && rule.name == fallen.name
-            && rule.body == fallen.body
-    })
+    rules.iter().find(|rule| rule.owns(creature, fallen))
 }
 
 /// The [`GameCommand::SpawnItemIn`]s that fill `corpse` with `rule`'s loot at `tick`, in the
@@ -119,12 +113,13 @@ pub(crate) fn loot_commands(
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
-    use uo_ecsr::Temper;
+    use uo_ecsr::{RuleKey, Temper};
     use uo_types::{Facet, Point3D};
 
     fn skeletons(loot: Vec<Loot>) -> CreatureSpawn {
         CreatureSpawn {
             name: "a skeleton".to_string(),
+            key: RuleKey::of("skeleton"),
             body: 50,
             hue: 0,
             temper: Temper::Aggressive,
@@ -195,10 +190,16 @@ mod tests {
         let owner = rule_of(&rules[1..], &creature, &fallen).expect("its rule");
         assert_eq!(owner, &rule);
         let renamed = CreatureSpawn {
-            name: "a bony thing".to_string(),
+            name: "um esqueleto".to_string(),
             ..rule.clone()
         };
-        assert!(rule_of(&[renamed], &creature, &fallen).is_none());
+        let rules = [renamed];
+        assert_eq!(rule_of(&rules, &creature, &fallen), Some(&rules[0]));
+        let another = CreatureSpawn {
+            key: RuleKey::of("bony_thing"),
+            ..rule.clone()
+        };
+        assert!(rule_of(&[another], &creature, &fallen).is_none());
 
         let commands = loot_commands(&world, owner, corpse, 7);
         assert_eq!(

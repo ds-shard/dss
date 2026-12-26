@@ -79,6 +79,7 @@ fn step_east(state: &mut ShardState, mobile: Serial) -> Result<(), String> {
 fn wolf(state: &mut ShardState, at: Point3D) -> Result<Serial, String> {
     let wolf = GameCommand::SpawnCreature {
         name: "a wolf".to_string(),
+        key: Some(RuleKey::of("wolf")),
         body: 0x00E1,
         hue: 0,
         facet: HERE,
@@ -110,7 +111,9 @@ async fn a_pickaxe_clears_fallen_rock() -> Result<(), String> {
     }
     assert_eq!(blows, 7, "at 60 strength, some 11 seconds");
     let packets = sent(&mut rx);
-    assert!(said(&packets).contains(&"You break it, and the way is clear.".to_string()));
+    assert!(
+        said(&packets).contains(&"Você quebra o que restava, e o caminho está livre.".to_string())
+    );
     let gone = |(to, packet): &(SessionId, ServerPacket)| {
         *to == ANN && matches!(packet, ServerPacket::RemoveEntity { serial } if *serial == rock)
     };
@@ -185,7 +188,7 @@ async fn two_clear_a_piece_together() -> Result<(), String> {
     assert!(waited <= 5 * HARVEST_DELAY_TICKS, "faster by two: {waited}");
     let told = said(&sent(&mut rx));
     let last = told.last().map(String::as_str);
-    assert_eq!(last, Some("There is nothing left of it."), "Bob broke it");
+    assert_eq!(last, Some("Não sobrou nada."), "Bob broke it");
     Ok(())
 }
 

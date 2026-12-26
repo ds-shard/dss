@@ -25,6 +25,7 @@ fn animal(state: &mut ShardState, name: &str, body: u16) -> Result<Serial, Strin
     let (facet, at) = state.config.spawn;
     let spawn = GameCommand::SpawnCreature {
         name: name.to_string(),
+        key: Some(key_of(name)),
         body,
         hue: 0,
         facet,
@@ -42,6 +43,7 @@ async fn yard() -> Result<Yard, String> {
     let (facet, at) = state.config.spawn;
     state.config.npcs = vec![NpcSpawn {
         name: "Hugo the stablemaster".to_string(),
+        key: RuleKey::of("hugo_the_stablemaster"),
         role: Some(NpcRole::Stablemaster),
         body: 0x0190,
         hue: 0x83EA,

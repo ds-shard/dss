@@ -99,6 +99,7 @@ pub(crate) enum CommandKind {
     AwardAchievement = 306,
     EnlistExplorer = 307,
     RestoreSoulPower = 308,
+    SetResting = 309,
     StartLabyrinthCycle = 310,
     SetPortalState = 311,
     EnterPortal = 312,
@@ -128,6 +129,7 @@ pub(crate) enum CommandKind {
     RaiseBarrier = 353,
     SetFloorPlan = 354,
     Tell = 360,
+    SetRuleKey = 370,
 }
 
 impl CommandKind {
@@ -165,6 +167,7 @@ impl CommandKind {
             GameCommand::AwardAchievement { .. } => Self::AwardAchievement,
             GameCommand::EnlistExplorer { .. } => Self::EnlistExplorer,
             GameCommand::RestoreSoulPower { .. } => Self::RestoreSoulPower,
+            GameCommand::SetResting { .. } => Self::SetResting,
             GameCommand::StartLabyrinthCycle { .. } => Self::StartLabyrinthCycle,
             GameCommand::SetPortalState { .. } => Self::SetPortalState,
             GameCommand::EnterPortal { .. } => Self::EnterPortal,
@@ -252,6 +255,7 @@ impl CommandKind {
             GameCommand::RaiseBarrier { .. } => Self::RaiseBarrier,
             GameCommand::SetFloorPlan { .. } => Self::SetFloorPlan,
             GameCommand::Tell { .. } => Self::Tell,
+            GameCommand::SetRuleKey { .. } => Self::SetRuleKey,
             GameCommand::PerformAction { .. } => Self::PerformAction,
         }
     }
@@ -351,6 +355,7 @@ impl CommandKind {
             306 => Self::AwardAchievement,
             307 => Self::EnlistExplorer,
             308 => Self::RestoreSoulPower,
+            309 => Self::SetResting,
             310 => Self::StartLabyrinthCycle,
             311 => Self::SetPortalState,
             312 => Self::EnterPortal,
@@ -380,6 +385,7 @@ impl CommandKind {
             353 => Self::RaiseBarrier,
             354 => Self::SetFloorPlan,
             360 => Self::Tell,
+            370 => Self::SetRuleKey,
             _ => return None,
         })
     }

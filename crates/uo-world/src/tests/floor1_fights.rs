@@ -106,6 +106,7 @@ pub(super) async fn duels(
         let at = Point3D::new(spawn.x + 1, spawn.y, spawn.z);
         let foe = GameCommand::SpawnCreature {
             name: rule.name.clone(),
+            key: Some(rule.key.clone()),
             body: rule.body,
             hue: 0,
             facet,

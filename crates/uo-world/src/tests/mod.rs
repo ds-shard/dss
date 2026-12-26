@@ -54,8 +54,10 @@ mod portals;
 mod repairs;
 mod requests;
 mod rescue;
+mod restarts;
 mod rift;
 mod rubble;
+mod rule_keys;
 mod senses;
 mod session;
 mod skills_ext;
@@ -115,7 +117,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use uo_crypto::huffman::HuffmanDecoder;
 use uo_data::FacetImages;
-use uo_ecsr::{PlayerCharacter, SnapshotComponent, Temper};
+use uo_ecsr::{PlayerCharacter, RuleKey, SnapshotComponent, Temper};
 use uo_protocol::{
     ContainedItem, PartyRequest, TradeAction, decode_server_packet, encode_client_packet,
 };
@@ -1091,44 +1093,21 @@ async fn sell(
         .map_err(|e| e.to_string())
 }
 
-/// Tile data where only walls, rubble and whatever grows stand in the way and everything past
-/// them stacks, as ore does. `worn` lists the graphics that are worn instead, each with its layer,
-/// and `piles` those that stack among the walls.
+/// [`stand_in::tiles`], for a test.
 fn bare_land(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, String> {
-    const IMPASSABLE: u64 = 0x40;
-    const STACKABLE: u64 = 0x800;
-    const WEARABLE: u64 = 0x40_0000;
-    let mut tiledata = Vec::new();
-    for id in 0..0x4000_u16 {
-        if id % 32 == 0 {
-            tiledata.extend_from_slice(&[0; 4]);
-        }
-        tiledata.extend_from_slice(&[0; 30]);
-    }
-    for id in 0..0x2000_u16 {
-        if id % 32 == 0 {
-            tiledata.extend_from_slice(&[0; 4]);
-        }
-        let layer = worn.iter().find(|&&(graphic, _)| graphic == id);
-        let solid = id < 0x1400 && layer.is_none() && !piles.contains(&id);
-        let flags = match layer {
-            Some(_) => WEARABLE,
-            None if solid => IMPASSABLE,
-            None => STACKABLE,
-        };
-        let mut entry = [0; 41];
-        entry[..8].copy_from_slice(&flags.to_le_bytes());
-        entry[9] = layer.map_or(0, |(_, layer)| layer.to_wire()); // its quality
-        entry[20] = if solid { 20 } else { 0 }; // its height
-        tiledata.extend_from_slice(&entry);
-    }
-    ClientData::from_memory(&tiledata, Vec::new()).map_err(|e| e.to_string())
+    crate::stand_in::tiles(worn, piles).map_err(|e| e.to_string())
+}
+
+/// The rule key a test gives something it calls `name`: `ghoul` for "a ghoul".
+fn key_of(name: &str) -> RuleKey {
+    RuleKey::new(&crate::rule_keys::suggested(name)).unwrap_or_else(|| RuleKey::of("nobody"))
 }
 
 /// A guarded town, with the birth tile of flat ground in it.
 fn town() -> GuardedArea {
     GuardedArea {
         name: "The town".to_string(),
+        key: RuleKey::of("town"),
         facet: Facet::Felucca,
         x1: 1385,
         y1: 1498,

@@ -4,7 +4,6 @@
 use super::plaza::{PLAZA, shard};
 use super::portals::{ANN, run, sent};
 use super::*;
-use crate::context_menu::ACTS;
 use crate::floor1::{MAGIC_STONE, magic_stone_type};
 use crate::knockout::KNOCKED_OUT;
 use crate::npcs;
@@ -19,8 +18,6 @@ enum Door {
     Said,
     /// It asks the one it points at.
     Pointed,
-    /// It picks it from the menu of the one it points at.
-    Menu,
 }
 
 /// How Ann stands as she asks.
@@ -207,17 +204,6 @@ async fn runs(errand: &Errand, standing: Standing, door: Door) -> Result<Outcome
         Door::Pointed => {
             state.ask(ann, errand.request.clone(), Some(keeper)).await;
         }
-        Door::Menu => {
-            let mut acts = ACTS.iter().map(|&(act, ..)| act);
-            let act = acts.find(|act| act.request().as_ref() == Some(&errand.request));
-            let act = act.ok_or("no menu has it")?;
-            let pick = ClientPacket::MenuPick {
-                serial: keeper,
-                index: act.index(),
-            };
-            let version = ClientVersion::default();
-            state.handle_packet(ANN, version, pick).await;
-        }
     }
     let packets = sent(&mut rx).into_iter().filter(|(to, _)| *to == ANN);
     let own = |packet: &ServerPacket| matches!(packet, ServerPacket::UnicodeMessage { serial, .. } if *serial == ann);
@@ -236,11 +222,9 @@ async fn every_door_comes_to_the_same() -> Result<(), String> {
         for standing in [Rich, Poor, Far, KnockedOut, Ghost] {
             let what = format!("{:?} by one who is {standing:?}", errand.request);
             let said = runs(&errand, standing, Door::Said).await?;
-            for door in [Door::Pointed, Door::Menu] {
-                let other = runs(&errand, standing, door).await?;
-                assert_eq!(said.answers, other.answers, "{what}, {door:?}");
-                assert_eq!(said.world, other.world, "{what}, {door:?}");
-            }
+            let pointed = runs(&errand, standing, Door::Pointed).await?;
+            assert_eq!(said.answers, pointed.answers, "{what}");
+            assert_eq!(said.world, pointed.world, "{what}");
             match standing {
                 Rich | Poor => assert!(!said.answers.is_empty(), "{what}: no answer"),
                 KnockedOut => assert_eq!(said.lines(), [KNOCKED_OUT], "{what}"),
@@ -256,7 +240,10 @@ async fn every_door_comes_to_the_same() -> Result<(), String> {
                 Request::Recover(_) | Request::Exchange(_) | Request::Remove(_) | Request::Rest
             );
             if !matches!(standing, Rich | Poor) || asks {
-                assert_eq!(said.changed, deals && standing == Rich, "{what}");
+                // A rest being taken is world state, and costs nothing (RFC-0033 §6.2).
+                let rests = errand.request == Request::Rest && matches!(standing, Rich | Poor);
+                let pays = deals && standing == Rich;
+                assert_eq!(said.changed, pays || rests, "{what}");
             }
         }
     }

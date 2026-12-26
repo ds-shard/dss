@@ -69,7 +69,7 @@ pub(crate) fn innate(world: &EcsrWorld, creature: Serial) -> Option<Innate> {
     if Some(snapshot.facet) != uo_ecsr::floor_facet(1) {
         return None;
     }
-    let essence = catalog().essence_of(1, &snapshot.name)?;
+    let essence = catalog().essence_of(1, snapshot.rule_key.as_ref()?)?;
     let (color, grade) = (essence.props.color, essence.props.grade);
     let (when, recharge) = match essence.id.as_str() {
         "Essence_Goblin_Green" => (When::FoeNotPoisoned, GOBLIN_RECHARGE),
