@@ -919,6 +919,7 @@ No file cites it.
 
 [A Documentação que se Escreve: Código e Jogo (pt-BR)](../../rfcs/0056-documentation-that-writes-itself.md)
 
+- [`crates/uo-world/src/reference/mod.rs`](../../../crates/uo-world/src/reference/mod.rs)
 - [`xtask/src/code_docs.rs`](../../../xtask/src/code_docs.rs)
 - [`xtask/src/main.rs`](../../../xtask/src/main.rs)
 - [`xtask/src/wiki.rs`](../../../xtask/src/wiki.rs)

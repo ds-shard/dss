@@ -15,6 +15,7 @@ use crate::config::ShardConfig;
 use crate::items::{ItemPlacement, ItemType};
 use crate::npcs::{NpcRole, NpcSpawn, default_outfit};
 use crate::plaza::{ARMOR, STOCK, SUPPLIES, SUPPLY_STOCK, WEAPONS, wares};
+use crate::vendors::Ware;
 
 /// Item types and prices.
 type Wares = &'static [(&'static str, u32)];
@@ -118,6 +119,13 @@ impl Post {
             Kind::Warehouse => Self::hand("city_storekeeper", "the storekeeper"),
         })
     }
+}
+
+/// What whoever keeps a building of `kind` does for players, and what they sell; `None` where
+/// people only live.
+pub(crate) fn served_in(kind: BuildingKind) -> Option<(Option<NpcRole>, Vec<Ware>)> {
+    let post = Post::in_a(kind)?;
+    Some((post.role, wares(post.sells, post.stock)))
 }
 
 /// Opens every shop and public building of `island` on facet 0.

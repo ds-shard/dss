@@ -346,10 +346,10 @@ fn lies_elsewhere(rule: &CreatureSpawn, start_tick: u64) -> bool {
 }
 
 /// The species that rises where explorers died: the floor's undead (RFC-0040 §3).
-const ECHO_SPECIES: &str = "ghoul";
+pub(crate) const ECHO_SPECIES: &str = "ghoul";
 /// How many of it each death brings, and the most that rise in one chamber. Provisional.
-const ECHO_PER_DEATH: u16 = 3;
-const ECHO_MOST: u16 = 12;
+pub(crate) const ECHO_PER_DEATH: u16 = 3;
+pub(crate) const ECHO_MOST: u16 = 12;
 
 /// The rule an echo's ghouls have in each chamber they may rise in: they are ghouls like the
 /// others, but for where they live.
