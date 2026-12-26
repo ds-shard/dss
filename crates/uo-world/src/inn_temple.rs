@@ -14,6 +14,7 @@ use uo_types::Serial;
 use crate::essences::color_name;
 use crate::guide;
 use crate::npcs::{self, NpcRole};
+use crate::requests::Want;
 use crate::state::ShardState;
 use crate::words::{self, Word};
 
@@ -23,44 +24,13 @@ pub(crate) const INN_REST_TICKS: u64 = 144_000;
 /// How near the innkeeper or the priest an explorer must be.
 pub(crate) const INN_TEMPLE_RANGE: u16 = 4;
 /// What an order to recover may name, as `words::plain` writes it.
-const SOUL: &[&str] = &["alma", "soul"];
+pub(crate) const SOUL: &[&str] = &["alma", "soul"];
 
 impl ShardState {
-    /// "recuperar" or "remover" said by an explorer near a priest.
-    pub(crate) async fn hear_priest(&mut self, explorer: Serial, text: &str) {
-        let recover = words::says(text, Word::Recover);
-        if !(recover || words::says(text, Word::Remove)) || !self.world.is_explorer(explorer) {
-            return;
-        }
-        let Ok(me) = self.world.mobile_snapshot(explorer) else {
-            return;
-        };
-        if npcs::near(
-            &self.world,
-            &self.config.npcs,
-            NpcRole::Priest,
-            me.facet,
-            me.pos,
-            INN_TEMPLE_RANGE,
-        )
-        .is_empty()
-        {
-            return;
-        }
-        if recover {
-            // "Preciso recuperar o fôlego" is no order for it.
-            let orders = words::orders(text, Word::Recover, SOUL);
-            self.recover_at_temple(explorer, orders).await;
-        } else {
-            let slot = slot_said(text).filter(|_| !words::asks(text));
-            self.remove_at_temple(explorer, slot).await;
-        }
-    }
-
     /// The priest takes out the essence `explorer` holds in `slot`, the number it casts it by,
     /// and destroys it (RFC-0043 §1). With no number it only says the fee and what can be
     /// taken, so nobody loses an essence by a chance word; short of the fee, it says the fee.
-    async fn remove_at_temple(&mut self, explorer: Serial, slot: Option<usize>) {
+    pub(crate) async fn remove_at_temple(&mut self, explorer: Serial, slot: Option<usize>) {
         let (Ok(progress), Ok(held)) = (
             self.world.explorer_progress(explorer),
             self.world.held_essences(explorer),
@@ -135,9 +105,9 @@ impl ShardState {
         }
     }
 
-    /// The priest gives a charge back: with every charge, `explorer` hears so; if it `orders`
-    /// it and has the fee in magic stones, they are taken; otherwise it hears the fee.
-    async fn recover_at_temple(&mut self, explorer: Serial, orders: bool) {
+    /// The priest gives a charge back: with every charge, `explorer` hears so; if it asks the price
+    /// or is short of the fee in magic stones, it hears the fee; otherwise the stones are taken.
+    pub(crate) async fn recover_at_temple(&mut self, explorer: Serial, want: Want) {
         let Ok(progress) = self.world.explorer_progress(explorer) else {
             return;
         };
@@ -148,7 +118,7 @@ impl ShardState {
         }
         let fee = uo_ecsr::temple_fee(progress.temple_recoveries);
         let stones = self.stones_for(explorer, fee);
-        if stones.amount < fee || !orders {
+        if stones.amount < fee || want == Want::Price {
             self.tell_mobile(
                 explorer,
                 &format!("The temple asks {fee} magic stones to mend your soul. Say \"recover\"."),
@@ -173,17 +143,9 @@ impl ShardState {
         }
     }
 
-    /// "rest" said by an explorer near an innkeeper, short of a charge: it begins to rest.
-    pub(crate) async fn hear_innkeeper(&mut self, explorer: Serial, text: &str) {
-        if !words::says(text, Word::Rest) || !self.world.is_explorer(explorer) {
-            return;
-        }
-        let Ok(me) = self.world.mobile_snapshot(explorer) else {
-            return;
-        };
-        if !self.by_an_innkeeper(&me) {
-            return;
-        }
+    /// `explorer`, short of a charge, takes a room and begins to rest; one who rests already hears
+    /// how much is left.
+    pub(crate) async fn take_a_room(&mut self, explorer: Serial) {
         if let Some(rest) = self.world.inn_rest(explorer) {
             let left = self.rest_left(rest);
             self.tell_mobile(explorer, &format!("You are resting already: {left} to go."))
@@ -286,7 +248,7 @@ impl ShardState {
 
 /// The number said right after "remover", as in "quero remover 0": any other number in the line
 /// names no essence.
-fn slot_said(text: &str) -> Option<usize> {
+pub(crate) fn slot_said(text: &str) -> Option<usize> {
     words::said_after(text, Word::Remove)?.parse().ok()
 }
 

@@ -10,6 +10,7 @@
 //! All of it reads the world and changes nothing: no command, nothing logged.
 
 use uo_ecsr::PortalKind;
+use uo_net::SessionId;
 use uo_protocol::{UiNode, UiWidget};
 use uo_types::{Facet, Serial};
 
@@ -17,7 +18,6 @@ use crate::food::TICKS_PER_SECOND;
 use crate::npcs::{self, NpcRole};
 use crate::state::ShardState;
 use crate::windows::{button, node, text};
-use crate::words::{self, Word};
 
 /// The button on the Labyrinth's page that answers as `[progress` does.
 pub(crate) const HOW_I_STAND: u16 = 40;
@@ -27,7 +27,7 @@ const MINUTE: u64 = 1_200;
 /// How long before a floor closes whoever is on it is warned, in minutes.
 const WARNINGS: [u64; 3] = [10, 5, 1];
 /// How near someone must be to be the one asked for "help".
-const HELP_RANGE: u16 = 4;
+pub(crate) const HELP_RANGE: u16 = 4;
 
 /// What the player of an explorer who is dead for good hears, as it falls and whenever it comes
 /// back (RFC-0033 §6.3).
@@ -234,28 +234,10 @@ impl ShardState {
         }
     }
 
-    /// "ajuda" said by `mobile`: whoever keeps the nearest post within [`HELP_RANGE`] tells it,
-    /// and nobody else, what it does.
-    pub(crate) async fn hear_help(&mut self, mobile: Serial, text: &str) {
-        if !words::says(text, Word::Help) {
-            return;
-        }
-        let Ok(me) = self.world.mobile_snapshot(mobile) else {
-            return;
-        };
-        let near = self
-            .world
-            .mobiles_in_range(me.facet, me.pos, HELP_RANGE)
-            .into_iter()
-            .filter_map(|other| {
-                let role = npcs::rule_of(&self.world, &self.config.npcs, other)?.role?;
-                let at = self.world.mobile_snapshot(other).ok()?.pos;
-                Some((at.chebyshev_distance(me.pos), other, role))
-            })
-            .min_by_key(|&(distance, other, _)| (distance, other));
-        if let (Some((_, other, role)), Some(&session)) =
-            (near, self.serial_to_session.get(&mobile))
-        {
+    /// `other`, who keeps a post, tells the player of `session`, and nobody else, what it does.
+    pub(crate) async fn tell_its_post(&mut self, session: SessionId, other: Serial) {
+        let post = npcs::rule_of(&self.world, &self.config.npcs, other);
+        if let Some(role) = post.and_then(|post| post.role) {
             self.say_to(session, other, offers(role)).await;
         }
     }

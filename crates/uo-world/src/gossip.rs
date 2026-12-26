@@ -17,7 +17,6 @@ use crate::DEFAULT_SPEECH_RANGE;
 use crate::law::is_person;
 use crate::npcs::{self, NpcRole, NpcSpawn};
 use crate::state::ShardState;
-use crate::words::{self, Word};
 
 /// How often the townsfolk look for somebody to tell something: 10 s.
 pub(crate) const GOSSIP_TICKS: u64 = 200;
@@ -27,7 +26,7 @@ const ON_ONES_MIND: usize = 50;
 /// On how many tales whoever speaks for a town makes up its mind in one round.
 const SETTLED_AT_ONCE: usize = 8;
 /// How near one of the townsfolk somebody stands to ask it for news.
-const NEWS_RANGE: u16 = 4;
+pub(crate) const NEWS_RANGE: u16 = 4;
 /// The town of whoever keeps a post in no guarded area: the realm itself.
 const REALM: &str = "Rafdonia";
 /// The kind of the collectives townsfolk belong to.
@@ -415,16 +414,11 @@ impl ShardState {
             .map(|(_, other, speaks_for_town)| (other, speaks_for_town))
     }
 
-    /// "novidades" said by `asker`: the nearest of the townsfolk within
-    /// [`NEWS_RANGE`] tells aloud its most salient tale, one that is news to `asker` first,
-    /// however old it is.
-    pub(crate) async fn hear_news(&mut self, asker: Serial, text: &str) {
-        if !words::says(text, Word::News) || !self.is_awake_somebody(asker) {
-            return;
-        }
-        let Some((teller, speaks_for_town)) = self.nearest_townsperson(asker) else {
-            return;
-        };
+    /// `teller` tells aloud its most salient tale, one that is news to `asker` first, however old
+    /// it is.
+    pub(crate) async fn tell_news(&mut self, asker: Serial, teller: Serial) {
+        let post = npcs::rule_of(&self.world, &self.config.npcs, teller);
+        let speaks_for_town = post.is_some_and(|post| speaks_for_the_town(post.role));
         if speaks_for_town {
             self.make_up_its_mind(teller);
         }
