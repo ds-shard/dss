@@ -70,7 +70,7 @@ expect block "$S" "cd $O; cd $S; git switch main"
 expect allow "$S" 'git status && git log --oneline'
 expect allow "$S" 'git reset --soft HEAD~1'
 expect allow "$S" "cd $O && git switch -c x"
-expect block "$S" "cd $O; git switch -c x"
+expect allow "$S" "cd $O; git switch -c x"
 expect allow "$S" "git -C $O checkout main"
 expect allow "$S" "cd $S/.claude/worktrees/w && git switch -c y"
 expect allow "$S" 'echo "git checkout is blocked"'
@@ -98,15 +98,14 @@ expect allow "$S" "bash -c 'git status'"
 expect allow "$S" 'git --git-dir .git log'
 # A cd that may fail, or runs in a subshell, does not move the target.
 expect block "$S" "(cd $O && git status); git switch main"
-expect block "$S" "cd $O || true; git switch main"
+expect allow "$S" "cd $O || true; git switch main"
+expect block "$S" "cd $O/gone || true; git switch main"
 expect block "$S" 'cd /nonexistent/zz; git switch main'
 expect block "$S" "cd $O && git status; cd -; git switch main"
 expect allow "$S" "(cd $O && git switch -c z)"
-expect block "$S" "cd $O && git status; git switch main"
-expect block "$S" "cd $O && git status && git log; git switch main"
-expect block "$S" "cd $O && ls || git switch main"
+expect allow "$S" "cd $O && git status; git switch main"
+expect block "$S" "cd $O/gone && git status; git switch main"
 expect block "$S" "{ cd $O && ls; }; git switch main"
-expect block "$S" "cd $O && (git status); git switch main"
 expect allow "$S" "cd $O && git status && git switch -c w2"
 expect block "$S" 'gh pr checkout 5'
 expect allow "$S" 'gh pr view 5 && gh pr list'
@@ -117,6 +116,13 @@ expect block "$S" 'git push --force origin x'
 expect block "$O" 'git push origin main'
 expect block "$S" 'git stash'
 expect block "$S" $'cat <<EOF\nit\'s git\nEOF\ngit checkout main'
+# How a command's directory is worked out has its own, much faster, table.
+python3 -I "$hooks_dir/guard_git_targets.test.py" || fails=$((fails + 1))
+# A worktree whose directory is gone (removed, or its repository moved) is no swarm.
+g -C "$tmp/other" worktree add "$tmp/other/.claude/worktrees/gone" -b gone
+expect block "$O" 'git switch main'
+rm -rf "$tmp/other/.claude/worktrees/gone"
+expect allow "$O" 'git switch main'
 
 # Antigravity (agy) contract tests (always exit 0 with strict JSON stdout)
 unset CLAUDE_PROJECT_DIR
