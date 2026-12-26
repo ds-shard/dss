@@ -15,18 +15,21 @@ use crate::essences::color_name;
 use crate::guide;
 use crate::npcs::{self, NpcRole};
 use crate::state::ShardState;
+use crate::words::{self, Word};
 
 /// How long an explorer rests by the innkeeper for one charge: one in-game day, 2 real hours
 /// at 20 Hz (RFC-0033 §6.2's example). Provisional.
 pub(crate) const INN_REST_TICKS: u64 = 144_000;
 /// How near the innkeeper or the priest an explorer must be.
 pub(crate) const INN_TEMPLE_RANGE: u16 = 4;
+/// What an order to recover may name, as `words::plain` writes it.
+const SOUL: &[&str] = &["alma", "soul"];
 
 impl ShardState {
-    /// "recover" or "remove" said by an explorer near a priest.
+    /// "recuperar" or "remover" said by an explorer near a priest.
     pub(crate) async fn hear_priest(&mut self, explorer: Serial, text: &str) {
-        let recover = npcs::says(text, "recover");
-        if !(recover || npcs::says(text, "remove")) || !self.world.is_explorer(explorer) {
+        let recover = words::says(text, Word::Recover);
+        if !(recover || words::says(text, Word::Remove)) || !self.world.is_explorer(explorer) {
             return;
         }
         let Ok(me) = self.world.mobile_snapshot(explorer) else {
@@ -44,11 +47,12 @@ impl ShardState {
         {
             return;
         }
-        let asks = npcs::asks(text);
         if recover {
-            self.recover_at_temple(explorer, asks).await;
+            // "Preciso recuperar o fôlego" is no order for it.
+            let orders = words::orders(text, Word::Recover, SOUL);
+            self.recover_at_temple(explorer, orders).await;
         } else {
-            let slot = slot_said(text).filter(|_| !asks);
+            let slot = slot_said(text).filter(|_| !words::asks(text));
             self.remove_at_temple(explorer, slot).await;
         }
     }
@@ -131,9 +135,9 @@ impl ShardState {
         }
     }
 
-    /// The priest gives a charge back: with every charge, `explorer` hears so; if it only `asks`
-    /// or is short of the fee in magic stones, it hears the fee; otherwise the stones are taken.
-    async fn recover_at_temple(&mut self, explorer: Serial, asks: bool) {
+    /// The priest gives a charge back: with every charge, `explorer` hears so; if it `orders`
+    /// it and has the fee in magic stones, they are taken; otherwise it hears the fee.
+    async fn recover_at_temple(&mut self, explorer: Serial, orders: bool) {
         let Ok(progress) = self.world.explorer_progress(explorer) else {
             return;
         };
@@ -144,7 +148,7 @@ impl ShardState {
         }
         let fee = uo_ecsr::temple_fee(progress.temple_recoveries);
         let stones = self.stones_for(explorer, fee);
-        if stones.amount < fee || asks {
+        if stones.amount < fee || !orders {
             self.tell_mobile(
                 explorer,
                 &format!("The temple asks {fee} magic stones to mend your soul. Say \"recover\"."),
@@ -171,7 +175,7 @@ impl ShardState {
 
     /// "rest" said by an explorer near an innkeeper, short of a charge: it begins to rest.
     pub(crate) async fn hear_innkeeper(&mut self, explorer: Serial, text: &str) {
-        if !npcs::says(text, "rest") || !self.world.is_explorer(explorer) {
+        if !words::says(text, Word::Rest) || !self.world.is_explorer(explorer) {
             return;
         }
         let Ok(me) = self.world.mobile_snapshot(explorer) else {
@@ -280,14 +284,10 @@ impl ShardState {
     }
 }
 
-/// The number said right after "remove", as in "please remove 0": any other number in the line
+/// The number said right after "remover", as in "quero remover 0": any other number in the line
 /// names no essence.
 fn slot_said(text: &str) -> Option<usize> {
-    let mut words = text
-        .split_whitespace()
-        .map(|word| word.trim_end_matches(|c: char| !c.is_alphanumeric()));
-    words.find(|word| word.eq_ignore_ascii_case("remove"))?;
-    words.next()?.parse().ok()
+    words::said_after(text, Word::Remove)?.parse().ok()
 }
 
 #[cfg(test)]
@@ -296,6 +296,8 @@ mod tests {
 
     #[test]
     fn only_the_number_right_after_remove_names_an_essence() {
+        assert_eq!(slot_said("remover 0"), Some(0));
+        assert_eq!(slot_said("Quero REMOVER 3, padre!"), Some(3));
         assert_eq!(slot_said("remove 0"), Some(0));
         assert_eq!(slot_said("Please REMOVE 12, father!"), Some(12));
         for said in [

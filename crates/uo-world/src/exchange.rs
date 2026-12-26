@@ -20,6 +20,7 @@ use crate::loot::{GOLD, gold_coin};
 use crate::npcs::{self, NpcRole};
 use crate::state::ShardState;
 use crate::weight;
+use crate::words::{self, Word};
 
 /// How near an `ExchangeBroker` a player must stand to exchange stones.
 pub(crate) const EXCHANGE_RANGE: u16 = 4;
@@ -70,13 +71,18 @@ pub(crate) fn gold_stacks(mut gold: u32, at: Point3D) -> Vec<NewStack> {
     stacks
 }
 
+/// How an order to exchange may name what is exchanged, as [`words::plain`] writes it.
+const STONES: &[&str] = &[
+    "pedra", "pedras", "magica", "magicas", "ouro", "stone", "stones", "magic", "gold", "for",
+];
+
 impl ShardState {
-    /// Handles `"exchange"` spoken within [`EXCHANGE_RANGE`] tiles of an
+    /// Handles `"trocar"` spoken within [`EXCHANGE_RANGE`] tiles of an
     /// [`NpcRole::ExchangeBroker`]: converts exchangeable `MagicStone` stacks in the speaker's
     /// backpack into gold coins via a single logged [`GameCommand::Sell`]. Asked about it, the
     /// broker only says what it would give.
     pub(crate) async fn hear_exchange(&mut self, mobile: Serial, text: &str) {
-        if !npcs::says(text, "exchange") {
+        if !words::says(text, Word::Exchange) {
             return;
         }
         if self.world.dead(mobile).is_some() || self.world.downed(mobile).is_some() {
@@ -126,7 +132,8 @@ impl ShardState {
             return;
         }
         let plural = if total_stones == 1 { "" } else { "s" };
-        if npcs::asks(text) {
+        // It takes every stone at once: only a line that says nothing else is the order for it.
+        if !words::orders(text, Word::Exchange, STONES) {
             let offer = format!(
                 "I give {total_gold} gold for thy {total_stones} magic stone{plural}. Say \
                  \"exchange\"."

@@ -51,9 +51,9 @@ fn table<const COLUMNS: usize>(
     let mut held = vec![node(80, UiWidget::Row(columns.collect()))];
     if pages > 1 {
         let turn = vec![
-            button(BACK, "Back"),
-            text(92, format!("{} of {pages}", nth + 1)),
-            button(ON, "Next"),
+            button(BACK, "Voltar"),
+            text(92, format!("{} de {pages}", nth + 1)),
+            button(ON, "Avançar"),
         ];
         held.push(node(90, UiWidget::Row(turn)));
     }
@@ -96,30 +96,30 @@ impl ShardState {
         }
         let now = self.world.explorer_progress(explorer);
         let now = now.unwrap_or(ExplorerProgress::NEW);
-        let level = format!("Level {}", now.level);
+        let level = format!("Nível {}", now.level);
         let mut held = vec![match now.level.checked_add(1) {
             Some(next) => {
                 let (from, to) = (xp_for_level(now.level), xp_for_level(next));
-                let numbers = format!("{} of {to} experience", now.xp);
+                let numbers = format!("{} de {to} de experiência", now.xp);
                 gauge(10, level, now.xp.saturating_sub(from), to - from, numbers)
             }
-            None => text(10, format!("{level}, {} experience", now.xp)),
+            None => text(10, format!("{level}, {} de experiência", now.xp)),
         }];
         let (soul, most) = (now.soul_power, now.soul_power_max);
-        let numbers = format!("{soul} of {most}");
-        let soul_power = "Soul power".to_string();
+        let numbers = format!("{soul} de {most}");
+        let soul_power = "Poder da alma".to_string();
         held.push(gauge(20, soul_power, soul.into(), most.into(), numbers));
         let (falls, most) = (now.knockout_charges, now.knockout_max);
-        let falls = format!("Falls you would survive: {falls} of {most}");
+        let falls = format!("Quedas que você ainda aguenta: {falls} de {most}");
         held.push(text(30, falls));
         let (cycles, unfallen) = (now.cycles_entered, now.cycles_unfallen());
-        let cycles = format!("Cycles entered: {cycles}, the last {unfallen} without a fall");
+        let cycles = format!("Ciclos no Labirinto: {cycles}; seguidos sem cair: {unfallen}");
         held.push(text(31, cycles));
 
         let known = self.world.species_known_to(explorer);
         let essences = self.world.held_essences(explorer).unwrap_or_default();
         let count = essences.len();
-        held.push(text(32, format!("Essences: {count} of {}", now.level)));
+        held.push(text(32, format!("Essências: {count} de {}", now.level)));
         let lines = essences
             .into_iter()
             .enumerate()
@@ -139,25 +139,25 @@ impl ShardState {
                 };
                 // What the player says to use it (`essences.rs`).
                 let call = if power {
-                    format!("\"essence {slot}\"")
+                    format!("\"essência {slot}\"")
                 } else {
-                    "none".to_string()
+                    "nenhum".to_string()
                 };
-                let of = page.map_or_else(|| "unknown".to_string(), |page| page.name);
+                let of = page.map_or_else(|| "desconhecida".to_string(), |page| page.name);
                 [say(of), say(grade), say(color), tamed, say(call)]
             });
         let lines: Vec<_> = lines.collect();
         let mut pages = 1;
         if !lines.is_empty() {
-            let heads = ["Of", "Grade", "Colour", "Tamed", "Its power"];
+            let heads = ["Criatura", "Grau", "Cor", "Domada", "Poder"];
             let (table, turns) = table(heads, &lines, nth);
             held.extend(table);
             pages = turns;
         }
         let more = vec![
-            button(BESTIARY, "Bestiary"),
-            button(EPITAPHS, "Epitaphs"),
-            button(TALES, "Tales"),
+            button(BESTIARY, "Bestiário"),
+            button(EPITAPHS, "Epitáfios"),
+            button(TALES, "Boatos"),
         ];
         held.push(node(40, UiWidget::Row(more)));
         let root = node(1, UiWidget::Column(held));
@@ -169,9 +169,9 @@ impl ShardState {
         let known = self.known_species(explorer).into_iter();
         let lines = known.map(|(page, kills)| {
             let range = |[least, most]: [u16; 2]| match most {
-                0 => "none".to_string(),
+                0 => "nada".to_string(),
                 _ if least == most => most.to_string(),
-                _ => format!("{least} to {most}"),
+                _ => format!("{least} a {most}"),
             };
             [
                 say(page.name),
@@ -184,7 +184,13 @@ impl ShardState {
             ]
         });
         let heads = [
-            "Species", "Grade", "Hits", "Strikes", "Essence", "Stones", "Killed",
+            "Espécie",
+            "Grau",
+            "Vida",
+            "Dano",
+            "Essência",
+            "Pedras",
+            "Mortes",
         ];
         only_table(heads, &lines.collect::<Vec<_>>(), nth)
     }
@@ -199,10 +205,10 @@ impl ShardState {
                 say(dead.level),
                 say(dead.cycles_entered),
                 say(place(dead.facet)),
-                say(dead.killer.unwrap_or_else(|| "unknown".to_string())),
+                say(dead.killer.unwrap_or_else(|| "não se sabe".to_string())),
             ]
         });
-        let heads = ["Name", "Level", "Cycles", "Fell for the last time", "To"];
+        let heads = ["Nome", "Nível", "Ciclos", "Onde caiu", "Quem matou"];
         only_table(heads, &lines.collect::<Vec<_>>(), nth)
     }
 
@@ -213,11 +219,11 @@ impl ShardState {
         let lines = told.map(|told| {
             [
                 say(told.what),
-                say(some_of(&told.said_by, "nobody")),
-                say(some_of(&told.denied_by, "nobody")),
+                say(some_of(&told.said_by, "ninguém")),
+                say(some_of(&told.denied_by, "ninguém")),
             ]
         });
-        let heads = ["What they say", "Said by", "Denied by"];
+        let heads = ["O que dizem", "Quem diz", "Quem nega"];
         only_table(heads, &lines.collect::<Vec<_>>(), nth)
     }
 }

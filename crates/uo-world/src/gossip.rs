@@ -17,6 +17,7 @@ use crate::DEFAULT_SPEECH_RANGE;
 use crate::law::is_person;
 use crate::npcs::{self, NpcRole, NpcSpawn};
 use crate::state::ShardState;
+use crate::words::{self, Word};
 
 /// How often the townsfolk look for somebody to tell something: 10 s.
 pub(crate) const GOSSIP_TICKS: u64 = 200;
@@ -414,13 +415,11 @@ impl ShardState {
             .map(|(_, other, speaks_for_town)| (other, speaks_for_town))
     }
 
-    /// "news" or "novidades" said by `asker`: the nearest of the townsfolk within
+    /// "novidades" said by `asker`: the nearest of the townsfolk within
     /// [`NEWS_RANGE`] tells aloud its most salient tale, one that is news to `asker` first,
     /// however old it is.
     pub(crate) async fn hear_news(&mut self, asker: Serial, text: &str) {
-        if !(npcs::says(text, "news") || npcs::says(text, "novidades"))
-            || !self.is_awake_somebody(asker)
-        {
+        if !words::says(text, Word::News) || !self.is_awake_somebody(asker) {
             return;
         }
         let Some((teller, speaks_for_town)) = self.nearest_townsperson(asker) else {

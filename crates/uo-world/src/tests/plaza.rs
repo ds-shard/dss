@@ -336,7 +336,7 @@ async fn a_shop_takes_no_order_of_whom_it_holds_for_a_murderer() -> Result<(), S
         let mut packets = packets.iter();
         packets.any(|(_, packet)| {
             matches!(packet, ServerPacket::UnicodeMessage { serial, text, .. }
-                if *serial == vendor && text == "I do not trade with murderers.")
+                if *serial == vendor && text == "Não faço negócio com assassinos.")
         })
     };
     sent(&mut rx);

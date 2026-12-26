@@ -37,10 +37,10 @@ impl ShardState {
         let (me, foe) = (self.name_of(actor), self.name_of(target));
         self.tell_mobile(
             actor,
-            &format!("You take hold of {foe}. Say \"let go\" to stop."),
+            &format!("Você agarra {foe}. Diga \"soltar\" para largar."),
         )
         .await;
-        self.tell_mobile(target, &format!("{me} takes hold of you: you cannot walk!"))
+        self.tell_mobile(target, &format!("{me} agarra você: não dá para andar!"))
             .await;
         self.run_grapples().await;
     }
@@ -96,7 +96,7 @@ impl ShardState {
             // A creature that died is gone from the world, and nobody needs telling.
             if self.world.contains(held) {
                 let foe = self.name_of(held);
-                self.tell_mobile(grappler, &format!("You no longer hold {foe}."))
+                self.tell_mobile(grappler, &format!("Você não segura mais {foe}."))
                     .await;
             }
             if self
@@ -104,7 +104,7 @@ impl ShardState {
                 .vitals_of(held)
                 .is_ok_and(|vitals| vitals.hits > 0)
             {
-                self.tell_mobile(held, "You are free to walk again.").await;
+                self.tell_mobile(held, "Você já pode andar de novo.").await;
             }
             self.show_held(held).await;
         }

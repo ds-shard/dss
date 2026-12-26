@@ -22,6 +22,7 @@ use crate::combat::retaliation;
 use crate::death::Cause;
 use crate::physical_verbs::in_sight;
 use crate::state::ShardState;
+use crate::words;
 
 /// Brief wind-up ticks before an essence active lands: 0.2 s at 20 Hz, interruptible by
 /// `Shove`, `Throw`, or damage (poison's too) via [`ShardState::interrupt_execution`].
@@ -124,7 +125,7 @@ pub(crate) fn parse_essence_speech(text: &str) -> Option<(usize, u8)> {
     let stripped = trimmed.strip_prefix('[').unwrap_or(trimmed);
     let mut parts = stripped.split_whitespace();
     let keyword = parts.next()?;
-    if !keyword.eq_ignore_ascii_case("essence") {
+    if !["essencia", "essence"].contains(&words::plain(keyword).as_str()) {
         return None;
     }
     let idx: usize = parts.next()?.parse().ok()?;
@@ -761,6 +762,8 @@ mod tests {
     fn parses_essence_speech_commands() {
         assert_eq!(parse_essence_speech("essence 0"), Some((0, 0)));
         assert_eq!(parse_essence_speech("[essence 1"), Some((1, 0)));
+        assert_eq!(parse_essence_speech("Essência 1 2"), Some((1, 2)));
+        assert_eq!(parse_essence_speech("[essencia 0"), Some((0, 0)));
         assert_eq!(parse_essence_speech("[ESSENCE 0 2"), Some((0, 2)));
         assert_eq!(parse_essence_speech("  essence  3  1  "), Some((3, 1)));
         assert_eq!(parse_essence_speech("essence"), None);

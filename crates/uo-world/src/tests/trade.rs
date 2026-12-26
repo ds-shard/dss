@@ -445,10 +445,7 @@ async fn what_lies_in_an_offered_bag_is_not_used() -> Result<(), String> {
             .map(|(_, packet)| packet)
             .collect();
         assert!(
-            said(
-                &shown,
-                "You cannot use that while it is offered in a trade."
-            ),
+            said(&shown, "Não dá para usar isso enquanto estiver na troca."),
             "{item}: {shown:?}"
         );
         assert!(offer.state.world.contains(item), "{item} is still there");
@@ -515,7 +512,7 @@ async fn both_players_look_into_an_offered_bag() -> Result<(), String> {
     let answer = portals::sent(&mut offer.rx);
     assert!(
         matches!(answer.as_slice(), [(portals::BOB, ServerPacket::UnicodeMessage { text, .. })]
-            if text == "You cannot use that while it is offered in a trade."),
+            if text == "Não dá para usar isso enquanto estiver na troca."),
         "{answer:?}"
     );
     // His client puts back what he may not take (issue #318): the bag in the trade window, and

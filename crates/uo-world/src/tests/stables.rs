@@ -345,6 +345,14 @@ async fn a_pet_is_claimed_only_where_it_was_left() -> Result<(), String> {
     assert_eq!(texts(&yard.says("claim pack horse").await), [whereabouts]);
     let other = "I keep no animal of thine by that name.";
     assert_eq!(texts(&yard.says("claim Dusk").await), [other]);
+    assert_eq!(texts(&yard.says("vou buscar água").await), [other]);
+    for hers in [
+        "quero buscar meus animais",
+        "buscar a pack horse",
+        "Buscar!",
+    ] {
+        assert_eq!(texts(&yard.says(hers).await), [whereabouts], "{hers}");
+    }
     assert!(yard.state.world.stabled_by(horse).is_some());
 
     // What she leaves with Greta comes back there, and Hugo still has the horse.
