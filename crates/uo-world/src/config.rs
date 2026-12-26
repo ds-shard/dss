@@ -18,6 +18,7 @@ use crate::items::{ItemPlacement, ItemType};
 use crate::law::GuardedArea;
 use crate::minds::thinkers::MindsConfig;
 use crate::npcs::NpcSpawn;
+use crate::routines::Routine;
 use crate::sky::SkyConfig;
 
 /// Configuration for booting a `uo-world` shard instance.
@@ -90,6 +91,11 @@ pub struct ShardConfig {
     /// Which of [`Self::npcs`] think, who is asked for them and how often (RFC-0018 §4). Nobody
     /// by default; the plaza of Rafdonia names a few.
     pub minds: MindsConfig,
+    /// The day of the townsfolk (RFC-0018 §1): where each is when it is not at its post. Empty by
+    /// default; the plaza of Rafdonia brings its own, unless `keep_posts` says nobody leaves.
+    pub routines: Vec<Routine>,
+    /// Whether everybody of the plaza stays at its post all day.
+    pub keep_posts: bool,
     /// Accounts and characters made at boot when missing; the characters through logged
     /// commands, so a replay from the boot checkpoint covers them (a test shard's testers,
     /// dss-client `testers/README.md`). Needs [`Self::db_path`] when not empty.
@@ -166,6 +172,8 @@ impl Default for ShardConfig {
             guarded: Vec::new(),
             npcs: Vec::new(),
             minds: MindsConfig::default(),
+            routines: Vec::new(),
+            keep_posts: false,
             seed_accounts: Vec::new(),
             sky: SkyConfig::default(),
             tester_box: None,
