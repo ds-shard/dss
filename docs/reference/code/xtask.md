@@ -10,7 +10,7 @@ Mechanical governance ratchets and local-CI parity runner for `dss`.
 
 | File | What it is |
 | --- | --- |
-| [`code_docs.rs`](../../../xtask/src/code_docs.rs) | `docs/reference/code/`: the code described by itself, written by `cargo xtask docs`, and `code-reference-guard`, which fails when a page no longer says what the code says ([RFC-0055](../../rfcs/0055-documentation-that-writes-itself.md)). |
+| [`code_docs.rs`](../../../xtask/src/code_docs.rs) | `docs/reference/code/`: the code described by itself, written by `cargo xtask docs`, and `code-reference-guard`, which fails when a page no longer says what the code says ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md)). |
 | [`fuzz.rs`](../../../xtask/src/fuzz.rs) | `cargo xtask fuzz` — runs the libFuzzer targets in `fuzz/` (issue #153). |
 | [`main.rs`](../../../xtask/src/main.rs) | Mechanical governance ratchets and local-CI parity runner for `dss`. |
 | [`perf.rs`](../../../xtask/src/perf.rs) | `cargo xtask perf`: builds `uo-server` at two revisions and compares them under load with `uo-bench` ([RFC-0022](../../rfcs/0022-performance-pipeline.md) §5). |

@@ -6,7 +6,7 @@
 //! - `cargo xtask check [--skip-smoke]` — full local === CI parity gate
 //! - `cargo xtask swarm route|record|calibrate` — confidence-gated worker routing (RFC-0011)
 //! - `cargo xtask perf --base <rev> [--head <rev>] [--scenario <name>]...` — compare two revisions under load (RFC-0022)
-//! - `cargo xtask docs` — every generated page of `docs/`: `tables`, and the code described by itself (`docs/reference/code/`, RFC-0055)
+//! - `cargo xtask docs` — every generated page of `docs/`: `tables`, and the code described by itself (`docs/reference/code/`, RFC-0056)
 //! - `cargo xtask tables` — the catalogs of `data/` as Markdown tables (`docs/design/catalogs/`)
 //! - `cargo xtask fuzz [target]... [--time <secs>] [--build-only]` — libFuzzer targets for the wire layers (`fuzz/`)
 

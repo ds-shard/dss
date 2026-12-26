@@ -236,12 +236,15 @@ No file cites it.
 - [`crates/uo-server/src/main.rs`](../../../crates/uo-server/src/main.rs)
 - [`crates/uo-world/src/chronicler.rs`](../../../crates/uo-world/src/chronicler.rs)
 - [`crates/uo-world/src/combat.rs`](../../../crates/uo-world/src/combat.rs)
+- [`crates/uo-world/src/command.rs`](../../../crates/uo-world/src/command.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
 - [`crates/uo-world/src/creatures.rs`](../../../crates/uo-world/src/creatures.rs)
 - [`crates/uo-world/src/metrics.rs`](../../../crates/uo-world/src/metrics.rs)
 - [`crates/uo-world/src/minds.rs`](../../../crates/uo-world/src/minds.rs)
 - [`crates/uo-world/src/minds/thinkers.rs`](../../../crates/uo-world/src/minds/thinkers.rs)
+- [`crates/uo-world/src/minds/utility.rs`](../../../crates/uo-world/src/minds/utility.rs)
 - [`crates/uo-world/src/plaza.rs`](../../../crates/uo-world/src/plaza.rs)
+- [`crates/uo-world/src/routines.rs`](../../../crates/uo-world/src/routines.rs)
 - [`crates/uo-world/src/state.rs`](../../../crates/uo-world/src/state.rs)
 - [`crates/uo-world/src/tick.rs`](../../../crates/uo-world/src/tick.rs)
 
@@ -895,6 +898,7 @@ No file cites it.
 - [`crates/uo-world/src/minds/thinkers.rs`](../../../crates/uo-world/src/minds/thinkers.rs)
 - [`crates/uo-world/src/npcs.rs`](../../../crates/uo-world/src/npcs.rs)
 - [`crates/uo-world/src/plaza.rs`](../../../crates/uo-world/src/plaza.rs)
+- [`crates/uo-world/src/routines.rs`](../../../crates/uo-world/src/routines.rs)
 - [`crates/uo-world/src/rule_keys.rs`](../../../crates/uo-world/src/rule_keys.rs)
 - [`crates/uo-world/src/taxes.rs`](../../../crates/uo-world/src/taxes.rs)
 
@@ -904,9 +908,9 @@ No file cites it.
 
 - [`xtask/src/main.rs`](../../../xtask/src/main.rs)
 
-## RFC-0055
+## RFC-0056
 
-[A Documentação que se Escreve: Código e Jogo (pt-BR)](../../rfcs/0055-documentation-that-writes-itself.md)
+[A Documentação que se Escreve: Código e Jogo (pt-BR)](../../rfcs/0056-documentation-that-writes-itself.md)
 
 - [`xtask/src/code_docs.rs`](../../../xtask/src/code_docs.rs)
 - [`xtask/src/main.rs`](../../../xtask/src/main.rs)

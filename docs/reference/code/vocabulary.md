@@ -30,6 +30,7 @@ What a player may ask of the shard, by speech or by a window. In [`crates/uo-wor
 | `Offer` | The monument to take its offering. |
 | `News` | The nearest of the townsfolk to tell a tale. |
 | `Help` | Whoever keeps a post to say what it does. |
+| `Where` | The nearest of the townsfolk to tell where whoever `line` names is. |
 
 ## GameCommand
 

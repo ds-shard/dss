@@ -1,6 +1,6 @@
 # Reference
 
-What the code and the game are, written by themselves ([RFC-0055](../rfcs/0055-documentation-that-writes-itself.md)). Every page below is generated: change the code or the data and run `cargo xtask docs`. A page left behind fails CI.
+What the code and the game are, written by themselves ([RFC-0056](../rfcs/0056-documentation-that-writes-itself.md)). Every page below is generated: change the code or the data and run `cargo xtask docs`. A page left behind fails CI.
 
 | Pages | What they say | Who reads them |
 | :--- | :--- | :--- |
