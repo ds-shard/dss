@@ -2,13 +2,13 @@
 //!
 //! A step close by wakes them ([`super::MindScheduler`]), and whoever finds a player at its post
 //! has something to decide: greet them, warn them, send them away, or say nothing. The shard
-//! writes down what the mind sees and what it may do, in words, and the broker of `uo-mind` asks
-//! a model which. The tick goes on meanwhile. The answer becomes a logged
-//! [`GameCommand::MindAct`], which is refused when whom it was for has gone; and when no answer
-//! comes, for want of budget, time or a model, the rules take the first of the options.
+//! rules say what it may do ([`ShardState::encounter`]), and [`super::utility`] says how much each
+//! of that is worth and picks. The pick becomes a logged [`GameCommand::MindAct`].
 //!
-//! A model only picks from the options the shard wrote, and no name or word of a player is ever
-//! in the question.
+//! With a model configured, the broker of `uo-mind` asks it to pick instead, from the same acts
+//! in the order of their worth, while the tick goes on. Its answer is refused when whom it was
+//! for has gone; and when none comes, for want of budget or time, utility picks after all. No
+//! name or word of a player is ever in a question.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -20,12 +20,15 @@ use uo_mind::{Answer, BrokerConfig, Choice, Link, Question, Rung, Simulated};
 use uo_types::Serial;
 
 use super::FnvHasher;
+use super::utility::{self, FULL, Reason, rise, weigh};
 use crate::command::MAX_MIND_STALENESS_TICKS;
+use crate::creatures::mix;
 use crate::guide::offers;
 use crate::law::{is_person, knows_murderer};
-use crate::npcs;
+use crate::npcs::{self, NpcRole, NpcSpawn};
 use crate::packets_out::can_see;
 use crate::state::ShardState;
+use crate::weapons::{weapon_of, wielded_item};
 
 /// How near somebody comes for a thinker to have something to say to them, in tiles.
 const NEAR: u16 = 4;
@@ -41,12 +44,21 @@ const LEFT_ALONE_TICKS: u64 = 12_000;
 /// How long a thinker keeps quiet after it spoke, and whoever was spoken to is left alone by the
 /// others: five seconds.
 const PAUSE_TICKS: u64 = 100;
+/// How long whoever was spoken to feels it: a minute. The more did, the more a thinker holds its
+/// tongue.
+const TOLD_TICKS: u64 = 1_200;
+/// How long somebody stays away to be met like new: an hour.
+const LONG_AWAY_TICKS: u64 = 72_000;
+/// How soon a portal opens or closes for that to be all there is to tell: five minutes.
+const SOON_TICKS: u64 = 6_000;
 /// How often the shard looks who thinks: ten seconds.
 const SETTLE_TICKS: u64 = 200;
 /// The ticks of a budget window: one real day, until the owner says otherwise (RFC-0018).
 const WINDOW_TICKS: u64 = 24 * 60 * 60 * 20;
 /// The tier of the townsfolk who think.
 const TIER: MindTier = MindTier::Notable;
+/// The salt of the dice utility picks with.
+const DICE: u64 = 0x0018_0002;
 /// What is asked, as the op-log keeps it.
 const ASKED: &str = "Somebody comes up to you. What do you do?";
 
@@ -59,7 +71,8 @@ pub struct MindsConfig {
     /// The keys (RFC-0053) of the [`crate::NpcSpawn`]s who think. `None` leaves it to the land:
     /// Rafdonia has its own, and flat ground nobody.
     pub who: Option<Vec<String>>,
-    /// Who is asked: a played model, or with `None` nobody, and the rules decide.
+    /// Who is asked: a played model, or with `None`, as long as the owner wants the first two
+    /// layers alone, nobody, and utility decides.
     pub model: Option<Simulated>,
     /// The most calls a day for each of them.
     pub calls_each: u16,
@@ -73,7 +86,7 @@ impl Default for MindsConfig {
     fn default() -> Self {
         Self {
             who: None,
-            model: Some(Simulated::default()),
+            model: None,
             calls_each: 1,
             calls_in_all: 580,
             tokens_in_all: 1_160_000,
@@ -82,6 +95,13 @@ impl Default for MindsConfig {
 }
 
 impl MindsConfig {
+    /// The keys in `who` that none of `npcs` has.
+    pub(crate) fn nobodys(&self, npcs: &[NpcSpawn]) -> Vec<&str> {
+        let who = self.who.iter().flatten().map(String::as_str);
+        who.filter(|key| npcs.iter().all(|npc| npc.key.as_str() != *key))
+            .collect()
+    }
+
     /// The broker that serves them on a shard that ticks every `tick`, if there is anybody to
     /// serve and anyone to ask.
     #[must_use]
@@ -113,6 +133,21 @@ struct Act {
     what: &'static str,
     /// What it says then, if anything.
     line: Option<String>,
+    /// How much it is worth now, up to [`FULL`].
+    worth: u16,
+    /// What speaks for it.
+    why: Vec<Reason>,
+}
+
+impl Act {
+    fn new(what: &'static str, line: Option<String>, worth: u16, why: Vec<Reason>) -> Self {
+        Self {
+            what,
+            line,
+            worth: weigh(worth, &why),
+            why,
+        }
+    }
 }
 
 /// Somebody at a thinker's post, and what there is to decide about them.
@@ -120,7 +155,7 @@ struct Act {
 struct Encounter {
     visitor: Serial,
     about: String,
-    /// What the rules would do comes first.
+    /// What is worth the most comes first.
     acts: Vec<Act>,
 }
 
@@ -132,7 +167,7 @@ struct Thought {
     encounter: Encounter,
 }
 
-/// Why the rules decide.
+/// Why no model decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Why {
     /// There is no broker to ask, or it takes no more.
@@ -174,7 +209,7 @@ pub(crate) struct Thinkers {
 }
 
 impl Thinkers {
-    /// Gives them the broker to ask. Without one the rules decide.
+    /// Gives them the broker to ask. Without one utility decides.
     pub(crate) fn connect(&mut self, link: Option<Link>) {
         self.link = link;
     }
@@ -190,6 +225,13 @@ impl Thinkers {
         let mut met = self.met.iter();
         thoughts.any(|thought| thought.encounter.visitor == visitor)
             || met.any(|(&(_, whom), &at)| whom == visitor && tick < at + PAUSE_TICKS)
+    }
+
+    /// How many just had something to do with `visitor`.
+    fn told_lately(&self, visitor: Serial, tick: u64) -> usize {
+        let met = self.met.iter();
+        met.filter(|&(&(_, whom), &at)| whom == visitor && tick < at + TOLD_TICKS)
+            .count()
     }
 }
 
@@ -234,7 +276,7 @@ impl ShardState {
             .collect();
         for thinker in given_up {
             if let Some(thought) = self.thinkers.thoughts.remove(&thinker) {
-                self.go_by_the_rules(thinker, thought.encounter.visitor, Why::Silence, tick)
+                self.go_by_utility(thinker, thought.encounter.visitor, Why::Silence, tick)
                     .await;
             }
         }
@@ -339,7 +381,7 @@ impl ShardState {
         })
     }
 
-    /// Asks a model what `thinker` does about `visitor`, or goes by the rules when it cannot.
+    /// Asks a model what `thinker` does about `visitor`, or goes by utility when it cannot.
     async fn think_about(&mut self, thinker: Serial, visitor: Serial, tick: u64) {
         let mind = self.world.mind(thinker).ok().flatten();
         let left = mind.map_or(0, |mind| mind.budget_remaining);
@@ -376,7 +418,7 @@ impl ShardState {
             }
             Why::NoModel
         };
-        self.go_by_the_rules(thinker, visitor, why, tick).await;
+        self.go_by_utility(thinker, visitor, why, tick).await;
     }
 
     async fn act_on(&mut self, answer: Answer, tick: u64) {
@@ -397,7 +439,7 @@ impl ShardState {
             Ok(choice) => self.go_by(thinker, thought, choice, tick).await,
             Err(why) => {
                 let visitor = thought.encounter.visitor;
-                self.go_by_the_rules(thinker, visitor, Why::Declined(why), tick)
+                self.go_by_utility(thinker, visitor, Why::Declined(why), tick)
                     .await;
             }
         }
@@ -433,8 +475,8 @@ impl ShardState {
         }
     }
 
-    /// `thinker` does what the rules say about `visitor` as it stands now, if it is still there.
-    async fn go_by_the_rules(&mut self, thinker: Serial, visitor: Serial, why: Why, tick: u64) {
+    /// `thinker` does what utility picks about `visitor` as it stands now, if it is still there.
+    async fn go_by_utility(&mut self, thinker: Serial, visitor: Serial, why: Why, tick: u64) {
         let encounter = may_address(&self.world, thinker, visitor)
             .then(|| self.encounter(thinker, visitor))
             .flatten();
@@ -442,21 +484,30 @@ impl ShardState {
             self.metrics.minds.moot += 1;
             return;
         };
-        let Some(act) = acts.first().cloned() else {
+        let worths: Vec<u16> = acts.iter().map(|act| act.worth).collect();
+        let odds = utility::odds(&worths);
+        let who = (u64::from(thinker.0) << 32) | u64::from(visitor.0);
+        let Some(act) = acts
+            .get(utility::pick(&odds, mix(mix(who ^ DICE) ^ tick)))
+            .cloned()
+        else {
             return;
         };
+        let mut reasons: Vec<String> = act.why.iter().map(ToString::to_string).collect();
+        reasons.push(why.as_str().to_string());
+        let whats = acts.iter().map(|act| act.what.to_string());
         let cause = CausalRecord {
-            provider: "rules".to_string(),
+            provider: "utility".to_string(),
             release: "v1".to_string(),
             question: ASKED.to_string(),
             digest_hash: hash_of(&about, &acts),
-            distribution: vec![(act.what.to_string(), uo_mind::WHOLE)],
-            summary: format!("{} ({})", act.what, why.as_str()),
+            distribution: whats.zip(odds).collect(),
+            summary: format!("{} ({})", act.what, reasons.join(", ")),
             diegetic_signifier: self.shown(thinker, &act),
         };
         if self.address(thinker, visitor, act, tick, cause).await {
-            let by_rules = &mut self.metrics.minds.by_rules;
-            *by_rules.entry(why.as_str().to_string()).or_default() += 1;
+            let by_utility = &mut self.metrics.minds.by_utility;
+            *by_utility.entry(why.as_str().to_string()).or_default() += 1;
         }
     }
 
@@ -499,14 +550,19 @@ impl ShardState {
         }
     }
 
-    /// What `thinker` sees of `visitor` and may do about it. No name of a player goes in, nor
-    /// anything one wrote: it is read by whoever serves the model.
+    /// What `thinker` sees of `visitor`, what the rules let it do about it, and how much each of
+    /// that is worth. No name of a player goes in, nor anything one wrote: whoever serves a model
+    /// reads it.
     fn encounter(&self, thinker: Serial, visitor: Serial) -> Option<Encounter> {
         let npc = &self.config.npcs[*self.thinkers.who.get(&thinker)?];
         let at = self.world.mobile_snapshot(visitor).ok()?;
         let vitals = self.world.vitals_of(visitor).ok()?;
-        let hurt = u32::from(vitals.hits) * 2 < u32::from(vitals.hits_max);
-        let met = self.thinkers.met.contains_key(&(thinker, visitor));
+        let lost = vitals.hits_max.saturating_sub(vitals.hits);
+        let lost = u64::from(lost) * u64::from(FULL) / u64::from(vitals.hits_max.max(1));
+        let hurt = lost > 500;
+        let met = self.thinkers.met.get(&(thinker, visitor));
+        let away = met.map(|&met| self.tick.saturating_sub(met));
+        let need = self.need_of(npc, visitor);
         let murderer =
             self.shuns(thinker, visitor) || knows_murderer(&self.world, thinker, visitor);
         let around = self.world.mobiles_in_range(at.facet, at.pos, NEAR);
@@ -521,7 +577,7 @@ impl ShardState {
              a dungeon that explorers go down to. {ASKED}\n",
             npc.name
         );
-        about += if met {
+        about += if met.is_some() {
             "You have spoken to them before."
         } else {
             "You have never spoken to them."
@@ -532,51 +588,111 @@ impl ShardState {
         if murderer {
             about += " You hold it for true that they murdered somebody.";
         }
+        if let Some(need) = need {
+            about += need;
+        }
         about += &match others {
             0 => " Nobody else is near.".to_string(),
             1 => " One other person is near.".to_string(),
             n => format!(" {n} other people are near."),
         };
 
-        let says = |what, line: &str| Act {
-            what,
-            line: Some(line.to_string()),
-        };
-        let mut acts = Vec::new();
+        let because = |what, weight| Reason { what, weight };
+        let told = self.thinkers.told_lately(visitor, self.tick);
+        let told = u16::try_from(told * 250).unwrap_or(FULL).min(FULL - 250) + 250;
+        let mut acts = vec![Act::new(
+            "Say nothing.",
+            None,
+            FULL,
+            vec![because("they heard enough", told)],
+        )];
         if murderer {
-            acts.push(says(
+            acts.push(Act::new(
                 "Send them away.",
-                "I know what blood is on thy hands. Keep away from me.",
+                Some("Eu sei do sangue nas suas mãos. Fique longe de mim.".to_string()),
+                FULL,
+                Vec::new(),
             ));
         } else {
             if hurt {
-                acts.push(says(
+                acts.push(Act::new(
                     "Tell them to see to their wounds.",
-                    "Thou art badly hurt! See to thy wounds before thou goest anywhere.",
+                    Some("Que ferimentos feios! Cuide deles antes de ir a qualquer lugar.".into()),
+                    FULL,
+                    vec![because("they are hurt", rise(lost, 500, 750, 800))],
                 ));
             }
-            let greeting = if met {
-                "Well met again, traveller."
-            } else {
-                "Well met, traveller."
+            let (greeting, new) = match away {
+                None => ("Saudações, viajante.", FULL),
+                Some(away) => (
+                    "Que bom ver você de novo, viajante.",
+                    rise(away, LEFT_ALONE_TICKS, LONG_AWAY_TICKS, 400),
+                ),
             };
-            acts.push(says("Greet them.", greeting));
+            acts.push(Act::new(
+                "Greet them.",
+                Some(greeting.to_string()),
+                700,
+                vec![because("they were long unseen", new)],
+            ));
             if let Some(role) = npc.role {
-                acts.push(says("Tell them what you do here.", offers(role)));
+                let why = match (need, away) {
+                    (Some(_), _) => because("they need it", FULL),
+                    (None, None) => because("they are new here", 600),
+                    (None, Some(_)) => because("they know it", 200),
+                };
+                acts.push(Act::new(
+                    "Tell them what you do here.",
+                    Some(offers(role).to_string()),
+                    FULL,
+                    vec![why],
+                ));
             }
-            if let Some(hour) = self.labyrinth_hour(at.facet) {
-                acts.push(says("Tell them how the portals stand.", &hour));
+            if let Some((hour, left)) = self.labyrinth_hour(at.facet) {
+                let soon = rise(SOON_TICKS.saturating_sub(left), 0, SOON_TICKS * 4 / 5, 450);
+                acts.push(Act::new(
+                    "Tell them how the portals stand.",
+                    Some(hour),
+                    FULL,
+                    vec![because("the hour presses", soon)],
+                ));
             }
         }
-        acts.push(Act {
-            what: "Say nothing.",
-            line: None,
-        });
+        acts.sort_by_key(|act| std::cmp::Reverse(act.worth));
         Some(Encounter {
             visitor,
             about,
             acts,
         })
+    }
+
+    /// Why `visitor` needs what `npc` does for explorers, in words for the question, if it shows.
+    fn need_of(&self, npc: &NpcSpawn, visitor: Serial) -> Option<&'static str> {
+        let world = &self.world;
+        match npc.role? {
+            NpcRole::Priest | NpcRole::Innkeeper => {
+                let progress = world.explorer_progress(visitor).ok()?;
+                let short = progress.knockout_charges < progress.knockout_max;
+                (short && world.inn_rest(visitor).is_none())
+                    .then_some(" They fell in the dungeon and are not over it.")
+            }
+            NpcRole::Blacksmith => {
+                let gear = world.equipped_items(visitor).ok()?;
+                let worn = |&(item, _): &(Serial, _)| world.metal_wear(item).is_some_and(|w| w > 0);
+                gear.iter()
+                    .any(worn)
+                    .then_some(" Their metal gear is worn.")
+            }
+            NpcRole::Vendor => {
+                let sells_weapons = npc.sells.iter().any(|ware| {
+                    let look = self.look_of(&ware.item_type);
+                    look.is_some_and(|(graphic, _, _)| weapon_of(graphic).is_some())
+                });
+                (sells_weapons && wielded_item(world, visitor).0.is_none())
+                    .then_some(" They carry no weapon in hand.")
+            }
+            _ => None,
+        }
     }
 }
 

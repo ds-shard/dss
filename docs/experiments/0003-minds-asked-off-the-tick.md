@@ -2,7 +2,9 @@
 
 What asking a model for three townsfolk costs, how late the answers come and what the tick pays
 for it (RFC-0018 §4). The model is played: nobody was called and nothing was paid. The figures
-are for choosing the real one and its budget, which is the owner's to do.
+are for choosing the real one and its budget, which is the owner's to do. Since then the owner
+has put models off: a shard asks none unless its config says so, and utility AI decides where
+this says the rules do (RFC-0018 §1).
 
 ## Reproducible Commands
 
