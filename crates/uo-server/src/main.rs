@@ -111,6 +111,9 @@ struct FileConfig {
     /// Whether the tester's box lies by the birth tile ([`uo_world::TESTER_BOX_POS`]): yes
     /// unless `false`, except on a `[test]` shard.
     tester_box: Option<bool>,
+    /// Whether the townsfolk of the plaza leave their posts for a meal, the evening and the night
+    /// ([`ShardConfig::keep_posts`]): yes unless `false`, except on a `[test]` shard.
+    routines: Option<bool>,
     /// Whether clients are sent the land their own map files have otherwise
     /// ([`ShardConfig::live_map`]): unless said, when the shard grows any.
     live_map: Option<bool>,
@@ -737,6 +740,8 @@ struct CliOptions {
     sky: SkyConfig,
     /// Whether the tester's box lies by the birth tile.
     tester_box: bool,
+    /// Whether the townsfolk of the plaza leave their posts by the hour.
+    routines: bool,
     /// Whether clients are sent the land around their player.
     live_map: bool,
     /// Most ticks each stretch of the Labyrinth's timetable lasts, a test aid.
@@ -924,6 +929,8 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         sky: file.sky,
         // A test shard lays no box unless it asks, so testers find only what is theirs.
         tester_box: file.tester_box.unwrap_or(file.test.is_none()),
+        // Its testers go to each post whatever the hour.
+        routines: file.routines.unwrap_or(file.test.is_none()),
         labyrinth_hurry: file.labyrinth_hurry,
         labyrinth_landing: file.labyrinth_landing.map(Landing::from),
         test_accounts: file.test.map(|test| {
@@ -1133,6 +1140,7 @@ async fn main() -> ExitCode {
     config.npcs = opts.npcs;
     config.minds = opts.minds;
     config.sky = opts.sky;
+    config.keep_posts = !opts.routines;
     config.live_map = opts.live_map;
     config.tester_box = opts
         .tester_box

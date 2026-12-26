@@ -16,6 +16,7 @@ use crate::config::{LabyrinthPlaza, ShardConfig};
 use crate::fauna::rafdonia_fauna;
 use crate::items::{ItemPlacement, ItemType};
 use crate::npcs::{NpcRole, NpcSpawn, default_outfit};
+use crate::routines::{Activity, Routine, Shift};
 use crate::vendors::Ware;
 
 /// A heal potion, at twice ModernUO's price for a lesser one.
@@ -170,6 +171,124 @@ const WORKSHOP: [(&str, &str, u16, (i16, i16)); 2] = [
     ("TownForge", "forge", 0x0FB1, (6, -3)),
 ];
 
+/// Where the townsfolk sit at the inn, a few steps behind the innkeeper and near enough to hear
+/// each other: one seat each, in the order of [`DAYS`].
+const SEATS: [(i16, i16); 9] = [
+    (0, -9),
+    (4, -9),
+    (1, -8),
+    (3, -8),
+    (0, -11),
+    (4, -11),
+    (1, -12),
+    (3, -12),
+    (2, -10),
+];
+
+/// A day: whose it is and what else it is called; when it eats, sits with the others and sleeps,
+/// from and until, in hours; and where it sleeps, by the plaza's edge.
+type Day = (
+    &'static str,
+    &'static [&'static str],
+    [(u16, u16); 3],
+    (i16, i16),
+);
+
+/// The days of those who leave their posts for a meal, the evening and the night. No two of the
+/// same side of the plaza eat at the same hour. The innkeeper's is in [`routines`].
+const DAYS: [Day; 9] = [
+    (
+        "priest",
+        &["sacerdotisa", "sacerdote", "padre", "templo", "priest"],
+        [(13, 14), (20, 22), (23, 5)],
+        (-6, -20),
+    ),
+    (
+        "tax_collector",
+        &["cobrador", "coletor", "imposto", "collector"],
+        [(12, 13), (18, 22), (22, 7)],
+        (0, -20),
+    ),
+    (
+        "blacksmith",
+        &["ferreiro", "ferreira", "forja", "blacksmith"],
+        [(11, 12), (19, 22), (22, 6)],
+        (12, -20),
+    ),
+    (
+        "stablemaster",
+        &["estabulo", "cavalarico", "estribeiro", "stablemaster"],
+        [(14, 15), (19, 21), (21, 5)],
+        (-12, -20),
+    ),
+    (
+        "exchange_broker",
+        &["cambista", "cambio", "corretora", "corretor", "broker"],
+        [(12, 13), (18, 21), (22, 7)],
+        (-6, 20),
+    ),
+    (
+        "banker",
+        &["banqueiro", "banqueira", "banco", "banker", "bank"],
+        [(13, 14), (19, 22), (23, 6)],
+        (6, 20),
+    ),
+    (
+        "armorer",
+        &["armadura", "armaduras", "armeiro", "armeira", "armorer"],
+        [(11, 12), (19, 22), (22, 6)],
+        (-14, 20),
+    ),
+    (
+        "weaponsmith",
+        &["arma", "armas", "weaponsmith"],
+        [(14, 15), (20, 23), (23, 7)],
+        (0, 20),
+    ),
+    (
+        "apothecary",
+        &["botica", "boticario", "boticaria", "pocoes", "apothecary"],
+        [(12, 13), (18, 21), (21, 6)],
+        (14, 20),
+    ),
+];
+
+/// The day of everybody on the plaza, whose tiles `at` gives. The inn is open late: its keeper
+/// sees to the shops in the afternoon and sleeps there from 3 to 9.
+fn routines(at: impl Fn((i16, i16)) -> Point3D) -> Vec<Routine> {
+    let shift = |activity, (from, until): (u16, u16), place| Shift {
+        activity,
+        from: from * 60,
+        until: until * 60,
+        at: at(place),
+    };
+    let called = |names: &[&str]| names.iter().map(ToString::to_string).collect();
+    let mut routines: Vec<Routine> = DAYS
+        .iter()
+        .zip(SEATS)
+        .map(
+            |(&(who, names, [eats, sits, sleeps], home), seat)| Routine {
+                who: who.to_string(),
+                called: called(names),
+                shifts: vec![
+                    shift(Activity::Eat, eats, seat),
+                    shift(Activity::Company, sits, seat),
+                    shift(Activity::Sleep, sleeps, home),
+                ],
+            },
+        )
+        .collect();
+    routines.push(Routine {
+        who: "innkeeper".to_string(),
+        called: called(&["estalajadeiro", "estalagem", "taverna", "innkeeper", "inn"]),
+        shifts: vec![
+            shift(Activity::Errand, (15, 17), (3, 8)),
+            shift(Activity::Sleep, (3, 9), (2, -5)),
+        ],
+    });
+    routines
+}
+
 /// Plays the plaza of Rafdonia, with its middle at `plaza` on facet 0: characters are explorers,
 /// the Labyrinth's Blue and Red portals stand three tiles west and east, the townsfolk keep
 /// their posts north and south, the town's anvil and forge stand, and herds to tame graze in the
@@ -214,6 +333,9 @@ pub fn play_rafdonia_plaza(config: &mut ShardConfig, plaza: Point3D) {
                 .collect(),
             buys: Vec::new(),
         });
+    }
+    if !config.keep_posts {
+        config.routines = routines(at);
     }
     let thinkers = || THINKERS.map(str::to_string).to_vec();
     config.minds.who.get_or_insert_with(thinkers);

@@ -358,6 +358,9 @@ impl ShardState {
 
     /// The nearest player at `thinker`'s post whom it sees and has nothing to say to yet.
     fn visitor_of(&self, thinker: Serial, tick: u64) -> Option<Serial> {
+        if self.is_asleep(thinker) {
+            return None;
+        }
         let at = self.world.mobile_snapshot(thinker).ok()?;
         let known = |visitor| self.thinkers.met.get(&(thinker, visitor));
         let mut near: Vec<(u16, Serial)> = self

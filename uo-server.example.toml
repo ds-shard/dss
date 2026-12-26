@@ -67,6 +67,13 @@ port = 2593
 # On unless `false`; a [test] shard has none unless it says `true`.
 # tester_box = true
 
+# The townsfolk of the plaza leave their posts for a meal, sit together by the innkeeper in the
+# evening and sleep by the plaza's edge (RFC-0018 §1). Wherever they are they do what they do at
+# their posts, and "onde está o ferreiro?" finds one. With `false` they never leave. On unless
+# `false`; a [test] shard has it off unless it says `true`, and a
+# hurried one (`labyrinth_hurry`) always does.
+# routines = true
+
 # The Labyrinth in a hurry, a test aid for load runs and testers: each stretch of its timetable
 # (RFC-0033 §2.2) lasts at most this many ticks (20 a second), and then the shard's clock leaps
 # to the end of the stretch. On flat ground it plays the Dimensional Plaza at the birth tile.

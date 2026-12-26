@@ -88,6 +88,7 @@ mod repairs;
 mod replay;
 mod requests;
 mod rift;
+mod routines;
 mod rubble;
 mod rule_keys;
 mod senses;
@@ -154,6 +155,7 @@ pub use minds::{
 pub use npcs::{NpcRole, NpcSpawn, default_outfit};
 pub use plaza::play_rafdonia_plaza;
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
+pub use routines::{Activity, Routine, Shift};
 pub use rule_keys::required as required_rule_key;
 pub use skills_catalog::{
     DomainDef, SkillAttr, SkillCatalog, SkillCatalogError, SkillDef, SkillDefault, SkillDifficulty,

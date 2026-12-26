@@ -56,6 +56,7 @@ mod requests;
 mod rescue;
 mod restarts;
 mod rift;
+mod routines;
 mod rubble;
 mod rule_keys;
 mod senses;

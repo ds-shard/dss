@@ -15,7 +15,7 @@ use uo_types::{Direction, Facet, Point3D, Serial};
 
 mod run;
 pub(crate) mod thinkers;
-mod utility;
+pub(crate) mod utility;
 
 /// Tile radius around a move that wakes nearby `Notable`/`Prominent` minds.
 pub const WAKE_PROXIMITY_RANGE: u16 = 12;

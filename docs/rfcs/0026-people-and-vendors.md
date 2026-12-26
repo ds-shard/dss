@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-17)
 - **Amends:** [RFC-0023](0023-combat-and-death.md) §6 (resurrection: a healer, besides an ankh)
-- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6 and §7 (with no ghosts, the Temple priest restores knockout charges), [RFC-0053](0053-a-name-is-only-text.md) §3 (§1: a post is found by key, facet and home tile)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6 and §7 (with no ghosts, the Temple priest restores knockout charges), [RFC-0053](0053-a-name-is-only-text.md) §3 (§1: a post is found by key, facet and home tile), [RFC-0018](0018-minds-off-the-tick.md) §1 (the plaza's people leave their posts by the hour, and serve wherever they stand)
 - **Owner:** `uo-ecsr` (`SpawnNpc`, `Buy`, `Sell`, `vendor_exchange`, `set_notoriety`, invulnerable mobiles), `uo-world` (`[[npcs]]` rules, roles, keywords, stock, the buy and sell gumps, healing), `uo-protocol` (`0x74`, `0x3B`, `0x9E`), `uo-types` (shop layers), `uo-db` (the `SpawnNpc`, `Buy` and `Sell` payloads), `uo-server` (the `[[npcs]]` table)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0019 (creatures, wandering), RFC-0023 (combat), RFC-0025 §3 (the bank box), `docs/design/basic-uo-parity.md` front 7
 
