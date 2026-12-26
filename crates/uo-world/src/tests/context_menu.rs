@@ -364,7 +364,7 @@ async fn an_animal_is_tamed_and_told_what_to_do() -> Result<(), String> {
     assert!(wild.contains(&"Tame".to_string()), "{wild:?}");
     assert!(wild.contains(&"Attack".to_string()), "{wild:?}");
     let began = picks(&mut state, &mut rx, horse, "Tame").await?;
-    assert_eq!(texts(&began), ["You start to tame the creature."]);
+    assert_eq!(texts(&began), ["Você começa a domar a criatura."]);
 
     let tame = GameCommand::Tame {
         tamer: ann,
