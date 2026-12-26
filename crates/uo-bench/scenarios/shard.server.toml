@@ -3,6 +3,7 @@
 # only creatures within a player's wake range move, as on a real shard.
 
 [[creatures]]
+key = "rabbit"
 name = "a rabbit"
 body = 205
 x = 1295
@@ -12,6 +13,7 @@ range = 20
 count = 100
 
 [[creatures]]
+key = "cat"
 name = "a cat"
 body = 201
 x = 1415
@@ -21,6 +23,7 @@ range = 20
 count = 100
 
 [[creatures]]
+key = "rabbit"
 name = "a rabbit"
 body = 205
 x = 1535
@@ -30,6 +33,7 @@ range = 20
 count = 100
 
 [[creatures]]
+key = "cat"
 name = "a cat"
 body = 201
 x = 1655
@@ -39,6 +43,7 @@ range = 20
 count = 100
 
 [[creatures]]
+key = "rabbit"
 name = "a rabbit"
 body = 205
 x = 1375
@@ -48,6 +53,7 @@ range = 20
 count = 100
 
 [[creatures]]
+key = "cat"
 name = "a cat"
 body = 201
 x = 1495
@@ -57,6 +63,7 @@ range = 20
 count = 100
 
 [[creatures]]
+key = "rabbit"
 name = "a rabbit"
 body = 205
 x = 1615
@@ -66,6 +73,7 @@ range = 20
 count = 100
 
 [[creatures]]
+key = "cat"
 name = "a cat"
 body = 201
 x = 1335
@@ -75,6 +83,7 @@ range = 20
 count = 100
 
 [[creatures]]
+key = "rabbit"
 name = "a rabbit"
 body = 205
 x = 1455
@@ -84,6 +93,7 @@ range = 20
 count = 100
 
 [[creatures]]
+key = "cat"
 name = "a cat"
 body = 201
 x = 1575

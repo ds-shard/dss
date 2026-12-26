@@ -1,4 +1,4 @@
-# World Design — `notatree-uo`
+# World Design — `dss`
 
 > **Rules live in `AGENTS.md`. Engineering rationale lives in `docs/rfcs/`. What the world is lives here.**
 

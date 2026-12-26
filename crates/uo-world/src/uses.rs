@@ -62,8 +62,8 @@ pub(crate) enum ItemUse {
     Ingots,
 }
 
-/// What an item of `graphic` named `name` does when used, if anything.
-pub(crate) fn use_of(graphic: u16, name: &str) -> Option<ItemUse> {
+/// What an item of `graphic` and type `item_type` does when used, if anything.
+pub(crate) fn use_of(graphic: u16, item_type: &str) -> Option<ItemUse> {
     match graphic {
         // Clean bandages, both ways round.
         0x0E21 | 0x0EE9 => Some(ItemUse::Bandage),
@@ -74,17 +74,17 @@ pub(crate) fn use_of(graphic: u16, name: &str) -> Option<ItemUse> {
         _ if smelting::is_ingot(graphic) => Some(ItemUse::Ingots),
         _ => match harvest::tool_of(graphic) {
             Some(resource) => Some(ItemUse::Harvest(resource)),
-            None => other_use_of(graphic, name),
+            None => other_use_of(graphic, item_type),
         },
     }
 }
 
-/// What an alchemy draught, potion or food of `graphic` named `name` does.
-fn other_use_of(graphic: u16, name: &str) -> Option<ItemUse> {
-    if let Some(kind) = alchemy::alchemy_of(graphic, name) {
+/// What an alchemy draught, potion or food of `graphic` and type `item_type` does.
+fn other_use_of(graphic: u16, item_type: &str) -> Option<ItemUse> {
+    if let Some(kind) = alchemy::alchemy_of(item_type) {
         return Some(ItemUse::Alchemy(kind));
     }
-    match food::potion_of(graphic, name) {
+    match food::potion_of(graphic, item_type) {
         Some(potion) => Some(ItemUse::Potion(potion)),
         None => food::food_fill(graphic).map(ItemUse::Food),
     }
@@ -167,13 +167,11 @@ impl ShardState {
             self.absorb(session, own, item).await;
             return true;
         }
-        let name = self.world.entity_name(item).unwrap_or_default();
-        let graphic = self
-            .world
-            .item_graphic(item)
-            .ok()
-            .and_then(|graphic| use_of(graphic, &name));
-        let Some(used) = graphic else {
+        let used = self.world.item_stack(item).ok().and_then(|stack| {
+            let item_type = stack.item_type.unwrap_or_default();
+            use_of(stack.graphic, &item_type)
+        });
+        let Some(used) = used else {
             return false;
         };
         if self.world.dead(own).is_some() {

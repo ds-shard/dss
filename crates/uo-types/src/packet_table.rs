@@ -79,7 +79,7 @@ pub const SKILLS_EXT_MAX_SKILLS_PER_CHUNK: usize = 512;
 /// Maximum GURPS default entries allowed per skill in `0xBF 0x4E57`.
 pub const SKILLS_EXT_MAX_DEFAULTS_PER_SKILL: usize = 16;
 
-/// Maximum state entries allowed in one `0xBF 0x4E57` snapshot or delta packet.
+/// Maximum entries allowed in one `0xBF 0x4E57` list of skill states or of usable skills.
 pub const SKILLS_EXT_MAX_STATE_ENTRIES: usize = 1024;
 
 /// Maximum UTF-8 byte length allowed for any slug, name, engine, or role field in `0xBF 0x4E57`.

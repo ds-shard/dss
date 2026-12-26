@@ -9,7 +9,7 @@
 //! (`SBInfo`), but for the [`HEAL_POTION`] it does not sell. The shops stop at chainmail: iron
 //! plate, and every metal above iron, is the players' smiths' to make at the forge.
 
-use uo_ecsr::FIXED_WEIGHT;
+use uo_ecsr::{FIXED_WEIGHT, RuleKey};
 use uo_types::{Facet, Point3D};
 
 use crate::config::{LabyrinthPlaza, ShardConfig};
@@ -71,9 +71,10 @@ const SUPPLIES: [(&str, u32); 7] = [
 const STOCK: u16 = 20;
 const SUPPLY_STOCK: u16 = 200;
 
-/// Someone who keeps a post on the plaza: name, role, offset of the post from the plaza's
+/// Someone who keeps a post on the plaza: key (RFC-0053), name, role, offset of the post from the plaza's
 /// middle, wares and their stock.
 type Resident = (
+    &'static str,
     &'static str,
     NpcRole,
     (i16, i16),
@@ -84,17 +85,40 @@ type Resident = (
 /// The townsfolk: who serves explorers for stones to the north, who trades to the south.
 /// Vendors stand further apart than one hears "buy" from the next.
 const RESIDENTS: [Resident; 10] = [
-    ("Ilda the priest", NpcRole::Priest, (-2, -4), &[], 0),
-    ("Tobias the innkeeper", NpcRole::Innkeeper, (2, -4), &[], 0),
     (
+        "priest",
+        "Ilda the priest",
+        NpcRole::Priest,
+        (-2, -4),
+        &[],
+        0,
+    ),
+    (
+        "innkeeper",
+        "Tobias the innkeeper",
+        NpcRole::Innkeeper,
+        (2, -4),
+        &[],
+        0,
+    ),
+    (
+        "tax_collector",
         "Odo the Crown's collector",
         NpcRole::TaxCollector,
         (0, -4),
         &[],
         0,
     ),
-    ("Brom the blacksmith", NpcRole::Blacksmith, (4, -4), &[], 0),
     (
+        "blacksmith",
+        "Brom the blacksmith",
+        NpcRole::Blacksmith,
+        (4, -4),
+        &[],
+        0,
+    ),
+    (
+        "stablemaster",
         "Hugo the stablemaster",
         NpcRole::Stablemaster,
         (-4, -4),
@@ -102,15 +126,24 @@ const RESIDENTS: [Resident; 10] = [
         0,
     ),
     (
+        "exchange_broker",
         "Livia the exchange broker",
         NpcRole::ExchangeBroker,
         (-2, 4),
         &[],
         0,
     ),
-    ("Ruy the banker", NpcRole::Banker, (2, 4), &[], 0),
-    ("Petra the armorer", NpcRole::Vendor, (-6, 5), &ARMOR, STOCK),
+    ("banker", "Ruy the banker", NpcRole::Banker, (2, 4), &[], 0),
     (
+        "armorer",
+        "Petra the armorer",
+        NpcRole::Vendor,
+        (-6, 5),
+        &ARMOR,
+        STOCK,
+    ),
+    (
+        "weaponsmith",
         "Goran the weaponsmith",
         NpcRole::Vendor,
         (0, 6),
@@ -118,6 +151,7 @@ const RESIDENTS: [Resident; 10] = [
         STOCK,
     ),
     (
+        "apothecary",
         "Nadia the apothecary",
         NpcRole::Vendor,
         (6, 5),
@@ -154,9 +188,10 @@ pub fn play_rafdonia_plaza(config: &mut ShardConfig, plaza: Point3D) {
         blue_at: at((-3, 0)),
         red_at: at((3, 0)),
     });
-    for (name, role, post, wares, stock) in RESIDENTS {
+    for (key, name, role, post, wares, stock) in RESIDENTS {
         config.npcs.push(NpcSpawn {
             name: name.to_string(),
+            key: RuleKey::of(key),
             role: Some(role),
             body: 0x0190,
             hue: 0x83EA,

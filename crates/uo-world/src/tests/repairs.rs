@@ -15,9 +15,7 @@ async fn asks(
 ) -> Vec<String> {
     let session = SessionId(1);
     while rx.try_recv().is_ok() {}
-    state
-        .hear_blacksmith(session, ann, "Repair this, please")
-        .await;
+    state.hear(ann, "Repair this, please").await;
     let mut packets = portals::sent(rx);
     let cursor = packets.iter().find_map(|(_, packet)| match packet {
         ServerPacket::TargetCursor { cursor, .. } => Some(*cursor),
@@ -55,6 +53,7 @@ async fn a_blacksmith_makes_a_worn_sword_last_as_new() -> Result<(), String> {
     let (facet, at) = config.spawn;
     config.npcs = vec![NpcSpawn {
         name: "Brom the blacksmith".to_string(),
+        key: RuleKey::of("brom_the_blacksmith"),
         role: Some(NpcRole::Blacksmith),
         body: 0x0190,
         hue: 0x83EA,

@@ -11,7 +11,7 @@
 **POL (Penultima Online)** has served Ultima Online shards for over 25 years and encodes an extraordinary amount of empirical wire-protocol, client-version, and shard-extensibility wisdom.
 At the same time, POL's core world model is a classic C++ OOP class hierarchy (`ULWObject -> UObject -> Item / Character / UMulti`, plus `UContainer`, `ULockable`, `UCorpse`, `UWeapon`, `UArmor`, `UBoat`, `UHouse`) coupled to a global coarse-grained mutex (`Core::PolLock`) and the eScript bytecode VM.
 
-`notatree-uo` intentionally takes a different structural foundation: a **Rhizomatic ECSR ("Not-a-Tree")** architecture in safe Rust (`#![forbid(unsafe_code)]`) backed by **Flecs v4** (`flecs_ecs`) and async `tokio` I/O ([RFC-0001](0001-ecsr-not-a-tree-architecture.md), [RFC-0002](0002-uo-network-protocol-quirks.md)).
+`dss` intentionally takes a different structural foundation: a **Rhizomatic ECSR ("Not-a-Tree")** architecture in safe Rust (`#![forbid(unsafe_code)]`) backed by **Flecs v4** (`flecs_ecs`) and async `tokio` I/O ([RFC-0001](0001-ecsr-not-a-tree-architecture.md), [RFC-0002](0002-uo-network-protocol-quirks.md)).
 
 This RFC records concrete mechanisms verified directly in `polserver/polserver`, separating:
 1. **What to adopt** (battle-tested UO wire handling, client capability modeling, spatial bucket geometry, and hookable pipelines),
@@ -29,9 +29,9 @@ This RFC records concrete mechanisms verified directly in `polserver/polserver`,
   - `pol-core/pol/network/packethooks.{h,cpp}` layers bidirectional `uopacket.cfg` hooks (`PacketHookData`) over both incoming (`function`) and outgoing (`outgoing_function`) packets.
   - Crucially, `PacketHookData` understands **subcommand multiplexing** via `(sub_command_offset, sub_command_length ∈ {1, 2, 4})` and a `SubCommands` map (`std::map<u32, PacketHookData*>`), allowing shard code to intercept individual subcommands of `0xBF` (General Info), `0xD7` (AOS), and `0xF0` (Krrios/ClassicUO extensions) without hijacking the entire parent opcode.
   - Hook convention: returning `0` permits the packet (potentially mutated) to continue to `default_handler` / socket transmit; returning non-zero suppresses it. For variable-length outgoing packets, `CallOutgoingPacketExportedFunction` validates `encoded <= buflen && encoded >= 3` before transmitting, preventing malformed hook mutations from desyncing the client stream.
-- **Decision for `notatree-uo`:**
+- **Decision for `dss`:**
   - **Adopt** version-aware packet framing/dispatch (anchored in `uo-types::packet_table` + `ClientCapabilities`) and **subcommand-aware bidirectional packet interception** in `uo-world` keyed by `(PacketId, Option<u16>)` with `Continue | Modified | Suppress` outcomes.
-  - **Replace** POL's raw mutable byte-buffer `BPacket` eScript hooks and transmit-thread `PolLock` acquisition (`pol-core/pol/network/clientio.cpp:233`). In `notatree-uo`, interceptors operate on typed `uo-protocol` packets (or validated raw frames for custom extensions) strictly inside `uo-world` *before* handing `NetCommand::Send` to `uo-net`.
+  - **Replace** POL's raw mutable byte-buffer `BPacket` eScript hooks and transmit-thread `PolLock` acquisition (`pol-core/pol/network/clientio.cpp:233`). In `dss`, interceptors operate on typed `uo-protocol` packets (or validated raw frames for custom extensions) strictly inside `uo-world` *before* handing `NetCommand::Send` to `uo-net`.
 
 ### 1.2 Decoupled Send Queue, Phase Allowlists & Proxy Protocol
 
@@ -39,7 +39,7 @@ This RFC records concrete mechanisms verified directly in `polserver/polserver`,
   - `pol-core/pol/network/clienttransmit.{h,cpp}` decouples game-tick packet production from blocking socket writes via `ClientTransmit` (`Clib::message_queue<TransmitData>`) drained by `ClientTransmitThread`. Because `Client` objects are raw pointers shared across I/O and game threads, POL guards queued transmits with `weak_ptr<Client>` and routes destruction back through `ClientTransmit::QueueDelete` to avoid UAF without holding `PolLock`.
   - `pol-core/pol/network/msgfiltr.{h,cpp}` enforces **protocol-phase packet allowlists** (`login_filter`, `game_filter`, `disconnected_filter`). In `pol-core/pol/network/clientthread.cpp:344-354`, disallowed opcodes during login are rejected *before* reading payload bytes, preventing pre-auth clients from triggering gameplay handlers or allocating large buffers.
   - `pol-core/pol/network/proxyprotocol.h` + `clientthread.cpp:530-645` natively parse **HAProxy PROXY Protocol v2** headers exclusively for connections originating from a configured `allowed_proxies` IPv4 CIDR allowlist, preserving the real client IP behind DDoS/relay proxies.
-- **Decision for `notatree-uo`:**
+- **Decision for `dss`:**
   - **Keep & build on `uo-net`'s `tokio` channel boundary**: Rust ownership + bounded `mpsc` (`NetEvent`/`NetCommand`) + per-connection async read/write tasks already eliminate POL's `PolLock`, `weak_ptr`, `QueueDelete`, and manual `XmitBuffer` linked-list backpressure (`client.cpp:470-600`).
   - **Adopt** POL's `MessageTypeFilter` inside `uo-net::NetState` (`AwaitingSeed` -> `LoginPhase` allowlist `{0xEF, 0x80, 0xA0, 0xA4, 0xD9, 0xE1, 0xE4, 0x73, 0xF1}` -> `CharSelectPhase` `{0x00, 0x5D, 0x73, 0x83, 0x8D, 0x91, 0xBD, 0xF8}` -> `InGamePhase` rejecting login-only opcodes).
   - **Adopt (roadmap)** optional PROXY Protocol v2 parsing in `uo-net` gated strictly by a CIDR `allowed_proxies` list.
@@ -51,7 +51,7 @@ This RFC records concrete mechanisms verified directly in `polserver/polserver`,
   - `pol-core/pol/network/packetdefs.{h,cpp}` introduces the **`PktSender` lazy-build pattern** (`SendWorldItem`, `SendWorldMulti`, `AddItemContainerMsg`, `MobileAnimationMsg`, `SendDamagePkt`, `MoveChrPkt`). When broadcasting an event to N nearby clients running heterogeneous client versions:
     - Each `PktSender` builds the legacy wire buffer (`_p_old`) and modern wire buffer (`_p`) **lazily on first send** for that client era and reuses the encoded bytes for all subsequent recipients.
     - `MoveChrPkt::Send` (`packetdefs.cpp:542-551`) builds shared bytes `0..15` once and patches only the two viewer-relative trailing bytes at offset 15 (`flag1` + `hilite_color_idx` notoriety) per recipient!
-- **Decision for `notatree-uo`:**
+- **Decision for `dss`:**
   - **Adopt** the lazy multi-version broadcast builder pattern in `uo-protocol` / `uo-world` (encoding at most once per active wire-era variant per broadcast into `Bytes` or a reusable scratch buffer, with viewer-specific overrides like notoriety patched only when needed).
   - **Replace** global spinlocked C++ raw-buffer pools with per-tick reusable `Vec<u8>` / `bytes::BytesMut` arenas in `uo-world` and `uo-net` (zero `unsafe`, zero cross-thread lock contention).
 
@@ -64,7 +64,7 @@ This RFC records concrete mechanisms verified directly in `polserver/polserver`,
 - **POL mechanism:**
   - `pol-core/pol/network/client.h:76-105` defines exact wire-format inflection versions (`4.0.0.0`, `4.0.7.0`, `5.0.0.0`, `5.0.2.0`, `6.0.1.7`, `6.0.14.2`, `UOKR`, `7.0.0.0`, `UOSA`, `7.0.9.0`, `7.0.13.0`, `7.0.30.0`, `7.0.33.1`).
   - `pol-core/pol/network/client.cpp:399-440` (`Client::setClientType`) uses a cascading fall-through `switch` to populate a single `u16 ClientType` bitmask so every hot-path encoder checks `(client->ClientType & CLIENTTYPE_7090)` in one instruction instead of comparing 4-tuples repeatedly.
-- **Decision for `notatree-uo`:**
+- **Decision for `dss`:**
   - **Adopt** a typed `ClientCapabilities` bitflags struct in `uo-types` derived once from `ClientVersion` (from `0xEF`, `0xBD`, or `0xE1`/`0xFFFFFFFF`), exposing named predicates for every wire milestone (e.g., `has_grid_locs()`, `has_extended_0xb9()`, `has_sa_object_info()`, `has_hsa_packets()`, `has_new_0xa9()`, `has_extended_0x11()`, `has_new_0x78()`).
 
 ### 2.2 Seed Negotiation, KR `0xE3` & `0x8C` `auth_id` Collision Hazards
@@ -77,7 +77,7 @@ This RFC records concrete mechanisms verified directly in `polserver/polserver`,
   - `pol-core/pol/miscmsg.cpp:211-260` (`handle_client_version`, `0xBD`) and `client.cpp:328-360` (`itemizeclientversion`) handle legacy clients `< 6.0.5.0` whose patch level is a lowercase letter (`"5.0.6c"` -> patch `3`) rather than a fourth integer.
   - `pol-core/pol/login.cpp:290-303` (`select_server`, `0x8C`) embeds `0xFEFE0000 | client->ClientType` into `0x8C`'s 4-byte `new_key`, explicitly commenting that `0xFFFFFFFF` collides with UO:KR seed detection.
   - `pol-core/pol/crypt/cryptkey.h` & `cryptengine.cpp` enumerate six encryption eras (`CRYPT_NOCRYPT`, `OLD_BLOWFISH`, `1_25_36`, `BLOWFISH`, `BLOWFISH_TWOFISH`, `TWOFISH`), falling back safely to unencrypted when configured.
-- **Decision for `notatree-uo`:**
+- **Decision for `dss`:**
   - **Adopt** `0xEF` + raw 4-byte seed + `0xBD` fallback (including legacy letter-patch parsing) and preserve `ClientCapabilities` across the `0x8C` -> `0x91` relay hop.
   - **Improve on POL's `auth_id` generation**: Do **not** pack `ClientType` into a predictable `0xFEFE0000 | flags` key (spoofable!). Instead, generate a cryptographically random `u32` relay token stored server-side (`auth_id -> PendingRelay { account, client_version, capabilities, expires_at }`) while **forbidding three wire-colliding values**:
     1. `0x0000_0000` (invalid/null seed),
@@ -91,7 +91,7 @@ This RFC records concrete mechanisms verified directly in `polserver/polserver`,
   - `pol-core/pol/network/cliface.{h,cpp}` installs `ClientVitalUpdaters` (`my_vital_changed`, `others_vital_changed`) and `ClientAttributeUpdaters`. Crucially:
     - To the mobile's **own client**, `send_uo_hits` (`0xA1`) and `send_full_statmsg` (`0x11`) send exact `current` / `maximum` values.
     - To **all other clients**, `send_fake_hits` (`cliface.cpp:74-81`) and `send_short_statmsg` (`statmsg.cpp:251-271`) normalize HP to a **1000-basis ratio** (`max = 1000`, `cur = current * 1000 / max`) to prevent HP snooping!
-- **Decision for `notatree-uo`:**
+- **Decision for `dss`:**
   - **Adopt** the 1000-basis normalized HP rule for non-self `0xA1` and short `0x11` packets.
   - **Replace** POL's virtual `ClientInterface` callback arrays with **Flecs `OnSet` observers** on `Vitals`, `Stats`, and `Skills` components (recording dirty entity/field notifications for the end-of-tick replication pass in `uo-world`).
 
@@ -103,7 +103,7 @@ This RFC records concrete mechanisms verified directly in `polserver/polserver`,
 
 Every entry below was verified directly in `polserver/polserver` and captures subtle protocol or gameplay invariants that break real UO clients if overlooked:
 
-| Area | Wire Packets | POL Source | Exact Quirk / Gameplay Coupling | `notatree-uo` Rule |
+| Area | Wire Packets | POL Source | Exact Quirk / Gameplay Coupling | `dss` Rule |
 | :--- | :--- | :--- | :--- | :--- |
 | **Walk Reject & Hop Guard** | `0x02`, `0x21`, `0x22`, `0x33` | `pol/movement.cpp:128-216`, `pol/network/client.cpp:626-672` | On `0x21` reject, server resets `movementsequence = 0`. Subsequent incoming `0x02` packets with `movenum != 0` MUST be **silently dropped** (not re-rejected) to stop client-hopping loops. On accept, sequence wraps `255 -> 1` (skipping `0`). POL brackets `0x22` + `0x77` + newly-in-range spawns inside `0x33 0x01` (Pause) / `0x33 0x00` (Restart). | Implement silent-drop-until-seq-0 after `0x21` in `uo-world` session movement state (per [RFC-0004](0004-client-gameplay-wire-couplings.md), keeping wire sequence state out of `uo-ecsr`); support optional `0x33` bracketing on large spawn bursts. |
 | **Speedhack Throttling & Movement Cost** | `0x02` | `pol/network/client.cpp:676-718`, `pol/movement.cpp:188-203`, `pol/movecost.h` | Instead of hard-rejecting jittery `0x02` packets, POL sums expected delays (`footwalk`, `footrun`, `mountwalk`, `mountrun`; pure facing turns use fast `mountrundelay`), allows an asynchronous error margin (`PKTIN_02_ASYNCHRONOUS`), and **queues** early `0x02` frames in `movementqueue` (disconnecting only if `> 100` queued) to replay smoothly. Separately, `MovementCost` scales stamina drain by carry-weight percentage (0–200%+). Walking `> 3` tiles away auto-cancels active trades. | Model movement cooldowns & carry-weight stamina drain as ECSR systems/components (`MovePacer`, `Encumbrance`, `(TradingWith, Other)` observer), with per-session bounded `0x02` jitter queueing in `uo-world`. |
@@ -182,9 +182,9 @@ POL achieved extraordinary longevity because shards could customize almost every
    - 18 global gameplay hooks (`check_skill_hook`, `attack_hook`, `hitmiss_hook`, `ouch_hook`, `can_die`, `warmode_change`, `can_trade`, etc.) **plus 20 separate per-class `*_method_script` dispatchers** (`uobject`, `item`, `equipment`, `lockable`, `map`, `multi`, `armor`, `weapon`, `door`, `container`, `boat`, `house`, `spellbook`, `corpse`, `npc`, `character`, `client`, `account`, `party`, `guild`).
    - That 20-class list is the exact tax of an OOP tree: behavior dispatch is welded to inheritance rank.
 
-### 5.2 Mapping POL's Extensibility onto `notatree-uo`'s Flecs v4 ECSR
+### 5.2 Mapping POL's Extensibility onto `dss`'s Flecs v4 ECSR
 
-| POL Mechanism | POL Limitation | Rhizomatic ECSR Replacement in `notatree-uo` |
+| POL Mechanism | POL Limitation | Rhizomatic ECSR Replacement in `dss` |
 | :--- | :--- | :--- |
 | `DynamicPropsHolder` (`dynproperties.h`) | 128-prop bitset cap, per-object heap indirection, linear scan of sparse vector | **Native Flecs Components & Sparse Storage**: zero memory on entities without the component, cache-friendly column iteration, unlimited types |
 | `OBJ_FLAGS` (`uobject.h`) | Leaks subclass flags (`CONTENT_TO_GRAVE`, `LOCKED`) onto base `UObject` | **Zero-size Flecs Tags** (`NewbieTag`, `InsuredTag`, `CursedTag`, `LockedTag`, `CorpseTag`) composable on *any* entity |
@@ -207,7 +207,7 @@ POL achieved extraordinary longevity because shards could customize almost every
 
 ---
 
-## 7. Actionable Follow-Ups for `notatree-uo`
+## 7. Actionable Follow-Ups for `dss`
 
 1. **`uo-types`**: Add `ClientCapabilities` bitflags matching POL's `ClientTypeFlag` milestones (from `4.0.0.0` through `7.0.33.1`), plus legacy letter-patch parsing in `ClientVersion::parse`.
 2. **`uo-net`**: Enforce `MessageTypeFilter` phase allowlists in `NetState` before reading packet payloads; separate `last_packet_at` from `last_activity_at` (excluding `0x73`, `0x09`, `0xD6`, `0xBF:0x24`).

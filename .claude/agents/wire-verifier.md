@@ -1,6 +1,6 @@
 ---
 name: wire-verifier
-description: Verifies UO packet layouts, lengths, version gates and quirks in a change against the shard's client (dss-client, checked out at ~/dev/notatree-guo) and reference servers (ModernUO at ~/dev/ModernUO, POL when available) and RFC-0002/0004. Use whenever a PR adds or changes a packet in uo-types, uo-protocol, uo-net or uo-smoke. Read-only.
+description: Verifies UO packet layouts, lengths, version gates and quirks in a change against the shard's client (dss-client, checked out at ~/dev/dss-client) and reference servers (ModernUO at ~/dev/ModernUO, POL when available) and RFC-0002/0004. Use whenever a PR adds or changes a packet in uo-types, uo-protocol, uo-net or uo-smoke. Read-only.
 model: opus
 tools: Read, Grep, Glob, Bash
 ---
@@ -12,7 +12,7 @@ The client is the spec. Your job is to prove every byte a change reads or writes
 ## Procedure
 1. List every packet ID the diff touches (`crates/uo-types/src/packet_table.rs`, `crates/uo-protocol/src/**`).
 2. For each one, find the reference:
-   - `dss-client`: `~/dev/notatree-guo/godot/GUO/src/Network/` (`PacketHandlers.cs`, `OutgoingPackets.cs`, `PacketsTable.cs`) and the shard's extensions in `godot/GUO/src/Notatree/`. It decides.
+   - `dss-client`: `~/dev/dss-client/godot/GUO/src/Network/` (`PacketHandlers.cs`, `OutgoingPackets.cs`, `PacketsTable.cs`) and the shard's extensions in `godot/GUO/src/Dss/`. It decides.
    - ModernUO: `~/dev/ModernUO/Projects/Server/Network/Packets/` and `Projects/UOContent/Network/` (`grep -rn "0x<ID>"`).
    - ClassicUO, if checked out: only to learn where a layout GUO ported comes from.
    - `docs/rfcs/0002-uo-network-protocol-quirks.md` and `0004-client-gameplay-wire-couplings.md`.

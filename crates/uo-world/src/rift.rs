@@ -21,20 +21,20 @@
 //! ([`crate::catalog`]), which marks what is still a placeholder. The citadel's hall is
 //! `data/floors/bloody_citadel.toml`, laid by `floor1::map`.
 
-use uo_ecsr::{Creature, FIXED_WEIGHT, GameCommand, MobileSnapshot, PortalKind};
+use uo_ecsr::{Creature, FIXED_WEIGHT, GameCommand, MobileSnapshot, PortalKind, RuleKey};
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::catalog::{Place, catalog};
 use crate::creatures::{self, CreatureSpawn};
 use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
 use crate::items::ItemType;
+use crate::requests::Want;
 use crate::state::ShardState;
-use crate::words::{self, Word};
 
 /// Magic stones the monument takes to open a rift.
 pub(crate) const OFFERING: u32 = 200;
 /// What an order to offer may name, as `words::plain` writes it.
-const OFFERED: &[&str] = &[
+pub(crate) const OFFERED: &[&str] = &[
     "pedra",
     "pedras",
     "magicas",
@@ -63,15 +63,15 @@ pub(crate) const MONUMENT_AT: Point3D =
     Point3D::new(FLOOR1_HOME.x, FLOOR1_HOME.y - 1, FLOOR1_HOME.z);
 pub(crate) const RIFT_AT: Point3D = Point3D::new(MONUMENT_AT.x + 2, MONUMENT_AT.y, MONUMENT_AT.z);
 /// How near the monument an explorer must stand to offer.
-const MONUMENT_RANGE: u16 = 3;
+pub(crate) const MONUMENT_RANGE: u16 = 3;
 /// Item type and art of the monument.
 pub(crate) const MONUMENT: &str = "RiftMonument";
 const MONUMENT_GRAPHIC: u16 = 0x1184;
-/// The citadel's creatures, by the names the catalog gives them: the knights and the guardian,
+/// The citadel's creatures, by the keys the catalog gives them: the knights and the guardian,
 /// whose death closes the rift. Every one of them rises on the tick its rift opens (the catalog
 /// refuses a citadel larger than a tick raises).
-pub(crate) const KNIGHT: &str = "a blood knight";
-pub(crate) const GUARDIAN: &str = "the Bloody Castellan";
+pub(crate) const KNIGHT: &str = "blood_knight";
+pub(crate) const GUARDIAN: &str = "bloody_castellan";
 /// The guardian's essence, defined in the catalog. Its corpse holds the only mithril of
 /// Rafdonia, which no vein holds ([`crate::veins`]).
 pub(crate) const GUARDIAN_ESSENCE: &str = "Essence_Castellan_Red";
@@ -106,12 +106,7 @@ impl ShardState {
         let Some(floor) = uo_ecsr::floor_facet(1) else {
             return;
         };
-        let standing = self
-            .world
-            .items_in_range(floor, MONUMENT_AT, 0)
-            .into_iter()
-            .any(|item| self.world.item_graphic(item) == Ok(MONUMENT_GRAPHIC));
-        if standing || !self.ensure_builtin_type(MONUMENT) {
+        if self.monument_on(floor).is_some() || !self.ensure_builtin_type(MONUMENT) {
             return;
         }
         let _ = self.apply_command(GameCommand::SpawnItem {
@@ -123,21 +118,31 @@ impl ShardState {
         });
     }
 
-    /// "oferecer" said by an explorer by the monument: with the offering in its pack, the stones
-    /// go and the rift opens; asking, short of it, with a rift already open or with someone still in the
-    /// citadel of the last, it hears why.
-    pub(crate) async fn hear_monument(&mut self, explorer: Serial, text: &str) {
-        if !words::says(text, Word::Offer) || !self.world.is_explorer(explorer) {
-            return;
-        }
+    /// Whether `mobile` stands by the monument, and points at it if at anything (`of`).
+    pub(crate) fn by_the_monument(&self, mobile: Serial, of: Option<Serial>) -> bool {
+        let Ok(me) = self.world.mobile_snapshot(mobile) else {
+            return false;
+        };
+        Some(me.facet) == uo_ecsr::floor_facet(1)
+            && me.pos.chebyshev_distance(MONUMENT_AT) <= MONUMENT_RANGE
+            && of.is_none_or(|item| self.monument_on(me.facet) == Some(item))
+    }
+
+    /// The monument, if it stands on `floor`.
+    fn monument_on(&self, floor: Facet) -> Option<Serial> {
+        self.world
+            .items_in_range(floor, MONUMENT_AT, 0)
+            .into_iter()
+            .find(|&item| self.world.item_graphic(item) == Ok(MONUMENT_GRAPHIC))
+    }
+
+    /// `explorer` offers at the monument: with the offering in its pack, the stones go and the
+    /// rift opens; asking the price, short of it, with a rift already open or with someone still
+    /// in the citadel of the last, it hears why.
+    pub(crate) async fn offer_stones(&mut self, explorer: Serial, want: Want) {
         let Ok(me) = self.world.mobile_snapshot(explorer) else {
             return;
         };
-        if Some(me.facet) != uo_ecsr::floor_facet(1)
-            || me.pos.chebyshev_distance(MONUMENT_AT) > MONUMENT_RANGE
-        {
-            return;
-        }
         if !self.world.portals_of(PortalKind::Rift).is_empty() {
             self.tell_mobile(explorer, "A rift already stands open.")
                 .await;
@@ -154,8 +159,7 @@ impl ShardState {
             return;
         }
         let stones = self.stones_for(explorer, OFFERING);
-        // "Vamos esperar o grupo antes da oferenda" is talk about it, and takes nothing.
-        if stones.amount < OFFERING || !words::orders(text, Word::Offer, OFFERED) {
+        if stones.amount < OFFERING || want == Want::Price {
             self.tell_mobile(
                 explorer,
                 &format!("The monument asks {OFFERING} magic stones. Say \"offer\"."),
@@ -214,7 +218,7 @@ impl ShardState {
 
     /// The citadel's creatures: those a rift before left alive go, and the knights and the
     /// guardian rise, each on a tile it can stand on. Nobody is there to see it:
-    /// [`Self::hear_monument`] takes no offering while someone is.
+    /// [`Self::offer_stones`] takes no offering while someone is.
     fn raise_citadel(&mut self, facet: Facet) {
         for (mobile, creature) in self.world.creatures() {
             if of_the_citadel(&creature) && self.world.controlled_by(mobile).is_none() {
@@ -242,14 +246,15 @@ impl ShardState {
         fallen: &MobileSnapshot,
         learners: &[Serial],
     ) {
-        if !of_the_citadel(creature) || fallen.name != GUARDIAN {
+        let guardian = fallen.rule_key.as_ref().map(RuleKey::as_str) == Some(GUARDIAN);
+        if !of_the_citadel(creature) || !guardian {
             return;
         }
         if let Some(kind) = catalog().essence(GUARDIAN_ESSENCE) {
             if self.world.prefab_definition(GUARDIAN_ESSENCE).is_none() {
                 let _ = self.apply_command(kind.define());
             }
-            self.count_kills(learners, GUARDIAN, GUARDIAN_ESSENCE, kind.props.grade)
+            self.count_kills(learners, &fallen.name, GUARDIAN_ESSENCE, kind.props.grade)
                 .await;
         }
         if let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {

@@ -10,7 +10,7 @@
 
 The shard admitted any client. Under `EncryptionPolicy::Auto` the official client's encrypted `0x80` got through the login server, and its game login was then refused at `0x91`, because the game cipher is not wired in. There was no oldest version either. From 7.0.16, ClassicUO sends character creation as `0xF8` with four skills (`OutgoingPackets.cs`). Below 7.0.18, though, it sizes that packet at 104 bytes (`PacketsTable.cs`), and the shard frames `0xF8` at 106. A 7.0.16 or 7.0.17 client would therefore be misframed when it made a character.
 
-The clients the project plays with are ClassicUO and its forks (`notatree-cuo`, Navrey) and GUO (`notatree-guo`, RFC-0017). All of them run unencrypted and report 7.0.100 or newer. So does the headless tester Anima, at 7.0.102.3.
+The clients the project plays with are ClassicUO and its forks (the shard's own, Navrey) and GUO (`dss-client`, RFC-0017). All of them run unencrypted and report 7.0.100 or newer. So does the headless tester Anima, at 7.0.102.3.
 
 ## Decision
 

@@ -1,11 +1,12 @@
 //! What the townsfolk tell each other and the players (RFC-0038 §7).
 
 use uo_db::WorldDb;
-use uo_ecsr::{CONVICTION, CollectiveRole, GameCommand, Said, Stance, TaleKind};
+use uo_ecsr::{CONVICTION, CollectiveRole, GameCommand, RuleKey, Said, Stance, TaleKind};
 use uo_net::{NetCommand, SessionId};
 use uo_protocol::ServerPacket;
 use uo_types::{Facet, Notoriety, Point3D, Serial};
 
+use super::key_of;
 use super::law::{PLAZA, law_shard, spawn_player};
 use crate::command::CommandRules;
 use crate::gossip::GOSSIP_TICKS;
@@ -30,6 +31,7 @@ pub(super) fn town_of(
         .iter()
         .map(|&(name, role, home)| NpcSpawn {
             name: name.to_string(),
+            key: key_of(name),
             role,
             body: 0x0190,
             hue: 0x83EA,
@@ -271,12 +273,12 @@ async fn news_are_told_to_who_asks_however_old() -> Result<(), String> {
     assert!(heard(&mut rx, session).is_empty());
     let told = (baker, "I saw Ann murder Bob!".to_string());
     for words in ["novidades?", "Any news?"] {
-        state.hear_news(eve, words).await;
+        state.hear(eve, words).await;
         assert_eq!(heard(&mut rx, session), std::slice::from_ref(&told));
     }
-    state.hear_news(eve, "renewed").await;
+    state.hear(eve, "renewed").await;
     put(&mut state, eve, Point3D::new(PLAZA.x + 5, PLAZA.y, PLAZA.z))?;
-    state.hear_news(eve, "news").await;
+    state.hear(eve, "news").await;
     assert!(heard(&mut rx, session).is_empty(), "nobody asked, or near");
     Ok(())
 }
@@ -372,6 +374,7 @@ async fn two_towns_are_told_apart_by_their_guarded_areas() -> Result<(), String>
     )?;
     state.config.guarded = vec![GuardedArea {
         name: "Northgate".to_string(),
+        key: RuleKey::of("northgate"),
         facet: Facet::Felucca,
         x1: there.x - 5,
         y1: there.y - 5,
@@ -467,7 +470,7 @@ async fn a_plaza_full_of_slander_goes_on() -> Result<(), String> {
             while rx.try_recv().is_ok() {}
         }
         let start = std::time::Instant::now();
-        state.hear_news(people[60], "news").await;
+        state.hear(people[60], "news").await;
         let news = start.elapsed();
         let start = std::time::Instant::now();
         let shop = state.shuns(hearers[1], people[60]);

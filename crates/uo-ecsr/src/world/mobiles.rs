@@ -119,6 +119,7 @@ impl EcsrWorld {
         let name = view
             .try_get::<&Name>(|n| n.0.clone())
             .unwrap_or_else(|| "Adventurer".to_string());
+        let rule_key = view.try_get::<&RuleKey>(Clone::clone);
         let body = view.try_get::<&Body>(|b| b.0).unwrap_or(0x0190);
         let hue = view.try_get::<&Hue>(|h| h.0).unwrap_or(0x03EA);
         let pos = view.try_get::<&Position>(|p| p.0).unwrap_or_default();
@@ -129,6 +130,7 @@ impl EcsrWorld {
         Ok(MobileSnapshot {
             serial,
             name,
+            rule_key,
             body,
             hue,
             pos,

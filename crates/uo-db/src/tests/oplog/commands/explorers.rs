@@ -153,5 +153,16 @@ pub(super) fn cases() -> Vec<Case> {
             kind: 308,
             payload: r#"{"explorer":"0x00000001","amount":10,"result":"failed"}"#,
         },
+        Case {
+            record: record(
+                GameCommand::SetResting {
+                    explorer: mobile,
+                    resting: true,
+                },
+                Ok(()),
+            ),
+            kind: 309,
+            payload: r#"{"explorer":"0x00000001","resting":true,"result":"ok"}"#,
+        },
     ]
 }

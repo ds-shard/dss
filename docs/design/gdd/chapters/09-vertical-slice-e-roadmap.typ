@@ -79,4 +79,4 @@ do Vertical Slice. A coluna de estado reflete a `main` no snapshot deste documen
 - *Sociedade viva:* promoção/demoção de entidades e emergência de instituições (OQ-8);
   crises de miasma em escala real.
 - *Tempo profundo:* rewind e bifurcação como verbos diegéticos; Mundo Espelho jogável.
-- *Cliente Rust:* *notatree-client* (`wgpu` + GPUI) reusando `uo-protocol`, com MCP headless.
+- *Cliente Rust:* `wgpu` + GPUI, reusando `uo-protocol`, com MCP headless.

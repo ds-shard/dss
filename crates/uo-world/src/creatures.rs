@@ -26,7 +26,8 @@ use crate::rubble::way_round;
 use crate::state::ShardState;
 use crate::{floor1, npcs, pets};
 use uo_data::ClientData;
-use uo_ecsr::{Creature, CreatureStats, EcsrWorld, GameCommand, Temper};
+use uo_ecsr::{Creature, CreatureStats, EcsrWorld, GameCommand, MobileSnapshot, RuleKey, Temper};
+use uo_net::SessionId;
 use uo_types::{Direction, Facet, Point3D, Serial};
 
 /// A spawn rule: keep `count` creatures of one kind wandering within `range` tiles of `home`. On
@@ -34,8 +35,11 @@ use uo_types::{Direction, Facet, Point3D, Serial};
 /// back before the next (RFC-0043 §5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreatureSpawn {
-    /// Name shown when one is clicked (`"a rabbit"`).
+    /// Name shown when one is clicked (`"a rabbit"`). Text only: no rule reads it.
     pub name: String,
+    /// The species, by the key every rule knows it by (`"rabbit"`, RFC-0053). Two rules may share
+    /// one, unless they share their home too.
+    pub key: RuleKey,
     /// Body graphic (`0x00CD` is a rabbit).
     pub body: u16,
     /// Body hue (`0` keeps the body's own colours).
@@ -132,6 +136,18 @@ pub(crate) struct Wander {
     heard: BTreeMap<Serial, Point3D>,
     /// The tick from which each creature that went after a sound heeds another.
     listens: BTreeMap<Serial, u64>,
+}
+
+/// Whether a creature at `pos` is played: one of the `players` in the game is within
+/// [`WAKE_RANGE`] of it.
+pub(crate) fn is_awake(
+    world: &EcsrWorld,
+    players: &BTreeMap<Serial, SessionId>,
+    facet: Facet,
+    pos: Point3D,
+) -> bool {
+    let near = world.mobiles_in_range(facet, pos, WAKE_RANGE);
+    near.iter().any(|mobile| players.contains_key(mobile))
 }
 
 impl Wander {
@@ -575,10 +591,20 @@ pub(crate) fn step_commands(world: &EcsrWorld, step: Step) -> Vec<GameCommand> {
     }
 }
 
+impl CreatureSpawn {
+    /// Whether `mobile`, a `creature`, is one of this rule's: they share their key, facet and home
+    /// tile (RFC-0053). Its name, its body and what it is made of may have changed since.
+    pub(crate) fn owns(&self, creature: &Creature, mobile: &MobileSnapshot) -> bool {
+        (creature.home.x, creature.home.y) == (self.home.x, self.home.y)
+            && mobile.facet == self.facet
+            && mobile.rule_key.as_ref() == Some(&self.key)
+    }
+}
+
 /// The [`GameCommand::SpawnCreature`]s that bring every rule back to its count at `tick`.
 ///
-/// A rule counts the creatures whose home tile, temper, facet, name and body are its own, so changing
-/// a rule in the config leaves the creatures of the old rule where they are. Each new one
+/// A rule counts the creatures that are its own ([`CreatureSpawn::owns`]), so giving a rule another
+/// key or home leaves the creatures of the old one where they are. Each new one
 /// appears on a tile picked within the rule's range and the facet, Z-snapped to terrain, or on
 /// the home tile when that tile cannot be walked to from home. A rule whose home has no place
 /// to stand spawns nothing and is reported.
@@ -596,16 +622,7 @@ pub(crate) fn spawn_commands<'a>(
         .into_iter()
         // A tamed creature left its rule (RFC-0032): the rule spawns another in its place.
         .filter(|(serial, _)| world.controlled_by(*serial).is_none())
-        .filter_map(|(serial, creature)| {
-            let snapshot = world.mobile_snapshot(serial).ok()?;
-            Some((
-                creature.home,
-                creature.temper,
-                snapshot.facet,
-                snapshot.name,
-                snapshot.body,
-            ))
-        })
+        .filter_map(|(serial, creature)| Some((creature, world.mobile_snapshot(serial).ok()?)))
         .collect();
     let mut commands = Vec::new();
     for (index, rule) in rules.into_iter().enumerate() {
@@ -614,13 +631,7 @@ pub(crate) fn spawn_commands<'a>(
         };
         let alive = living
             .iter()
-            .filter(|(at, temper, facet, name, body)| {
-                (at.x, at.y) == (rule.home.x, rule.home.y)
-                    && *temper == rule.temper
-                    && *facet == rule.facet
-                    && *name == rule.name
-                    && *body == rule.body
-            })
+            .filter(|(creature, mobile)| rule.owns(creature, mobile))
             .count();
         for k in alive..usize::from(rule.count) {
             if commands.len() == MAX_SPAWNS_PER_TICK {
@@ -680,6 +691,7 @@ pub(crate) fn birth(
     };
     GameCommand::SpawnCreature {
         name: rule.name.clone(),
+        key: Some(rule.key.clone()),
         body: rule.body,
         hue: rule.hue,
         facet: rule.facet,
@@ -826,10 +838,7 @@ impl ShardState {
             let sessions = &self.serial_to_session;
             self.wander
                 .due_steps(world, terrain.as_deref(), tick, |facet, pos| {
-                    world
-                        .mobiles_in_range(facet, pos, WAKE_RANGE)
-                        .iter()
-                        .any(|mobile| sessions.contains_key(mobile))
+                    is_awake(world, sessions, facet, pos)
                 })
         };
         for step in due {
@@ -877,6 +886,7 @@ mod tests {
     fn rabbits(count: u16) -> CreatureSpawn {
         CreatureSpawn {
             name: "a rabbit".to_string(),
+            key: RuleKey::of("rabbit"),
             body: 0x00CD,
             hue: 0,
             temper: Temper::Calm,
@@ -892,6 +902,7 @@ mod tests {
 
     fn timid_rabbits(count: u16) -> CreatureSpawn {
         CreatureSpawn {
+            key: RuleKey::of("timid_rabbit"),
             temper: Temper::Timid,
             ..rabbits(count)
         }
@@ -959,6 +970,7 @@ mod tests {
 
         let other = CreatureSpawn {
             name: "a bird".to_string(),
+            key: RuleKey::of("bird"),
             body: 0x0006,
             ..rabbits(2)
         };
@@ -1159,6 +1171,7 @@ mod tests {
         let home = rule_home();
         let fierce = CreatureSpawn {
             name: "a skeleton".to_string(),
+            key: RuleKey::of("skeleton"),
             body: 50,
             temper: Temper::Aggressive,
             ..rabbits(1)
@@ -1237,6 +1250,7 @@ mod tests {
         let home = rule_home();
         let fierce = CreatureSpawn {
             name: "a grey wolf".to_string(),
+            key: RuleKey::of("grey_wolf"),
             body: 0x0019,
             temper: Temper::Aggressive,
             ..rabbits(1)

@@ -4106,7 +4106,7 @@ mod tests {
             flags: 0x5D,
             servers: vec![ShardEntry {
                 index: 0,
-                name: "NotATree".to_string(),
+                name: "DSS".to_string(),
                 full_percent: 12,
                 time_zone: -3,
                 address: ip,
@@ -4194,7 +4194,7 @@ mod tests {
             x: 100,
             y: 120,
             layout: "{ page 0 }{ resizepic 0 0 9200 320 200 }{ text 20 20 0 0 }".to_string(),
-            texts: vec!["Welcome to NotATree UO!".to_string()],
+            texts: vec!["Welcome to DSS!".to_string()],
         };
         let wire = encode_server_packet(&gump).expect("encode 0xDD");
         assert_eq!(

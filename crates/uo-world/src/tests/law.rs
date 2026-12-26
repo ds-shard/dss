@@ -26,6 +26,7 @@ pub(super) fn law_shard(
     if let Some(floor1) = uo_ecsr::floor_facet(1) {
         guarded.push(GuardedArea {
             name: "Misconfigured Floor 1".to_string(),
+            key: RuleKey::of("misconfigured_floor_1"),
             facet: floor1,
             x1: 0,
             y1: 0,
@@ -39,6 +40,7 @@ pub(super) fn law_shard(
         spawn: (Facet::Felucca, PLAZA),
         npcs: vec![NpcSpawn {
             name: "Gwen the guild officer".to_string(),
+            key: RuleKey::of("gwen_the_guild_officer"),
             role: Some(NpcRole::GuildOfficer),
             body: 0x0191,
             hue: 0x83EA,
@@ -106,6 +108,7 @@ fn spawn_guild_officer(state: &mut ShardState) -> Result<Serial, String> {
     state
         .apply_command(GameCommand::SpawnNpc {
             name: officer.name,
+            key: Some(officer.key),
             body: officer.body,
             hue: officer.hue,
             facet: officer.facet,
@@ -854,6 +857,7 @@ async fn one_guard_is_enough_until_its_prey_gets_away() -> Result<(), String> {
     let tile = |tiles| Point3D::new(PLAZA.x + tiles, PLAZA.y, PLAZA.z);
     let wolf = |at| GameCommand::SpawnCreature {
         name: "a wolf".to_string(),
+        key: Some(RuleKey::of("wolf")),
         body: 0x00E1,
         hue: 0,
         facet: Facet::Felucca,
@@ -1111,10 +1115,7 @@ async fn evidence_offered_in_a_trade_is_refused_with_its_seal_whole() -> Result<
         );
         assert!(!state.law.is_charged(accused, state.tick), "{in_bag}");
         assert!(
-            said(
-                &shown,
-                "You cannot use that while it is offered in a trade."
-            ),
+            said(&shown, "Não dá para usar isso enquanto estiver na troca."),
             "in a bag: {in_bag}: {shown:?}"
         );
 

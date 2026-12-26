@@ -36,7 +36,7 @@ poucos megabytes dentro do orçamento determinístico de `50 ms`.
 #editorial-note("Corte visual discreto do Perímetro Cinza", [
   Ao atravessar uma célula cujo campo satisfaz `miasma >= MIASMA_GREY_THRESHOLD`, o
   servidor projeta o estado visual cinza (filtro de dessaturação/morte do ClassicUO ou
-  LUT dedicada no `notatree-cuo`) acompanhado de redução de luz (`0x4E`). Simultaneamente,
+  LUT dedicada no `dss-client`) acompanhado de redução de luz (`0x4E`). Simultaneamente,
   itens expostos sem proteção sofrem *corrosão determinística* via `chemistry.rs` —
   conectando atmosfera, estética e risco material sem exceções roteirizadas.
 ], color: miasma)

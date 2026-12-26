@@ -376,22 +376,8 @@ fn map_err(actor: Serial, action: PhysicalAction, err: &EcsrError) -> CommandRej
 }
 
 impl ShardState {
-    /// Speech entry point for physical verbs ([`parse_speech`]).
-    pub(crate) async fn hear_physical_verbs(
-        &mut self,
-        session: SessionId,
-        actor: Serial,
-        text: &str,
-    ) {
-        if self.world.dead(actor).is_some()
-            || self.world.downed(actor).is_some()
-            || self.world.permadead(actor).is_some()
-        {
-            return;
-        }
-        let Some(verb) = parse_speech(text) else {
-            return;
-        };
+    /// `actor` begins `verb`: most ask at whom or where with a target cursor.
+    pub(crate) async fn begin_verb(&mut self, session: SessionId, actor: Serial, verb: SpokenVerb) {
         match verb {
             SpokenVerb::Throw => {
                 self.ask_target(session, Purpose::ThrowSelect, TargetFlags::Neutral, false)

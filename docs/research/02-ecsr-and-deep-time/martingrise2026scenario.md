@@ -26,8 +26,8 @@ reading: "pass 1 done (abstract)"
 - CPU utilisation per server tick as a function of entity count.
 - Observable here: CPU time per tick of `uo-server` under the bench pipeline (RFC-0022) as entity count grows.
 
-## Mapping to notatree-uo
-- notatree-uo is a dedicated Rust ECS game server speaking a fixed client protocol, the case the paper argues for: pick the server engine for the scenario.
+## Mapping to dss
+- dss is a dedicated Rust ECS game server speaking a fixed client protocol, the case the paper argues for: pick the server engine for the scenario.
 - Sleeping idle entities matches the `Inert` mind tier and AOI queries; the paper suggests where the cost goes.
 - Found as a paper citing `tasnim2026essence` (OpenAlex forward citations, 2026-12-15).
 

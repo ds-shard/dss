@@ -26,7 +26,7 @@ reading: "pass 1 done (abstract)"
 - Throughput of agents moving through the generated map; pattern regularity holds as size grows.
 - Observable here: mean path cost and congestion of N wandering mobiles on generated chunks of growing size.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Directly targets RFC-0006 A1 streaming: train small, stream large. Candidate generator for town and road layouts that `creatures` and minds traverse (RFC-0019).
 - Generated layouts enter the world as data blocks, so replay never re-runs the generator.
 

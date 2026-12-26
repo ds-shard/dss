@@ -1,5 +1,5 @@
 {
-  description = "notatree-uo — Modular Ultima Online ECSR server emulator in Rust + Flecs";
+  description = "dss — Modular Ultima Online ECSR server emulator in Rust + Flecs";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

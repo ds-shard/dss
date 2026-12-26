@@ -60,6 +60,7 @@ mod mirror;
 mod physical_verbs;
 mod poison;
 mod read;
+mod rule_keys;
 mod sql;
 mod stables;
 mod tales;
@@ -470,6 +471,8 @@ struct HideJson {
 #[serde(deny_unknown_fields)]
 struct SpawnCreatureJson {
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
     body: u16,
     hue: u16,
     facet: u8,
@@ -489,6 +492,8 @@ struct SpawnCreatureJson {
 #[serde(deny_unknown_fields)]
 struct SpawnNpcJson {
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
     body: u16,
     hue: u16,
     facet: u8,
