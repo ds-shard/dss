@@ -138,16 +138,24 @@ pub(crate) struct Wander {
     listens: BTreeMap<Serial, u64>,
 }
 
-/// Whether a creature at `pos` is played: one of the `players` in the game is within
-/// [`WAKE_RANGE`] of it.
-pub(crate) fn is_awake(
+/// Where each of `players` in the game stands.
+pub(crate) fn places_of(
     world: &EcsrWorld,
     players: &BTreeMap<Serial, SessionId>,
-    facet: Facet,
-    pos: Point3D,
-) -> bool {
-    let near = world.mobiles_in_range(facet, pos, WAKE_RANGE);
-    near.iter().any(|mobile| players.contains_key(mobile))
+) -> Vec<(Facet, Point3D)> {
+    let players = players.keys();
+    players
+        .filter_map(|&player| world.entity_placement(player))
+        .collect()
+}
+
+/// Whether a creature at `pos` is played: one of the players at `places` ([`places_of`]) is
+/// within [`WAKE_RANGE`] of it. It is asked of every creature each tick, and players are few: to
+/// ask the spatial index took most of a tick of a shard whose creatures sleep.
+pub(crate) fn is_awake(places: &[(Facet, Point3D)], facet: Facet, pos: Point3D) -> bool {
+    places
+        .iter()
+        .any(|&(there, at)| there == facet && at.chebyshev_distance(pos) <= WAKE_RANGE)
 }
 
 impl Wander {
@@ -187,12 +195,14 @@ impl Wander {
         self.go_and_see(world, terrain, tick, &mut searches);
         let mut due = Vec::new();
         for (serial, creature) in creatures {
+            // Most sleep, and where one is costs far less to ask than all it is.
+            let placed = world.entity_placement(serial);
+            if !placed.is_some_and(|(facet, at)| awake(facet, at)) {
+                continue;
+            }
             let Ok(snapshot) = world.mobile_snapshot(serial) else {
                 continue;
             };
-            if !awake(snapshot.facet, snapshot.pos) {
-                continue;
-            }
             if world.combatant(serial).is_some() {
                 // Fighting (RFC-0023): the combat planner moves it. Once the fight is over it
                 // rests, then picks a new goal near home.
@@ -835,10 +845,10 @@ impl ShardState {
         }
         let due = {
             let world = &self.world;
-            let sessions = &self.serial_to_session;
+            let players = places_of(world, &self.serial_to_session);
             self.wander
                 .due_steps(world, terrain.as_deref(), tick, |facet, pos| {
-                    is_awake(world, sessions, facet, pos)
+                    is_awake(&players, facet, pos)
                 })
         };
         for step in due {
