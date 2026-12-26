@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use uo_data::rafdonia::BuildingKind;
 use uo_ecsr::{
     BLUE_CLOSES_TICKS, DESCENT_OPENS_TICKS, DOWNED_TICKS, EXECUTE_COOLDOWN_TICKS,
     FLOOR1_EXPULSION_TICKS, FLOOR2_EXPULSION_TICKS, HUNGER_MAX, KNOCKOUT_CHARGES_DEFAULT,
@@ -28,7 +29,8 @@ use crate::windows::Window;
 use crate::words::Word;
 use crate::{
     ShardConfig, alloys, armor, blacksmithy, combat, essences, exchange, healing, inn_temple,
-    knockout, play_rafdonia_plaza, regen, smelting, stables, taxes, vendors, weapons, weight,
+    knockout, play_rafdonia_plaza, regen, smelting, stables, taxes, townsfolk, vendors, weapons,
+    weight,
 };
 
 pub(super) const LEAD: &str = "O que se aprende na praça de Rafdonia, nas lojas e nos ofícios. \
@@ -55,6 +57,12 @@ pub(super) fn pages() -> Vec<Page> {
             title: "A praça de Rafdonia",
             about: "quem atende, onde fica, o que vende e quanto cobra",
             body: town(&plaza),
+        },
+        Page {
+            file: "city.md",
+            title: "A cidade de Rafdonia",
+            about: "o que há em cada tipo de prédio dentro das muralhas",
+            body: city(),
         },
         Page {
             file: "labyrinth.md",
@@ -438,6 +446,71 @@ fn town(shard: &ShardConfig) -> String {
         }
     }
     out.push_str(&grid.0);
+    out
+}
+
+/// What a building is, as one looks for it.
+const fn building_name(kind: BuildingKind) -> &'static str {
+    match kind {
+        BuildingKind::House => "casa",
+        BuildingKind::Manor => "mansão",
+        BuildingKind::Temple => "templo",
+        BuildingKind::Bank => "banco",
+        BuildingKind::Exchange => "casa de câmbio",
+        BuildingKind::Guildhall => "sede da guilda dos exploradores",
+        BuildingKind::TownHall => "paço da Coroa",
+        BuildingKind::Library => "biblioteca",
+        BuildingKind::Inn => "estalagem",
+        BuildingKind::Stable => "estábulo",
+        BuildingKind::Smithy => "ferraria",
+        BuildingKind::Barracks => "quartel da guarda",
+        BuildingKind::MageTower => "torre dos magos",
+        BuildingKind::Lighthouse => "farol",
+        BuildingKind::Theatre => "teatro",
+        BuildingKind::Baths => "casa de banhos",
+        BuildingKind::Warehouse => "armazém",
+        BuildingKind::Armorer => "loja de armaduras",
+        BuildingKind::Weaponsmith => "loja de armas",
+        BuildingKind::Apothecary => "botica",
+        BuildingKind::Provisioner => "loja de provisões",
+        BuildingKind::Bakery => "padaria",
+        BuildingKind::Tavern => "taverna",
+        BuildingKind::Tailor => "alfaiataria",
+        BuildingKind::Carpenter => "carpintaria",
+    }
+}
+
+fn city() -> String {
+    let mut out = String::from(
+        "\nEm volta da praça há uma cidade. Quem atende nos prédios faz o mesmo que a gente da \
+         [praça](town.md) e ouve as mesmas [palavras](words.md). Onde fica cada prédio depende da \
+         ilha de cada shard; a placa na porta diz o nome.\n\n",
+    );
+    let mut grid = Grid::new(&["Prédio", "Quem atende", "O que vende, em ouro"]);
+    let mut nobody = Vec::new();
+    for kind in BuildingKind::ALL {
+        let Some((role, wares)) = townsfolk::served_in(kind) else {
+            continue;
+        };
+        let Some(role) = role else {
+            nobody.push(building_name(kind));
+            continue;
+        };
+        let wares = wares.iter();
+        let wares = wares.map(|ware| format!("{} {}", item_name(&ware.item_type), ware.price));
+        grid.row([
+            building_name(kind).to_string(),
+            role_name(role).to_string(),
+            wares.collect::<Vec<_>>().join(", "),
+        ]);
+    }
+    out.push_str(&grid.0);
+    if !nobody.is_empty() {
+        out.push_str(&format!(
+            "\nTêm gente, mas ainda não fazem nada por quem joga: {}.\n",
+            nobody.join(", ")
+        ));
+    }
     out
 }
 
