@@ -670,8 +670,10 @@ No file cites it.
 [Mapas Declarativos, Síntese Determinística e Regeneração Procedural (pt-BR)](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md)
 
 - [`crates/uo-data/src/atlas.rs`](../../../crates/uo-data/src/atlas.rs)
+- [`crates/uo-data/src/dungeon/interiors.rs`](../../../crates/uo-data/src/dungeon/interiors.rs)
 - [`crates/uo-data/src/dungeon/manifest.rs`](../../../crates/uo-data/src/dungeon/manifest.rs)
 - [`crates/uo-data/src/dungeon/mod.rs`](../../../crates/uo-data/src/dungeon/mod.rs)
+- [`crates/uo-data/src/dungeon/niches.rs`](../../../crates/uo-data/src/dungeon/niches.rs)
 - [`crates/uo-data/src/dungeon/synth.rs`](../../../crates/uo-data/src/dungeon/synth.rs)
 - [`crates/uo-data/src/rafdonia/city/layout.rs`](../../../crates/uo-data/src/rafdonia/city/layout.rs)
 - [`crates/uo-data/src/rafdonia/city/manifest.rs`](../../../crates/uo-data/src/rafdonia/city/manifest.rs)
