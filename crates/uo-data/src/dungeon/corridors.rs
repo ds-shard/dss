@@ -8,6 +8,7 @@ use super::carving::{CarvedRect, RampAxis, RectKind};
 use super::manifest::{DungeonManifest, MAX_NARROW_WIDTH, OpeningSpec, SpaceSpec, TunnelState};
 use super::synth::{ResolvedOpening, space_center};
 use crate::physics::MAX_STEP_HEIGHT;
+use crate::procgen::mix64;
 
 /// Internal working record for a resolved opening during synthesis and fallback promotion.
 pub(super) struct OpeningPlan<'a> {
@@ -253,6 +254,51 @@ pub(super) fn build_z_corridor(
         return vec![make_h(ax, bx, ay, z_a, z_b)];
     }
 
+    let long = if axis == CorridorAxis::Horizontal {
+        dx
+    } else {
+        dy
+    };
+    if long >= LONG_TUNNEL {
+        // The same walk along x or along y: `at` turns (along, across) into the segment.
+        let (from, to, side_a, side_b) = match axis {
+            CorridorAxis::Horizontal => (ax, bx, ay, by),
+            CorridorAxis::Vertical => (ay, by, ax, bx),
+        };
+        let bends = bends((from, to), (side_a, side_b), bend_ratio_roll);
+        let mut length = i32::from(from.abs_diff(to));
+        length += side_steps(&bends, side_a);
+        let z_after = |walked: i32| {
+            (i32::from(z_a) + (i32::from(z_b) - i32::from(z_a)) * walked / length.max(1)) as i8
+        };
+        let (mut along, mut side, mut walked) = (from, side_a, 0);
+        let mut segments = Vec::new();
+        for (bend, next) in bends.into_iter().map(Some).chain([None]).map(|bend| {
+            let (at, next) = bend.unwrap_or((to, side_b));
+            (at, next)
+        }) {
+            let ahead = walked + i32::from(along.abs_diff(bend));
+            let over = ahead + i32::from(side.abs_diff(next));
+            let (z0, z1, z2) = (z_after(walked), z_after(ahead), z_after(over));
+            match axis {
+                CorridorAxis::Horizontal => {
+                    segments.push(make_h(along, bend, side, z0, z1));
+                    if side != next {
+                        segments.push(make_v(side, next, bend, z1, z2));
+                    }
+                }
+                CorridorAxis::Vertical => {
+                    segments.push(make_v(along, bend, side, z0, z1));
+                    if side != next {
+                        segments.push(make_h(side, next, bend, z1, z2));
+                    }
+                }
+            }
+            (along, side, walked) = (bend, next, over);
+        }
+        return segments;
+    }
+
     let lerp_z = |dist: i32| -> i8 {
         (i32::from(z_a) + ((i32::from(z_b) - i32::from(z_a)) * dist) / total) as i8
     };
@@ -300,6 +346,47 @@ pub(super) fn build_z_corridor(
             ]
         }
     }
+}
+
+/// Tunnels at least this long, from door to door, bend more than once.
+const LONG_TUNNEL: i32 = 90;
+/// How far a long tunnel strays from the line between its doors, at most.
+const STRAY: i32 = 22;
+
+/// Where a long tunnel turns: how far along it goes, and which side it goes on from there. The
+/// last bend leaves it in line with the door at its end.
+fn bends((from, to): (u16, u16), (side_a, side_b): (u16, u16), roll: u64) -> Vec<(u16, u16)> {
+    let (from, to) = (i32::from(from), i32::from(to));
+    let (side_a, side_b) = (i32::from(side_a), i32::from(side_b));
+    let mut roll = roll;
+    let mut next = |sides: i32| {
+        roll = mix64(roll.wrapping_add(0x9E37_79B9_7F4A_7C15));
+        (roll % sides as u64) as i32
+    };
+    let count = 2 + next(4);
+    let part = (to - from) / (count + 1);
+    let jitter = part.abs() / 3;
+    (1..=count)
+        .map(|nth| {
+            let along = from + part * nth + next(2 * jitter + 1) - jitter;
+            let side = if nth == count {
+                side_b
+            } else {
+                let straight = side_a + (side_b - side_a) * nth / count;
+                (straight + next(2 * STRAY + 1) - STRAY).max(STRAY.min(side_a).min(side_b))
+            };
+            (along as u16, side as u16)
+        })
+        .collect()
+}
+
+/// Tiles a tunnel walks across its line over all its `bends`, from the side it starts on.
+fn side_steps(bends: &[(u16, u16)], start: u16) -> i32 {
+    let mut side = start;
+    bends
+        .iter()
+        .map(|&(_, next)| i32::from(std::mem::replace(&mut side, next).abs_diff(next)))
+        .sum()
 }
 
 /// Returns true if any segment overlaps a space other than `from_key` or `to_key`.

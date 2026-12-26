@@ -83,6 +83,17 @@ impl CarvedRect {
             || other.overlaps(self.x0, top, self.x1, bottom)
     }
 
+    /// [`Self::touches`] for a plain area.
+    pub(super) fn touches_area(&self, area: TileRect) -> bool {
+        self.touches(&Self {
+            x0: area.min_x,
+            y0: area.min_y,
+            x1: area.max_x,
+            y1: area.max_y,
+            ..*self
+        })
+    }
+
     pub(super) fn z_at(&self, x: u16, y: u16) -> i8 {
         match self.axis {
             RampAxis::Flat => self.z0,

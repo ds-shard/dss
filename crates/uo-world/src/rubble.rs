@@ -1,12 +1,13 @@
 //! What bars a tunnel that fell in (RFC-0040 §1), and clearing it.
 //!
-//! Each tile of a fall has a piece of its own, an item made of something: rock, or what is left of
-//! a wooden door. Whatever breaks matter clears the way: a stone thrown at it, fire where it is of
+//! Each tile of a fall has a piece of its own, an item made of something: rock, what is left of a
+//! wooden door, a portcullis that came down, or a wall somebody put up and that has cracked, which
+//! gives way to a few blows. Whatever breaks matter clears the way: a stone thrown at it, fire where it is of
 //! wood, or a pickaxe or an axe, whose blows go on until the piece breaks or the player walks off.
 //! Every number here is provisional.
 
 use uo_data::ClientData;
-use uo_data::dungeon::SynthesizedDungeon;
+use uo_data::dungeon::{OpeningKind, SynthesizedDungeon};
 use uo_ecsr::{EcsrWorld, FIXED_WEIGHT, GameCommand, MaterialProps, StimulusKind};
 use uo_types::{Direction, Facet, Point3D, Serial};
 
@@ -19,10 +20,18 @@ use crate::state::ShardState;
 const FALLEN_ROCK: &str = "FallenRock";
 /// Item type of a piece of a wooden door's wreck.
 const WRECK: &str = "Wreck";
+/// Item type of a piece of a portcullis that came down.
+const PORTCULLIS: &str = "Portcullis";
+/// Item type of a piece of a wall that a few blows bring down.
+const CRACKED_WALL: &str = "CrackedWall";
 /// Boulders as high as a body, which a client lets nobody walk over.
 const BOULDERS: [u16; 4] = [0x134F, 0x1350, 0x1351, 0x1352];
 /// Broken furniture, as high.
 const WRECKAGE: [u16; 2] = [0x0C24, 0x0C25];
+/// Its bars.
+const BARS: [u16; 1] = [0x06F5];
+/// Blocks of a stone wall.
+const WALL: [u16; 1] = [0x0080];
 
 /// What a blow is worth, of [`StimulusKind::Kinetic`]: this much, and more for each point of
 /// strength.
@@ -44,8 +53,10 @@ pub(crate) fn heaps(
     (west, north): (u16, u16),
 ) -> impl Iterator<Item = Heap> {
     dungeon.falls().into_iter().map(move |fall| {
-        let (item_type, graphics) = match fall.material.as_str() {
-            "wood" => (WRECK, WRECKAGE.as_slice()),
+        let (item_type, graphics) = match (fall.kind, fall.material.as_str()) {
+            (OpeningKind::Grate, _) => (PORTCULLIS, BARS.as_slice()),
+            (OpeningKind::BreakableWall, _) => (CRACKED_WALL, WALL.as_slice()),
+            (_, "wood") => (WRECK, WRECKAGE.as_slice()),
             _ => (FALLEN_ROCK, BOULDERS.as_slice()),
         };
         let piece = |(x, y, z): (u16, u16, i8)| {
@@ -80,9 +91,25 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<(ItemType, MaterialProps)>
         thermal_resistance: 200,
         max_integrity: 500,
     };
+    let iron = MaterialProps {
+        flammability: 0,
+        conductivity: 800,
+        brittleness: 100,
+        buoyancy: 0,
+        porosity: 20,
+        thermal_resistance: 700,
+        max_integrity: 1_000,
+    };
+    let cracked = MaterialProps {
+        brittleness: 900,
+        max_integrity: 600,
+        ..rock
+    };
     let (name, graphic, props) = match item_type {
         FALLEN_ROCK => ("fallen rock", BOULDERS[0], rock),
         WRECK => ("the wreck of a door", WRECKAGE[0], wood),
+        PORTCULLIS => ("a fallen portcullis", BARS[0], iron),
+        CRACKED_WALL => ("a cracked wall", WALL[0], cracked),
         _ => return None,
     };
     let piece = ItemType {

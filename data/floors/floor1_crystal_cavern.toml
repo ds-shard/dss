@@ -7,8 +7,9 @@
 # openings, and portal slots regenerate deterministically from
 # `(SYNTH_SCHEMA_VERSION, manifest_hash, cycle_seed, echo_hash)`.
 #
-# Note on anchor `stamp` fields: the current parser hashes each `stamp` identifier string
-# verbatim into `manifest_hash` (external stamp files are not yet loaded by `uo-data`).
+# A chamber's `stamp` says what it is, and so what it looks like inside: `uo-data` draws one of
+# the forms such a place takes from the cycle's seed (`dungeon/interiors.rs`, RFC-0040 §2). A
+# stamp it has no forms for leaves the chamber bare.
 #
 # Note on opening `material` names: stored as semantic tags for simulation crates to map
 # to `MaterialProps` (`chemistry.rs`).
