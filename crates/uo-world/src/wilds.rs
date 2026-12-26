@@ -1,6 +1,7 @@
 //! Where things stand on the Labyrinth's second floor (RFC-0045 §2), read from its plan, the
 //! open lands: which region each way down from the first floor leads to, the tiles explorers
-//! arrive at there, and the nests of each species.
+//! arrive at there, and the nests of each species. Where they arrive, that way's lower end
+//! stands too, and leads back up to it (RFC-0045 §4).
 //!
 //! Whichever nest of a species the way down stands in, it leads to that species' side of the
 //! floor below: the goblins' to the forest, the blade wolves' to the canyon of the beasts, the
@@ -108,6 +109,12 @@ pub(crate) fn ways_down(start_tick: u64) -> impl Iterator<Item = Point3D> {
 /// the one of the people whose nest is nearest, for a world saved when the ways down stood
 /// elsewhere.
 pub(crate) fn landing(way: Point3D, start_tick: u64, leader: Serial) -> Option<Point3D> {
+    let seed = mix(mix(start_tick ^ LANDING_SALT) ^ u64::from(leader.raw()));
+    cavern::drawn(region_of(way)?, seed).copied()
+}
+
+/// The arrival tiles of the region the way down at `way` leads to.
+fn region_of(way: Point3D) -> Option<&'static [Point3D]> {
     let distance = |(people, _): (&str, &str)| {
         let nests = cavern::nests(people);
         nests.map(|nest| nest.middle.chebyshev_distance(way)).min()
@@ -116,12 +123,21 @@ pub(crate) fn landing(way: Point3D, start_tick: u64, leader: Serial) -> Option<P
         .iter()
         .zip(WAYS)
         .min_by_key(|&(_, way)| distance(way).unwrap_or(u16::MAX))?;
-    let seed = mix(mix(start_tick ^ LANDING_SALT) ^ u64::from(leader.raw()));
-    cavern::drawn(region, seed).copied()
+    Some(region)
 }
 
-/// Every tile explorers arrive around, whatever the cycle.
-#[cfg(test)]
+/// Which of `ways`, the ways down standing on the first floor, the lower end at `end` belongs
+/// to: the one that leads to its region.
+pub(crate) fn way_above(end: Point3D, ways: impl IntoIterator<Item = Point3D>) -> Option<Point3D> {
+    let leads_here = |way: &Point3D| {
+        let mut region = region_of(*way).into_iter().flatten();
+        region.any(|landing| (landing.x, landing.y) == (end.x, end.y))
+    };
+    ways.into_iter().find(leads_here)
+}
+
+/// Every tile explorers arrive around, whatever the cycle, and so where the lower ends of the
+/// ways down stand.
 pub(crate) fn landings() -> impl Iterator<Item = Point3D> {
     LANDINGS.iter().flatten().copied()
 }
@@ -172,6 +188,26 @@ mod tests {
         let way = ways_down(3).next().ok_or("a way")?;
         let group = Serial::new(5);
         assert_eq!(landing(way, 3, group), landing(way, 3, group));
+        Ok(())
+    }
+
+    #[test]
+    fn wherever_a_way_down_leads_its_lower_end_leads_back_to_it() -> Result<(), String> {
+        for start in 0..20 {
+            for way in ways_down(start) {
+                for leader in 0..50 {
+                    let end = landing(way, start, Serial::new(leader)).ok_or("a landing")?;
+                    assert_eq!(way_above(end, ways_down(start)), Some(way), "{end:?}");
+                }
+            }
+            for end in landings() {
+                assert!(way_above(end, ways_down(start)).is_some(), "{end:?}");
+            }
+        }
+        let end = landings().next().ok_or("a landing")?;
+        assert_eq!(way_above(end, []), None, "no way down stands");
+        let off = Point3D::new(end.x + 1, end.y, end.z);
+        assert_eq!(way_above(off, ways_down(0)), None, "no end stands there");
         Ok(())
     }
 }

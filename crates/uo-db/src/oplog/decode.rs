@@ -985,6 +985,7 @@ pub(super) fn decode_command(
         | CommandKind::CloseRift
         | CommandKind::OpenRiftExit
         | CommandKind::StandDescent
+        | CommandKind::StandAscent
         | CommandKind::ClearFloor) => labyrinth::decode(kind, payload, context)?,
         kind @ (CommandKind::DefineEssence
         | CommandKind::DefineMagicStone

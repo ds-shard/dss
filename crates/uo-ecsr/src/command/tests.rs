@@ -275,6 +275,9 @@ fn actor_is_the_mobile_that_acts() {
         GameCommand::StandDescent {
             at: Point3D::new(1, 1, 0),
         },
+        GameCommand::StandAscent {
+            at: Point3D::new(1, 1, 0),
+        },
         GameCommand::ClearFloor {
             facet: Facet::Trammel,
         },
