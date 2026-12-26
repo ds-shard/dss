@@ -17,7 +17,7 @@ use uo_types::{Capabilities, ClientVersion, MoveSequence, Serial};
 
 use crate::accounts::{PasswordCheck, PasswordDigest};
 use crate::config::ShardConfig;
-use crate::creatures::{Wander, is_awake};
+use crate::creatures::{Wander, is_awake, places_of};
 use crate::fragment::{Reading, Readings};
 use crate::login_guard::LoginGuard;
 use crate::metrics::{LifeMetrics, ShardMetrics};
@@ -26,6 +26,7 @@ use crate::minds::{
     CalibratedChoiceProvider, MindBudgetConfig, MindDecision, MindProvider, MindScheduler,
     ObservationDigest, RulesProvider,
 };
+use crate::routines::Routines;
 use crate::speech::Breath;
 use crate::windows::{Shown, Window};
 use crate::{
@@ -304,6 +305,8 @@ pub(crate) struct ShardState {
     pub(crate) mind_provider: ActiveMindProvider,
     /// The townsfolk who think, and what they are thinking about: never saved.
     pub(crate) thinkers: Thinkers,
+    /// What the townsfolk are at, by the hour (`routines.rs`).
+    pub(crate) routines: Routines,
     /// Maximum coalesced mind dispatches served per tick.
     pub(crate) mind_dispatch_per_tick: usize,
 }
@@ -445,6 +448,7 @@ impl ShardState {
                 MindBudgetConfig::default(),
             )),
             thinkers: Thinkers::default(),
+            routines: Routines::default(),
             mind_dispatch_per_tick: 16,
         }
     }
@@ -466,10 +470,11 @@ impl ShardState {
     fn life(&self) -> LifeMetrics {
         let world = &self.world;
         let players = &self.serial_to_session;
+        let places = places_of(world, players);
         let mut life = LifeMetrics::default();
         for (creature, _) in world.creatures() {
             let at = world.mobile_snapshot(creature);
-            let awake = at.is_ok_and(|at| is_awake(world, players, at.facet, at.pos));
+            let awake = at.is_ok_and(|at| is_awake(&places, at.facet, at.pos));
             life.creatures_awake += u64::from(awake);
         }
         for (fighter, _) in world.combatants() {

@@ -56,6 +56,7 @@ mod requests;
 mod rescue;
 mod restarts;
 mod rift;
+mod routines;
 mod rubble;
 mod rule_keys;
 mod senses;
@@ -73,6 +74,7 @@ mod tooltips;
 mod townsfolk;
 mod trade;
 mod veins;
+mod whole_game;
 mod windows;
 mod witness;
 

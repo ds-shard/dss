@@ -99,3 +99,22 @@ fn whoever_keeps_a_shop_stands_on_its_floor_and_not_on_its_roof() -> Result<(), 
     assert!(roofed >= 40, "{roofed} posts are under a roof");
     Ok(())
 }
+
+/// The plaza's own people go to the inn and to where they sleep (`routines.rs`), whatever the
+/// city's edges are dressed with.
+#[test]
+fn nothing_stands_where_the_townsfolk_eat_and_sleep() -> Result<(), String> {
+    for seed in [42, 7, 24_301] {
+        let stand_in = crate::stand_in::stand_in_rafdonia(seed);
+        let (land, island) = stand_in.map_err(|e| e.to_string())?;
+        let plaza = island.plaza();
+        let config = played(Some(island));
+        assert!(!config.routines.is_empty());
+        for shift in config.routines.iter().flat_map(|it| &it.shifts) {
+            let way = land.find_path(Facet::Felucca, plaza, shift.at, 1_024);
+            let way = way.map_err(|e| e.to_string())?;
+            assert!(way.is_some(), "seed {seed}: no way to {:?}", shift.at);
+        }
+    }
+    Ok(())
+}

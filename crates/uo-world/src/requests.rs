@@ -69,6 +69,8 @@ pub(crate) enum Request {
     News,
     /// Whoever keeps a post to say what it does.
     Help,
+    /// The nearest of the townsfolk to tell where whoever `line` names is.
+    Where { line: String },
 }
 
 /// Whoever or whatever does what is asked.
@@ -152,6 +154,10 @@ impl Request {
         if says(Word::Help) {
             asked.push(Self::Help);
         }
+        if says(Word::Where) {
+            let line = text.to_string();
+            asked.push(Self::Where { line });
+        }
         asked
     }
 
@@ -167,7 +173,7 @@ impl Request {
             Self::Stable(_) | Self::Claim { .. } => stables::STABLEMASTER_RANGE,
             Self::Tax(_) => taxes::COLLECTOR_RANGE,
             Self::Offer(_) => rift::MONUMENT_RANGE,
-            Self::News => gossip::NEWS_RANGE,
+            Self::News | Self::Where { .. } => gossip::NEWS_RANGE,
             Self::Help => guide::HELP_RANGE,
             Self::Order { .. } => pets::ORDER_RANGE,
             Self::Show(_) | Self::Cast { .. } | Self::Perform(_) => return None,
@@ -282,6 +288,9 @@ impl ShardState {
             (Request::Tax(want), Keeper::Person(_)) => self.settle_tax(mobile, want).await,
             (Request::News, Keeper::Person(teller)) => self.tell_news(mobile, teller).await,
             (Request::Help, Keeper::Person(other)) => self.tell_its_post(session, other).await,
+            (Request::Where { line }, Keeper::Person(teller)) => {
+                self.tell_where(teller, &line).await;
+            }
         }
         true
     }
@@ -341,7 +350,9 @@ impl ShardState {
         let post = npcs::rule_of(&self.world, &self.config.npcs, other);
         match request {
             Request::Accuse => self.hears_charges(other),
-            Request::News => post.is_some() && self.is_awake_somebody(other),
+            Request::News | Request::Where { .. } => {
+                post.is_some() && self.is_awake_somebody(other)
+            }
             Request::Help => post.is_some_and(|it| it.role.is_some()),
             Request::Sell => {
                 post.is_some_and(|it| it.role == request.role() && !it.buys.is_empty())

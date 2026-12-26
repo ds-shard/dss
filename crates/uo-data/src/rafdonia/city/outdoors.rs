@@ -449,6 +449,9 @@ pub(super) fn plaza(canvas: &mut Canvas, area: Area, dice: &mut Dice) {
     for tile in [
         Area::new(x - 3, area.north, x + 3, area.south),
         Area::new(area.west, y - 3, area.east, y + 3),
+        // Where the townsfolk sleep (`uo-world`'s `plaza.rs`).
+        Area::new(x - 15, y - 21, x + 15, y - 19),
+        Area::new(x - 15, y + 19, x + 15, y + 21),
     ]
     .into_iter()
     .flat_map(Area::tiles)
