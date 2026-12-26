@@ -42,7 +42,7 @@ use conditions::{BarrierJson, HungerJson, MiasmaProtectionJson, PoisonedJson, Wi
 use essences::{EssenceDropJson, FragmentStoneJson, MagicStoneJson};
 pub(crate) use essences::{EssencePropsJson, essence_color_from_name, essence_color_name};
 use explorers::{
-    DownedJson, EpitaphJson, ExecuteCooldownJson, ExplorerProgressJson, PermadeadJson,
+    DownedJson, EpitaphJson, ExecuteCooldownJson, ExplorerProgressJson, InnRestJson, PermadeadJson,
 };
 pub(crate) use labyrinth::is_zero;
 use labyrinth::{CycleEntryJson, FloorRuleJson, LabyrinthCycleJson, PortalGateJson};
@@ -1352,6 +1352,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Permadead(v) => encode::<PermadeadJson>(v),
         SnapshotComponent::Epitaph(v) => encode::<EpitaphJson>(v),
         SnapshotComponent::ExecuteCooldown(v) => encode::<ExecuteCooldownJson>(v),
+        SnapshotComponent::InnRest(v) => encode::<InnRestJson>(v),
         SnapshotComponent::LabyrinthCycle(v) => encode::<LabyrinthCycleJson>(v),
         SnapshotComponent::PortalGate(v) => encode::<PortalGateJson>(v),
         SnapshotComponent::FloorRule(v) => encode::<FloorRuleJson>(v),
@@ -1449,6 +1450,7 @@ pub(crate) fn decode_component(
         }
         "PortalGate" => decode::<PortalGateJson>(json, context).map(SnapshotComponent::PortalGate),
         "FloorRule" => decode::<FloorRuleJson>(json, context).map(SnapshotComponent::FloorRule),
+        "InnRest" => decode::<InnRestJson>(json, context).map(SnapshotComponent::InnRest),
         "CycleEntry" => decode::<CycleEntryJson>(json, context).map(SnapshotComponent::CycleEntry),
         "EssenceProps" => {
             decode::<EssencePropsJson>(json, context).map(SnapshotComponent::EssenceProps)

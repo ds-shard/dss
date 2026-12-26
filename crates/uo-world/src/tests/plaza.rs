@@ -12,7 +12,7 @@ use crate::plaza::play_rafdonia_plaza;
 use crate::weapons;
 use crate::weight;
 
-const PLAZA: Point3D = Point3D::new(1200, 1200, 0);
+pub(super) const PLAZA: Point3D = Point3D::new(1200, 1200, 0);
 
 /// The plaza's config on a flat world, born in its middle.
 fn config() -> ShardConfig {
@@ -102,7 +102,7 @@ async fn every_ware_exists_and_does_what_its_shop_says() -> Result<(), String> {
 }
 
 /// The plaza on a flat world with Ann, an explorer with a session, in its middle.
-fn shard() -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial), String> {
+pub(super) fn shard() -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial), String> {
     let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
     let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
     let (tx, rx) = mpsc::channel(65_536);
@@ -336,7 +336,7 @@ async fn a_shop_takes_no_order_of_whom_it_holds_for_a_murderer() -> Result<(), S
         let mut packets = packets.iter();
         packets.any(|(_, packet)| {
             matches!(packet, ServerPacket::UnicodeMessage { serial, text, .. }
-                if *serial == vendor && text == "I do not trade with murderers.")
+                if *serial == vendor && text == "Não faço negócio com assassinos.")
         })
     };
     sent(&mut rx);

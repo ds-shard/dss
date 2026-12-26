@@ -345,16 +345,16 @@ impl ShardState {
             .collect()
     }
 
-    /// `master` said `text` (RFC-0032 §3): an order its pets in earshot obey, at once or once
-    /// it picks a target.
-    pub(crate) async fn hear_pets(&mut self, session: SessionId, master: Serial, text: &str) {
-        if self.world.dead(master).is_some() {
-            return;
-        }
-        let Some((name, spoken)) = parse_order(text) else {
-            return;
-        };
-        let pets = self.pets_hearing(master, name.as_deref());
+    /// `master` orders `pets` (RFC-0032 §3), which obey at once or once it picks a target. It told
+    /// `one` of them, or all in earshot.
+    pub(crate) async fn order_pets(
+        &mut self,
+        session: SessionId,
+        master: Serial,
+        pets: Vec<Serial>,
+        one: bool,
+        spoken: Spoken,
+    ) {
         let Some(&first) = pets.first() else {
             return;
         };
@@ -376,7 +376,7 @@ impl ShardState {
             }
             Spoken::Follow | Spoken::Attack => {
                 let attack = spoken == Spoken::Attack;
-                let pet = name.is_some().then_some(first);
+                let pet = one.then_some(first);
                 let flags = if attack {
                     TargetFlags::Harmful
                 } else {

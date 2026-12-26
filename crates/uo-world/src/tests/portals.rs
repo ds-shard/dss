@@ -763,8 +763,8 @@ async fn stones_paid_leave_the_payers_screen() -> Result<(), String> {
         }
         sent(&mut rx);
         match word {
-            "recover" => state.hear_priest(ann, word).await,
-            _ => state.hear_collector(ann, word).await,
+            "recover" => state.hear(ann, word).await,
+            _ => state.hear(ann, word).await,
         }
         assert!(!state.world.contains(piles[0]), "{word}: 100 of 110 paid");
         let shown = sent(&mut rx);

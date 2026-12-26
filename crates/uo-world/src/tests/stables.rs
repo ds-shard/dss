@@ -104,7 +104,7 @@ impl Yard {
     /// What Ann's client is sent when she says `text` by the stablemaster.
     async fn says(&mut self, text: &str) -> Vec<ServerPacket> {
         sent(&mut self.rx);
-        self.state.hear_stablemaster(ANN, self.ann, text).await;
+        self.state.hear(self.ann, text).await;
         to(ANN, &sent(&mut self.rx))
     }
 

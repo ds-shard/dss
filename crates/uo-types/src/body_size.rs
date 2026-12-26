@@ -57,11 +57,11 @@ impl SizeCategory {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Tiny => "tiny",
-            Self::Small => "small",
-            Self::Medium => "of middling size",
-            Self::Large => "large",
-            Self::Giant => "gigantic",
+            Self::Tiny => "minúsculo",
+            Self::Small => "pequeno",
+            Self::Medium => "médio",
+            Self::Large => "grande",
+            Self::Giant => "gigantesco",
             Self::Colossal => "colossal",
         }
     }

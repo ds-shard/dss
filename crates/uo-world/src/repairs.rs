@@ -9,20 +9,16 @@ use uo_net::SessionId;
 use uo_protocol::TargetFlags;
 use uo_types::Serial;
 
-use crate::npcs::{self, NpcRole};
+use crate::requests::Request;
 use crate::state::ShardState;
 use crate::targeting::{Picked, Purpose};
-use crate::words::{self, Word};
 
 /// How near the blacksmith a player must be, to ask and to hand the gear over.
 pub(crate) const BLACKSMITH_RANGE: u16 = 4;
 
 impl ShardState {
-    /// "consertar" said near a blacksmith: it asks what to mend, with a target cursor.
-    pub(crate) async fn hear_blacksmith(&mut self, session: SessionId, mobile: Serial, text: &str) {
-        if !words::says(text, Word::Repair) || !self.by_a_blacksmith(mobile) {
-            return;
-        }
+    /// A blacksmith asks what to mend, with a target cursor.
+    pub(crate) async fn ask_what_to_mend(&mut self, session: SessionId) {
         self.ask_target(session, Purpose::Repair, TargetFlags::Neutral, false)
             .await;
         self.system_message(session, "What would you have the blacksmith mend?")
@@ -35,7 +31,7 @@ impl ShardState {
             return;
         };
         let answer = match picked {
-            _ if !self.by_a_blacksmith(mobile) => {
+            _ if self.still_does(mobile, &Request::Repair, None).is_none() => {
                 "The blacksmith cannot take it from you there.".to_string()
             }
             Picked::Object(item) if self.carries(mobile, item) && self.in_bank(item).is_none() => {
@@ -82,16 +78,5 @@ impl ShardState {
         // With what is left of each pile goes the status, whose damage and armor count the gear.
         self.show_stones_paid(mobile, &stones).await;
         format!("You pay {price}, and your {name} is as good as new.")
-    }
-
-    /// Whether `mobile`, alive and on its feet, stands by a blacksmith.
-    fn by_a_blacksmith(&self, mobile: Serial) -> bool {
-        self.world.dead(mobile).is_none()
-            && self.world.downed(mobile).is_none()
-            && self.world.mobile_snapshot(mobile).is_ok_and(|me| {
-                let role = NpcRole::Blacksmith;
-                let npcs = &self.config.npcs;
-                !npcs::near(&self.world, npcs, role, me.facet, me.pos, BLACKSMITH_RANGE).is_empty()
-            })
     }
 }

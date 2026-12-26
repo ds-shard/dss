@@ -36,8 +36,9 @@ use crate::targeting::{Picked, Purpose};
 use tracing::warn;
 
 use crate::DEFAULT_AOI_RANGE;
+use crate::requests::Request;
 use crate::state::ShardState;
-use crate::words::{self, Word};
+use crate::words;
 
 /// Ticks a criminal act keeps its doer a criminal: 2 minutes at 20 ticks a second, renewed by
 /// each new act (ModernUO `Mobile.ExpireCriminalDelay`).
@@ -868,51 +869,18 @@ impl ShardState {
                 .is_some_and(|npc| npc.role == Some(NpcRole::GuildOfficer))
     }
 
-    /// Nearest living Guild Officer NPC or town guard within [`EVIDENCE_RANGE`] on `facet`.
-    pub(crate) fn nearest_evidence_authority(&self, facet: Facet, pos: Point3D) -> Option<Serial> {
-        if is_labyrinth_facet(&self.world, facet) {
-            return None;
-        }
-        let mut found: Vec<(u16, Serial)> = self
-            .world
-            .mobiles_in_range(facet, pos, EVIDENCE_RANGE)
-            .into_iter()
-            .filter(|&mobile| {
-                self.world.dead(mobile).is_none()
-                    && (guards::is_guard(&self.world, mobile)
-                        || npcs::rule_of(&self.world, &self.config.npcs, mobile)
-                            .is_some_and(|npc| npc.role == Some(NpcRole::GuildOfficer)))
-            })
-            .filter_map(|mobile| {
-                let at = self.world.mobile_snapshot(mobile).ok()?.pos;
-                Some((at.chebyshev_distance(pos), mobile))
-            })
-            .collect();
-        found.sort_unstable();
-        found.first().map(|&(_, serial)| serial)
+    /// Whether `other` hears a charge outside the Labyrinth: a guard, or a guild officer the shard
+    /// plays, alive (RFC-0033 Invariant 5).
+    pub(crate) fn hears_charges(&self, other: Serial) -> bool {
+        self.world.dead(other).is_none()
+            && !in_labyrinth(&self.world, other)
+            && (guards::is_guard(&self.world, other)
+                || npcs::rule_of(&self.world, &self.config.npcs, other)
+                    .is_some_and(|npc| npc.role == Some(NpcRole::GuildOfficer)))
     }
 
-    /// Speech entry point for presenting physical crime evidence in Rafdonia: when a living,
-    /// standing player says `"prova"` or `"denunciar"` within [`EVIDENCE_RANGE`] of a Guild
-    /// Officer or Guard, opens a `0x6C` target cursor for selecting the sealed document.
-    pub(crate) async fn hear_evidence(
-        &mut self,
-        session: SessionId,
-        presenter: Serial,
-        text: &str,
-    ) {
-        if !words::says(text, Word::Evidence) {
-            return;
-        }
-        if self.world.dead(presenter).is_some() || self.world.downed(presenter).is_some() {
-            return;
-        }
-        let Ok(me) = self.world.mobile_snapshot(presenter) else {
-            return;
-        };
-        if self.nearest_evidence_authority(me.facet, me.pos).is_none() {
-            return;
-        }
+    /// Whoever hears charges asks for the sealed document, with a `0x6C` target cursor.
+    pub(crate) async fn ask_for_evidence(&mut self, session: SessionId) {
         self.ask_target(
             session,
             Purpose::PresentEvidence,
@@ -942,10 +910,7 @@ impl ShardState {
         if !self.usable_outside_trade(session, document).await {
             return;
         }
-        let Ok(me) = self.world.mobile_snapshot(presenter) else {
-            return;
-        };
-        let Some(authority) = self.nearest_evidence_authority(me.facet, me.pos) else {
+        let Some(authority) = self.still_does(presenter, &Request::Accuse, None) else {
             self.system_message(
                 session,
                 "There is no guard or guild officer here to hear you.",
