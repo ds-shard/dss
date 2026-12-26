@@ -226,7 +226,7 @@ class InARepo(unittest.TestCase):
         (self.root / ".gitignore").write_text(".agents/worktrees/\n")
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
-        env = mock.patch.dict(os.environ, {"PATH": f"{self.bin}:/usr/bin:/bin", "OUT": str(self.tmp / "ran")})
+        env = mock.patch.dict(os.environ, {"PATH": f"{self.bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "OUT": str(self.tmp / "ran")})
         env.start()
         self.addCleanup(env.stop)
         # Only the fakes count as installed: a test must never start a real agent.
@@ -259,7 +259,9 @@ class InARepo(unittest.TestCase):
     def harness(self, *names):
         for name in names:
             f = self.bin / name
-            f.write_text(f'#!/bin/sh\necho "{name} $PWD $2" >> "$OUT"\n')
+            f.write_text(
+                f'#!/bin/sh\nmsg=$(printf "%s" "$2" | tr "\\n" " ")\nprintf "%s %s %s\\n" "{name}" "$PWD" "$msg" >> "$OUT"\n'
+            )
             f.chmod(0o755)
 
     def ran(self, lines=1):
