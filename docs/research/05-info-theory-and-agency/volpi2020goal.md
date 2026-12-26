@@ -24,7 +24,7 @@ reading: "pass 1 done (title and abstract framing)"
 ## Quantifiable metric / invariant
 - Empowerment in bits per state; trade-off parameter between goal reward and empowerment.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Empowerment is computable on a grid with `uo-data` walkability: how many cells a mobile can reach in n steps. A cheap proxy for 'cornered' or 'free'.
 - Mind digests could carry local empowerment as a scalar (B5 legible: 'the goblin feels trapped').
 

@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tracing::warn;
 use uo_ecsr::{
-    CONVICTION, CollectiveRole, EcsrWorld, GameCommand, Holding, Said, SocialRelation, Stance,
-    TaleKind,
+    CONVICTION, CollectiveRole, EcsrWorld, GameCommand, Holding, RuleKey, Said, SocialRelation,
+    Stance, TaleKind,
 };
 use uo_types::{Facet, Point3D, Serial};
 
@@ -26,11 +26,11 @@ const ON_ONES_MIND: usize = 50;
 /// On how many tales whoever speaks for a town makes up its mind in one round.
 const SETTLED_AT_ONCE: usize = 8;
 /// How near one of the townsfolk somebody stands to ask it for news.
-const NEWS_RANGE: u16 = 4;
-/// The town of whoever keeps a post in no guarded area: the realm itself.
-const REALM: &str = "Rafdonia";
+pub(crate) const NEWS_RANGE: u16 = 4;
+/// The town of whoever keeps a post in no guarded area, the realm itself: its key and its name.
+const REALM: (&str, &str) = ("rafdonia", "Rafdonia");
 /// The kind of the collectives townsfolk belong to.
-const TOWN: &str = "town";
+pub(crate) const TOWN: &str = "town";
 /// What one of the townsfolk says when it has nothing to tell.
 const NOTHING_OF_NOTE: &str = "I have heard nothing of note.";
 
@@ -254,8 +254,8 @@ impl ShardState {
             } else {
                 CollectiveRole::Member
             };
-            let name = self.town_name(npc);
-            let Some(town) = self.town(&name) else {
+            let (key, name) = self.town_of(npc);
+            let Some(town) = self.town(key, &name) else {
                 continue;
             };
             if let Err(rejection) = self.apply_command(GameCommand::SetSocialRelation {
@@ -268,27 +268,41 @@ impl ShardState {
         }
     }
 
-    fn town_name(&self, npc: &NpcSpawn) -> String {
+    /// The town `npc` keeps its post in: its key and its name.
+    pub(crate) fn town_of(&self, npc: &NpcSpawn) -> (RuleKey, String) {
         let mut areas = self.config.guarded.iter();
+        let (key, name) = REALM;
         areas
             .find(|area| area.contains(npc.facet, npc.home))
-            .map_or_else(|| REALM.to_string(), |area| area.name.clone())
+            .map_or_else(
+                || (RuleKey::of(key), name.to_string()),
+                |area| (area.key.clone(), area.name.clone()),
+            )
     }
 
-    /// The collective of the town called `name`, made the first time it is needed.
-    fn town(&mut self, name: &str) -> Option<Serial> {
-        let found = self.world.collectives().into_iter().find(|(serial, kind)| {
-            kind.kind == TOWN && self.world.entity_name(*serial).as_deref() == Some(name)
+    /// The collective of the town known by `key`, made and called `name` the first time it is
+    /// needed.
+    fn town(&mut self, key: RuleKey, name: &str) -> Option<Serial> {
+        self.collective_of(TOWN, key, name)
+    }
+
+    /// The collective of `kind` the rules know by `key` (RFC-0053), made and called `name` the
+    /// first time it is needed.
+    pub(crate) fn collective_of(&mut self, kind: &str, key: RuleKey, name: &str) -> Option<Serial> {
+        let found = self.world.collectives().into_iter().find(|(serial, it)| {
+            it.kind == kind && self.world.rule_key(*serial).as_ref() == Some(&key)
         });
-        if let Some((town, _)) = found {
-            return Some(town);
+        if let Some((collective, _)) = found {
+            return Some(collective);
         }
-        self.apply_command(GameCommand::SpawnCollective {
+        let made = self.apply_command(GameCommand::SpawnCollective {
             name: name.to_string(),
-            kind: TOWN.to_string(),
-        })
-        .ok()
-        .flatten()
+            kind: kind.to_string(),
+        });
+        let entity = made.ok().flatten()?;
+        self.apply_command(GameCommand::SetRuleKey { entity, key })
+            .ok()?;
+        Some(entity)
     }
 
     /// `officer` speaks for its town: it vouches for each tale that the word of the people makes it
@@ -414,18 +428,11 @@ impl ShardState {
             .map(|(_, other, speaks_for_town)| (other, speaks_for_town))
     }
 
-    /// "news" or "novidades" said by `asker`: the nearest of the townsfolk within
-    /// [`NEWS_RANGE`] tells aloud its most salient tale, one that is news to `asker` first,
-    /// however old it is.
-    pub(crate) async fn hear_news(&mut self, asker: Serial, text: &str) {
-        if !(npcs::says(text, "news") || npcs::says(text, "novidades"))
-            || !self.is_awake_somebody(asker)
-        {
-            return;
-        }
-        let Some((teller, speaks_for_town)) = self.nearest_townsperson(asker) else {
-            return;
-        };
+    /// `teller` tells aloud its most salient tale, one that is news to `asker` first, however old
+    /// it is.
+    pub(crate) async fn tell_news(&mut self, asker: Serial, teller: Serial) {
+        let post = npcs::rule_of(&self.world, &self.config.npcs, teller);
+        let speaks_for_town = post.is_some_and(|post| speaks_for_the_town(post.role));
         if speaks_for_town {
             self.make_up_its_mind(teller);
         }

@@ -26,7 +26,7 @@ reading: "pass 1 done"
 - `Ψ_{t,t'}(V) = I(V_t; V_{t'}) - Σ_j I(X^j_t; V_{t'})`; `Ψ > 0` is sufficient for causal emergence.
 - Observable here: Ψ of a collective's `cohesion` over member `Opinion` series across ticks.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Tests whether collectives (B2, `Collective` aggregates) are real macro-actants or just sums: positive Ψ means the guild predicts itself better than its members do.
 - Also a legibility signal (B5): an emergent collective is a candidate for promotion to a mind.
 

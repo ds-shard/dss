@@ -58,15 +58,15 @@ const NO_SKILL: u32 = 1_044_153;
 /// Cliloc "You haven't made anything yet."
 const NOTHING_YET: u32 = 1_044_165;
 /// What the player hears when the tool is not on it.
-const TOOL_NOT_ON_YOU: &str = "The tool must be on your person to use.";
+const TOOL_NOT_ON_YOU: &str = "Para usar a ferramenta, leve-a com você.";
 /// What the player hears when it is already crafting.
-const BUSY: &str = "You must wait to perform another action.";
+const BUSY: &str = "Espere um pouco antes da próxima ação.";
 /// What the notice says when the item would not fit the backpack's weight.
 #[cfg(test)]
-const PACK_TOO_HEAVY: &str = "Your backpack is too full to hold that.";
+const PACK_TOO_HEAVY: &str = "Sua mochila está cheia demais para isso.";
 /// What the player sees when crafted gear overflows the backpack and is placed at their feet.
 pub(crate) const PLACED_AT_FEET: &str =
-    "Your backpack is full, so the item has been placed at your feet.";
+    "Sua mochila está cheia: o que você fez ficou no chão, aos seus pés.";
 
 /// A craft skill with a menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

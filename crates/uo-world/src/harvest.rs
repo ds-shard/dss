@@ -123,15 +123,15 @@ pub(crate) const MINING_DEFINITION: Definition = Definition {
     name: "iron ore",
     graphic: 0x19B9,
     weight: 12,
-    ask: "Where do you wish to dig?",
-    bad_target: "You can't mine there.",
-    none_here: "There is no metal here to mine.",
-    taken: "Someone has gotten to the metal before you.",
-    moved_away: "You have moved too far away to continue mining.",
-    fail: "You loosen some rocks but fail to find any useable ore.",
-    success: "You dig some iron ore and put it in your backpack.",
-    pack_full: "Your backpack is full, so the ore you mined is lost.",
-    busy: "You are already digging.",
+    ask: "Onde você quer cavar?",
+    bad_target: "Não dá para minerar aí.",
+    none_here: "Não há metal para minerar aqui.",
+    taken: "Alguém chegou ao metal antes de você.",
+    moved_away: "Você se afastou demais para continuar minerando.",
+    fail: "Você solta umas pedras, mas não acha minério que preste.",
+    success: "Você tira um pouco de minério de ferro e guarda na mochila.",
+    pack_full: "Sua mochila está cheia, e o minério se perde.",
+    busy: "Você já está cavando.",
 };
 
 /// Chopping logs (ModernUO `Lumberjacking`, pre-ML): banks of 4×3 tiles holding 20 to 45
@@ -152,19 +152,19 @@ pub(crate) const LUMBERJACKING_DEFINITION: Definition = Definition {
     name: "log",
     graphic: 0x1BDD,
     weight: 2,
-    ask: "What do you want to use this item on?",
-    bad_target: "You can't use an axe on that.",
-    none_here: "There's not enough wood here to harvest.",
-    taken: "There's not enough wood here to harvest.",
-    moved_away: "That is too far away.",
-    fail: "You hack at the tree for a while, but fail to produce any useable wood.",
-    success: "You put some logs into your backpack.",
-    pack_full: "You can't place any wood into your backpack!",
-    busy: "You are already chopping.",
+    ask: "Em que você quer usar isso?",
+    bad_target: "Não dá para usar um machado nisso.",
+    none_here: "Não há madeira suficiente aqui.",
+    taken: "Não há madeira suficiente aqui.",
+    moved_away: "Isso está longe demais.",
+    fail: "Você golpeia a árvore por um tempo, mas não tira madeira que preste.",
+    success: "Você guarda umas toras na mochila.",
+    pack_full: "Não cabe mais madeira na sua mochila!",
+    busy: "Você já está cortando lenha.",
 };
 
 /// Said when an axe is used from the pack.
-pub(crate) const AXE_NOT_EQUIPPED: &str = "The axe must be equipped for any serious wood chopping.";
+pub(crate) const AXE_NOT_EQUIPPED: &str = "Para cortar lenha pra valer, empunhe o machado.";
 
 impl Resource {
     /// How it is gathered.
@@ -688,7 +688,7 @@ impl ShardState {
             return;
         };
         if !near(&me, me.facet, pos, def.max_range) {
-            self.tell(session, "That is too far away.").await;
+            self.tell(session, "Isso está longe demais.").await;
             return;
         }
         let gathers = !struck.is_some_and(|item| self.world.is_barrier(item));
@@ -727,13 +727,15 @@ impl ShardState {
                 Finished::Gone => continue,
                 Finished::MovedAway => def.moved_away,
                 // Somebody else finished the vein or broke the piece.
-                Finished::Taken if work.struck.is_some() => "There is nothing left of it.",
+                Finished::Taken if work.struck.is_some() => "Não sobrou nada.",
                 Finished::Taken => def.taken,
                 Finished::Failed => def.fail,
                 Finished::Struck { stands: true } => continue,
-                Finished::Struck { stands: false } => "You break it, and the way is clear.",
+                Finished::Struck { stands: false } => {
+                    "Você quebra o que restava, e o caminho está livre."
+                }
                 Finished::PackFull if work.struck.is_some() => {
-                    "Your backpack is full, so the ore stays in the vein."
+                    "Sua mochila está cheia, e o minério fica no veio."
                 }
                 Finished::PackFull => def.pack_full,
                 Finished::Gathered(None) => def.success,
@@ -742,7 +744,7 @@ impl ShardState {
                         let name = crate::metal_tiers::spec_for(metal).name;
                         self.tell(
                             session,
-                            format!("You dig some {name} ore and put it in your backpack."),
+                            format!("Você tira um pouco de minério de {name} e guarda na mochila."),
                         )
                         .await;
                     }

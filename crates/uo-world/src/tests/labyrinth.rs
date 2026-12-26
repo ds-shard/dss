@@ -29,6 +29,7 @@ async fn a_labyrinth_cycle_replays_without_divergence() -> Result<(), String> {
         &mut state,
         GameCommand::SpawnCreature {
             name: "an explorer".to_string(),
+            key: None,
             body: 0x0190,
             hue: 0,
             facet: Facet::Felucca,

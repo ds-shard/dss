@@ -26,7 +26,7 @@ reading: "pass 1 done"
 - Merge cost bounded by events since the critical version (last point all replicas share).
 - Observable here: replay time and memory of `fork_branch_at` merges as a function of events since the fork.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - RFC-0006 B3 Timeline DAG: branching rewind is a diegetic verb. Eg-walker is a concrete design for merging branches of an op-log DAG back together.
 - Only text sequences are studied; mapping to ECS relations needs a per-relation merge rule.
 

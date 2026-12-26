@@ -1,5 +1,5 @@
 {
-  "notatree-session-context": {
+  "dss-session-context": {
     "SessionStart": [
       {
         "type": "command",
@@ -8,7 +8,7 @@
       }
     ]
   },
-  "notatree-guard-git": {
+  "dss-guard-git": {
     "PreToolUse": [
       {
         "matcher": "run_command",
@@ -22,7 +22,7 @@
       }
     ]
   },
-  "notatree-post-edit-guard": {
+  "dss-post-edit-guard": {
     "PostToolUse": [
       {
         "matcher": "edit_file|write_file",
@@ -36,7 +36,7 @@
       }
     ]
   },
-  "notatree-stop-gate": {
+  "dss-stop-gate": {
     "Stop": [
       {
         "type": "command",

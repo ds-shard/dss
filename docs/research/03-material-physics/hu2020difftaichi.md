@@ -24,7 +24,7 @@ reading: "pass 1 done"
 ## Quantifiable metric / invariant
 - Loss over final state `L(x_T)` with `dL/dθ` through T steps; speed vs hand-written CUDA.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Rejected as runtime: RFC-0006 B1 wants integer, order-independent material rules (`uo-ecsr::chemistry` has zero floating point); a float GPU continuum solver breaks determinism and the B6 headless, zero-GPU rule.
 - Only salvage: offline fitting of `MaterialProps` constants against a reference scene, committed as data.
 

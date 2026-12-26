@@ -9,6 +9,7 @@ fn a_creature_home_with_no_place_to_stand_spawns_nothing() -> Result<(), String>
     let terrain = tiny_terrain()?;
     let rule = |x, y| CreatureSpawn {
         name: "a rabbit".to_string(),
+        key: RuleKey::of("rabbit"),
         body: 0x00CD,
         hue: 0,
         temper: Temper::Calm,
@@ -44,6 +45,7 @@ async fn creatures_appear_in_view_and_wander_around_the_blocked_tile() -> Result
     cfg.tick_interval = Duration::from_millis(5);
     cfg.creatures = vec![CreatureSpawn {
         name: "a rabbit".to_string(),
+        key: RuleKey::of("rabbit"),
         body: 0x00CD,
         hue: 0,
         temper: Temper::Calm,
@@ -108,6 +110,7 @@ async fn timid_creatures_run_from_a_player_who_enters_near_them() -> Result<(), 
     cfg.tick_interval = Duration::from_millis(5);
     cfg.creatures = vec![CreatureSpawn {
         name: "a rabbit".to_string(),
+        key: RuleKey::of("rabbit"),
         body: 0x00CD,
         hue: 0,
         temper: Temper::Timid,
@@ -172,6 +175,7 @@ async fn an_aggressive_creature_attacks_a_player_who_enters_near_it() -> Result<
     let (facet, spawn) = cfg.spawn;
     cfg.creatures = vec![CreatureSpawn {
         name: "a skeleton".to_string(),
+        key: RuleKey::of("skeleton"),
         body: 50,
         hue: 0,
         temper: Temper::Aggressive,
@@ -220,6 +224,7 @@ async fn a_venomous_creature_poisons_the_player_it_strikes() -> Result<(), Strin
     let (facet, spawn) = cfg.spawn;
     cfg.creatures = vec![CreatureSpawn {
         name: "a giant spider".to_string(),
+        key: RuleKey::of("giant_spider"),
         body: 28,
         hue: 0,
         temper: Temper::Aggressive,
@@ -267,6 +272,7 @@ async fn a_slain_creature_leaves_its_loot_in_a_corpse_that_opens() -> Result<(),
     let (facet, spawn) = cfg.spawn;
     cfg.creatures = vec![CreatureSpawn {
         name: "a rabbit".to_string(),
+        key: RuleKey::of("rabbit"),
         body: 205,
         hue: 0,
         temper: Temper::Calm,
@@ -367,6 +373,7 @@ fn a_creature_is_born_with_its_rule_stats() -> Result<(), String> {
     };
     let spawn = |stats| GameCommand::SpawnCreature {
         name: "a cat".to_string(),
+        key: Some(RuleKey::of("cat")),
         body: 0x00C9,
         hue: 0,
         facet: Facet::Felucca,
@@ -441,6 +448,7 @@ async fn an_aggressive_creature_goes_only_for_whom_it_sees() -> Result<(), Strin
     let den = Point3D::new(15, 10, 0);
     let wolf = GameCommand::SpawnCreature {
         name: "a wolf".to_string(),
+        key: Some(RuleKey::of("wolf")),
         body: 0x00E1,
         hue: 0,
         facet,

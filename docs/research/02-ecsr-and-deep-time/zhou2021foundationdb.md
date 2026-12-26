@@ -26,7 +26,7 @@ reading: "pass 1 done"
 - Invariant: `same seed + same build => same trace`; bugs found per simulated hour as a health metric.
 - Observable here: `replay_op_log` divergence count under randomized fault schedules (dropped commands, crash between op and checkpoint).
 
-## Mapping to notatree-uo
+## Mapping to dss
 - `uo-world::HeadlessShard` + `replay_op_log` + `world_at_tick` already form a deterministic simulator (RFC-0008). The missing piece is fault injection: seeded crashes, reordered inbox, torn SQLite writes.
 - Fits RFC-0006 B3 (op-log deep time) and the AGENTS rule that time comes from an injected clock.
 

@@ -13,7 +13,7 @@
 == Quatro Escalas Temporais Acopladas
 
 Um sandbox duradouro precisa ligar *feedback imediato* (segundos) a *consequência
-histórica* (semanas). Todo o ritmo de *notatree-uo* gira sobre um único relógio
+histórica* (semanas). Todo o ritmo de *dss* gira sobre um único relógio
 determinístico de *`20 Hz`* (`50 ms` por tick; `1 min = 1.200 ticks`; `1 h = 72.000 ticks`).
 
 #core-loops-diagram()

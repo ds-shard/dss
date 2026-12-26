@@ -26,7 +26,7 @@ reading: "pass 1 done (abstract)"
 - Invariant family as in `tasnim2026essence`, plus: deferred mutations applied at the sync point give the same state as applying them in order.
 - Observable here: state hash after a tick with deferred vs immediate structural changes.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Same authors as `tasnim2026essence`; the new part is deferred mutation, which is how Flecs applies structural changes inside systems.
 - The GPU part uses float simulation and is out of scope for B1 integer chemistry and B6 determinism.
 - Found as a paper citing `tasnim2026essence` (OpenAlex forward citations, 2026-12-15).

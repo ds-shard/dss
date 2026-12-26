@@ -365,6 +365,7 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
     let target = state
         .apply_command(GameCommand::SpawnCreature {
             name: "a dummy".to_string(),
+            key: None,
             body: 0x0190,
             hue: 0,
             facet: me.facet,
@@ -426,6 +427,7 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
     let armored = state
         .apply_command(GameCommand::SpawnCreature {
             name: "a knight".to_string(),
+            key: None,
             body: 0x0190,
             hue: 0,
             facet: me.facet,

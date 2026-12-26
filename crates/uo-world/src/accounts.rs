@@ -21,7 +21,7 @@ use uo_types::ClientVersion;
 use crate::config::ShardConfig;
 
 /// An account the shard makes at boot when it is missing, with characters it makes for it when
-/// they are missing: the testers of a test shard (notatree-cuo RFC-0002 §4), so a headless
+/// they are missing: the testers of a test shard (dss-client `testers/README.md`), so a headless
 /// client logs straight into a character without the creation screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeedAccount {

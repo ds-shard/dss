@@ -284,7 +284,7 @@ fn render_labyrinth(path: &str, source: &str) -> Result<String, String> {
     for (entries, key) in [
         (&stone, "type"),
         (&essences, "id"),
-        (&creatures, "name"),
+        (&creatures, "key"),
         (&items, "type"),
         (&artifacts, "type"),
     ] {
@@ -359,6 +359,7 @@ fn render_labyrinth(path: &str, source: &str) -> Result<String, String> {
         let essence = row.raw("essence").and_then(Value::as_str);
         [
             row.name(),
+            row.code("key"),
             place,
             row.take("count"),
             row.take("hits"),
@@ -380,7 +381,7 @@ fn render_labyrinth(path: &str, source: &str) -> Result<String, String> {
         let from = creatures
             .iter()
             .filter(|c| text(c, "essence") == Some(id))
-            .map(|c| named(text(c, "name").unwrap_or_default()));
+            .map(|c| named(text(c, "key").unwrap_or_default()));
         let size = row.raw("size").and_then(Value::as_integer);
         let guardian = row.raw("guardian").and_then(Value::as_bool);
         let actives = row.raw("actives").and_then(Value::as_array);
@@ -412,7 +413,7 @@ fn render_labyrinth(path: &str, source: &str) -> Result<String, String> {
                 .flatten()
                 .any(|line| line.get("type").and_then(Value::as_str) == Some(id))
         });
-        let from = from.map(|c| named(text(c, "name").unwrap_or_default()));
+        let from = from.map(|c| named(text(c, "key").unwrap_or_default()));
         [
             row.name(),
             row.code("type"),
@@ -460,6 +461,7 @@ fn render_labyrinth(path: &str, source: &str) -> Result<String, String> {
         };
         let mut grid = Grid::new(&[
             "Criatura",
+            "Chave",
             "Onde",
             "Quantas",
             "Vida",
@@ -937,6 +939,7 @@ decided = ["grade", "novelty"]
 [[creatures]]
 floor = 1
 place = "citadel"
+key = "goblin"
 name = "a goblin"
 pt = "goblin"
 body = 0x0011
@@ -965,7 +968,7 @@ type = "Crown"
 name = "crown"
 graphic = 1
 floor = 2
-drops_from = "a goblin"
+drops_from = "goblin"
 chance = 10
 effect = "Brilha."
 provisional = true
@@ -1019,7 +1022,7 @@ provisional = true
         let text = labyrinth(FLOOR_TOML);
         has(
             &text,
-            "| **goblin**<br>a goblin | Cidadela Sangrenta, até 6 tiles do meio | 80 | 40 \
+            "| **goblin**<br>a goblin | `goblin` | Cidadela Sangrenta, até 6 tiles do meio | 80 | 40 \
              | 40 / – / – | 3 a 7 | magery 10<br>táticas 7,5<br>luta corporal 50 | essência do goblin \
              | pedra mágica: 1 a 3<br>`SteelOre`: 2 (10%)<br>orelha de goblin (25%) \
              | `0x0011` | definitivo |",

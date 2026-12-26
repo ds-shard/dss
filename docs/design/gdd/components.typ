@@ -691,7 +691,7 @@
       block(width: 100%, stroke: (top: 1.2pt + brass), inset: (top: 6pt))[
         #text(font: font-ui, size: 6.3pt, weight: "semibold", tracking: 0.1em, fill: brass, upper[Trilha A · Agora])
         #v(2.5pt)
-        #text(font: font-body, size: 8.1pt, weight: "bold", fill: ink)[notatree-cuo (C\# / FNA)]
+        #text(font: font-body, size: 8.1pt, weight: "bold", fill: ink)[Fork do ClassicUO (C\# / FNA)]
         #v(2pt)
         #text(font: font-body, size: 7.4pt, fill: ink-soft)[Soft fork via Navrey: `ui_tree`, LUT do miasma, `0x10`, superfície de agente.]
       ],
@@ -699,7 +699,7 @@
       block(width: 100%, stroke: (top: 1.2pt + lapis), inset: (top: 6pt))[
         #text(font: font-ui, size: 6.3pt, weight: "semibold", tracking: 0.1em, fill: lapis, upper[Trilha B · Futuro])
         #v(2.5pt)
-        #text(font: font-body, size: 8.1pt, weight: "bold", fill: ink)[notatree-client (Rust)]
+        #text(font: font-body, size: 8.1pt, weight: "bold", fill: ink)[Cliente Rust]
         #v(2pt)
         #text(font: font-body, size: 7.4pt, fill: ink-soft)[Reúsa `uo-protocol`; `client-core` sans-IO, `wgpu`, GPUI e MCP headless.]
       ],

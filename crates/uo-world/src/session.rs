@@ -30,7 +30,8 @@ pub(crate) const SUPPORTED_FEATURES_FLAGS: u32 = 0x0003_801F;
 /// Capability bits this shard uses (RFC-0017 §3). A session gets the bits it announced and
 /// this set holds; each capability-gated feature adds its bit here when it lands, and until then
 /// its bit goes unanswered and the client keeps the vanilla behaviour.
-pub(crate) const SHARD_CAPABILITIES: Capabilities = Capabilities::BODY_SCALE
+pub(crate) const SHARD_CAPABILITIES: Capabilities = Capabilities::SKILLS_EXT
+    .union(Capabilities::BODY_SCALE)
     .union(Capabilities::MIASMA_GREY)
     .union(Capabilities::UI_TREE);
 
@@ -1001,6 +1002,7 @@ impl ShardState {
         .await;
 
         self.tell_the_hour(serial, snapshot.facet).await;
+        self.go_on_resting(serial).await;
 
         for other in nearby {
             if let Some(&other_session) = self.serial_to_session.get(&other) {

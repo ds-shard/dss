@@ -34,6 +34,7 @@ fn beast(
 ) -> Result<Serial, String> {
     let spawn = GameCommand::SpawnCreature {
         name: name.to_string(),
+        key: Some(key_of(name)),
         body,
         hue: 0,
         facet: HERE,

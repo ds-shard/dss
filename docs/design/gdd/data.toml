@@ -1,5 +1,5 @@
 # =============================================================================
-# notatree-uo — Dados estruturados do Game Design Document (v0.3.0-living)
+# dss — Dados estruturados do Game Design Document (v0.3.0-living)
 # Edite este arquivo para atualizar metas, pilares, cronograma de portais,
 # essências, bestiário, frentes reclassificadas, riscos, perguntas abertas,
 # glossário, rastreabilidade e histórico sem alterar o layout Typst.
@@ -7,7 +7,7 @@
 # =============================================================================
 
 [meta]
-title = "notatree-uo"
+title = "dss"
 subtitle = "Ilha de Rafdonia, Labirinto de Dois Portais & Ontologia ECRS"
 doc_kind = "Documento de Game Design"
 tagline = "Um mundo insular compacto e sistêmico — onde exploradores, guildas, contratos, pedras mágicas, essências, biomas de miasma e espíritos compartilham a mesma ontologia e toda ação deixa rastro no tempo."
@@ -16,8 +16,8 @@ date = "2026-12-19"
 date_display = "Dezembro de 2026"
 status = "Edição Viva (RFC-0033)"
 snapshot_ref = "RFC-0033 · main@2168c1f"
-owner = "Projeto notatree-uo"
-repo = "notatree-uo"
+owner = "Projeto dss"
+repo = "dss"
 
 [targets]
 players_online = "100"

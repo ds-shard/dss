@@ -10,7 +10,7 @@
   experimento que se pode reproduzir tick a tick.
 ]
 
-Em vez de depender só de testes manuais, o *notatree-uo* adota *playtesting
+Em vez de depender só de testes manuais, o *dss* adota *playtesting
 determinístico por simulação* (no espírito do *Deterministic Simulation Testing* do
 FoundationDB) e mede performance de três lados (`RFC-0022`).
 
