@@ -33,10 +33,13 @@ pub(crate) const SUPPORTED_FEATURES_FLAGS: u32 = 0x0003_801F;
 pub(crate) const SHARD_CAPABILITIES: Capabilities = Capabilities::SKILLS_EXT
     .union(Capabilities::BODY_SCALE)
     .union(Capabilities::MIASMA_GREY)
-    .union(Capabilities::UI_TREE);
+    .union(Capabilities::UI_TREE)
+    .union(Capabilities::MENU_TEXT);
 
-/// Standard character list flags sent in `0xA9`.
-pub(crate) const CHARACTER_LIST_FLAGS: u32 = 0x0000_0010;
+/// Character list flags sent in `0xA9`: `0x10`, as many slots as the list shows; `0x08`, context
+/// menus (`context_menu.rs`), and `0x20`, tooltips (`tooltips.rs`), both of which the client asks
+/// for only when it is told of them.
+pub(crate) const CHARACTER_LIST_FLAGS: u32 = 0x0000_0038;
 
 /// A text the client has and that says nothing. For a number it does not have it shows an error.
 const EMPTY_CLILOC: u32 = 1_005_008;

@@ -830,6 +830,11 @@ impl ShardState {
         } else {
             serial
         };
+        self.open_paperdoll(session, target).await;
+    }
+
+    /// Opens the paperdoll of `target` for `session`'s player, if it makes out who that is.
+    pub(crate) async fn open_paperdoll(&mut self, session: SessionId, target: Serial) {
         let Some((own, seen)) = self.visible_to(session, target) else {
             debug!(?session, %target, "0x06 double click on nothing in view ignored");
             return;

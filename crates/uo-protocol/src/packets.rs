@@ -19,13 +19,16 @@ use uo_types::{
     Stat,
 };
 
+use crate::context_menu::{self, ClassicMenu, TextMenu};
 use crate::effects::{
     VisualEffect, decode_graphical_effect, decode_hued_effect, encode_graphical_effect,
     encode_hued_effect,
 };
+use crate::gump_answers::{decode_gump_response, encode_gump_response};
 use crate::live_map::{self, LiveMap, MapHashes};
 use crate::party::{self, PARTY_SUBCOMMAND, PartyRequest};
 use crate::pet_names::{RenameRequest, decode_rename, encode_rename};
+use crate::properties::{self, Properties};
 use crate::shard_ext::{self, encode_body_scale, encode_capabilities, encode_miasma_grey};
 use crate::skills_ext::{
     SkillsExtClient, SkillsExtServer, encode_skills_ext_client, encode_skills_ext_server,
@@ -749,6 +752,8 @@ pub enum ClientPacket {
         /// The text entries.
         texts: Vec<GumpTextEntry>,
     },
+    /// `0xD6` (dynamic): asks for the tooltips of what the player points at.
+    PropertiesRequest(Vec<Serial>),
     /// `0x09` (5 bytes): Single Click on an object, asking for its name.
     SingleClick {
         /// What was clicked.
@@ -809,6 +814,18 @@ pub enum ClientPacket {
         stat: Stat,
         /// The new lock.
         lock: SkillLock,
+    },
+    /// `0xBF` sub `0x13` (9 bytes): asks what may be done with something.
+    MenuRequest {
+        /// What the player points at.
+        serial: Serial,
+    },
+    /// `0xBF` sub `0x15` (11 bytes): what the player picked in a menu.
+    MenuPick {
+        /// What the menu was of.
+        serial: Serial,
+        /// The entry's own number.
+        index: u16,
     },
     /// `0xBF` sub [`PARTY_SUBCOMMAND`] (dynamic): the player asks something of its party.
     Party(PartyRequest),
@@ -980,6 +997,11 @@ pub enum ServerPacket {
     Ui(UiUpdate),
     /// `0xBF` sub `0x4E57` (dynamic): extended skills catalog or state/delta (RFC-0046 Phase C).
     SkillsExt(SkillsExtServer),
+    /// `0xBF` sub `0x14` (dynamic): what may be done with something.
+    Menu(ClassicMenu),
+    /// `0xBF` sub `0x4E5A` (dynamic): the same in the shard's words. Sent only to sessions that
+    /// negotiated [`Capabilities::MENU_TEXT`].
+    TextMenu(TextMenu),
     /// `0x70` (28 bytes): unhued visual effect (bolt, lightning, fixed glow).
     GraphicalEffect(VisualEffect),
     /// `0x3F` (dynamic) and `0x40` (201 bytes): new land for the client's maps.
@@ -1125,6 +1147,8 @@ pub enum ServerPacket {
         /// The vendor.
         vendor: Serial,
     },
+    /// `0xD6` (dynamic): the tooltip of an item or a mobile.
+    Properties(Properties),
     /// `0xBF` sub `0x06` command `1` (dynamic): the receiver's party, leader first.
     PartyMembers {
         /// Every member.
@@ -1614,6 +1638,7 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             serial: r.read_serial()?,
         }),
         0xB1 => decode_gump_response(&mut r),
+        0xD6 => properties::decode_request(&mut r).map(ClientPacket::PropertiesRequest),
         0x3A => {
             let _len = r.read_u16_be()?;
             let skill = r.read_u16_be()?;
@@ -1659,6 +1684,9 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             if let Some(pkt) = shard_ext::decode_client_0xbf(len, subcommand, &mut r)? {
                 return Ok(pkt);
             }
+            if let Some(pkt) = context_menu::decode_client(subcommand, &mut r)? {
+                return Ok(pkt);
+            }
             if subcommand == PARTY_SUBCOMMAND {
                 return party::decode_request(&mut r).map(ClientPacket::Party);
             }
@@ -1692,58 +1720,6 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             raw: frame.to_vec(),
         }),
     }
-}
-
-/// Reads a `0xB1` after its id. Counts are checked against what is left of the frame before
-/// anything is allocated, so a forged count cannot make the server reserve gigabytes.
-fn decode_gump_response(r: &mut PacketReader<'_>) -> Result<ClientPacket, ProtocolError> {
-    let _len = r.read_u16_be()?;
-    let serial = r.read_serial()?;
-    let gump_id = r.read_u32_be()?;
-    let button = r.read_u32_be()?;
-    let switch_count = r.read_u32_be()?;
-    let switch_count = usize::try_from(switch_count)
-        .ok()
-        .filter(|&n| n <= r.remaining() / 4)
-        .ok_or(ProtocolError::FieldOutOfRange {
-            field: "0xB1 switch count",
-            value: switch_count,
-        })?;
-    let mut switches = Vec::with_capacity(switch_count);
-    for _ in 0..switch_count {
-        switches.push(r.read_u32_be()?);
-    }
-    let text_count = r.read_u32_be()?;
-    let text_count = usize::try_from(text_count)
-        .ok()
-        .filter(|&n| n <= r.remaining() / 4)
-        .ok_or(ProtocolError::FieldOutOfRange {
-            field: "0xB1 text count",
-            value: text_count,
-        })?;
-    let mut texts = Vec::with_capacity(text_count);
-    for _ in 0..text_count {
-        let id = r.read_u16_be()?;
-        let chars = usize::from(r.read_u16_be()?);
-        let bytes = r.read_bytes(chars * 2)?;
-        let units: Vec<u16> = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&pair| u16::from_be_bytes(pair))
-            .collect();
-        texts.push(GumpTextEntry {
-            id,
-            text: String::from_utf16_lossy(&units),
-        });
-    }
-    Ok(ClientPacket::GumpResponse {
-        serial,
-        gump_id,
-        button,
-        switches,
-        texts,
-    })
 }
 
 /// Decodes `0x00` / `0xF8` Create Character. `0xF8` always carries four skills, so a cut-off
@@ -2040,31 +2016,7 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             button,
             switches,
             texts,
-        } => {
-            let mut w = PacketWriter::dynamic(0xB1, 23 + switches.len() * 4);
-            w.write_serial(*serial);
-            w.write_u32_be(*gump_id);
-            w.write_u32_be(*button);
-            w.write_u32_be(switches.len() as u32);
-            for switch in switches {
-                w.write_u32_be(*switch);
-            }
-            w.write_u32_be(texts.len() as u32);
-            for entry in texts {
-                let units: Vec<u16> = entry.text.encode_utf16().collect();
-                let len =
-                    u16::try_from(units.len()).map_err(|_| ProtocolError::FieldOutOfRange {
-                        field: "0xB1 text length",
-                        value: units.len() as u32,
-                    })?;
-                w.write_u16_be(entry.id);
-                w.write_u16_be(len);
-                for unit in units {
-                    w.write_u16_be(unit);
-                }
-            }
-            w.finish()
-        }
+        } => encode_gump_response(*serial, *gump_id, *button, switches, texts),
         ClientPacket::DoubleClick { serial, paperdoll } => {
             let mut w = PacketWriter::fixed(0x06, 5);
             let bit = if *paperdoll { PAPERDOLL_REQUEST_BIT } else { 0 };
@@ -2111,6 +2063,7 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.finish()
         }
         ClientPacket::Party(request) => party::encode_request(request),
+        ClientPacket::PropertiesRequest(asked) => properties::encode_request(asked),
         ClientPacket::Ui(event) => ui_tree::encode_event(*event),
         ClientPacket::SecureTrade { container, action } => {
             let mut w = PacketWriter::dynamic(0x6F, 16);
@@ -2180,6 +2133,8 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.finish()
         }
         ClientPacket::Capabilities { announced } => encode_capabilities(*announced),
+        ClientPacket::MenuRequest { serial } => context_menu::encode_request(*serial),
+        ClientPacket::MenuPick { serial, index } => context_menu::encode_pick(*serial, *index),
         ClientPacket::SkillsExt(req) => encode_skills_ext_client(req),
         ClientPacket::GeneralInfo {
             subcommand,
@@ -2332,6 +2287,8 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
         ServerPacket::BodyScale { serial, scale_pct } => encode_body_scale(*serial, *scale_pct),
         ServerPacket::MiasmaGrey { grey } => encode_miasma_grey(*grey),
         ServerPacket::Ui(update) => ui_tree::encode_update(update),
+        ServerPacket::Menu(menu) => context_menu::encode_classic(menu),
+        ServerPacket::TextMenu(menu) => context_menu::encode_text(menu),
         ServerPacket::SkillsExt(msg) => encode_skills_ext_server(msg),
         ServerPacket::GraphicalEffect(effect) => encode_graphical_effect(effect),
         ServerPacket::LiveMap(live) => live_map::encode_live_map(live),
@@ -2596,6 +2553,7 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u8(0);
             w.finish()
         }
+        ServerPacket::Properties(tooltip) => properties::encode(tooltip),
         ServerPacket::PartyMembers { members } => party::encode_members(members),
         ServerPacket::PartyRemoved { removed, members } => party::encode_removed(*removed, members),
         ServerPacket::PartyText {
@@ -3409,6 +3367,8 @@ pub fn decode_server_packet(
                 ui_tree::decode_update(&mut r).map(ServerPacket::Ui)
             } else if let Some(pkt) = shard_ext::decode_server_0xbf(len, sub, &mut r)? {
                 Ok(pkt)
+            } else if let Some(pkt) = context_menu::decode_server(sub, &mut r)? {
+                Ok(pkt)
             } else if sub == PARTY_SUBCOMMAND {
                 party::decode_news(&mut r)
             } else if sub == EXTENDED_STATS_SUBCOMMAND && r.read_u8()? == STAT_LOCKS_TYPE {
@@ -3665,6 +3625,7 @@ pub fn decode_server_packet(
             let _flag = r.read_u8()?;
             Ok(ServerPacket::EndVendorBuy { vendor })
         }
+        0xD6 => properties::decode(&mut r).map(ServerPacket::Properties),
         0x1D => Ok(ServerPacket::RemoveEntity {
             serial: r.read_serial()?,
         }),
@@ -4864,61 +4825,6 @@ mod tests {
     }
 
     #[test]
-    fn a_gump_answer_carries_its_button_switches_and_texts() {
-        // ClassicUO's Send_GumpResponse: two switches on and one text entry "Hi".
-        let wire = [
-            0xB1, 0x00, 0x27, // id and length
-            0x00, 0x00, 0x00, 0x01, // serial
-            0x00, 0x00, 0x01, 0x2C, // gump id
-            0x00, 0x00, 0x00, 0x05, // button
-            0x00, 0x00, 0x00, 0x02, // switch count
-            0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x0B, // switches
-            0x00, 0x00, 0x00, 0x01, // text count
-            0x00, 0x03, 0x00, 0x02, 0x00, 0x48, 0x00, 0x69, // id 3, two units, "Hi"
-        ];
-        assert_eq!(
-            usize::from(u16::from_be_bytes([wire[1], wire[2]])),
-            wire.len()
-        );
-        let answer = ClientPacket::GumpResponse {
-            serial: Serial(1),
-            gump_id: 300,
-            button: 5,
-            switches: vec![10, 11],
-            texts: vec![GumpTextEntry {
-                id: 3,
-                text: "Hi".to_string(),
-            }],
-        };
-        assert_eq!(decode_client_packet(&wire), Ok(answer.clone()));
-        assert_eq!(encode_client_packet(&answer).expect("encode"), wire);
-
-        let closed = ClientPacket::GumpResponse {
-            serial: Serial(1),
-            gump_id: 300,
-            button: 0,
-            switches: Vec::new(),
-            texts: Vec::new(),
-        };
-        let closed_wire = encode_client_packet(&closed).expect("encode closed");
-        assert_eq!(closed_wire.len(), 23);
-        assert_eq!(decode_client_packet(&closed_wire), Ok(closed));
-
-        for cut in 1..wire.len() {
-            assert!(
-                decode_client_packet(&wire[..cut]).is_err(),
-                "0xB1 cut {cut}"
-            );
-        }
-        let mut too_many = wire;
-        too_many[18] = 0x09;
-        assert!(
-            decode_client_packet(&too_many).is_err(),
-            "more switches than the frame holds"
-        );
-    }
-
-    #[test]
     fn double_click_0x06_splits_off_the_paperdoll_bit() {
         let plain = [0x06, 0x00, 0x00, 0x00, 0x05];
         let use_it = ClientPacket::DoubleClick {
@@ -5611,36 +5517,5 @@ mod tests {
         let wire = encode_client_packet(&ClientPacket::ResyncRequest).expect("encode");
         assert_eq!(wire, vec![0x22, 0x00, 0x00]);
         assert!(decode_client_packet(&[0x22, 0x00]).is_err());
-    }
-
-    #[test]
-    fn a_gump_answer_0xb1_round_trips_and_refuses_forged_counts() {
-        let answer = ClientPacket::GumpResponse {
-            serial: Serial::new(0x7FFE_0001),
-            gump_id: 0x4D47,
-            button: 1,
-            switches: vec![102],
-            texts: vec![GumpTextEntry {
-                id: 3,
-                text: "Yew".to_string(),
-            }],
-        };
-        let wire = encode_client_packet(&answer).expect("encode");
-        assert_eq!(
-            wire,
-            vec![
-                0xB1, 0x00, 0x25, 0x7F, 0xFE, 0x00, 0x01, 0x00, 0x00, 0x4D, 0x47, 0x00, 0x00, 0x00,
-                0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x66, 0x00, 0x00, 0x00, 0x01, 0x00,
-                0x03, 0x00, 0x03, 0x00, b'Y', 0x00, b'e', 0x00, b'w',
-            ]
-        );
-        assert_eq!(decode_client_packet(&wire).expect("decode"), answer);
-
-        // A count of four billion switches in a 23-byte frame.
-        let forged = [
-            0xB1, 0x00, 0x17, 0x7F, 0xFE, 0x00, 0x01, 0x00, 0x00, 0x4D, 0x47, 0x00, 0x00, 0x00,
-            0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00,
-        ];
-        assert!(decode_client_packet(&forged).is_err());
     }
 }

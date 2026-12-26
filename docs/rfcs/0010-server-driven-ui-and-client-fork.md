@@ -101,6 +101,29 @@ A change is a `u8` and: `1` replace, a widget that takes the place of the one wi
 
 `0xD6` / `0xDC` remain the hover surface for every client, generated from components. The client fork may render them through the rich tier (bound tooltip nodes).
 
+> Amended 2026-12-25: the first tooltips are built (`crates/uo-world/src/tooltips.rs`, codec in `crates/uo-protocol/src/properties.rs`). They go out as `0xD6` alone, with no `0xDC` before it, and the client's classic tooltip draws them.
+
+- **What it says is what the player's character could tell.** The lines are written from the world for whoever reads them and kept nowhere: the name as RFC-0041 §2 lets it be made out (a shape is "a shape" and nothing else), crimes only for those who know of them (RFC-0027), what a container holds only for who carries it or has it open, and of a monster only what the bestiary holds (RFC-0045 §1). An essence tells its colour to anyone, and its grade and cost to who knows whose it is. Names that are learned (RFC-0038 §4) will hold here too, since the name comes from the same `name_to`.
+- **It says what to do with a thing.** What using an item does, the word an NPC listens for, whether the player could tame an animal: nobody should have to know these beforehand.
+- **`0x20` in the flags of `0xA9`** turns tooltips on in the client, which from then on asks for one instead of clicking for a name (`0x09`).
+- **Client to server, `0xD6`:** the serials it asks about, up to 64. The client asks again on every frame until it is answered, so the shard answers each one: what the player does not see gets a tooltip with no lines, the same whether it is there or not. The wares of a buy gump (RFC-0026 §4) have tooltips too.
+- **Server to client, `0xD6`:** `u16` 1, serial, `u16` 0, revision `u32`, then for each line a cliloc number `u32`, its length in bytes `u16` and that many bytes of UTF-16 little-endian, then `u32` 0. The first line is the name. The number is always 1042971 (`~1_NOTHING~`), whose text is its argument, so the shard's own words need no client file.
+- **The revision** is a hash of the lines. The shard keeps, for each client, the last 32 things it asked about with the revision it was sent, looks at them once a second, and sends again what changed: a wound, a stack that shrank, a sword that wore. It forgets what the player no longer sees, as the client does.
+
+#### Context menus
+
+What a player can do with what it points at (`crates/uo-world/src/context_menu.rs`, codec in `crates/uo-protocol/src/context_menu.rs`). It is there so that nothing depends on knowing a word or on guessing what a double click does.
+
+- **A menu gives no new power.** What a player also asks aloud is a request of the one it points at, and whether it is answered is decided as for the word (RFC-0052); nobody around hears it, and it costs no breath. Every other entry goes to the system that already does the thing for a double click, a drag or a target, with its refusals, its commands and its messages.
+- **A menu is worked out twice**, when it is asked for and when an entry is picked, and nothing of it is kept. A pick of what is no longer on offer, or is grey, does nothing.
+- **Grey** is what only waits for the player to come nearer, get off a mount or free a layer. What its character could not tell is not on the menu: a shape in the dark offers what any shape does. Nor is a crime: an innocent cannot be attacked from a menu, only in war mode. It lists only what this player could do, so an animal beyond its skill has no "Tame".
+- **`0x08` in the flags of `0xA9`** turns menus on in the client.
+- **Client to server:** `0xBF` `0x13` asks for a menu (serial); `0xBF` `0x15` picks an entry (serial, index `u16`).
+- **Server to client, classic:** `0xBF` `0x14`: `u16` 2, serial, count `u8`, then for each entry a cliloc number `u32`, its index `u16` and flags `u16` (`1` is grey). The client draws the text it has under that number and shows an error for one it has not, so this form carries only the entries a classic menu has a text for.
+- **Server to client, in words:** `0xBF` `0x4E5A` ("NZ"), to a client that announced `menu_text` (bit 10, RFC-0017 §3), in place of the classic form: serial, count `u8`, then for each entry its index `u16`, flags `u16` as above, its length in bytes `u16` and that many bytes of UTF-8. It carries every entry. Both forms number the entries alike, and both are answered with `0x15`.
+- **The index is the act's own** and stays with it, whatever else is on the menu: a client may bind a key to one. New acts take the next number.
+- With nothing on offer the shard sends no menu.
+
 ### 4. Map authoring with CentrED#
 
 - `uo-server` gains an optional **CentrED#-compatible authoring listener** (separate port, off by default, admin accounts only). It serves blocks of base + authored + projection, and turns CentrED# edits into **authored-layer commands**: logged, attributable, undoable through the op-log (RFC-0009 §1).
@@ -147,7 +170,7 @@ Superseded by RFC-0017 §7, which keeps these items and adds raised limits and T
 
 ## Rollout
 
-1. `0xB1` decoder, UI tree model and legacy lowering, `0xD6` / `0xDC`, and a first non-OSI window (body temperature) on vanilla clients.
+1. `0xB1` decoder, UI tree model and legacy lowering, ~~`0xD6` / `0xDC`~~ (§3), and a first non-OSI window (body temperature) on vanilla clients.
 2. Capability packet and the client fork's UI tree renderer with bindings. The same window, rich tier.
 3. CentrED# authoring listener (read-only first: block serving; then edits as commands).
 4. Client-data patch fetching, then terrain field streaming.

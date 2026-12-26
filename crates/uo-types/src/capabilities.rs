@@ -36,9 +36,11 @@ impl Capabilities {
     pub const BODY_SCALE: Self = Self(1 << 8);
     /// Bit 9: draws the world without colour in the miasma's grey (RFC-0033 §1).
     pub const MIASMA_GREY: Self = Self(1 << 9);
+    /// Bit 10: draws context menus whose entries are words, `0xBF 0x4E5A` (RFC-0010 §3).
+    pub const MENU_TEXT: Self = Self(1 << 10);
 
     /// Every named bit with its RFC-0017 §3 name, in bit order.
-    pub const NAMED: [(Self, &'static str); 10] = [
+    pub const NAMED: [(Self, &'static str); 11] = [
         (Self::UI_TREE, "ui_tree"),
         (Self::MAP_DEFS, "map_defs"),
         (Self::PATCHES, "patches"),
@@ -49,6 +51,7 @@ impl Capabilities {
         (Self::SLOTS_EXT, "slots_ext"),
         (Self::BODY_SCALE, "body_scale"),
         (Self::MIASMA_GREY, "miasma_grey"),
+        (Self::MENU_TEXT, "menu_text"),
     ];
 
     /// Raw bits.

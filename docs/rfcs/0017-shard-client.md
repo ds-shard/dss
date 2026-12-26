@@ -78,6 +78,7 @@ RFC-0010 §2 introduced a capability bitset sent after `0x91`. This RFC names th
 | 7 | `slots_ext` | Accepts more than 7 character slots |
 | 8 | `body_scale` | Draws mobiles at the scale the shard sends in `0xBF` `0x4E55` (RFC-0041 §1) |
 | 9 | `miasma_grey` | Draws the world without colour while the shard says so in `0xBF` `0x4E56` (below) |
+| 10 | `menu_text` | Draws context menus whose entries are words, `0xBF` `0x4E5A` (RFC-0010 §3) |
 
 The server records the announced bits on the session, clamps every limit for missing bits, and logs the set once per login. It answers with the announced bits it uses, so a shard that has not built a feature yet leaves that bit off and the client keeps the vanilla behaviour for it.
 

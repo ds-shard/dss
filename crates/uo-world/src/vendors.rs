@@ -672,6 +672,18 @@ impl ShardState {
         }
     }
 
+    /// The item type a serial of a buy gump stands for.
+    pub(crate) fn ware_shown(&self, serial: Serial) -> Option<&str> {
+        let index = usize::try_from(serial.0.checked_sub(DISPLAY_SERIALS)? / 0x100).ok()?;
+        let ware = self
+            .config
+            .npcs
+            .get(index)?
+            .sells
+            .get(ware_of(index, serial)?)?;
+        Some(&ware.item_type)
+    }
+
     /// `mobile`'s backpack and its graphic.
     pub(crate) fn backpack_of(&self, mobile: Serial) -> Option<(Serial, u16)> {
         let (pack, _) = self

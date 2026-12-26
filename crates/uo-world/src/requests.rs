@@ -189,7 +189,7 @@ impl Request {
     }
 
     /// Whether only an explorer asks it.
-    const fn is_for_explorers(&self) -> bool {
+    pub(crate) const fn is_for_explorers(&self) -> bool {
         matches!(
             self,
             Self::Recover(_) | Self::Remove(_) | Self::Rest | Self::Tax(_) | Self::Offer(_)
@@ -302,6 +302,12 @@ impl ShardState {
         }
     }
 
+    /// Whether `of` does `request` and is near enough to hear `mobile` ask it, for a menu that
+    /// shows in grey what is asked in vain.
+    pub(crate) fn answers(&self, mobile: Serial, request: &Request, of: Serial) -> bool {
+        self.who_does(mobile, request, Some(of)).is_some()
+    }
+
     /// Who does what `request` asks, near enough to hear `mobile`: `of`, if that one does it, or
     /// else the nearest.
     fn who_does(&self, mobile: Serial, request: &Request, of: Option<Serial>) -> Option<Keeper> {
@@ -330,7 +336,7 @@ impl ShardState {
     }
 
     /// Whether `other` is somebody the shard plays who does what `request` asks.
-    fn does(&self, other: Serial, request: &Request) -> bool {
+    pub(crate) fn does(&self, other: Serial, request: &Request) -> bool {
         let post = npcs::rule_of(&self.world, &self.config.npcs, other);
         match request {
             Request::Accuse => self.hears_charges(other),
