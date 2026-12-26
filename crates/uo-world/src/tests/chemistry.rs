@@ -206,6 +206,7 @@ async fn what_burns_away_on_a_corpse_leaves_the_screens() -> Result<(), String> 
     let (facet, at) = state.config.spawn;
     let thief = GameCommand::SpawnCreature {
         name: "a thief".to_string(),
+        key: None,
         body: 0x0190,
         hue: 0,
         facet,

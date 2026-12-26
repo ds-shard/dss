@@ -654,6 +654,7 @@ async fn a_click_names_a_corpse_and_an_item_on_the_ground_in_view() -> Result<()
         &mut state,
         GameCommand::SpawnCreature {
             name: "a rat".to_string(),
+            key: Some(RuleKey::of("rat")),
             body: 0x00EE,
             hue: 0,
             facet: me.facet,

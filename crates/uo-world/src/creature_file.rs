@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use uo_types::{Facet, Point3D, SKILL_CAP, skill_id, skill_ids};
 
-use crate::{CreatureSpawn, CreatureStats, DamageRange, Loot, Stats, Temper};
+use crate::{CreatureSpawn, CreatureStats, DamageRange, Loot, Stats, Temper, rule_keys};
 
 const fn one() -> u16 {
     1
@@ -18,6 +18,11 @@ const fn one() -> u16 {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreatureFile {
+    /// What the shard knows the species by (RFC-0053). Every table needs one; it is optional here
+    /// so that [`rule_keys::required`] says what to write.
+    #[serde(default)]
+    pub(crate) key: Option<String>,
+    /// Shown when one is clicked. Text only: no rule reads it.
     pub(crate) name: String,
     pub(crate) body: u16,
     #[serde(default)]
@@ -108,9 +113,10 @@ impl CreatureFile {
     /// The spawn rule this table describes, or why it is not one.
     ///
     /// # Errors
-    /// A facet, temper, poison, skill or loot line it does not know, a home off its map, no
+    /// No key, or one that is none, a facet, temper, poison, skill or loot line it does not know, a home off its map, no
     /// hits or damage upside down.
     pub fn into_spawn(self) -> Result<CreatureSpawn, String> {
+        let key = rule_keys::required("creatures", &self.name, self.key.as_deref())?;
         let facet = Facet::from_id(self.facet)
             .ok_or_else(|| format!("creatures {:?}: unknown facet {}", self.name, self.facet))?;
         let (width, height) = facet.dimensions();
@@ -156,6 +162,7 @@ impl CreatureFile {
             .collect::<Result<_, _>>()?;
         Ok(CreatureSpawn {
             name: self.name,
+            key,
             body: self.body,
             hue: self.hue,
             temper,

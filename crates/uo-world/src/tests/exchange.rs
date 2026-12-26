@@ -7,7 +7,6 @@ use uo_ecsr::{ExplorerProgress, MagicStone, SnapshotComponent};
 use super::*;
 use crate::alchemy::{
     self, ALCHEMY_RECIPES, AlchemyKind, MAGIC_WATER_GRAPHIC, MIASMA_ANTIDOTE_DURATION_TICKS,
-    MIASMA_ANTIDOTE_GRAPHIC,
 };
 use crate::exchange::{self, EXCHANGE_RANGE};
 use crate::metal_tiers::{self, ALL_METAL_TIERS, MetalTier};
@@ -19,6 +18,7 @@ use crate::{smelting, weight};
 fn broker_npc(facet: Facet, home: Point3D) -> NpcSpawn {
     NpcSpawn {
         name: "Bram the exchange broker".to_string(),
+        key: RuleKey::of("bram_the_exchange_broker"),
         role: Some(NpcRole::ExchangeBroker),
         body: 0x0190,
         hue: 0x83EA,
@@ -73,7 +73,7 @@ async fn test_shard(
     Ok((state, rx))
 }
 
-fn attach_session(state: &mut ShardState, session: SessionId, serial: Serial) {
+pub(super) fn attach_session(state: &mut ShardState, session: SessionId, serial: Serial) {
     state.sessions.insert(session, SessionState::default());
     state.session_to_serial.insert(session, serial);
     state.serial_to_session.insert(serial, session);
@@ -128,7 +128,7 @@ async fn exchange_broker_converts_grades_9_8_7_and_rejects_empty_or_far() -> Res
     let _ = drain_texts(&mut rx);
 
     // Empty backpack -> polite 0xAE refusal.
-    state.hear_exchange(ann, "exchange").await;
+    state.hear(ann, "exchange").await;
     let replies = drain_texts(&mut rx);
     assert!(
         replies
@@ -171,7 +171,7 @@ async fn exchange_broker_converts_grades_9_8_7_and_rejects_empty_or_far() -> Res
         .world
         .set_mobile_position(ann, facet, far)
         .map_err(|e| e.to_string())?;
-    state.hear_exchange(ann, "exchange").await;
+    state.hear(ann, "exchange").await;
     assert_eq!(weight::gold_inside(&state.world, pack), 0);
     assert!(state.world.contains(s9));
     assert!(drain_texts(&mut rx).is_empty());
@@ -182,17 +182,15 @@ async fn exchange_broker_converts_grades_9_8_7_and_rejects_empty_or_far() -> Res
         .set_mobile_position(ann, facet, spawn)
         .map_err(|e| e.to_string())?;
     // Asked, the broker says its price and takes nothing.
-    state.hear_exchange(ann, "Exchange?").await;
+    state.hear(ann, "Exchange?").await;
     assert_eq!(weight::gold_inside(&state.world, pack), 0);
     let offer = "I give 760 gold for thy 6 magic stones. Say \"exchange\".";
     assert_eq!(drain_texts(&mut rx), [offer]);
     // So does a line that only happens to have the word.
-    state.hear_exchange(ann, "Vou trocar de arma").await;
+    state.hear(ann, "Vou trocar de arma").await;
     assert_eq!(weight::gold_inside(&state.world, pack), 0);
     assert_eq!(drain_texts(&mut rx), [offer]);
-    state
-        .hear_exchange(ann, "Quero trocar minhas pedras!")
-        .await;
+    state.hear(ann, "Quero trocar minhas pedras!").await;
     assert_eq!(weight::gold_inside(&state.world, pack), 760);
     assert!(!state.world.contains(s9));
     assert!(!state.world.contains(s8));
@@ -295,18 +293,15 @@ async fn magic_water_caps_soul_power_and_antidote_shields_miasma_until_expiry() 
     // Pure recipe & soul power clamping checks.
     assert_eq!(ALCHEMY_RECIPES.len(), 2);
     assert_eq!(
-        alchemy::alchemy_of(MAGIC_WATER_GRAPHIC, "Magic Water"),
+        alchemy::alchemy_of("MagicWater"),
         Some(AlchemyKind::MagicWater)
     );
     assert_eq!(
-        alchemy::alchemy_of(MIASMA_ANTIDOTE_GRAPHIC, "miasma antidote"),
+        alchemy::alchemy_of("MiasmaAntidote"),
         Some(AlchemyKind::MiasmaAntidote)
     );
-    assert_eq!(
-        alchemy::alchemy_of(MAGIC_WATER_GRAPHIC, "blue bottle"),
-        None
-    );
-    assert_eq!(alchemy::alchemy_of(0x0F0C, "heal potion"), None);
+    assert_eq!(alchemy::alchemy_of("BlueBottle"), None);
+    assert_eq!(alchemy::alchemy_of("HealPotion"), None);
 
     let (width, height) = Facet::Felucca.dimensions();
     let island = Arc::new(RafdoniaTerrain::new(0x5EED, width, height).map_err(|e| e.to_string())?);

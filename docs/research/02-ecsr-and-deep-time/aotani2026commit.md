@@ -26,7 +26,7 @@ reading: "pass 1 done (abstract)"
 - Invariant: observers that are order-insensitive within a window see the same net delta whatever the schedule, when systems write disjoint cells.
 - Observable here: per-tick fact deltas from `drain_facts` compared across two system orders in `HeadlessShard`.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Flecs defers structural changes and runs observers; this gives a precise contract for what a chronicler or mind may observe within one tick (RFC-0018 §7).
 - The net-effect delta per window is the same object DBSP calls a Z-set change, so it links `budiu2023dbsp` to Flecs.
 - Found as a paper citing `budiu2023dbsp` (OpenAlex forward citations, 2026-12-15).

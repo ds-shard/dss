@@ -57,7 +57,7 @@ allow_stop() {
   exit 0
 }
 
-[ "${NOTATREE_STOP_GATE_ACTIVE:-0}" = "1" ] && allow_stop
+[ "${DSS_STOP_GATE_ACTIVE:-0}" = "1" ] && allow_stop
 
 block_stop() {
   local reason="$1"
@@ -87,7 +87,7 @@ changed=$( { git diff --name-only origin/main...HEAD; git diff --name-only HEAD;
 printf '%s\n' "$changed" | grep -Eq '\.rs$|Cargo\.toml$|AGENTS\.md$|CLAUDE\.md$|\.agents/hooks\.json$|\.claude/settings\.json$|\.agents/agents/|\.claude/agents/' || allow_stop
 
 [ -x scripts/agent/run ] || allow_stop
-out=$(NOTATREE_STOP_GATE_ACTIVE=1 scripts/agent/run sh -c 'cargo fmt --all && cargo xtask guards' 2>&1)
+out=$(DSS_STOP_GATE_ACTIVE=1 scripts/agent/run sh -c 'cargo fmt --all && cargo xtask guards' 2>&1)
 status=$?
 if [ $status -ne 0 ]; then
   tail_out=$(printf '%s' "$out" | tail -40)

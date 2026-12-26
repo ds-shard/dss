@@ -1002,6 +1002,7 @@ impl ShardState {
         .await;
 
         self.tell_the_hour(serial, snapshot.facet).await;
+        self.go_on_resting(serial).await;
 
         for other in nearby {
             if let Some(&other_session) = self.serial_to_session.get(&other) {

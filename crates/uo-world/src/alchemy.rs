@@ -165,20 +165,14 @@ pub(crate) const fn recipe_for(kind: AlchemyKind) -> &'static AlchemyRecipe {
     }
 }
 
-/// Identifies an alchemy draught from its graphic and name, avoiding collisions with unrelated
-/// blue/black bottles.
+/// The draught a bottle of `item_type` holds, if it is one of the alchemist's (RFC-0053). Its
+/// graphic would not do: other bottles share it.
 #[must_use]
-pub(crate) fn alchemy_of(graphic: u16, name: &str) -> Option<AlchemyKind> {
-    let trimmed = name.trim();
-    match graphic {
-        MAGIC_WATER_GRAPHIC if trimmed.eq_ignore_ascii_case("magic water") => {
-            Some(AlchemyKind::MagicWater)
-        }
-        MIASMA_ANTIDOTE_GRAPHIC if trimmed.eq_ignore_ascii_case("miasma antidote") => {
-            Some(AlchemyKind::MiasmaAntidote)
-        }
-        _ => None,
-    }
+pub(crate) fn alchemy_of(item_type: &str) -> Option<AlchemyKind> {
+    let mut recipes = ALCHEMY_RECIPES.iter();
+    recipes
+        .find(|recipe| recipe.item_type == item_type)
+        .map(|recipe| recipe.kind)
 }
 
 /// Built-in [`ItemType`] definition for an alchemy draught.

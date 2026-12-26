@@ -35,6 +35,7 @@ mod explorers;
 mod labyrinth;
 mod mirror;
 mod relations;
+mod rule_keys;
 mod tales;
 
 use body_scale::{BodyScaleJson, NarrowPassageJson, OpeningJson, SpaceJson};
@@ -42,7 +43,7 @@ use conditions::{BarrierJson, HungerJson, MiasmaProtectionJson, PoisonedJson, Wi
 use essences::{EssenceDropJson, FragmentStoneJson, MagicStoneJson};
 pub(crate) use essences::{EssencePropsJson, essence_color_from_name, essence_color_name};
 use explorers::{
-    DownedJson, EpitaphJson, ExecuteCooldownJson, ExplorerProgressJson, PermadeadJson,
+    DownedJson, EpitaphJson, ExecuteCooldownJson, ExplorerProgressJson, InnRestJson, PermadeadJson,
 };
 pub(crate) use labyrinth::is_zero;
 use labyrinth::{CycleEntryJson, FloorRuleJson, LabyrinthCycleJson, PortalGateJson};
@@ -51,6 +52,8 @@ pub(crate) use relations::{
     decode_relation_data, decode_relation_payload_text, encode_relation_data,
     encode_relation_payload_text,
 };
+use rule_keys::RuleKeyJson;
+pub(crate) use rule_keys::parse as parse_rule_key;
 use tales::TaleJson;
 
 /// Defines both directions of a `uo-types` enum's storage names.
@@ -1344,6 +1347,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Hidden(value) => encode::<HiddenJson>(value),
         SnapshotComponent::PetOrder(value) => encode::<PetOrderJson>(value),
         SnapshotComponent::WildName(value) => encode::<WildNameJson>(value),
+        SnapshotComponent::RuleKey(value) => encode::<RuleKeyJson>(value),
         SnapshotComponent::Poisoned(value) => encode::<PoisonedJson>(value),
         SnapshotComponent::MiasmaProtection(v) => encode::<MiasmaProtectionJson>(v),
         SnapshotComponent::Barrier(v) => encode::<BarrierJson>(v),
@@ -1352,6 +1356,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Permadead(v) => encode::<PermadeadJson>(v),
         SnapshotComponent::Epitaph(v) => encode::<EpitaphJson>(v),
         SnapshotComponent::ExecuteCooldown(v) => encode::<ExecuteCooldownJson>(v),
+        SnapshotComponent::InnRest(v) => encode::<InnRestJson>(v),
         SnapshotComponent::LabyrinthCycle(v) => encode::<LabyrinthCycleJson>(v),
         SnapshotComponent::PortalGate(v) => encode::<PortalGateJson>(v),
         SnapshotComponent::FloorRule(v) => encode::<FloorRuleJson>(v),
@@ -1427,6 +1432,7 @@ pub(crate) fn decode_component(
         "Hidden" => decode::<HiddenJson>(json, context).map(SnapshotComponent::Hidden),
         "PetOrder" => decode::<PetOrderJson>(json, context).map(SnapshotComponent::PetOrder),
         "WildName" => decode::<WildNameJson>(json, context).map(SnapshotComponent::WildName),
+        "RuleKey" => decode::<RuleKeyJson>(json, context).map(SnapshotComponent::RuleKey),
         "Poisoned" => decode::<PoisonedJson>(json, context).map(SnapshotComponent::Poisoned),
         "Barrier" => decode::<BarrierJson>(json, context).map(SnapshotComponent::Barrier),
         "Space" => decode::<SpaceJson>(json, context).map(SnapshotComponent::Space),
@@ -1449,6 +1455,7 @@ pub(crate) fn decode_component(
         }
         "PortalGate" => decode::<PortalGateJson>(json, context).map(SnapshotComponent::PortalGate),
         "FloorRule" => decode::<FloorRuleJson>(json, context).map(SnapshotComponent::FloorRule),
+        "InnRest" => decode::<InnRestJson>(json, context).map(SnapshotComponent::InnRest),
         "CycleEntry" => decode::<CycleEntryJson>(json, context).map(SnapshotComponent::CycleEntry),
         "EssenceProps" => {
             decode::<EssencePropsJson>(json, context).map(SnapshotComponent::EssenceProps)

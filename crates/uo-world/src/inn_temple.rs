@@ -1,18 +1,20 @@
 //! Getting knockout charges back in Rafdonia (RFC-0033 §6.2): a free rest at an inn, or the
 //! temple's fee in magic stones. Both end in a logged `RecoverKnockoutCharge`; a rest being
-//! taken is planner state, never saved. The temple also takes an absorbed essence out, and
-//! destroys it, for a fee of its own (RFC-0043 §1, a logged `RemoveEssence`).
+//! taken is world state (`uo_ecsr`'s `InnRest`), so neither a restart nor a lost connection takes
+//! away what was rested: only the explorer who walks off or falls loses it. The temple also takes
+//! an absorbed essence out, and destroys it, for a fee of its own (RFC-0043 §1, a logged
+//! `RemoveEssence`).
 //!
 //! The rest's length, the ranges and the priest's words are provisional (Clara, 2026-12-20,
 //! and RFC-0043); the fee is hers (`uo_ecsr::temple_fee`).
 
-use std::collections::BTreeMap;
-
-use uo_ecsr::GameCommand;
+use uo_ecsr::{GameCommand, InnRest, MobileSnapshot};
 use uo_types::Serial;
 
 use crate::essences::color_name;
+use crate::guide;
 use crate::npcs::{self, NpcRole};
+use crate::requests::Want;
 use crate::state::ShardState;
 use crate::words::{self, Word};
 
@@ -22,48 +24,13 @@ pub(crate) const INN_REST_TICKS: u64 = 144_000;
 /// How near the innkeeper or the priest an explorer must be.
 pub(crate) const INN_TEMPLE_RANGE: u16 = 4;
 /// What an order to recover may name, as `words::plain` writes it.
-const SOUL: &[&str] = &["alma", "soul"];
-
-/// The rests being taken: by explorer, the innkeeper and the tick it began.
-#[derive(Debug, Default)]
-pub(crate) struct Rests(BTreeMap<Serial, (Serial, u64)>);
+pub(crate) const SOUL: &[&str] = &["alma", "soul"];
 
 impl ShardState {
-    /// "recuperar" or "remover" said by an explorer near a priest.
-    pub(crate) async fn hear_priest(&mut self, explorer: Serial, text: &str) {
-        let recover = words::says(text, Word::Recover);
-        if !(recover || words::says(text, Word::Remove)) || !self.world.is_explorer(explorer) {
-            return;
-        }
-        let Ok(me) = self.world.mobile_snapshot(explorer) else {
-            return;
-        };
-        if npcs::near(
-            &self.world,
-            &self.config.npcs,
-            NpcRole::Priest,
-            me.facet,
-            me.pos,
-            INN_TEMPLE_RANGE,
-        )
-        .is_empty()
-        {
-            return;
-        }
-        if recover {
-            // "Preciso recuperar o fôlego" is no order for it.
-            let orders = words::orders(text, Word::Recover, SOUL);
-            self.recover_at_temple(explorer, orders).await;
-        } else {
-            let slot = slot_said(text).filter(|_| !words::asks(text));
-            self.remove_at_temple(explorer, slot).await;
-        }
-    }
-
     /// The priest takes out the essence `explorer` holds in `slot`, the number it casts it by,
     /// and destroys it (RFC-0043 §1). With no number it only says the fee and what can be
     /// taken, so nobody loses an essence by a chance word; short of the fee, it says the fee.
-    async fn remove_at_temple(&mut self, explorer: Serial, slot: Option<usize>) {
+    pub(crate) async fn remove_at_temple(&mut self, explorer: Serial, slot: Option<usize>) {
         let (Ok(progress), Ok(held)) = (
             self.world.explorer_progress(explorer),
             self.world.held_essences(explorer),
@@ -138,9 +105,9 @@ impl ShardState {
         }
     }
 
-    /// The priest gives a charge back: with every charge, `explorer` hears so; if it `orders`
-    /// it and has the fee in magic stones, they are taken; otherwise it hears the fee.
-    async fn recover_at_temple(&mut self, explorer: Serial, orders: bool) {
+    /// The priest gives a charge back: with every charge, `explorer` hears so; if it asks the price
+    /// or is short of the fee in magic stones, it hears the fee; otherwise the stones are taken.
+    pub(crate) async fn recover_at_temple(&mut self, explorer: Serial, want: Want) {
         let Ok(progress) = self.world.explorer_progress(explorer) else {
             return;
         };
@@ -151,7 +118,7 @@ impl ShardState {
         }
         let fee = uo_ecsr::temple_fee(progress.temple_recoveries);
         let stones = self.stones_for(explorer, fee);
-        if stones.amount < fee || !orders {
+        if stones.amount < fee || want == Want::Price {
             self.tell_mobile(
                 explorer,
                 &format!("The temple asks {fee} magic stones to mend your soul. Say \"recover\"."),
@@ -176,25 +143,15 @@ impl ShardState {
         }
     }
 
-    /// "rest" said by an explorer near an innkeeper, short of a charge: it begins to rest.
-    pub(crate) async fn hear_innkeeper(&mut self, explorer: Serial, text: &str) {
-        if !words::says(text, Word::Rest) || !self.world.is_explorer(explorer) {
+    /// `explorer`, short of a charge, takes a room and begins to rest; one who rests already hears
+    /// how much is left.
+    pub(crate) async fn take_a_room(&mut self, explorer: Serial) {
+        if let Some(rest) = self.world.inn_rest(explorer) {
+            let left = self.rest_left(rest);
+            self.tell_mobile(explorer, &format!("You are resting already: {left} to go."))
+                .await;
             return;
         }
-        let Ok(me) = self.world.mobile_snapshot(explorer) else {
-            return;
-        };
-        let Some(&innkeeper) = npcs::near(
-            &self.world,
-            &self.config.npcs,
-            NpcRole::Innkeeper,
-            me.facet,
-            me.pos,
-            INN_TEMPLE_RANGE,
-        )
-        .first() else {
-            return;
-        };
         let full = self
             .world
             .explorer_progress(explorer)
@@ -204,39 +161,76 @@ impl ShardState {
                 .await;
             return;
         }
-        self.rests.0.insert(explorer, (innkeeper, self.tick));
-        self.tell_mobile(explorer, "You take a room and begin to rest.")
-            .await;
-    }
-
-    /// Finishes the rests whose day is over and drops those whose explorer walked off.
-    pub(crate) async fn run_rests(&mut self) {
-        let mut done = Vec::new();
-        let mut left = Vec::new();
-        for (&explorer, &(innkeeper, since)) in &self.rests.0 {
-            let near = match (
-                self.world.mobile_snapshot(explorer),
-                self.world.mobile_snapshot(innkeeper),
-            ) {
-                (Ok(me), Ok(host)) => {
-                    me.facet == host.facet
-                        && me.pos.chebyshev_distance(host.pos) <= INN_TEMPLE_RANGE
-                }
-                _ => false,
-            };
-            if !near || self.world.downed(explorer).is_some() {
-                left.push(explorer);
-            } else if self.tick >= since + INN_REST_TICKS {
-                done.push(explorer);
-            }
-        }
-        for explorer in left {
-            self.rests.0.remove(&explorer);
-            self.tell_mobile(explorer, "You leave the inn before you are rested.")
+        let begin = GameCommand::SetResting {
+            explorer,
+            resting: true,
+        };
+        if self.apply_command(begin).is_ok() {
+            self.tell_mobile(explorer, "You take a room and begin to rest.")
                 .await;
         }
-        for explorer in done {
-            self.rests.0.remove(&explorer);
+    }
+
+    /// Whether `me` stands near an innkeeper.
+    fn by_an_innkeeper(&self, me: &MobileSnapshot) -> bool {
+        let (facet, pos) = (me.facet, me.pos);
+        let role = NpcRole::Innkeeper;
+        let near = npcs::near(
+            &self.world,
+            &self.config.npcs,
+            role,
+            facet,
+            pos,
+            INN_TEMPLE_RANGE,
+        );
+        !near.is_empty()
+    }
+
+    /// How long `rest` still takes, in the words a player reads.
+    fn rest_left(&self, rest: InnRest) -> String {
+        let rested = rest.rested_by(self.tick.saturating_add(1));
+        guide::minutes(INN_REST_TICKS.saturating_sub(rested))
+    }
+
+    /// Tells `explorer`, who has just come into the world, of the rest that waited for it.
+    pub(crate) async fn go_on_resting(&self, explorer: Serial) {
+        if let Some(rest) = self.world.inn_rest(explorer)
+            && let Ok(me) = self.world.mobile_snapshot(explorer)
+            && self.by_an_innkeeper(&me)
+        {
+            let left = self.rest_left(rest);
+            self.tell_mobile(
+                explorer,
+                &format!("You go on with your rest: {left} to go."),
+            )
+            .await;
+        }
+    }
+
+    /// Finishes the rests whose day is over and ends those whose explorer walked off or fell. One
+    /// who logged out rests on when it comes back.
+    pub(crate) async fn run_rests(&mut self) {
+        let now = self.tick.saturating_add(1);
+        for (explorer, rest) in self.world.resting() {
+            if rest.since_tick.is_none() {
+                continue;
+            }
+            let fallen =
+                self.world.downed(explorer).is_some() || self.world.dead(explorer).is_some();
+            let me = self.world.mobile_snapshot(explorer);
+            let stays = !fallen && me.is_ok_and(|me| self.by_an_innkeeper(&me));
+            if stays && rest.rested_by(now) < INN_REST_TICKS {
+                continue;
+            }
+            let _ = self.apply_command(GameCommand::SetResting {
+                explorer,
+                resting: false,
+            });
+            if !stays {
+                self.tell_mobile(explorer, "You leave the inn before you are rested.")
+                    .await;
+                continue;
+            }
             if self
                 .apply_command(GameCommand::RecoverKnockoutCharge {
                     mobile: explorer,
@@ -254,7 +248,7 @@ impl ShardState {
 
 /// The number said right after "remover", as in "quero remover 0": any other number in the line
 /// names no essence.
-fn slot_said(text: &str) -> Option<usize> {
+pub(crate) fn slot_said(text: &str) -> Option<usize> {
     words::said_after(text, Word::Remove)?.parse().ok()
 }
 

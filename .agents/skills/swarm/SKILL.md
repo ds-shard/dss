@@ -1,6 +1,6 @@
 ---
 name: swarm
-description: Playbook for driving a goal to merged PRs with many parallel agents in notatree-uo — decompose along the crate DAG into issues, fan out crate-worker subagents (or an agent team) in isolated worktrees, review, land, and run doc-keeper. Use when the user asks for a swarm, team, parallel agents, autonomous or "keep going until done" development.
+description: Playbook for driving a goal to merged PRs with many parallel agents in dss — decompose along the crate DAG into issues, fan out crate-worker subagents (or an agent team) in isolated worktrees, review, land, and run doc-keeper. Use when the user asks for a swarm, team, parallel agents, autonomous or "keep going until done" development.
 ---
 
 # Swarm: Goal → Issues → Parallel PRs → Landed
@@ -11,7 +11,8 @@ Rules: `.agents/guides/parallel-agents.md`. Rationale: `docs/rfcs/0007-autonomou
 1. Restate the goal as a measurable target, for example "smoke bot walks 50 tiles and speaks", or `cargo xtask check` green with feature X.
 2. Map the target onto the crate DAG (`AGENTS.md` §2). One slice is one crate (or one tightly coupled pair) and becomes one issue. Shared contracts (`uo-types`, `packet_table.rs`, `uo-protocol` types) form **wave 0**, and their dependants form later waves.
 3. Check `scripts/agent/board status` (and `gh pr list`) first, and skip anything already in flight. Create missing issues with `scripts/agent/board new --repo dss --title "<crate>: <outcome>" --priority P1 --area <area> --status Ready` (with acceptance criteria and expected files) instead of manual tracker issues.
-4. Two slices that would edit the same file belong in the same wave only if one agent owns that file.
+4. Leave issues labelled `audit` to the `audit-dispatcher`, which starts them by date (`audit` skill).
+5. Two slices that would edit the same file belong in the same wave only if one agent owns that file.
 
 ## 2. Fan out
 Pick the mechanism that fits:

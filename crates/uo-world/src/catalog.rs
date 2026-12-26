@@ -17,7 +17,8 @@ use std::sync::LazyLock;
 
 use serde::Deserialize;
 use uo_ecsr::{
-    EssenceColor, EssenceProps, GRADE_HIGHEST, GRADE_LOWEST, GameCommand, is_valid_prefab_name,
+    EssenceColor, EssenceProps, GRADE_HIGHEST, GRADE_LOWEST, GameCommand, RuleKey,
+    is_valid_prefab_name,
 };
 use uo_types::{Facet, Point3D};
 
@@ -100,9 +101,14 @@ pub(crate) struct CatalogCreature {
 }
 
 impl CatalogCreature {
-    /// Its name (`"a goblin"`).
+    /// Its name (`"a goblin"`), for people to read.
     pub(crate) fn name(&self) -> &str {
         &self.spawn.name
+    }
+
+    /// The key every rule knows it by (`"goblin"`, RFC-0053).
+    pub(crate) fn key(&self) -> &str {
+        self.spawn.key.as_str()
     }
 
     /// How many of it a cycle brings, or a rift, shared out among its nests.
@@ -139,7 +145,7 @@ impl CatalogCreature {
 pub(crate) struct Artifact {
     pub(crate) item: ItemType,
     pub(crate) floor: u8,
-    /// The name of the creature that may drop it.
+    /// The key of the creature that may drop it.
     pub(crate) drops_from: String,
     /// In hundredths of a percent.
     pub(crate) chance: u16,
@@ -171,10 +177,10 @@ impl Catalog {
             .filter(move |creature| creature.floor == floor && creature.place == place)
     }
 
-    /// The creature called `name` that lives on a floor, outside the citadel.
-    pub(crate) fn on_a_floor(&self, name: &str) -> Option<&CatalogCreature> {
+    /// The creature known by `key` that lives on a floor, outside the citadel.
+    pub(crate) fn on_a_floor(&self, key: &str) -> Option<&CatalogCreature> {
         let mut creatures = self.creatures.iter();
-        creatures.find(|creature| creature.place == Place::Floor && creature.name() == name)
+        creatures.find(|creature| creature.place == Place::Floor && creature.key() == key)
     }
 
     /// The essence kind named `id`.
@@ -182,10 +188,10 @@ impl Catalog {
         self.essences.iter().find(|kind| kind.id == id)
     }
 
-    /// The essence the creature of `floor` called `name` leaves, if it leaves one.
-    pub(crate) fn essence_of(&self, floor: u8, name: &str) -> Option<&EssenceKind> {
+    /// The essence the creature of `floor` known by `key` leaves, if it leaves one.
+    pub(crate) fn essence_of(&self, floor: u8, key: &RuleKey) -> Option<&EssenceKind> {
         let mut creatures = self.creatures.iter();
-        let creature = creatures.find(|c| c.floor == floor && c.name() == name)?;
+        let creature = creatures.find(|c| c.floor == floor && c.spawn.key == *key)?;
         self.essence(creature.essence.as_deref()?)
     }
 
@@ -387,6 +393,7 @@ struct CreatureEntry {
     place: Place,
     #[serde(default)]
     essence: Option<String>,
+    key: String,
     name: String,
     body: u16,
     #[serde(default)]
@@ -455,6 +462,7 @@ impl CreatureEntry {
             ));
         }
         let file = CreatureFile {
+            key: Some(self.key),
             name: self.name,
             body: self.body,
             hue: self.hue,
@@ -559,8 +567,8 @@ pub(crate) fn parse(source: &str) -> Result<Catalog, String> {
         .collect::<Result<Vec<_>, _>>()?;
     let mut seen = BTreeSet::new();
     for creature in &creatures {
-        let name = creature.name();
-        // Kills are counted, and essences left, by name.
+        let name = creature.key();
+        // Every rule knows a species by its key.
         if !seen.insert(name) {
             return Err(format!("creature {name:?}: twice"));
         }
@@ -594,12 +602,12 @@ pub(crate) fn parse(source: &str) -> Result<Catalog, String> {
              in a tick"
         ));
     }
-    // The rift knows its knights and its guardian by name, and the guardian by its essence.
+    // The rift knows its knights and its guardian by their keys, and the guardian by its essence.
     if citadel > 0 {
-        let at_citadel = |name: &str| {
+        let at_citadel = |key: &str| {
             creatures
                 .iter()
-                .find(|c| c.place == Place::Citadel && c.name() == name)
+                .find(|c| c.place == Place::Citadel && c.key() == key)
         };
         let guardian = at_citadel(crate::rift::GUARDIAN);
         if at_citadel(crate::rift::KNIGHT).is_none()
@@ -620,7 +628,7 @@ pub(crate) fn parse(source: &str) -> Result<Catalog, String> {
         .map(|artifact| {
             if !creatures
                 .iter()
-                .any(|c| c.floor == artifact.floor && c.name() == artifact.drops_from)
+                .any(|c| c.floor == artifact.floor && c.key() == artifact.drops_from)
             {
                 return Err(format!(
                     "artifact {:?}: no {:?} on floor {}",
@@ -751,37 +759,37 @@ mod tests {
                 "grade 11",
             ),
             (
-                "[[creatures]]\nfloor = 3\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\
+                "[[creatures]]\nfloor = 3\nplace = \"floor\"\nkey = \"a\"\nname = \"a\"\nbody = 1\n\
                  range = 1\ncount = 1",
                 "floor 3",
             ),
             (
-                "[[creatures]]\nfloor = 2\nplace = \"citadel\"\nname = \"a\"\nbody = 1\n\
+                "[[creatures]]\nfloor = 2\nplace = \"citadel\"\nkey = \"a\"\nname = \"a\"\nbody = 1\n\
                  range = 1\ncount = 1",
                 "citadel",
             ),
             (
-                "[[creatures]]\nfloor = 1\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\
+                "[[creatures]]\nfloor = 1\nplace = \"floor\"\nkey = \"a\"\nname = \"a\"\nbody = 1\n\
                  nest = \"goblin_pack\"\ncount = 1\nessence = \"Nope\"",
                 "no essence",
             ),
             (
-                "[[creatures]]\nfloor = 1\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\
+                "[[creatures]]\nfloor = 1\nplace = \"floor\"\nkey = \"a\"\nname = \"a\"\nbody = 1\n\
                  nest = \"goblin_pack\"\ncount = 1\nloot = [{ type = \"Nothing\" }]",
                 "no item",
             ),
             (
-                "[[creatures]]\nfloor = 1\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\
+                "[[creatures]]\nfloor = 1\nplace = \"floor\"\nkey = \"a\"\nname = \"a\"\nbody = 1\n\
                  nest = \"dragon_roost\"\ncount = 1",
                 "a nest of the floor's plan",
             ),
             (
-                "[[creatures]]\nfloor = 1\nplace = \"citadel\"\nname = \"a\"\nbody = 1\n\
+                "[[creatures]]\nfloor = 1\nplace = \"citadel\"\nkey = \"a\"\nname = \"a\"\nbody = 1\n\
                  range = 1\ncount = 9",
                 "citadel holds 9",
             ),
             (
-                "[[creatures]]\nfloor = 1\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\
+                "[[creatures]]\nfloor = 1\nplace = \"floor\"\nkey = \"a\"\nname = \"a\"\nbody = 1\n\
                  nest = \"goblin_pack\"\ncount = 1\n[[artifacts]]\ntype = \"A\"\nname = \"a\"\n\
                  graphic = 1\nfloor = 2\ndrops_from = \"a\"\nchance = 1\neffect = \"\"",
                 "no \"a\" on floor 2",

@@ -328,6 +328,7 @@ async fn perform_action_replays_deterministically_through_oplog() -> Result<(), 
     let actor = shard
         .apply_command(GameCommand::SpawnCreature {
             name: "Brute".to_string(),
+            key: None,
             body: 0x0190,
             hue: 0,
             facet: Facet::Felucca,
@@ -342,6 +343,7 @@ async fn perform_action_replays_deterministically_through_oplog() -> Result<(), 
     let target = shard
         .apply_command(GameCommand::SpawnCreature {
             name: "Target".to_string(),
+            key: None,
             body: 0x0190,
             hue: 0,
             facet: Facet::Felucca,

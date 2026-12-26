@@ -339,14 +339,14 @@ fn homes(species: &CatalogCreature) -> Vec<(Chamber, u16)> {
 fn lies_elsewhere(rule: &CreatureSpawn, start_tick: u64) -> bool {
     let at_home = |lair: Chamber| lair.middle == rule.home;
     catalog()
-        .on_a_floor(&rule.name)
+        .on_a_floor(rule.key.as_str())
         .is_some_and(|species| species.nest.is_none())
         && cavern::lairs().iter().copied().any(at_home)
         && !cavern::lair(start_tick).is_some_and(at_home)
 }
 
 /// The species that rises where explorers died: the floor's undead (RFC-0040 §3).
-const ECHO_SPECIES: &str = "a ghoul";
+const ECHO_SPECIES: &str = "ghoul";
 /// How many of it each death brings, and the most that rise in one chamber. Provisional.
 const ECHO_PER_DEATH: u16 = 3;
 const ECHO_MOST: u16 = 12;
@@ -549,7 +549,8 @@ impl ShardState {
         if !self.config.explorers || !explorers {
             return;
         }
-        let species = catalog().on_a_floor(&fallen.name);
+        let key = fallen.rule_key.as_ref();
+        let species = key.and_then(|key| catalog().on_a_floor(key.as_str()));
         let essence = species.and_then(|species| species.essence.as_deref());
         let Some(kind) = essence.and_then(|essence| catalog().essence(essence)) else {
             return;

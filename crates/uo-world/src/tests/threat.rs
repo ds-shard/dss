@@ -35,6 +35,7 @@ fn creature(
     };
     let spawn = GameCommand::SpawnCreature {
         name: "a wolf".to_string(),
+        key: Some(RuleKey::of("wolf")),
         body: 0x00E1,
         hue: 0,
         facet,

@@ -24,7 +24,7 @@ reading: "pass 1 done"
 ## Quantifiable metric / invariant
 - Information gain `I(θ; o | history)`, novelty `-log p(s)`, skill MI `I(Z; S)`.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Map for choosing wake triggers and promotion triggers (RFC-0018 §2, social-world §2): surprise of a fact relative to a mind's expectation is a principled 'extraordinary event'.
 - Reference card for pillar 05; cite it, do not build from it.
 

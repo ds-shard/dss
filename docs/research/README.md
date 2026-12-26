@@ -1,6 +1,6 @@
 # Research vault (2020+)
 
-A place to find, read and sort recent papers that bear on notatree-uo's design pillars (RFC-0006).
+A place to find, read and sort recent papers that bear on dss's design pillars (RFC-0006).
 Cards here are for human review. **Nothing in this folder is an RFC, and no tool here writes to `docs/rfcs/`.**
 Turning a card into an RFC is the owner's decision alone.
 

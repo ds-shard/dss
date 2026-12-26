@@ -19,7 +19,7 @@ use uo_world::{ShardConfig, spawn_shard};
 
 const SMOKE_USERNAME: &str = "smoke";
 const SMOKE_PASSWORD: &str = "smoke";
-const SMOKE_SPEECH: &str = "Hail NotATree!";
+const SMOKE_SPEECH: &str = "Hail DSS!";
 const PING_SEQ: u8 = 42;
 /// Name the smoke gives the character it creates when the account has none yet.
 const SMOKE_CHARACTER: &str = "Smoke Tester";
@@ -593,7 +593,7 @@ async fn run_smoke_protocol(login_addr: SocketAddr, expect: CharacterStep) -> Re
         reject_pos.x, reject_pos.y, reject_pos.z
     );
 
-    // Step (i): Send 0xAD UnicodeSpeechRequest("Hail NotATree!") -> assert 0xAE echo.
+    // Step (i): Send 0xAD UnicodeSpeechRequest("Hail DSS!") -> assert 0xAE echo.
     game_client
         .send_packet(&ClientPacket::UnicodeSpeechRequest {
             speech_type: 0x00,

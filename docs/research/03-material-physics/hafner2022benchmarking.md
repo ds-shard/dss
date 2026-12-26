@@ -26,7 +26,7 @@ reading: "pass 1 done"
 - The achievement geometric mean rewards breadth: one missing achievement drags the score down.
 - Observable here: achievement coverage of headless bots over a shard season.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - A model for evaluating mobiles and LLM players over the B6 `GameCommand -> ObservationDigest` bus: a fixed list of material and social achievements scored by geometric mean.
 - The crafting chains are scripted; B1 forbids item-vs-item recipes, so only the evaluation idea transfers.
 

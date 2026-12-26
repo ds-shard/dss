@@ -51,8 +51,11 @@ pub(crate) enum Purpose {
     Leap,
     /// Having a blacksmith mend the gear picked (RFC-0043 §4).
     Repair,
-    /// Leaving the pet picked with a stablemaster (RFC-0032 §5).
-    Stable,
+    /// Leaving the pet picked with the stablemaster asked (RFC-0032 §5).
+    Stable {
+        /// Who was asked to keep it.
+        keeper: Serial,
+    },
     /// Inspecting the entity picked with `Scrutinize` (RFC-0041 §3).
     Scrutinize,
     /// Shoving the mobile picked in `direction`, or away from the actor when `None` (RFC-0041 §3).
@@ -217,7 +220,7 @@ impl ShardState {
             Purpose::PresentEvidence => self.present_evidence_target(session, picked).await,
             Purpose::Leap => self.leap_target_pick(session, picked).await,
             Purpose::Repair => self.repair_target(session, picked).await,
-            Purpose::Stable => self.stable_target(session, picked).await,
+            Purpose::Stable { keeper } => self.stable_target(session, keeper, picked).await,
             Purpose::Scrutinize => self.scrutinize_target_pick(session, picked).await,
             Purpose::Shove { direction } => {
                 self.shove_target_pick(session, direction, picked).await;

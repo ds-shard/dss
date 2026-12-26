@@ -8,13 +8,13 @@
 
 ## Context
 
-The shard promised to stay playable on ClassicUO and its forks beside its own client. Its own client is now `dss-client` ([`ds-shard/dss-client`](https://github.com/ds-shard/dss-client), called `notatree-guo` before): Godot Ultima Online (GUO) with the shard's features. It took over from `notatree-cuo`, the ClassicUO fork of RFC-0017's track A. The shard's features and its game testers live there, and each promise to another client costs a second design (a legacy version of every window), a second set of instructions and a second round of checks.
+The shard promised to stay playable on ClassicUO and its forks beside its own client. Its own client is now `dss-client` ([`ds-shard/dss-client`](https://github.com/ds-shard/dss-client)): Godot Ultima Online (GUO) with the shard's features. It took over from the ClassicUO fork of RFC-0017's track A. The shard's features and its game testers live there, and each promise to another client costs a second design (a legacy version of every window), a second set of instructions and a second round of checks.
 
 The owner decided on 2026-12-22: ClassicUO is not a target, and the only client that matters is GUO, specifically `dss-client`. That is §1; §2 to §5 say what follows from it.
 
 ## Decision
 
-1. **`dss-client` is the only target.** A feature is done when it works there. ClassicUO, its forks (TazUO, Navrey, `notatree-cuo`) and every other client are not tested, documented or designed for, and a fault that shows only in one of them is not a bug of the shard.
+1. **`dss-client` is the only target.** A feature is done when it works there. ClassicUO, its forks (TazUO, Navrey, the shard's own old fork) and every other client are not tested, documented or designed for, and a fault that shows only in one of them is not a bug of the shard.
 2. **Nothing is done to keep others out.** RFC-0036 §1 to §3 stand: any unencrypted client from 7.0.18 may still connect.
 3. **A feature may need `dss-client`.** It no longer needs a version for clients without its capability bit. The bits stay, and so does the rule that the shard never sends a packet whose bit was not announced: an older build of `dss-client`, and `uo-smoke`, `uo-bench` and the test clients, which announce nothing, must not be misframed.
 4. **A window is built for what `dss-client` can draw.** Today that is the classic gumps. Once it draws the UI tree (`ui_tree`, RFC-0010 §2), a window needs no legacy gump beside it.

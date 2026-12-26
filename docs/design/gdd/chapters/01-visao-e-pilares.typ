@@ -13,7 +13,7 @@
 
 == Ficha Rápida
 
-O *notatree-uo* é um MMORPG sandbox sistêmico em Rust e Flecs v4 cuja direção de jogo
+O *dss* é um MMORPG sandbox sistêmico em Rust e Flecs v4 cuja direção de jogo
 foi selada pela *RFC-0033* (*Vertical Slice — Ilha de Rafdonia, Labirinto de Dois Portais
 e ECRS Pleno*, *Accepted*, 2026-12-18). A experiência combina três forças raras em um
 mesmo universo: a compactação dramática do atol de *Rafdonia*, o ciclo de expedições e
@@ -30,7 +30,7 @@ ontologia plana sem árvores de classes.
     essências — ou ficar para trás na quarta queda e virar página de crônica.
   ], color: lapis),
   editorial-note("Declaração de Diferenciação", [
-    Em vez de *quests* estáticas ou um Felucca vasto demais (`29 M` tiles), *notatree-uo*
+    Em vez de *quests* estáticas ou um Felucca vasto demais (`29 M` tiles), *dss*
     concentra jogadores, guildas, crises e IAs calibradas em *Rafdonia* (`2400×2400`),
     com química material multiplicativa, isolamento epistêmico e *op-log* forense.
   ], color: brass),
@@ -44,7 +44,7 @@ ontologia plana sem árvores de classes.
   [Referência tátil], [Ultima Online clássico (skills contínuas por uso, combate pré-AOS, montarias, doma e crafting)],
   [Público-alvo], [Jogadores de sandbox, *roleplay* e alto risco (UO, Dwarf Fortress, Caves of Qud), criadores de shards e pesquisadores de agentes],
   [Escala alvo], [\~100 jogadores simultâneos e \~1.100 móbiles ativos (\~200 mentes com modelos de decisão em paralelo)],
-  [Plataforma / Cliente], [ClassicUO e soft fork *notatree-cuo* hoje; cliente Rust + `wgpu` + GPUI (*notatree-client*) no longo prazo; CLI/MCP nativo],
+  [Plataforma / Cliente], [*dss-client* (Godot) hoje; cliente Rust + `wgpu` + GPUI no longo prazo; CLI/MCP nativo],
   [Estado em 2026-12-18], [Fundação UO jogável na `main@2168c1f` + Experimento 0001 validado; adaptação para Rafdonia estruturada nas Fases 0–3 da RFC-0033],
 )
 

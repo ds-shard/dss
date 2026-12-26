@@ -33,6 +33,7 @@ async fn a_master_mounts_its_horse_by_double_click_and_gets_off_again() -> Resul
         .map_err(|e| e.to_string())?;
     let spawn = |name: &str, body: u16, dx: u16| GameCommand::SpawnCreature {
         name: name.to_string(),
+        key: Some(key_of(name)),
         body,
         hue: 0,
         facet: me.facet,
@@ -196,6 +197,7 @@ async fn a_tamer_tames_a_horse_that_then_follows_it() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let spawn = |name: &str, body: u16, dx: u16| GameCommand::SpawnCreature {
         name: name.to_string(),
+        key: Some(key_of(name)),
         body,
         hue: 0,
         facet: me.facet,

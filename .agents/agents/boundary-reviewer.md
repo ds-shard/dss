@@ -1,6 +1,6 @@
 ---
 name: boundary-reviewer
-description: Read-only staff-engineer review of a branch or PR against notatree-uo's invariants (layer isolation, packet-table ownership, Huffman directionality, wire safety, ECSR relationships, test hygiene). Use before labelling a PR `land`, and as each review round in a swarm. Reports findings; never edits.
+description: Read-only staff-engineer review of a branch or PR against dss's invariants (layer isolation, packet-table ownership, Huffman directionality, wire safety, ECSR relationships, test hygiene). Use before labelling a PR `land`, and as each review round in a swarm. Reports findings; never edits.
 subagent: true
 mainAgent: false
 model: inherit

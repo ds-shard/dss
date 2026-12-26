@@ -1,8 +1,8 @@
-//! Component JSON of explorers (RFC-0033 §3, §6): progression, `Downed`, `Permadead` and the
-//! execution cooldown.
+//! Component JSON of explorers (RFC-0033 §3, §6): progression, `Downed`, `Permadead`, the
+//! execution cooldown and a rest at an inn.
 
 use serde::{Deserialize, Serialize};
-use uo_ecsr::{Downed, Epitaph, ExecuteCooldown, ExplorerProgress, Permadead};
+use uo_ecsr::{Downed, Epitaph, ExecuteCooldown, ExplorerProgress, InnRest, Permadead};
 
 use uo_types::Point3D;
 
@@ -88,6 +88,34 @@ pub(super) struct EpitaphJson {
 #[serde(deny_unknown_fields)]
 pub(super) struct ExecuteCooldownJson {
     until_tick: u64,
+}
+
+/// `{"rested_ticks": 400, "since_tick": 1000}`; `since_tick` is left out while its explorer is
+/// logged out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct InnRestJson {
+    rested_ticks: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    since_tick: Option<u64>,
+}
+
+impl ComponentJson for InnRestJson {
+    type Domain = InnRest;
+
+    fn from_domain(value: &InnRest) -> Self {
+        Self {
+            rested_ticks: value.rested_ticks,
+            since_tick: value.since_tick,
+        }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<InnRest, DbError> {
+        Ok(InnRest {
+            rested_ticks: self.rested_ticks,
+            since_tick: self.since_tick,
+        })
+    }
 }
 
 impl ComponentJson for ExplorerProgressJson {
@@ -325,6 +353,20 @@ pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
                 until_tick: 1_728_100,
             }),
             r#"{"until_tick":1728100}"#,
+        ),
+        (
+            SnapshotComponent::InnRest(InnRest {
+                rested_ticks: 400,
+                since_tick: Some(1_000),
+            }),
+            r#"{"rested_ticks":400,"since_tick":1000}"#,
+        ),
+        (
+            SnapshotComponent::InnRest(InnRest {
+                rested_ticks: 400,
+                since_tick: None,
+            }),
+            r#"{"rested_ticks":400}"#,
         ),
     ]
 }
