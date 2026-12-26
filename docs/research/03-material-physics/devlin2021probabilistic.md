@@ -27,7 +27,7 @@ reading: "pass 1 done, full text via the arXiv preprint 2008.06341 (2026-12-15)"
 - Cost per iteration on an i7-6700K: 3.08 ms at 640x480, 21.51 ms at 1920x1080, 85.88 ms at 3840x2160 (visualisation included, which the authors say dominated).
 - Measurable here: steady-state angle of repose and settling time as functions of p, and ticks per settled pile.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - B1 terrain materials (sand, ash, `MiasmaResidue`) as a local integer rule on `TerrainMark` cells, with p as a material property instead of a per-material branch.
 - The random draw must come from a seeded, order-independent hash of (cell, tick), as `uo-data::procgen` does, so the 2x2 block update replays bit-identically from the op-log.
 - Only active cells need updating; the authors propose skipping static regions for large grids, which fits sparse terrain marks.

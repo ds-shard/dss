@@ -484,7 +484,7 @@ Each leaf uses the same fields:
 ## 17. Observability & performance (RFC-0022)
 
 - **Metrics:** `metrics.rs`: write-only, cumulative counters and histograms, per-phase tick times, published every `PUBLISH_EVERY_TICKS` and at shutdown.
-- **Perf pipeline:** `uo-bench` bots log in, walk, wander, ping and talk; `/proc` sampling; `cargo xtask perf --base <rev>` compares two revisions under the `smoke`, `town`, `items` or `shard` scenario.
+- **Perf pipeline:** `uo-bench` bots log in, walk, wander, ping and talk; `/proc` sampling; `cargo xtask perf --base <rev>` compares two revisions under the `smoke`, `town`, `items`, `shard`, `rafdonia-portal` or `floor1-nests` scenario; the last has the Labyrinth's first floor awake and fighting.
 - **Smoke:** `uo-smoke` runs the full login, movement and speech path over real TCP.
 
 ---

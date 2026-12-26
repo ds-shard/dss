@@ -24,7 +24,7 @@ reading: "pass 1 done (abstract)"
 ## Quantifiable metric / invariant
 - Completed stories per run with and without the manager (abstract gives no formula; confirm in pass 2).
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Partial matches from a Winnow-style sifter become nudges for minds: a crisis or chronicler mind issues budgeted, logged commands (RFC-0018 §5).
 - Same design space as `clothier2023awash` and `lyu2026narrative`.
 - Found as a paper citing `kreminski2021winnow` (OpenAlex forward citations, 2026-12-15).

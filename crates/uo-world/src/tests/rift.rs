@@ -108,12 +108,12 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
     state.hear(ann, "Ofereço minhas pedras!").await;
     let portal = rift(&state).ok_or("the offering opened a rift")?;
     assert_eq!(state.world.item_stack(stones).map(|s| s.amount), Ok(50));
-    let citadel = |state: &ShardState, name: &str| {
+    let citadel = |state: &ShardState, key: &str| {
         state
             .world
             .mobiles_in_range(floor, CITADEL, 10)
             .into_iter()
-            .filter(|&m| state.world.mobile_snapshot(m).is_ok_and(|s| s.name == name))
+            .filter(|&m| state.world.rule_key(m).is_some_and(|k| k.as_str() == key))
             .collect::<Vec<_>>()
     };
     assert_eq!(citadel(&state, KNIGHT).len(), 6);
@@ -166,7 +166,7 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
     // The catalog's mithril line for the Castellan (2 to 4, Clara's).
     let line = crate::catalog::catalog()
         .creatures_of(1, crate::catalog::Place::Citadel)
-        .find(|creature| creature.name() == GUARDIAN)
+        .find(|creature| creature.key() == GUARDIAN)
         .and_then(|guardian| {
             guardian
                 .loot()
@@ -322,8 +322,8 @@ fn guardian(state: &ShardState) -> Option<Serial> {
     near.into_iter().find(|&mobile| {
         state
             .world
-            .mobile_snapshot(mobile)
-            .is_ok_and(|m| m.name == GUARDIAN)
+            .rule_key(mobile)
+            .is_some_and(|key| key.as_str() == GUARDIAN)
     })
 }
 
@@ -710,7 +710,7 @@ async fn each_rift_raises_the_citadel_anew() -> Result<(), String> {
     Ok(())
 }
 
-/// A creature that only bears the guardian's name leaves nothing and closes nothing.
+/// One of the guardian's kind that no rift raised leaves nothing and closes nothing.
 #[tokio::test]
 async fn a_namesake_of_the_castellan_is_not_the_guardian() -> Result<(), String> {
     let (mut state, _rx, ann, _, _) = offered().await?;
@@ -718,7 +718,8 @@ async fn a_namesake_of_the_castellan_is_not_the_guardian() -> Result<(), String>
     let namesake = run(
         &mut state,
         GameCommand::SpawnCreature {
-            name: GUARDIAN.to_string(),
+            name: "the Bloody Castellan".to_string(),
+            key: Some(RuleKey::of(GUARDIAN)),
             body: 0x0018,
             hue: 0,
             facet: floor,
@@ -808,6 +809,7 @@ async fn whoever_is_away_when_the_next_rift_opens_comes_back_by_the_monument() -
             "knocked out" => {
                 let brute = GameCommand::SpawnCreature {
                     name: "a brute".to_string(),
+                    key: Some(RuleKey::of("brute")),
                     body: 0x0190,
                     hue: 0,
                     facet: floor,
@@ -872,6 +874,7 @@ async fn all_who_are_away_go_and_their_pets_with_them() -> Result<(), String> {
     for (tamer, name) in [(ann, "Dusk"), (cid, "Dawn"), (ann, "Stays")] {
         let horse = GameCommand::SpawnCreature {
             name: name.to_string(),
+            key: Some(key_of(name)),
             body: 0x00C8,
             hue: 0,
             facet: floor,

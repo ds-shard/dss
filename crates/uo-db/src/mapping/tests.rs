@@ -210,6 +210,7 @@ fn samples() -> Vec<(SnapshotComponent, &'static str)> {
     out.extend(labyrinth::samples());
     out.extend(essences::samples());
     out.extend(body_scale::samples());
+    out.extend(rule_keys::samples());
     out.extend(tales::samples());
     out
 }
@@ -258,6 +259,7 @@ fn every_component_variant_keeps_its_pinned_json_shape() {
             "Tale",
             "PetOrder",
             "WildName",
+            "RuleKey",
             "Poisoned",
             "MiasmaProtection",
             "Barrier",

@@ -1,4 +1,4 @@
-//! Relational-graph persistence (SQLite WAL) for `notatree-uo`.
+//! Relational-graph persistence (SQLite WAL) for `dss`.
 //!
 //! `uo-db` maps a [`uo_ecsr::WorldSnapshot`] to SQLite tables and back, and keeps the RFC-0008
 //! op-log: the [`uo_ecsr::GameCommand`]s applied and the [`uo_ecsr::Fact`]s logged since a

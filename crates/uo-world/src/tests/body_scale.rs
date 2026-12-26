@@ -293,6 +293,7 @@ async fn set_body_scale_clamps_and_replays_through_oplog() -> Result<(), String>
     let mobile = shard
         .apply_command(GameCommand::SpawnCreature {
             name: "Shifter".to_string(),
+            key: None,
             body: 0x0190,
             hue: 0,
             facet: Facet::Felucca,

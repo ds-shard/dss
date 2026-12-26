@@ -66,6 +66,7 @@ fn creature(state: &mut ShardState, at: Point3D, temper: Temper) -> Result<Seria
     let (facet, _) = state.config.spawn;
     let spawn = GameCommand::SpawnCreature {
         name: "a wolf".to_string(),
+        key: Some(RuleKey::of("wolf")),
         body: 0x00E1,
         hue: 0,
         facet,
@@ -223,6 +224,7 @@ async fn a_taunt_turns_a_creature_on_the_taunter() -> Result<(), String> {
     let far = creature(&mut state, near(9), Temper::Aggressive)?;
     let hired = GameCommand::SpawnNpc {
         name: "a banker".to_string(),
+        key: None,
         body: 0x0190,
         hue: 0,
         facet: state.config.spawn.0,

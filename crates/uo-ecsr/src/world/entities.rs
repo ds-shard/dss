@@ -562,6 +562,7 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
     }
     match kind {
         ComponentKind::Name => remove_owned!(Name),
+        ComponentKind::RuleKey => remove_owned!(RuleKey),
         ComponentKind::Position => remove_owned!(Position),
         ComponentKind::Facing => remove_owned!(Facing),
         ComponentKind::Body => remove_owned!(Body),

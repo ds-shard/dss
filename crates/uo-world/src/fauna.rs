@@ -9,7 +9,7 @@
 
 use uo_data::rafdonia::Zone;
 use uo_data::{BlockPos, RafdoniaTerrain, TerrainSource};
-use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper};
+use uo_ecsr::{CreatureStats, DamageRange, RuleKey, Stats, Temper};
 use uo_types::{Facet, Point3D};
 
 use crate::creatures::CreatureSpawn;
@@ -23,6 +23,7 @@ const SEARCH: u16 = 1_200;
 
 /// One herd: its creature, how many, and which side of the city it grazes on.
 struct Herd {
+    key: &'static str,
     name: &'static str,
     body: u16,
     count: u16,
@@ -35,6 +36,7 @@ struct Herd {
 /// The herds of the wild ring (provisional counts and places).
 const HERDS: [Herd; 5] = [
     Herd {
+        key: "horse",
         name: "a horse",
         body: 0x00C8,
         count: 4,
@@ -44,6 +46,7 @@ const HERDS: [Herd; 5] = [
         damage: [3, 4],
     },
     Herd {
+        key: "llama",
         name: "a llama",
         body: 0x00DC,
         count: 3,
@@ -53,6 +56,7 @@ const HERDS: [Herd; 5] = [
         damage: [3, 5],
     },
     Herd {
+        key: "forest_ostard",
         name: "a forest ostard",
         body: 0x00DA,
         count: 2,
@@ -62,6 +66,7 @@ const HERDS: [Herd; 5] = [
         damage: [8, 14],
     },
     Herd {
+        key: "pack_horse",
         name: "a pack horse",
         body: 0x0123,
         count: 2,
@@ -71,6 +76,7 @@ const HERDS: [Herd; 5] = [
         damage: [5, 11],
     },
     Herd {
+        key: "pack_llama",
         name: "a pack llama",
         body: 0x0124,
         count: 2,
@@ -92,6 +98,7 @@ pub(crate) fn rafdonia_fauna(island: &RafdoniaTerrain) -> Vec<CreatureSpawn> {
             let home = grazing(island, plaza, herd.side)?;
             Some(CreatureSpawn {
                 name: herd.name.to_string(),
+                key: RuleKey::of(herd.key),
                 body: herd.body,
                 hue: 0,
                 temper: Temper::Calm,
@@ -192,7 +199,10 @@ mod tests {
                 herd.name
             );
         }
-        let east = herds.iter().find(|h| h.name == "a horse").ok_or("horses")?;
+        let east = herds
+            .iter()
+            .find(|h| h.key.as_str() == "horse")
+            .ok_or("horses")?;
         assert!(east.home.x > plaza.x && east.home.y == plaza.y);
         Ok(())
     }

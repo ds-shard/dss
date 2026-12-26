@@ -23,6 +23,7 @@ async fn knockouts_executions_and_first_kills_replay_without_divergence() -> Res
     );
     let spawn = |name: &str, dx: u16| GameCommand::SpawnCreature {
         name: name.to_string(),
+        key: Some(key_of(name)),
         body: 0x0190,
         hue: 0,
         facet: Facet::Felucca,

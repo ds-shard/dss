@@ -1,6 +1,8 @@
-//! Flecs v4 components and Entity-Entity relationship markers for `notatree-uo`.
+//! Flecs v4 components and Entity-Entity relationship markers for `dss`.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
 
 use flecs_ecs::prelude::*;
 use uo_types::{
@@ -336,6 +338,47 @@ pub struct SerialComponent(pub Serial);
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 #[flecs(traits((OnInstantiate, Inherit)))]
 pub struct Name(pub String);
+
+/// What the shard's rules know an entity by, whatever it is called (RFC-0053): the species of a
+/// creature, the post of a townsperson, the collective of a town. A [`Name`] is text for people to
+/// read and may change, be translated or be given by a master; no rule reads it.
+///
+/// It is given once and never changes, and what is saved goes by it, so a key in use is never
+/// renamed. Instance-only.
+#[derive(Component, Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RuleKey(Arc<str>);
+
+impl RuleKey {
+    /// The key `text`, or `None` when it is not one: 1 to 64 lowercase ASCII letters, digits or
+    /// underscores, starting with a letter.
+    #[must_use]
+    pub fn new(text: &str) -> Option<Self> {
+        let valid = crate::is_valid_prefab_name(text) && !text.contains(char::is_uppercase);
+        valid.then(|| Self(text.into()))
+    }
+
+    /// A key written in the code.
+    ///
+    /// # Panics
+    /// If `text` is no key ([`Self::new`]).
+    #[must_use]
+    pub fn of(text: &'static str) -> Self {
+        assert!(Self::new(text).is_some(), "{text:?} is no rule key");
+        Self(text.into())
+    }
+
+    /// The key as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for RuleKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 /// 3D tile coordinates inside the entity's `InFacet` target.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -730,8 +773,8 @@ pub enum PetOrder {
     Stop,
 }
 
-/// What a pet its master renamed was called in the wild (RFC-0032 §6): its spawn rule knows its
-/// creatures by name, so it goes by this one again once released.
+/// What a pet its master renamed was called in the wild (RFC-0032 §6): it goes by this name again
+/// once released.
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub struct WildName(pub String);
 

@@ -1,6 +1,6 @@
-# Copilot Review Instructions — `notatree-uo`
+# Copilot Review Instructions — `dss`
 
-You are reviewing a pull request in **`notatree-uo`**, a modular Ultima Online ECSR server emulator in Rust + Flecs v4 for one client, `dss-client` (Godot Ultima Online; RFC-0042).
+You are reviewing a pull request in **`dss`**, a modular Ultima Online ECSR server emulator in Rust + Flecs v4 for one client, `dss-client` (Godot Ultima Online; RFC-0042).
 Your job is **not** a style pass — `rustfmt`, `clippy -D warnings`, and `cargo xtask check` already enforce style.
 Act as a Staff/Principal Engineer: flag only findings with concrete impact on **wire correctness, memory/DoS safety, ECSR graph integrity, or architectural boundaries**.
 

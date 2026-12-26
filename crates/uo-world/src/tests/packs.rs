@@ -60,6 +60,7 @@ async fn a_pack_horse_carries_its_masters_things_and_nobody_elses_hands() -> Res
     let horse = state
         .apply_command(GameCommand::SpawnCreature {
             name: "a pack horse".to_string(),
+            key: Some(RuleKey::of("pack_horse")),
             body: 0x0123,
             hue: 0,
             facet,

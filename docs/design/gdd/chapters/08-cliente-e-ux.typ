@@ -43,7 +43,7 @@ PR que implementar o estado.
 #table(
   columns: (2.9cm, 1.35fr, 1.15fr),
   table.header([Estado de jogo], [Projeção no cliente clássico], [Projeção rica (`ui_tree`)]),
-  [*Perímetro Cinza*], [Filtro de dessaturação/morte + luz reduzida (`0x4E`) ao cruzar `MIASMA_GREY_THRESHOLD`.], [LUT própria do *notatree-cuo* e medidor de exposição.],
+  [*Perímetro Cinza*], [Filtro de dessaturação/morte + luz reduzida (`0x4E`) ao cruzar `MIASMA_GREY_THRESHOLD`.], [LUT própria do *dss-client* e medidor de exposição.],
   [*Portais Azul/Vermelho*], [Moongate colorido na Praça; anúncios de arauto e sinos a cada marco do ciclo.], [Cronômetro dos Portais com contagem até a expulsão.],
   [*Downed* (45 s)], [Corpo caído com barra de vida cinza; fala de sistema com segundos restantes.], [Indicador de cargas restantes (3 → 0) na barra de status.],
   [*Permadead*], [Mensagem solene e corpo permanente; personagem some da lista de seleção.], [Página de crônica do personagem no Bestiário da conta.],
