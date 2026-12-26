@@ -4,7 +4,8 @@
 # Blocks unsafe shell commands that corrupt other agents' work or rewrite shared history:
 #   1. Branch/tree-switching commands run in a SHARED ROOT checkout (resolved through
 #      `cd` and `git -C`, see guard_git_targets.py) while a swarm is active (any linked
-#      worktree exists under .agents/worktrees/, .claude/worktrees/, or .gemini/).
+#      worktree exists under .agents/worktrees/, .claude/worktrees/, or .gemini/; one whose
+#      directory is gone, which git calls prunable, does not count).
 #   2. Force pushes and pushes to main (merge origin/main into the branch instead).
 #   3. `git push` piped through head/tail (truncation hides rejection reasons).
 #   4. Pattern kills (`pkill -f`, `killall`) that can kill other agents' cargo/tests.
@@ -448,7 +449,11 @@ while IFS= read -r dir; do
   git_dir=$(realpath "$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" 2>/dev/null) || continue
   common_dir=$(cd "$dir" && realpath "$(git rev-parse --git-common-dir)") || continue
   [ "$git_dir" != "$common_dir" ] && continue
-  swarm_active=$(git -C "$dir" worktree list --porcelain 2>/dev/null | grep -Ec '^worktree .*/(\.agents/worktrees/|\.claude/worktrees/|\.gemini/)' || true)
+  swarm_active=$(git -C "$dir" worktree list --porcelain 2>/dev/null | awk '
+    /^worktree / { linked = $0 ~ /\/(\.agents\/worktrees|\.claude\/worktrees|\.gemini)\//; gone = 0 }
+    /^prunable/ { gone = 1 }
+    /^$/ { n += linked && !gone; linked = 0 }
+    END { print n + 0 }')
   [ "${swarm_active:-0}" -eq 0 ] && continue
   deny_exit "a swarm is active in $dir (${swarm_active} worktrees); never switch or reset the shared root checkout. Use scripts/agent/wt <name> and work there"
 done <<< "$targets"
