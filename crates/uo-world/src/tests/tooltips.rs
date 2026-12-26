@@ -97,9 +97,16 @@ fn inside(state: &mut ShardState, container: Serial, item_type: &str) -> Result<
     run(state, item)?.ok_or_else(|| item_type.to_string())
 }
 
-fn beast(state: &mut ShardState, name: &str, body: u16, temper: Temper) -> Result<Serial, String> {
+fn beast(
+    state: &mut ShardState,
+    key: &str,
+    name: &str,
+    body: u16,
+    temper: Temper,
+) -> Result<Serial, String> {
     let at = Point3D::new(PLAZA.x + 2, PLAZA.y, PLAZA.z);
     let spawn = GameCommand::SpawnCreature {
+        key: uo_ecsr::RuleKey::new(key),
         name: name.to_string(),
         body,
         hue: 0,
@@ -293,7 +300,7 @@ async fn a_mobile_says_how_it_stands() -> Result<(), String> {
         ]
     );
 
-    let wolf = beast(&mut state, "a wolf", 0x00E1, Temper::Aggressive)?;
+    let wolf = beast(&mut state, "wolf", "a wolf", 0x00E1, Temper::Aggressive)?;
     let hurt = uo_ecsr::Vitals {
         hits: 10,
         hits_max: 100,
@@ -318,7 +325,7 @@ async fn a_mobile_says_how_it_stands() -> Result<(), String> {
 #[tokio::test]
 async fn of_a_monster_it_says_what_the_bestiary_holds() -> Result<(), String> {
     let (mut state, _rx, ann) = ann_alone().await?;
-    let goblin = beast(&mut state, "a goblin", 0x0004, Temper::Calm)?;
+    let goblin = beast(&mut state, "goblin", "a goblin", 0x0004, Temper::Calm)?;
     let floor = uo_ecsr::floor_facet(1).ok_or("the first floor")?;
     for mobile in [ann, goblin] {
         let moved = state.world.set_mobile_position(mobile, floor, PLAZA);
