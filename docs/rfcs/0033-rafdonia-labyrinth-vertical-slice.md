@@ -12,7 +12,7 @@
 
 ## Context
 
-O `notatree-uo` atingiu uma fundação jogável de emulação UO e validou em experimento (Experimento 0001) cinco pilares centrais: relações sociais `DontFragment`, química material multiplicativa, provas físicas, Mundo Espelho e replay determinístico sem divergência. Contudo, a fila atual de trabalho (`docs/design/basic-uo-parity.md`) avança em direção a um sandbox genérico de Felucca, enquanto o gameplay loop alvo combina:
+O `dss` atingiu uma fundação jogável de emulação UO e validou em experimento (Experimento 0001) cinco pilares centrais: relações sociais `DontFragment`, química material multiplicativa, provas físicas, Mundo Espelho e replay determinístico sem divergência. Contudo, a fila atual de trabalho (`docs/design/basic-uo-parity.md`) avança em direção a um sandbox genérico de Felucca, enquanto o gameplay loop alvo combina:
 
 1. **Rafdonia como ilha/atol compacto**, contendo distritos urbanos, enclaves de monstros humanoides, ecologia domável e uma **faixa cinza de Miasma da Bruxa** no perímetro;
 
@@ -40,7 +40,7 @@ O mundo abandona Felucca inteira (29 M de tiles) em favor de facetas compactas e
 
   * *Perímetro Cinza (`WitchMiasma` — Bioma Actante, RFC-0009):* anel externo (incluindo Bipron/zona de exílio). Com `2400×2400` tiles, a grade inteira de células 8×8 tem **90.000 células (\~11 MB de RAM)**, ainda folgada para o Terreno Vivo da RFC-0009 no orçamento de 50 ms.
 
-  * *Corte visual discreto:* ao entrar em uma célula cujo campo `miasma >= MIASMA_GREY_THRESHOLD`, o servidor projeta o estado visual cinza (filtro de dessaturação/morte do ClassicUO ou LUT do `notatree-cuo`) + redução de luz (`0x4E`). Itens expostos sem proteção sofrem corrosão determinística via `chemistry.rs`.
+  * *Corte visual discreto:* ao entrar em uma célula cujo campo `miasma >= MIASMA_GREY_THRESHOLD`, o servidor projeta o estado visual cinza (filtro de dessaturação/morte do ClassicUO ou LUT do `dss-client`) + redução de luz (`0x4E`). Itens expostos sem proteção sofrem corrosão determinística via `chemistry.rs`.
 
     > Alterado pela [RFC-0042](0042-the-only-client-is-dss-client.md): o servidor envia o cinza em `0xBF 0x4E56` a quem anuncia `miasma_grey`, para o `dss-client` desenhar, e a redução de luz em `0x4F`.
 

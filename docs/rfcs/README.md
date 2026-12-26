@@ -1,4 +1,4 @@
-# Architecture RFCs — `notatree-uo`
+# Architecture RFCs — `dss`
 
 > **Rules live in `AGENTS.md`. Rationale lives here.**
 > World design (what the game is: protagonism, crises, collectives) lives in [`docs/design/`](../design/README.md).

@@ -1,4 +1,4 @@
-//! Flecs v4 components and Entity-Entity relationship markers for `notatree-uo`.
+//! Flecs v4 components and Entity-Entity relationship markers for `dss`.
 
 use std::collections::BTreeMap;
 use std::fmt;

@@ -25,7 +25,7 @@ reading: "pass 1 done (abstract)"
 - Adoption curve of a behaviour over time (S shape) and its stickiness after the original reason is removed.
 - Observable here: share of a guild's members acting by a custom per tick, from the op-log.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - A cheap learning rule for `Rules`-tier minds (RFC-0018): each member's `Opinion` of an action moves with the reactions of others, so enforcement needs no RL.
 - Answers the gap noted on `koster2022spurious`: the effect there needs learning agents.
 - Found as a paper citing `koster2022spurious` (OpenAlex forward citations, 2026-12-15).

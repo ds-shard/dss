@@ -26,7 +26,7 @@ reading: "pass 1 done (abstract)"
 - Source update accuracy 84.8% and derived update accuracy 73.6% on DRM-bench (as reported).
 - Observable here: share of a mind's plans whose cited facts were superseded before the plan ran.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - A mind's beliefs, plans and `Opinion`s are derived from logged facts; with each derivation recorded as a dependency, a superseded fact can wake exactly the minds and plans that rest on it (RFC-0018 §2, §5).
 - The causal record that RFC-0018 already requires on commands is the dependency edge.
 - Found as a paper citing `budiu2023dbsp` (OpenAlex forward citations, 2026-12-15).

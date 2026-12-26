@@ -30,7 +30,7 @@ apontam para a seção que as resolveu.
 
 #table(
   columns: (3.2cm, 1fr),
-  table.header([Termo], [Definição no contexto do *notatree-uo*]),
+  table.header([Termo], [Definição no contexto do *dss*]),
   ..data.glossary.rows.map(g => (
     [*#g.term*],
     g.def,
@@ -73,7 +73,7 @@ conflito, vence o documento autoritativo da coluna da esquerda.
   + *Dados em `data.toml`:* metas, pilares, cronograma de portais, bestiário, frentes,
     riscos, perguntas abertas, glossário e changelog ficam fora do layout.
   + *Prosa em `chapters/*.typ`:* um arquivo por capítulo, texto puro e `git diff` legível.
-  + *Compile offline:* `typst compile docs/design/gdd/main.typ docs/design/gdd/notatree-uo-gdd.pdf`
+  + *Compile offline:* `typst compile docs/design/gdd/main.typ docs/design/gdd/dss-gdd.pdf`
     (ou `typst watch`).
   + *Registre a revisão:* nova linha em `[changelog]` e, se uma pergunta for resolvida,
     mude seu estado em `[open_questions]` em vez de apagá-la.

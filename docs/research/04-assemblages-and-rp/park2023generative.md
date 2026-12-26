@@ -26,7 +26,7 @@ reading: "pass 1 done"
 - Retrieval `score = a*recency + b*importance + c*relevance`, recency decaying exponentially.
 - Observable here: tokens per mind per day and the share of plans that cite a logged fact.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - The architecture maps onto RFC-0018: memory = facts about the mind, digest = retrieval result, plan = `GameCommand`. Every call must be off the tick and budgeted.
 - The paper's every-agent-every-step LLM loop is what RFC-0018 rejects; only `Prominent`/`Slow` minds can afford it.
 

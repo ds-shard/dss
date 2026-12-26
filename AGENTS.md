@@ -1,4 +1,4 @@
-# AGENTS.md — Constitution of `notatree-uo`
+# AGENTS.md — Constitution of `dss`
 
 This file is the **single root source of truth** for human contributors and AI agents (Claude Code, Codex, Antigravity, Copilot).
 `CLAUDE.md` MUST remain a single-line pointer (`@AGENTS.md`).

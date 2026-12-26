@@ -65,7 +65,7 @@ else
 fi
 
 msg=$(cat <<EOF
-# notatree-uo session context
+# dss session context
 
 You are in the **${where}** on branch \`${branch}\`.
 

@@ -1,6 +1,6 @@
 ---
 name: swarm
-description: Playbook for driving a goal to merged PRs with many parallel agents in notatree-uo — decompose along the crate DAG into issues, fan out crate-worker subagents (or an agent team) in isolated worktrees, review, land, and run doc-keeper. Use when the user asks for a swarm, team, parallel agents, autonomous or "keep going until done" development.
+description: Playbook for driving a goal to merged PRs with many parallel agents in dss — decompose along the crate DAG into issues, fan out crate-worker subagents (or an agent team) in isolated worktrees, review, land, and run doc-keeper. Use when the user asks for a swarm, team, parallel agents, autonomous or "keep going until done" development.
 ---
 
 # Swarm: Goal → Issues → Parallel PRs → Landed

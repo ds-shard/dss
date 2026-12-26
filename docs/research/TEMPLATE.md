@@ -23,9 +23,9 @@ reading: "pass 1 done"           # which reading passes are done, or what is mis
 
 ## Quantifiable metric / invariant
 - The formula, score or invariant the paper measures, written out.
-- What that number would be in notatree-uo (an op-log count, a table count, a replay check).
+- What that number would be in dss (an op-log count, a table count, a replay check).
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Which crate, system or RFC-0006 pillar it touches (A1-A5, B1-B6), and how.
 - Or: why RFC-0006 rejects it (for example float GPU physics vs B1/B6). Then set `status: rejected`.
 

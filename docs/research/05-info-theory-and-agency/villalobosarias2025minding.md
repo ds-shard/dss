@@ -25,7 +25,7 @@ reading: "pass 1 done (abstract)"
 ## Quantifiable metric / invariant
 - Behavioural divergence between agents trained with and without intrinsic reward; task return.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Warning for minds that learn: any curiosity bonus can make a mobile 'farm' novelty instead of living its role. Legibility (B5) needs behaviour metrics, not only reward.
 - Relevant if ML-tier minds are trained on shard traces.
 

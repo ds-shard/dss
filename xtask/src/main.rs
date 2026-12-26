@@ -1,4 +1,4 @@
-//! Mechanical governance ratchets and local-CI parity runner for `notatree-uo`.
+//! Mechanical governance ratchets and local-CI parity runner for `dss`.
 //!
 //! Commands:
 //! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates, the RFC index, the catalogs' tables)

@@ -6,7 +6,7 @@
 set -uo pipefail
 # stop-gate.sh runs `cargo xtask guards` (and so this test) with this set to
 # avoid recursing; left set, every stop-gate case below would short-circuit to allow.
-unset NOTATREE_STOP_GATE_ACTIVE
+unset DSS_STOP_GATE_ACTIVE
 hooks_dir="$(cd "$(dirname "$0")" && pwd)"
 hook="$hooks_dir/guard-git.sh"
 post_edit="$hooks_dir/post-edit-guard.sh"
@@ -17,7 +17,7 @@ agents_dir="$(cd "$hooks_dir/.." && pwd)"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/guard-git-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
-export HOME="$tmp" XDG_CONFIG_HOME="$tmp" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 NOTATREE_AGENT_GUARDS=1
+export HOME="$tmp" XDG_CONFIG_HOME="$tmp" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 DSS_AGENT_GUARDS=1
 g() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@" >/dev/null 2>&1; }
 for r in swarm agy_swarm other; do g init "$tmp/$r" && g -C "$tmp/$r" commit --allow-empty -m init; done
 g -C "$tmp/swarm" worktree add "$tmp/swarm/.claude/worktrees/w" -b w
@@ -142,7 +142,7 @@ expect_agy force_ask "$S" "$S" 'cargo update'
 expect_agy force_ask "$S" "$S" 'git worktree remove w'
 expect_agy force_ask "$S" "$S" 'git branch -D x'
 expect_agy allow "$S" "$S" 'git branch -d x'
-expect_agy allow "$S" "$S" 'sudo ls' 'NOTATREE_AGENT_GUARDS=0'
+expect_agy allow "$S" "$S" 'sudo ls' 'DSS_AGENT_GUARDS=0'
 
 # post-edit-guard.sh (agy mode, executed from .agents/ cwd as Antigravity does)
 printf '@AGENTS.md\n' > "$tmp/other/CLAUDE.md"

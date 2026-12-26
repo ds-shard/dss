@@ -25,7 +25,7 @@ reading: "pass 1 done (abstract)"
 ## Quantifiable metric / invariant
 - Stories generated per run with and without intervention.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Same mapping as `clothier2023awash`: crisis and chronicler minds as interventionists, through budgeted, logged commands with causal records (RFC-0018 §5).
 - Measure 'emergence preserved' here as unchanged fact distributions outside the intervened pairs.
 

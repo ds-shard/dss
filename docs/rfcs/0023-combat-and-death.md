@@ -138,4 +138,4 @@ Notoriety (who may attack whom, criminals, murderers, looting rights and guards)
 - Line-of-sight checks for melee once ranged weapons arrive.
 - Ghost speech: the living should read a ghost's words as "OoOoo" unless they know Spirit Speak.
 - Pets and followers fighting for their owner.
-- Combat in the client's testers (`notatree-cuo`), once the testers can script a fight with a creature.
+- Combat in the client's testers (`dss-client`), once the testers can script a fight with a creature.

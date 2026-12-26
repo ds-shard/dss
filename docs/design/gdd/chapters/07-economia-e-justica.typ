@@ -95,7 +95,7 @@ do que aconteceu ali.
 == Postura contra Automação Opaca e Griefing
 
 Um problema crônico de shards de UO é a corrida armamentista de scripts de cliente.
-O *notatree-uo* adota uma fronteira clara (`RFC-0017 §4`):
+O *dss* adota uma fronteira clara (`RFC-0017 §4`):
 
 - *Sem scripts ou auto-loot nos clientes oficiais:* macros úteis vêm da UI orientada
   pelo servidor (`ui_tree`).
@@ -110,6 +110,6 @@ O *notatree-uo* adota uma fronteira clara (`RFC-0017 §4`):
 #editorial-note("Lição da pesquisa em governança", [
   Análises de regras comunitárias em servidores de sandbox mostram que normas se sustentam
   quando *as próprias regras são legíveis, visíveis e aplicadas socialmente*. Por isso
-  contratos, impostos, leis e punições do *notatree-uo* são entidades públicas no mundo —
+  contratos, impostos, leis e punições do *dss* são entidades públicas no mundo —
   nunca apenas um manual externo.
 ], color: lapis)

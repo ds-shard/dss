@@ -26,7 +26,7 @@ reading: "pass 1 done (abstract)"
 - Invariant family: every entity lives in exactly one archetype whose signature equals its component set.
 - Observable here: archetype table count and migrations per tick (already bounded at `< 600` tables in experiment 0001).
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Flecs is an archetype ECS; the formal model gives a vocabulary to state RFC-0001 and RFC-0018 §6 invariants (fragmenting vs `DontFragment` pairs) as properties.
 - Relationship pairs are not covered by the abstract; check whether the model extends to `(Relation, target)`.
 

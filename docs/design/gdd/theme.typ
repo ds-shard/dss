@@ -46,7 +46,7 @@
     title: meta.title + " — " + meta.doc_kind,
     author: meta.owner,
     keywords: (
-      "game design", "GDD", "notatree-uo", "Rafdonia",
+      "game design", "GDD", "dss", "Rafdonia",
       "RFC-0033", "ECSR", "Flecs", "Ultima Online", "IA legível",
     ),
   )

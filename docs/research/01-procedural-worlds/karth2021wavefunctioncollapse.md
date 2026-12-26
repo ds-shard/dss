@@ -26,7 +26,7 @@ reading: "pass 1 done"
 - Cell choice uses Shannon entropy `H(c) = -sum_p w_p log w_p` over remaining patterns.
 - Observable: contradiction rate per chunk, and pattern histogram distance between output and example.
 
-## Mapping to notatree-uo
+## Mapping to dss
 - Streaming statics placement on top of `uo-data::procgen` biomes: learn adjacency from existing UO maps (towns, forests) and fill chunks consistently at their borders (RFC-0006 A1, RFC-0009).
 - Border consistency across lazily generated blocks is the open problem; seed each block from coordinates like `FractalTerrain` does.
 
