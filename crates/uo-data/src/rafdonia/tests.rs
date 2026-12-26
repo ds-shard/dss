@@ -5,6 +5,7 @@ use std::sync::Arc;
 use uo_types::{Facet, Point3D};
 
 use super::*;
+use crate::atlas::BuildingPiece;
 use crate::client::ClientData;
 use crate::physics::StepOutcome;
 use crate::testdata::{StaticDef, TileDataLayout, tiledata_image};
@@ -66,8 +67,8 @@ fn golden_checksum_pins_cross_platform_output() -> Result<(), DataError> {
     Ok(())
 }
 
-const GOLDEN: u64 = 0xDEAE_950C_2424_B5B8;
-const GOLDEN_LAYOUT: u64 = 0x6346_CC73_8F78_9905;
+const GOLDEN: u64 = 0x0BE7_CFB2_EEE9_D98D;
+const GOLDEN_LAYOUT: u64 = 0x63CB_1BB6_1840_08C1;
 
 /// Blocks covering the inclusive facet rectangle `(west, north, east, south)`.
 fn blocks_under((west, north, east, south): (u16, u16, u16, u16)) -> Vec<BlockPos> {
@@ -450,7 +451,21 @@ fn client_data(terrain: RafdoniaTerrain) -> Result<ClientData, DataError> {
         .extend(palette::BOULDERS.map(|id| StaticDef::simple(id, TileFlags::IMPASSABLE.bits(), 3)));
     statics.extend(palette::HERBS.map(|id| StaticDef::simple(id, 0, 1)));
     statics.extend(palette::RUINS.map(|id| StaticDef::simple(id, solid, 3)));
-    let tiledata = tiledata_image(TileDataLayout::Modern, land_flags, &statics, 0x1900);
+    // In the city, as if everything but a floor and a flower bed stopped people.
+    let known: Vec<u16> = statics.iter().map(|def| def.id).collect();
+    for (id, stops) in terrain.city.static_ids(&terrain.land()) {
+        if !known.contains(&id) {
+            let (flags, height) = match (stops, city_piece(id)) {
+                (_, Some(BuildingPiece::Roof { .. } | BuildingPiece::Floor(_))) => {
+                    (TileFlags::SURFACE.bits(), 0)
+                }
+                (true, _) => (solid, 20),
+                (false, _) => (0, 1),
+            };
+            statics.push(StaticDef::simple(id, flags, height));
+        }
+    }
+    let tiledata = tiledata_image(TileDataLayout::Modern, land_flags, &statics, 0x3000);
     let mut data = ClientData::from_memory(&tiledata, Vec::new())?;
     data.mount(Facet::Felucca, Arc::new(terrain))?;
     Ok(data)

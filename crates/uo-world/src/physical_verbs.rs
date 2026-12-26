@@ -299,7 +299,7 @@ fn clamp_throw_dest(
         }
         // Impassable land or solid unroofed wall has no standable surface.
         let Some(z) = terrain
-            .top_z(facet, x, y)
+            .rest_z(facet, x, y, last_clear.z)
             .map_err(|_| CommandRejection::Failed)?
         else {
             break;

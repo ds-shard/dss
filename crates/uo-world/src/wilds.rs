@@ -53,6 +53,16 @@ static NESTS: LazyLock<Vec<(String, Chamber)>> = LazyLock::new(|| {
         .collect()
 });
 
+/// Every place of the floor's plan: its name, the species that owns it and its middle.
+pub(crate) fn places() -> Vec<(String, Option<String>, (u16, u16))> {
+    let spaces = plan().map(|plan| plan.spaces).unwrap_or_default();
+    let place = |(name, space): (String, _)| {
+        let middle = Chamber::of(&space).middle;
+        (name, space.owner_tag, (middle.x, middle.y))
+    };
+    spaces.into_iter().map(place).collect()
+}
+
 /// The nests of the species the plan calls `owner`.
 pub(crate) fn nests(owner: &str) -> impl ExactSizeIterator<Item = Chamber> {
     let nests = NESTS.iter().filter(|(tag, _)| tag == owner);

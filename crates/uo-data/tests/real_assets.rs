@@ -179,6 +179,15 @@ fn rafdonia_is_walkable_with_the_real_tiledata() -> Result<(), DataError> {
         walked += 1;
     }
     assert!(walked >= 12);
+    // From the street, through the door and round the counter to whoever serves.
+    for building in terrain.buildings() {
+        let Some((x, y)) = building.post else {
+            continue;
+        };
+        let door = Point3D::new(building.door.0, building.door.1, 0);
+        let path = data.find_path(Facet::Felucca, door, Point3D::new(x, y, 0), 4_000)?;
+        assert!(path.is_some(), "{building:?}");
+    }
     // Every deck tile, over water and through the wall alike, has a floor.
     for bridge in terrain.bridges() {
         for y in bridge.north..=bridge.south {

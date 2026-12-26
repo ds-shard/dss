@@ -25,43 +25,43 @@ const PINS: [Pin; 6] = [
     Pin {
         seed: SEED,
         facet: FELUCCA,
-        sample: 0xCD1F_4946_6FA6_557C,
-        whole: 0xBCC4_1B13_D543_1C46,
+        sample: 0x5279_231D_36F3_51B1,
+        whole: 0x4FB5_AFF9_9E3A_8741,
         points: 0xF53B_05BA_FCBC_8191,
     },
     Pin {
         seed: 0,
         facet: FELUCCA,
-        sample: 0x0DE1_E625_43D5_84BA,
-        whole: 0x3675_722F_5963_06F7,
+        sample: 0x9D57_3C60_294F_2B05,
+        whole: 0xE10E_57EE_5D67_D9E3,
         points: 0xBB98_A04E_FC78_0BA7,
     },
     Pin {
         seed: 1,
         facet: FELUCCA,
-        sample: 0x3775_1EA4_9F76_E1C4,
-        whole: 0xDEEC_794C_9C30_119E,
+        sample: 0x2F10_D41D_977E_9A84,
+        whole: 0x973C_0B1A_2251_C148,
         points: 0x2392_7A15_5D82_AE40,
     },
     Pin {
         seed: 42,
         facet: (ISLAND_SIDE, ISLAND_SIDE),
-        sample: 0x8D0B_80E6_13DF_FF0C,
-        whole: 0xADEA_9423_31C5_9F3A,
+        sample: 0x7FCC_2C72_815A_C310,
+        whole: 0xE8A6_0B9D_0B9F_30DE,
         points: 0xCF8D_7702_8FB0_233C,
     },
     Pin {
         seed: 0xDEAD_BEEF,
         facet: FELUCCA,
-        sample: 0xD4DC_6DCA_388D_81CB,
-        whole: 0xAF44_5311_4B4D_E551,
+        sample: 0x58DA_62D9_D159_28C8,
+        whole: 0x64DE_4D64_AE5E_64A3,
         points: 0x2B6E_0B75_D6D1_1AAE,
     },
     Pin {
         seed: u64::MAX,
         facet: FELUCCA,
-        sample: 0xC1BC_CAB6_FDC4_0250,
-        whole: 0x5E25_4D1A_F707_93C0,
+        sample: 0x99B4_5B4D_D36D_2FC2,
+        whole: 0xE3BA_0B6E_A2CD_6A75,
         points: 0x8167_3ADF_7C8E_44EA,
     },
 ];
@@ -167,7 +167,14 @@ pub(super) fn assert_block_matches_its_zones(
             Zone::Shore => &[&palette::SAND],
             Zone::Miasma => &[&palette::ASH],
             Zone::Wild => &[&palette::DIRT, &palette::GRASS, &palette::FOREST],
-            Zone::District(_) if plaza => &[&palette::FLAGSTONE],
+            Zone::District(_) if plaza => &[&palette::FLAGSTONE, &palette::GRASS],
+            Zone::District(_) if terrain.zone(x, y) != Zone::Bridge => &[
+                &palette::COBBLES,
+                &palette::FLAGSTONE,
+                &palette::DIRT,
+                &palette::GRASS,
+                &palette::WATER,
+            ],
             Zone::District(_) | Zone::Wall | Zone::Bridge => &[&palette::COBBLES],
         };
         assert!(
@@ -175,6 +182,11 @@ pub(super) fn assert_block_matches_its_zones(
             "({x}, {y}): {cell:?}"
         );
         let place = ((index % 8) as u8, (index / 8) as u8);
+        if let Zone::District(_) = terrain.zone(x, y) {
+            // What the city stands there is its own tests' to check.
+            while statics.next_if(|item| (item.x, item.y) == place).is_some() {}
+            continue;
+        }
         let item = statics.next_if(|item| (item.x, item.y) == place);
         let id = item.map(|item| item.id);
         let fits = match terrain.zone(x, y) {

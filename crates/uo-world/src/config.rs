@@ -55,6 +55,11 @@ pub struct ShardConfig {
     /// otherwise (`live_map.rs`, RFC-0009 §8). Each then keeps a copy of its maps for this
     /// shard, made the first time it enters. Needs [`Self::terrain`]. `false` by default.
     pub live_map: bool,
+    /// Where the shard keeps its atlas (`atlas.rs`): pictures of the city, the island and the
+    /// Labyrinth's floors and a page that shows them, drawn as it opens and as each cycle digs
+    /// the first floor anew. Needs [`Self::terrain`] and [`Self::rafdonia`]. `None` by default:
+    /// no atlas.
+    pub atlas: Option<PathBuf>,
     /// SQLite world database. When set, the world is loaded from it at boot, autosaved every
     /// [`Self::autosave_interval`] and saved on shutdown.
     pub db_path: Option<PathBuf>,
@@ -149,6 +154,7 @@ impl Default for ShardConfig {
             terrain: None,
             rafdonia: None,
             live_map: false,
+            atlas: None,
             db_path: None,
             autosave_interval: Duration::from_secs(300),
             spawn: (Facet::Felucca, DEFAULT_SPAWN_POS),

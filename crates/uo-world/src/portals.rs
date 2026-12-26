@@ -18,7 +18,7 @@ use crate::floor1::FLOOR1_HOME;
 use crate::rift::{CITADEL, CITADEL_SPREAD};
 use crate::rubble::way_round;
 use crate::state::ShardState;
-use crate::wilds;
+use crate::{atlas, wilds};
 
 /// How far from the landing drawn for it a player arrives (`random_arrival`), in tiles.
 pub(crate) const ARRIVAL_SPREAD: u16 = 8;
@@ -81,6 +81,7 @@ impl ShardState {
             // First of all, as a replay does: whatever follows happens on this cycle's floor.
             if let Some(land) = floor.land {
                 self.lay_floor1(land);
+                atlas::redraw(&self.config, atlas::Part::FirstFloor);
             }
             self.clear_floor1().await;
             self.build_floor1(floor.built);

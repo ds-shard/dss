@@ -16,13 +16,14 @@ use crate::config::{LabyrinthPlaza, ShardConfig};
 use crate::fauna::rafdonia_fauna;
 use crate::items::{ItemPlacement, ItemType};
 use crate::npcs::{NpcRole, NpcSpawn, default_outfit};
+use crate::townsfolk;
 use crate::vendors::Ware;
 
 /// A heal potion, at twice ModernUO's price for a lesser one.
 const HEAL_POTION: (&str, u32) = ("HealPotion", 30);
 
 /// What the armorer sells: item type and price in gold. No shields: they stop no blow yet.
-const ARMOR: [(&str, u32); 10] = [
+pub(crate) const ARMOR: [(&str, u32); 10] = [
     ("RingmailGloves", 93),
     ("RingmailLegs", 90),
     ("RingmailArms", 85),
@@ -36,7 +37,7 @@ const ARMOR: [(&str, u32); 10] = [
 ];
 
 /// What the weaponsmith sells, with the tools of the trades beside the weapons.
-const WEAPONS: [(&str, u32); 16] = [
+pub(crate) const WEAPONS: [(&str, u32); 16] = [
     ("Dagger", 21),
     ("Katana", 33),
     ("Longsword", 55),
@@ -56,7 +57,7 @@ const WEAPONS: [(&str, u32); 16] = [
 ];
 
 /// What the apothecary sells, with the alchemist's tool beside the potions.
-const SUPPLIES: [(&str, u32); 7] = [
+pub(crate) const SUPPLIES: [(&str, u32); 7] = [
     (crate::uses::BANDAGE_TYPE, 5),
     HEAL_POTION,
     ("RefreshPotion", 15),
@@ -68,8 +69,8 @@ const SUPPLIES: [(&str, u32); 7] = [
 
 /// Units of each ware after a restock, as ModernUO's shops mostly have, and of the supplies,
 /// which an explorer buys by the dozen.
-const STOCK: u16 = 20;
-const SUPPLY_STOCK: u16 = 200;
+pub(crate) const STOCK: u16 = 20;
+pub(crate) const SUPPLY_STOCK: u16 = 200;
 
 /// Someone who keeps a post on the plaza: key (RFC-0053), name, role, offset of the post from the plaza's
 /// middle, wares and their stock.
@@ -170,10 +171,22 @@ const WORKSHOP: [(&str, &str, u16, (i16, i16)); 2] = [
     ("TownForge", "forge", 0x0FB1, (6, -3)),
 ];
 
+/// What a shop sells: item types and prices, `stock` of each.
+pub(crate) fn wares(sold: &[(&str, u32)], stock: u16) -> Vec<Ware> {
+    sold.iter()
+        .map(|&(item_type, price)| Ware {
+            item_type: item_type.to_string(),
+            price,
+            stock,
+        })
+        .collect()
+}
+
 /// Plays the plaza of Rafdonia, with its middle at `plaza` on facet 0: characters are explorers,
 /// the Labyrinth's Blue and Red portals stand three tiles west and east, the townsfolk keep
-/// their posts north and south, the town's anvil and forge stand, and herds to tame graze in the
-/// wild ring when the island is grown ([`ShardConfig::rafdonia`]). A few of the townsfolk think,
+/// their posts north and south, and the town's anvil and forge stand. When the island is grown
+/// ([`ShardConfig::rafdonia`]), the city's shops and public buildings are kept too
+/// (`townsfolk.rs`) and herds to tame graze in the wild ring. A few of the townsfolk think,
 /// unless the config says who does ([`ShardConfig::minds`]).
 pub fn play_rafdonia_plaza(config: &mut ShardConfig, plaza: Point3D) {
     let facet = Facet::Felucca;
@@ -193,7 +206,7 @@ pub fn play_rafdonia_plaza(config: &mut ShardConfig, plaza: Point3D) {
         blue_at: at((-3, 0)),
         red_at: at((3, 0)),
     });
-    for (key, name, role, post, wares, stock) in RESIDENTS {
+    for (key, name, role, post, sold, stock) in RESIDENTS {
         config.npcs.push(NpcSpawn {
             name: name.to_string(),
             key: RuleKey::of(key),
@@ -204,14 +217,7 @@ pub fn play_rafdonia_plaza(config: &mut ShardConfig, plaza: Point3D) {
             home: at(post),
             range: 0,
             outfit: default_outfit(0x0190),
-            sells: wares
-                .iter()
-                .map(|&(item_type, price)| Ware {
-                    item_type: item_type.to_string(),
-                    price,
-                    stock,
-                })
-                .collect(),
+            sells: wares(sold, stock),
             buys: Vec::new(),
         });
     }
@@ -232,5 +238,8 @@ pub fn play_rafdonia_plaza(config: &mut ShardConfig, plaza: Point3D) {
             amount: 1,
             hue: None,
         });
+    }
+    if let Some(island) = config.rafdonia.clone() {
+        townsfolk::open_the_city(config, &island);
     }
 }
