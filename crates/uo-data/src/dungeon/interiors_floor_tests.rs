@@ -2,7 +2,6 @@
 //! it can be walked, and no two cycles look alike.
 
 use super::*;
-use crate::dungeon::interiors::stops;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -11,7 +10,8 @@ fn floor1() -> Result<DungeonManifest, ManifestError> {
     DungeonManifest::from_toml(plan)
 }
 
-/// A dug floor as a client gets it: how high each tile is that something can stand on.
+/// A dug floor as a client gets it: how high each tile is that something can stand on,
+/// if all that lies about stopped people.
 struct Dug {
     width: usize,
     heights: Vec<Option<i8>>,
@@ -32,9 +32,7 @@ impl Dug {
                     heights[index(at % side, at / side)] = (!closed).then_some(cell.z);
                 }
                 for thing in dungeon.static_block(pos)? {
-                    if stops(thing.id) {
-                        heights[index(usize::from(thing.x), usize::from(thing.y))] = None;
-                    }
+                    heights[index(usize::from(thing.x), usize::from(thing.y))] = None;
                 }
             }
         }

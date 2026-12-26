@@ -4,8 +4,9 @@
 //!
 //! A form only says which tiles are rock. Whatever it says, a way is then cut from every tunnel's
 //! mouth to the middle, the middle and the places a portal may stand on are cleared, and what no
-//! way leads to is filled in: so every tile of floor is one walk from any other. Things that stop
-//! people are put down one by one with clear floor all round, which never cuts a way.
+//! way leads to is filled in: so every tile of floor is one walk from any other. What lies about is
+//! put down one by one with clear floor all round, which never cuts a way, whatever a client's
+//! files let people walk over.
 
 use std::sync::OnceLock;
 
@@ -86,33 +87,17 @@ impl Stamp {
         }
     }
 
-    /// What lies about: how many in a thousand tiles, whether it stops people, and its looks.
-    const fn litter(self) -> &'static [(u64, bool, &'static [u16])] {
+    /// What lies about: how many in a thousand tiles, and its looks.
+    const fn litter(self) -> &'static [(u64, &'static [u16])] {
         match self {
-            Self::Landing => &[
-                (7, true, &STALAGMITES),
-                (9, false, &MUSHROOMS),
-                (3, false, &FERNS),
-            ],
-            Self::Warren => &[
-                (5, true, &CAMP),
-                (6, false, &BONES),
-                (4, true, &STALAGMITES),
-            ],
-            Self::Gallery => &[(26, true, &CRYSTALS), (4, true, &STALAGMITES)],
-            Self::Lake => &[
-                (9, true, &CRYSTALS),
-                (5, true, &STALAGMITES),
-                (6, false, &FERNS),
-            ],
-            Self::Hollow => &[
-                (24, false, &MUSHROOMS),
-                (5, true, &WORKSHOP),
-                (4, true, &STALAGMITES),
-            ],
-            Self::Crypt => &[(9, true, &GRAVES), (12, false, &BONES), (3, false, &WEBS)],
-            Self::Den => &[(10, true, &STALAGMITES), (8, false, &BONES)],
-            Self::Hall => &[(3, true, &BRAZIERS), (3, true, &STATUES)],
+            Self::Landing => &[(7, &STALAGMITES), (9, &MUSHROOMS), (3, &FERNS)],
+            Self::Warren => &[(5, &CAMP), (6, &BONES), (4, &STALAGMITES)],
+            Self::Gallery => &[(26, &CRYSTALS), (4, &STALAGMITES)],
+            Self::Lake => &[(9, &CRYSTALS), (5, &STALAGMITES), (6, &FERNS)],
+            Self::Hollow => &[(24, &MUSHROOMS), (5, &WORKSHOP), (4, &STALAGMITES)],
+            Self::Crypt => &[(9, &GRAVES), (12, &BONES), (3, &WEBS)],
+            Self::Den => &[(10, &STALAGMITES), (8, &BONES)],
+            Self::Hall => &[(3, &BRAZIERS), (3, &STATUES)],
         }
     }
 }
@@ -768,7 +753,7 @@ impl<'a> Sketch<'a> {
     /// What lies about, in the order of the tiles.
     fn litter(&self) -> Vec<(u32, u16)> {
         let middle = self.middle();
-        let mut solid = vec![false; self.cells.len()];
+        let mut taken = vec![false; self.cells.len()];
         let mut things = Vec::new();
         for tile in self.tiles() {
             let (x, y) = tile;
@@ -778,12 +763,12 @@ impl<'a> Sketch<'a> {
             }
             let roll = hash(self.of.seed, SALT_LITTER, x as u64, y as u64);
             let mut drawn = roll % 1000;
-            let found = self.of.stamp.litter().iter().find(|&&(permille, ..)| {
+            let found = self.of.stamp.litter().iter().find(|&&(permille, _)| {
                 let hit = drawn < permille;
                 drawn = drawn.saturating_sub(permille);
                 hit
             });
-            let Some(&(_, stops, looks)) = found else {
+            let Some(&(_, looks)) = found else {
                 continue;
             };
             let clear = |(px, py): Tile, by: i32| (x - px).abs() <= by && (y - py).abs() <= by;
@@ -792,44 +777,23 @@ impl<'a> Sketch<'a> {
             if by_a_portal || clear(middle, PORTAL_CLEARING) {
                 continue;
             }
-            if stops {
-                let near = (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (x + dx, y + dy)));
-                let apart = near.into_iter().all(|tile| {
-                    self.has(tile) && {
-                        let at = self.at(tile);
-                        !solid[at] && matches!(self.cells[at], Cell::Floor | Cell::Patch)
-                    }
-                });
-                let in_the_way =
-                    clear(middle, CLEARING) || self.of.mouths.iter().any(|&it| clear(it, WAY + 1));
-                if !apart || in_the_way {
-                    continue;
+            let near = (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (x + dx, y + dy)));
+            let apart = near.into_iter().all(|tile| {
+                self.has(tile) && {
+                    let at = self.at(tile);
+                    !taken[at] && matches!(self.cells[at], Cell::Floor | Cell::Patch)
                 }
-                solid[at] = true;
+            });
+            let by_a_mouth = self.of.mouths.iter().any(|&it| clear(it, WAY + 1));
+            if !apart || by_a_mouth {
+                continue;
             }
+            taken[at] = true;
             let look = (roll >> 32) % looks.len() as u64;
             things.push((at as u32, looks[look as usize]));
         }
         things
     }
-}
-
-/// Whether what looks like `id` stops people, wherever it lies.
-#[cfg(test)]
-pub(super) fn stops(id: u16) -> bool {
-    [
-        Stamp::Landing,
-        Stamp::Warren,
-        Stamp::Gallery,
-        Stamp::Lake,
-        Stamp::Hollow,
-        Stamp::Crypt,
-        Stamp::Den,
-        Stamp::Hall,
-    ]
-    .iter()
-    .flat_map(|stamp| stamp.litter())
-    .any(|&(_, solid, looks)| solid && looks.contains(&id))
 }
 
 #[cfg(test)]
@@ -864,8 +828,8 @@ mod tests {
             .iter()
             .map(|cell| matches!(cell, Cell::Floor | Cell::Patch))
             .collect();
-        for &(tile, id) in &drawn.things {
-            floor[tile as usize] &= !stops(id);
+        for &(tile, _) in &drawn.things {
+            floor[tile as usize] = false;
         }
         floor
     }
