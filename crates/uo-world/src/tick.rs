@@ -360,6 +360,7 @@ pub(crate) async fn run_shard_loop(
     let commands_tx = net_handle.commands_tx.clone();
     let mut state = ShardState::new(config, local_addr, advertise_ip, commands_tx, persistence);
     state.log_out_characters();
+    state.give_rule_keys();
     state.seed_characters(seeds);
     let mut deadline = Instant::now() + tick_interval;
 

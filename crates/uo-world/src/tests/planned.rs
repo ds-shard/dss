@@ -29,6 +29,7 @@ async fn planned_wakes_and_portal_ticks_are_logged_and_replay() -> Result<(), St
         &mut state,
         GameCommand::SpawnCreature {
             name: "Ann".to_string(),
+            key: None,
             body: 0x0190,
             hue: 0,
             facet: Facet::Felucca,

@@ -206,6 +206,7 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
         };
     }
     owned!(Name);
+    owned!(RuleKey);
     owned!(Position);
     owned!(Facing);
     owned!(Body);
@@ -274,6 +275,9 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
     for component in components {
         match component.clone() {
             SnapshotComponent::Name(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::RuleKey(c) => {
                 view.set(c);
             }
             SnapshotComponent::Position(c) => {

@@ -106,6 +106,7 @@ async fn a_newcomer_is_told_where_to_go_and_whom_to_ask() -> Result<(), String> 
     ] {
         state.config.npcs.push(NpcSpawn {
             name: name.to_string(),
+            key: key_of(name),
             role: Some(role),
             body: 0x0190,
             hue: 0,

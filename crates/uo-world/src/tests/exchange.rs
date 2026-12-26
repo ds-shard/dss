@@ -7,7 +7,6 @@ use uo_ecsr::{ExplorerProgress, MagicStone, SnapshotComponent};
 use super::*;
 use crate::alchemy::{
     self, ALCHEMY_RECIPES, AlchemyKind, MAGIC_WATER_GRAPHIC, MIASMA_ANTIDOTE_DURATION_TICKS,
-    MIASMA_ANTIDOTE_GRAPHIC,
 };
 use crate::exchange::{self, EXCHANGE_RANGE};
 use crate::metal_tiers::{self, ALL_METAL_TIERS, MetalTier};
@@ -19,6 +18,7 @@ use crate::{smelting, weight};
 fn broker_npc(facet: Facet, home: Point3D) -> NpcSpawn {
     NpcSpawn {
         name: "Bram the exchange broker".to_string(),
+        key: RuleKey::of("bram_the_exchange_broker"),
         role: Some(NpcRole::ExchangeBroker),
         body: 0x0190,
         hue: 0x83EA,
@@ -293,18 +293,15 @@ async fn magic_water_caps_soul_power_and_antidote_shields_miasma_until_expiry() 
     // Pure recipe & soul power clamping checks.
     assert_eq!(ALCHEMY_RECIPES.len(), 2);
     assert_eq!(
-        alchemy::alchemy_of(MAGIC_WATER_GRAPHIC, "Magic Water"),
+        alchemy::alchemy_of("MagicWater"),
         Some(AlchemyKind::MagicWater)
     );
     assert_eq!(
-        alchemy::alchemy_of(MIASMA_ANTIDOTE_GRAPHIC, "miasma antidote"),
+        alchemy::alchemy_of("MiasmaAntidote"),
         Some(AlchemyKind::MiasmaAntidote)
     );
-    assert_eq!(
-        alchemy::alchemy_of(MAGIC_WATER_GRAPHIC, "blue bottle"),
-        None
-    );
-    assert_eq!(alchemy::alchemy_of(0x0F0C, "heal potion"), None);
+    assert_eq!(alchemy::alchemy_of("BlueBottle"), None);
+    assert_eq!(alchemy::alchemy_of("HealPotion"), None);
 
     let (width, height) = Facet::Felucca.dimensions();
     let island = Arc::new(RafdoniaTerrain::new(0x5EED, width, height).map_err(|e| e.to_string())?);

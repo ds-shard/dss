@@ -56,6 +56,7 @@ mod rescue;
 mod restarts;
 mod rift;
 mod rubble;
+mod rule_keys;
 mod senses;
 mod session;
 mod skills_ext;
@@ -114,7 +115,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use uo_crypto::huffman::HuffmanDecoder;
 use uo_data::FacetImages;
-use uo_ecsr::{PlayerCharacter, SnapshotComponent, Temper};
+use uo_ecsr::{PlayerCharacter, RuleKey, SnapshotComponent, Temper};
 use uo_protocol::{
     ContainedItem, PartyRequest, TradeAction, decode_server_packet, encode_client_packet,
 };
@@ -1095,10 +1096,16 @@ fn bare_land(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, String>
     crate::stand_in::tiles(worn, piles).map_err(|e| e.to_string())
 }
 
+/// The rule key a test gives something it calls `name`: `ghoul` for "a ghoul".
+fn key_of(name: &str) -> RuleKey {
+    RuleKey::new(&crate::rule_keys::suggested(name)).unwrap_or_else(|| RuleKey::of("nobody"))
+}
+
 /// A guarded town, with the birth tile of flat ground in it.
 fn town() -> GuardedArea {
     GuardedArea {
         name: "The town".to_string(),
+        key: RuleKey::of("town"),
         facet: Facet::Felucca,
         x1: 1385,
         y1: 1498,

@@ -234,6 +234,7 @@ async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
             let home = near(rng);
             GameCommand::SpawnCreature {
                 name: "a rabbit".to_string(),
+                key: Some(uo_ecsr::RuleKey::of("rabbit")),
                 body: 0x00CD,
                 hue: 0,
                 facet: Facet::Felucca,

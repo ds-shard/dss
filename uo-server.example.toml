@@ -80,6 +80,11 @@ port = 2593
 # What follows adds to what the island has of its own: its townsfolk, its herds and the creatures
 # of the Labyrinth. Take the "#: " off the lines of a table to use it. The places are by the plaza
 # of the default island, which has its middle at (3579, 2060).
+#
+# Every [[creatures]], [[npcs]] and [[guarded]] table needs a `key`: what the shard and the saved
+# world know it by (RFC-0053), 1 to 64 lowercase letters, digits or underscores. `name` is text
+# for players and may change at any time; a `key` in use never does, or the shard takes the entry
+# for a new one. Two tables may share a key, for more of the same, but not on the same tile.
 
 # Creatures the shard plays by itself (RFC-0019). Each [[creatures]] table keeps `count` of
 # one kind alive within `range` tiles of its home (x, y on map `facet`, 0 = the island). They
@@ -98,6 +103,7 @@ port = 2593
 # RFC-0046), in points; a classic skill's name also works, for the catalog skill it stands for.
 # A rule with none of them makes a creature with 100 hits and no skills.
 #: [[creatures]]
+#: key = "rabbit"
 #: name = "a rabbit"
 #: body = 205
 #: x = 3584
@@ -114,6 +120,7 @@ port = 2593
 #: skills = { briga = 7.5, tatica_combate = 7.5 }
 
 #: [[creatures]]
+#: key = "cat"
 #: name = "a cat"
 #: body = 201
 #: x = 3574
@@ -130,6 +137,7 @@ port = 2593
 
 # Dangerous ones, 60 tiles away.
 #: [[creatures]]
+#: key = "skeleton"
 #: name = "a skeleton"
 #: body = 50
 #: x = 3639
@@ -149,6 +157,7 @@ port = 2593
 # `poison` (RFC-0029): half the blows that land poison the one struck, at "lesser", "regular",
 # "greater", "deadly" or "lethal" strength.
 #: [[creatures]]
+#: key = "giant_spider"
 #: name = "a giant spider"
 #: body = 28
 #: x = 3639
@@ -170,6 +179,7 @@ port = 2593
 # every criminal (fresh crime) and murderer nearby, which kills it with one blow. `x2` and `y2`
 # are excluded; `facet` defaults to 0. There is none unless a table makes one.
 #: [[guarded]]
+#: key = "plaza"
 #: name = "The Dimensional Plaza"
 #: x1 = 3555
 #: y1 = 2036
@@ -234,6 +244,7 @@ port = 2593
 # "repair" (worn metal gear, for magic stones) and "stablemaster" to "stable" (a pet, for magic
 # stones) and "claim", from anyone. "guild_officer" takes sealed evidence of a crime, as guards do.
 #: [[npcs]]
+#: key = "banker"
 #: name = "Ada"
 #: role = "banker"
 #: body = 0x0191
@@ -243,6 +254,7 @@ port = 2593
 #: range = 1
 
 #: [[npcs]]
+#: key = "provisioner"
 #: name = "Bram"
 #: role = "vendor"
 #: title = "the provisioner"
@@ -275,6 +287,7 @@ port = 2593
 #: price = 1
 
 #: [[npcs]]
+#: key = "healer"
 #: name = "Hana"
 #: role = "healer"
 #: body = 0x0191

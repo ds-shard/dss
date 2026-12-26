@@ -1167,6 +1167,7 @@ async fn a_character_with_no_ground_under_it_comes_in_where_characters_are_born(
         ] {
             let horse = GameCommand::SpawnCreature {
                 name: "Dusk".to_string(),
+                key: None,
                 body: 0x00C8,
                 hue: 0,
                 facet: Facet::Felucca,

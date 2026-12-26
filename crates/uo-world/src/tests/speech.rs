@@ -75,6 +75,7 @@ async fn a_cry_for_the_guards_needs_no_breath() -> Result<(), String> {
     let beside = Point3D::new(law::PLAZA.x + 1, law::PLAZA.y, law::PLAZA.z);
     let wolf = GameCommand::SpawnCreature {
         name: "a wolf".to_string(),
+        key: Some(RuleKey::of("wolf")),
         body: 0x00E1,
         hue: 0,
         facet: Facet::Felucca,

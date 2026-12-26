@@ -1,7 +1,7 @@
 # RFC-0019: Creatures That Spawn and Wander
 
 - **Status:** Accepted (2026-12-12)
-- **Amended by:** [RFC-0020](0020-reflexes.md) §1 and §5 (a creature's `temper`, which a rule counts by; aggressive creatures in the default rules), [RFC-0023](0023-combat-and-death.md) §8 and §11 (loot; hits, stats, damage and skills from the rule), [RFC-0029](0029-poison-and-paralysis.md) §6 (a rule's poison), [RFC-0032](0032-taming-pets-and-mounts.md) §1 and §4 (a creature with a master is not counted by its rule; horses in the default rules), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §5 (§3: a Labyrinth floor's creatures rise only as a cycle starts)
+- **Amended by:** [RFC-0020](0020-reflexes.md) §1 and §5 (a creature's `temper`, which a rule counts by; aggressive creatures in the default rules), [RFC-0023](0023-combat-and-death.md) §8 and §11 (loot; hits, stats, damage and skills from the rule), [RFC-0029](0029-poison-and-paralysis.md) §6 (a rule's poison), [RFC-0032](0032-taming-pets-and-mounts.md) §1 and §4 (a creature with a master is not counted by its rule; horses in the default rules), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §5 (§3: a Labyrinth floor's creatures rise only as a cycle starts), [RFC-0053](0053-a-name-is-only-text.md) §3 (§3: a rule counts by key, facet and home tile)
 - **Owner:** `uo-world` (spawn rules, wander planner, announcing moves), `uo-ecsr` (`Creature`, `SpawnCreature`), `uo-db` (storage, `CommandKind` 109), `uo-server` (`[[creatures]]`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), the A* of `uo-data` (`ClientData::find_path`)
 
@@ -28,6 +28,8 @@ Until now every mobile in the world was a player's: a guest that lives as long a
 > Amended by [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §5: on a Labyrinth floor the spawner tops nothing up; its creatures rise only as a cycle starts.
 
 > Amended: a rule counts its creatures by home tile, temper, facet, name and body ([RFC-0020](0020-reflexes.md) §1) and leaves out a creature with a master ([RFC-0032](0032-taming-pets-and-mounts.md) §1). A rule may also hold loot and stats ([RFC-0023](0023-combat-and-death.md) §8 and §11) and a poison ([RFC-0029](0029-poison-and-paralysis.md) §6). The default rules have grown with those RFCs.
+
+> Amended by [RFC-0053](0053-a-name-is-only-text.md) §3: a rule counts the creatures with its key, facet and home tile. The name, the body and the temper no longer tell whose they are.
 
 ### 4. Wandering
 

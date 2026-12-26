@@ -15,8 +15,8 @@
 //! the pool is already full.
 //!
 //! Cure and poison potions (RFC-0029, `BaseCurePotion.cs`, `BasePoisonPotion.cs`) share one
-//! graphic per kind across strengths, so the strength goes by the first word of the item's
-//! name, as the client shows it: "lesser", "greater", "deadly", or none for the regular one. A
+//! graphic per kind across strengths, so the strength goes by the item's type, which starts as
+//! ModernUO's classes do: `Lesser`, `Greater`, `Deadly`, or none for the regular one (RFC-0053). A
 //! poison potion poisons whoever drinks it; a cure potion cures the poison by a chance that
 //! falls with the poison's level and rises with the potion's strength.
 
@@ -56,29 +56,24 @@ pub(crate) enum Potion {
     Poison(u8),
 }
 
-/// Which potion a bottle of `graphic` named `name` is, if it is one that can be drunk here.
-pub(crate) fn potion_of(graphic: u16, name: &str) -> Option<Potion> {
+/// Which potion a bottle of `graphic` and type `item_type` is, if it is one that can be drunk here.
+pub(crate) fn potion_of(graphic: u16, item_type: &str) -> Option<Potion> {
     match graphic {
         0x0F0C => Some(Potion::Heal),
         0x0F0B => Some(Potion::Refresh),
-        0x0F07 => Some(Potion::Cure(grade(name).min(2))),
-        0x0F0A => Some(Potion::Poison(grade(name))),
+        0x0F07 => Some(Potion::Cure(grade(item_type).min(2))),
+        0x0F0A => Some(Potion::Poison(grade(item_type))),
         _ => None,
     }
 }
 
-/// The strength a potion's name gives it: 0 lesser, 1 regular, 2 greater, 3 deadly.
-fn grade(name: &str) -> u8 {
-    let first = name.split_whitespace().next().unwrap_or_default();
-    if first.eq_ignore_ascii_case("lesser") {
-        0
-    } else if first.eq_ignore_ascii_case("greater") {
-        2
-    } else if first.eq_ignore_ascii_case("deadly") {
-        3
-    } else {
-        1
-    }
+/// The strength a potion's type gives it: 0 lesser, 1 regular, 2 greater, 3 deadly.
+fn grade(item_type: &str) -> u8 {
+    const GRADES: [(&str, u8); 3] = [("Lesser", 0), ("Greater", 2), ("Deadly", 3)];
+    let mut grades = GRADES.into_iter();
+    grades
+        .find(|(start, _)| item_type.starts_with(start))
+        .map_or(1, |(_, grade)| grade)
 }
 
 /// The chance, in percent, that a cure potion of `strength` cures poison `level` (ModernUO's
@@ -176,23 +171,20 @@ mod tests {
         assert_eq!(food_fill(0x09D0), Some(1), "an apple");
         assert_eq!(food_fill(0x09BB), Some(20), "a roast pig");
         assert_eq!(food_fill(0x0E21), None, "bandages are no food");
-        assert_eq!(potion_of(0x0F0C, "heal potion"), Some(Potion::Heal));
-        assert_eq!(potion_of(0x0F0B, "refresh potion"), Some(Potion::Refresh));
+        assert_eq!(potion_of(0x0F0C, "HealPotion"), Some(Potion::Heal));
+        assert_eq!(potion_of(0x0F0B, "RefreshPotion"), Some(Potion::Refresh));
+        assert_eq!(potion_of(0x0F07, "LesserCurePotion"), Some(Potion::Cure(0)));
+        assert_eq!(potion_of(0x0F07, "CurePotion"), Some(Potion::Cure(1)));
         assert_eq!(
-            potion_of(0x0F07, "Lesser Cure Potion"),
-            Some(Potion::Cure(0))
-        );
-        assert_eq!(potion_of(0x0F07, "cure potion"), Some(Potion::Cure(1)));
-        assert_eq!(
-            potion_of(0x0F07, "greater cure potion"),
+            potion_of(0x0F07, "GreaterCurePotion"),
             Some(Potion::Cure(2))
         );
         assert_eq!(
-            potion_of(0x0F0A, "deadly poison potion"),
+            potion_of(0x0F0A, "DeadlyPoisonPotion"),
             Some(Potion::Poison(3))
         );
         assert_eq!(potion_of(0x0F0A, ""), Some(Potion::Poison(1)));
-        assert_eq!(potion_of(0x0F08, "agility potion"), None);
+        assert_eq!(potion_of(0x0F08, "AgilityPotion"), None);
     }
 
     #[test]

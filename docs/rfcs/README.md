@@ -70,3 +70,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0050](0050-measuring-collective-emergence.md) | Medir se um Coletivo Age como Um (pt-BR) | Proposed |
 | [0051](0051-threat-and-how-creatures-fight.md) | Ameaça e Como as Criaturas Lutam (pt-BR) | Proposed |
 | [0052](0052-one-request-one-rule.md) | Um Pedido, Uma Regra: Fala, Menu e Janela (pt-BR) | Proposed |
+| [0053](0053-a-name-is-only-text.md) | A Name Is Only Text | Proposed |

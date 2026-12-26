@@ -11,8 +11,8 @@ use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
     Body, CharacterLook, ClaimRecord, CommandRejection, Creature, CreatureStats, DropTarget,
-    EcsrWorld, GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Temper, Vitals,
-    Weight, WornLook,
+    EcsrWorld, GameCommand, Hue, MindAction, Name, RuleKey, Skills, SnapshotComponent, Temper,
+    Vitals, Weight, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, skill_ids};
 
@@ -245,6 +245,7 @@ pub(crate) fn execute(
             .map_err(|err| failed(command, &err)),
         GameCommand::SpawnCreature {
             name,
+            key,
             body,
             hue,
             facet,
@@ -271,6 +272,7 @@ pub(crate) fn execute(
             if let Err(err) = world
                 .set_body(mobile, *body, *hue)
                 .and_then(|()| world.set_creature(mobile, creature))
+                .and_then(|()| set_rule_key(world, mobile, key.as_ref()))
                 .and_then(|()| match stats {
                     Some(stats) => make_creature(world, mobile, stats),
                     None => Ok(()),
@@ -283,6 +285,7 @@ pub(crate) fn execute(
         }
         GameCommand::SpawnNpc {
             name,
+            key,
             body,
             hue,
             facet,
@@ -307,6 +310,7 @@ pub(crate) fn execute(
             let dressed = world
                 .set_body(mobile, *body, *hue)
                 .and_then(|()| world.set_creature(mobile, creature))
+                .and_then(|()| set_rule_key(world, mobile, key.as_ref()))
                 .and_then(|()| world.set_notoriety(mobile, Notoriety::Invulnerable))
                 .and_then(|()| {
                     outfit.iter().try_for_each(|worn| {
@@ -409,6 +413,10 @@ pub(crate) fn execute(
             .map_err(|err| failed(command, &err)),
         GameCommand::SetWarMode { mobile, war_mode } => world
             .set_war_mode(*mobile, *war_mode)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SetRuleKey { entity, key } => world
+            .set_rule_key(*entity, key.clone())
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::SetBodyScale { mobile, scale_pct } => world
@@ -1333,6 +1341,15 @@ fn dress(
         )?;
     }
     Ok(())
+}
+
+/// Tells the rules by what to know `mobile`, just made, if by anything.
+fn set_rule_key(
+    world: &mut EcsrWorld,
+    mobile: Serial,
+    key: Option<&RuleKey>,
+) -> Result<(), uo_ecsr::EcsrError> {
+    key.map_or(Ok(()), |key| world.set_rule_key(mobile, key.clone()))
 }
 
 /// Gives an existing character an item worn on `layer`, unless something is
