@@ -851,7 +851,7 @@ fn derivation_hash_tracks_manifest_seed_and_echo_deterministically()
     let d_echo_mortality = synthesize(&manifest_a, 777, &echo_mortality)?;
     let d_echo_override = synthesize(&manifest_a, 777, &echo_override)?;
 
-    assert_eq!(SYNTH_SCHEMA_VERSION, 5);
+    assert_eq!(SYNTH_SCHEMA_VERSION, 6);
     assert_eq!(d1.derivation_hash(), d2.derivation_hash());
     assert_ne!(d1.derivation_hash(), d_manifest.derivation_hash());
     assert_ne!(d1.derivation_hash(), d_seed.derivation_hash());

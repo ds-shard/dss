@@ -208,7 +208,7 @@ fn every_opening_is_walkable_when_rooms_lie_six_apart() -> TestResult {
 #[test]
 fn the_five_rooms_are_generated_as_before() -> TestResult {
     let manifest = DungeonManifest::from_toml(FIVE_ROOMS_TOML)?;
-    assert_eq!(floor_digest(&manifest)?, 0xfb7a_b438_c30d_3bbd);
+    assert_eq!(floor_digest(&manifest)?, 0x3aec_19c2_3e24_0830);
     Ok(())
 }
 

@@ -3,11 +3,12 @@
 //! puts it; its walls, its rooms, its water and what lies about are new each cycle.
 //!
 //! A form only says which tiles are rock. Whatever it says, a way is then cut from every tunnel's
-//! mouth to the middle, the middle and the places a portal may stand on are cleared, and what no
+//! mouth that needs one, the middle and the places a portal may stand on are cleared, and what no
 //! way leads to is filled in: so every tile of floor is one walk from any other. What lies about is
 //! put down one by one with clear floor all round, which never cuts a way, whatever a client's
 //! files let people walk over.
 
+use std::collections::VecDeque;
 use std::sync::OnceLock;
 
 use super::synth::palette;
@@ -24,6 +25,9 @@ const CLEARING: i32 = 12;
 const PORTAL_CLEARING: i32 = 4;
 /// Half the width of the way from a tunnel to the middle.
 const WAY: i32 = 2;
+/// How much longer than the straight walk the one from a tunnel to the middle may be: three times
+/// for every two.
+const LONGEST: (i32, i32) = (3, 2);
 
 const SALT_FORM: u64 = 0x6A09_E667_F3BC_C908;
 const SALT_NOISE: u64 = 0xBB67_AE85_84CA_A73B;
@@ -408,19 +412,47 @@ impl<'a> Sketch<'a> {
         }
     }
 
-    /// The ways that must be there whatever the form left.
+    /// The ways that must be there whatever the form left. Where the form leads to the middle by
+    /// itself nothing is cut: a way straight through would make every chamber the same walk.
     fn cut_ways(&mut self) {
         let middle = self.middle();
-        for mouth in self.of.mouths.clone() {
-            self.way(mouth, middle, WAY);
-        }
         self.disc(middle, CLEARING, Cell::Floor);
+        for mouth in self.of.mouths.clone() {
+            self.disc(mouth, WAY + 1, Cell::Floor);
+            self.join(mouth);
+        }
         for portal in self.of.portals.clone() {
             self.disc(portal, PORTAL_CLEARING, Cell::Floor);
-            // Only where the form left no way to it.
-            if !self.reached()[self.at(portal)] {
-                self.way(portal, middle, WAY);
+            self.join(portal);
+        }
+    }
+
+    /// Sees to it that `tile` leads to the middle, and by no more than [`LONGEST`] times the
+    /// straight walk: a cycle must not make the floor much longer to cross (RFC-0045 §1).
+    fn join(&mut self, tile: Tile) {
+        let middle = self.middle();
+        let steps = self.steps();
+        let straight = (tile.0 - middle.0).abs() + (tile.1 - middle.1).abs();
+        match steps[self.at(tile)] {
+            Some(walked) if walked * LONGEST.1 <= straight * LONGEST.0 => {}
+            Some(_) => self.way(tile, middle, WAY),
+            None => {
+                let away = |(x, y): Tile| (x - tile.0).abs().max((y - tile.1).abs());
+                let near = self
+                    .tiles()
+                    .filter(|&it| steps[self.at(it)].is_some() && self.depth(it) > WAY)
+                    .min_by_key(|&(x, y)| (away((x, y)), y, x));
+                self.way(tile, near.unwrap_or(middle), WAY);
+                self.shorten(tile, middle, straight);
             }
+        }
+    }
+
+    /// Cuts straight through where the way from `tile` is still too long.
+    fn shorten(&mut self, tile: Tile, middle: Tile, straight: i32) {
+        let walked = self.steps()[self.at(tile)];
+        if walked.is_none_or(|walked| walked * LONGEST.1 > straight * LONGEST.0) {
+            self.way(tile, middle, WAY);
         }
     }
 
@@ -525,12 +557,12 @@ impl<'a> Sketch<'a> {
                 let room = |c: i32, r: i32| middles[(r * columns + c) as usize];
                 let here = room(column, row);
                 let open = self.roll(100);
-                // Each room opens east or south, and many of them both ways.
-                if column + 1 < columns && (open < 75 || row + 1 == rows) {
+                // Each room opens east or south, and one in seven both ways: one goes round.
+                if column + 1 < columns && (open < 57 || row + 1 == rows) {
                     let half = self.range(1, 2);
                     self.way(here, room(column + 1, row), half);
                 }
-                if row + 1 < rows && (open >= 35 || column + 1 == columns) {
+                if row + 1 < rows && (open >= 43 || column + 1 == columns) {
                     let half = self.range(1, 2);
                     self.way(here, room(column, row + 1), half);
                 }
@@ -639,7 +671,12 @@ impl<'a> Sketch<'a> {
                 } else {
                     ((x0 + at, y0 + cut - 4), (x0 + at, y0 + cut + gap + 3))
                 });
-                at += self.range(11, 24);
+                // Walls inside a block have one doorway, seldom two.
+                at += if depth < 4 {
+                    self.range(16, 34)
+                } else {
+                    self.range(24, 60)
+                };
             }
         }
         for (from, to) in doors {
@@ -695,31 +732,32 @@ impl<'a> Sketch<'a> {
         }
     }
 
-    /// The tiles the middle leads to.
-    fn reached(&self) -> Vec<bool> {
+    /// How many steps north, east, south and west each tile of floor is from the middle; `None`
+    /// where it leads to none.
+    fn steps(&self) -> Vec<Option<i32>> {
         let middle = self.middle();
-        let mut reached = vec![false; self.cells.len()];
-        let mut next = vec![middle];
-        reached[self.at(middle)] = true;
-        while let Some((x, y)) = next.pop() {
+        let mut steps = vec![None; self.cells.len()];
+        let mut queue = VecDeque::from([(middle, 0)]);
+        steps[self.at(middle)] = Some(0);
+        while let Some(((x, y), walked)) = queue.pop_front() {
             for tile in [(x, y - 1), (x + 1, y), (x, y + 1), (x - 1, y)] {
-                if self.has(tile) && !reached[self.at(tile)] {
+                if self.has(tile) && steps[self.at(tile)].is_none() {
                     let at = self.at(tile);
                     if !matches!(self.cells[at], Cell::Rock | Cell::Water) {
-                        reached[at] = true;
-                        next.push(tile);
+                        steps[at] = Some(walked + 1);
+                        queue.push_back((tile, walked + 1));
                     }
                 }
             }
         }
-        reached
+        steps
     }
 
     /// Turns to rock whatever floor the middle does not lead to.
     fn fill_pockets(&mut self) {
-        let reached = self.reached();
-        for (cell, reached) in self.cells.iter_mut().zip(reached) {
-            if !reached && *cell == Cell::Floor {
+        let steps = self.steps();
+        for (cell, steps) in self.cells.iter_mut().zip(steps) {
+            if steps.is_none() && *cell == Cell::Floor {
                 *cell = Cell::Rock;
             }
         }

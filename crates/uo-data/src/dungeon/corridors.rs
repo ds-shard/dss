@@ -351,7 +351,7 @@ pub(super) fn build_z_corridor(
 /// Tunnels at least this long, from door to door, bend more than once.
 const LONG_TUNNEL: i32 = 90;
 /// How far a long tunnel strays from the line between its doors, at most.
-const STRAY: i32 = 22;
+const STRAY: i32 = 14;
 
 /// Where a long tunnel turns: how far along it goes, and which side it goes on from there. The
 /// last bend leaves it in line with the door at its end.
