@@ -57,8 +57,7 @@ Each leaf uses the same fields:
 ### 0.2 Events, commands and facts
 
 - **Now:** Network packets and password checks arrive as `ShardEvent`s in a queue and are applied only at tick boundaries. Every change to the world goes through a `GameCommand` (`crates/uo-ecsr/src/command.rs`, executed by `crates/uo-world/src/command.rs`). Each `EcsrWorld` mutator emits `Fact`s (`crates/uo-ecsr/src/fact.rs`).
-- **Command kinds (51):** world entry and exit, `Move`, character create/delete, login/logout, skill locks and gains, stat gains, creature and item spawning, item types, worn items, war mode, `Attack`, `Strike`, `Resurrect`, `Regenerate`, `DecayCorpse`, `SpawnItemIn`, lift/drop/return/equip, mirror spirits and entanglement, stimuli and the chemistry tick, terrain marks, material prefabs, collectives, crises, social relations, minds (`AssignMind`, `SetMindTier`, `MindAct`), chronicles, and documents (issue, seal, forge, break seal, destroy, verify claim).
-- **Fact kinds (10):** `Spawn`, `SpawnSocial`, `Despawn`, `SetComponent`, `RemoveComponent`, `AddRelation`, `RemoveRelation`, `DefineFaction`, `DefinePrefab`, `ReserveSerial`.
+- **Command and fact kinds:** listed, each with what it does, in the generated [vocabulary](reference/code/vocabulary.md).
 - **Kept:** Facts are the source of truth for state, commands for causality (RFC-0008). A fact names the command that caused it.
 - **To decide:** which new mechanics need new command kinds, and which reuse existing ones.
 
@@ -500,4 +499,4 @@ Each leaf uses the same fields:
 
 ## 19. Not built yet
 
-From [`docs/design/basic-uo-parity.md`](design/basic-uo-parity.md), in its order: gold, bank and weight; human NPCs and vendors; targeting and using things; magic; doors, travel, light and weather; notoriety and guards; poison and paralysis; mounts and taming; secure trade and parties; gathering and crafting. Beyond parity: houses and multis, boats, terrain streaming to clients, fine movement (RFC-0031), the shard client (RFC-0017).
+Of the basic Ultima Online fronts, magic and paralysis: [`docs/design/basic-uo-parity.md`](design/basic-uo-parity.md) says where each stands. Beyond parity: houses and multis, boats, terrain streaming to clients, fine movement (RFC-0031).

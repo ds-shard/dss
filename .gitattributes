@@ -1,2 +1,4 @@
 # Rendered documents: never diff or merge them as text.
 *.pdf binary
+# Written by `cargo xtask docs` (RFC-0055): folded in a pull request's diff.
+docs/reference/code/*.md linguist-generated=true
