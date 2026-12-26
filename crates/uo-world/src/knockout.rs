@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use uo_ecsr::{GameCommand, MobileSnapshot};
 use uo_net::SessionId;
-use uo_protocol::{ClientPacket, LiftRejectReason, PacketReader, ServerPacket};
+use uo_protocol::{ClientPacket, LiftRejectReason, PacketReader, ServerPacket, SkillsExtClient};
 use uo_types::Serial;
 
 use crate::bodies;
@@ -21,7 +21,7 @@ use crate::uses::BANDAGE_SOUND;
 pub(crate) const EXECUTE_CAST_TICKS: u64 = 100;
 
 /// What a player who lies knocked out hears when it tries to do something (RFC-0043 §3).
-pub(crate) const KNOCKED_OUT: &str = "You cannot do that while you are knocked out.";
+pub(crate) const KNOCKED_OUT: &str = "Você não pode fazer isso enquanto não acordar.";
 
 /// Whether `packet` asks for what only someone on its feet does. Three go by more than their
 /// kind, and are asked where they are read: a double click (looking into a bag is no deed), a
@@ -37,6 +37,7 @@ fn is_a_deed(packet: &ClientPacket) -> bool {
             raw,
         } => raw.len() > 8,
         ClientPacket::Unknown { packet_id, .. } => matches!(packet_id, 0x07 | 0x08 | 0x13 | 0x9F),
+        ClientPacket::SkillsExt(asked) => matches!(asked, SkillsExtClient::UseSkill { .. }),
         packet => packet.used_skill().is_some(),
     }
 }
@@ -140,7 +141,7 @@ impl ShardState {
         if self.bandaging.stop(struck.serial) {
             self.tell_mobile(
                 struck.serial,
-                "You were unable to finish your work before you were knocked out.",
+                "Você desmaiou antes de terminar o que fazia.",
             )
             .await;
         }
@@ -159,9 +160,9 @@ impl ShardState {
             .map(|progress| progress.knockout_charges)
             .unwrap_or_default();
         let text = match charges {
-            0 => "You are knocked out. One more fall will be your last.".to_string(),
-            1 => "You are knocked out. You can survive one more fall.".to_string(),
-            n => format!("You are knocked out. You can survive {n} more falls."),
+            0 => "Você desmaiou. A próxima queda será a última.".to_string(),
+            1 => "Você desmaiou. Ainda aguenta mais uma queda.".to_string(),
+            n => format!("Você desmaiou. Ainda aguenta mais {n} quedas."),
         };
         self.tell_mobile(struck.serial, &text).await;
     }
@@ -177,7 +178,7 @@ impl ShardState {
     ) {
         if !begun_since {
             let text = format!(
-                "{} was knocked out while you worked. Only a new bandage gets them up.",
+                "{} desmaiou enquanto você enfaixava. Só uma bandagem nova põe essa pessoa de pé.",
                 fallen.name
             );
             self.tell_mobile(healer, &text).await;
@@ -190,9 +191,9 @@ impl ShardState {
         if self.apply_command(revive).is_err() {
             return;
         }
-        let text = format!("You get {} back on their feet.", fallen.name);
+        let text = format!("Você põe {} de pé outra vez.", fallen.name);
         self.tell_mobile(healer, &text).await;
-        let text = format!("{} gets you back on your feet.", self.name_of(healer));
+        let text = format!("{} põe você de pé outra vez.", self.name_of(healer));
         self.tell_mobile(fallen.serial, &text).await;
         self.play_sound(fallen, BANDAGE_SOUND).await;
         self.got_up(fallen.serial).await;
@@ -216,11 +217,8 @@ impl ShardState {
     /// Tells the player of `fallen` that it is dead for good, when it is (RFC-0033 §6.3).
     pub(crate) async fn tell_if_dead_for_good(&self, fallen: Serial) {
         if self.world.permadead(fallen).is_some() {
-            self.tell_mobile(
-                fallen,
-                "You have fallen for the last time. This explorer is gone for good.",
-            )
-            .await;
+            self.tell_mobile(fallen, "Esta foi a sua última queda, e dela não há volta.")
+                .await;
             self.tell_mobile(fallen, guide::MAKE_ANOTHER).await;
         }
     }
@@ -266,7 +264,7 @@ impl ShardState {
                 Step::Begin(cast) => {
                     self.executions.0.insert(caster, cast);
                     let name = self.name_of(cast.victim);
-                    self.tell_mobile(caster, &format!("You begin to execute {name}."))
+                    self.tell_mobile(caster, &format!("Você começa a executar {name}."))
                         .await;
                 }
                 Step::Land(victim) => {
@@ -291,13 +289,13 @@ impl ShardState {
                             .await;
                         self.tell_if_dead_for_good(victim).await;
                     } else if landed.is_ok() {
-                        self.tell_mobile(victim, "You have been executed and lose a fall.")
+                        self.tell_mobile(victim, "A execução custou uma das suas quedas.")
                             .await;
                     }
                 }
                 Step::Interrupt => {
                     if self.executions.0.remove(&caster).is_some() {
-                        self.tell_mobile(caster, "Your execution is interrupted.")
+                        self.tell_mobile(caster, "Você não conseguiu terminar a execução.")
                             .await;
                     }
                 }
@@ -318,7 +316,7 @@ impl ShardState {
     pub(crate) async fn interrupt_execution(&mut self, caster: Serial) -> bool {
         let mut interrupted = false;
         if self.executions.0.remove(&caster).is_some() {
-            self.tell_mobile(caster, "Your execution is interrupted.")
+            self.tell_mobile(caster, "Você não conseguiu terminar a execução.")
                 .await;
             interrupted = true;
         }

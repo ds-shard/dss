@@ -93,6 +93,11 @@ async fn skills_ext_streams_catalog_and_caches_by_hash() -> Result<(), String> {
         }
     }
 
+    let usable = ServerPacket::SkillsExt(SkillsExtServer::Usable {
+        skills: crate::hiding::USABLE.to_vec(),
+    });
+    assert_eq!(reader.read_packet().await?, usable);
+
     let catalog = SkillCatalog::embedded();
     assert_eq!(domains.len(), catalog.domains().len());
     assert_eq!(skills.len(), catalog.skills().len());
@@ -111,6 +116,7 @@ async fn skills_ext_streams_catalog_and_caches_by_hash() -> Result<(), String> {
         reader.read_packet().await?,
         ServerPacket::SkillsExt(SkillsExtServer::CatalogUpToDate { catalog_hash })
     );
+    assert_eq!(reader.read_packet().await?, usable);
 
     drop(reader);
     shard.shutdown_and_wait().await;
@@ -277,6 +283,35 @@ async fn skills_ext_progressive_state_defaults_locks_gains_and_decay() -> Result
         )),
         "expected StateDelta propagating trunk effective change to specialty 1: {sent:?}"
     );
+    Ok(())
+}
+
+/// What the shard calls usable is what it does something for, by its catalog id.
+#[tokio::test]
+async fn only_what_is_usable_does_something_when_asked() -> Result<(), String> {
+    let (mut state, mut rx) = test_state();
+    let session = SessionId(9);
+    state.sessions.entry(session).or_default().capabilities = Capabilities::SKILLS_EXT;
+    state
+        .handle_login_character(session, "Caio".to_string(), 0)
+        .await;
+    assert!(crate::hiding::USABLE.is_sorted());
+    for skill in SkillCatalog::embedded().skills() {
+        let _ = drain_sent(&mut rx);
+        state.tick += crate::hiding::SKILL_DELAY_TICKS;
+        let id = skill.id;
+        state
+            .handle_skills_ext(session, SkillsExtClient::UseSkill { skill: id })
+            .await;
+        let sent = drain_sent(&mut rx);
+        assert!(!sent.is_empty(), "{} says nothing at all", skill.name);
+        let refused = sent.iter().any(|(_, packet)| {
+            matches!(packet, ServerPacket::UnicodeMessage { text, .. }
+                if text == "Essa skill não se usa por si só.")
+        });
+        let usable = crate::hiding::USABLE.contains(&id);
+        assert_eq!(refused, !usable, "{}", skill.name);
+    }
     Ok(())
 }
 

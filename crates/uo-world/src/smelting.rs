@@ -37,18 +37,17 @@ pub(crate) const SMELT_DIFFICULTY: Difficulty = Difficulty::Range { min: 250, ma
 
 /// Cliloc 501971.
 const ASK: &str =
-    "Select the forge on which to smelt the ore, or another pile of ore with which to combine it.";
+    "Escolha a forja onde fundir o minério, ou outra pilha de minério para juntar a esta.";
 /// Cliloc 501976.
-const ORE_TOO_FAR: &str = "The ore is too far away.";
+const ORE_TOO_FAR: &str = "O minério está longe demais.";
 /// What the player hears when the forge is out of reach.
-const FORGE_TOO_FAR: &str = "That is too far away.";
+const FORGE_TOO_FAR: &str = "Isso está longe demais.";
 /// Cliloc 501987.
-const NOT_ENOUGH: &str = "There is not enough metal-bearing ore in this pile to make an ingot.";
+const NOT_ENOUGH: &str = "Esta pilha não tem metal suficiente para um lingote.";
 /// Cliloc 501988.
-const SMELTED: &str =
-    "You smelt the ore removing the impurities and put the metal in your backpack.";
+const SMELTED: &str = "Você funde o minério, tira as impurezas e guarda o metal na mochila.";
 /// Cliloc 501990.
-const BURNED: &str = "You burn away the impurities but are left with less useable metal.";
+const BURNED: &str = "Você queima as impurezas, mas sobra menos metal que preste.";
 
 /// Whether `graphic` is a pile of ore: small, medium clump, large and medium (ModernUO
 /// `BaseOre`).

@@ -279,12 +279,12 @@ async fn the_explorers_sheet_keeps_up_with_it() -> Result<(), String> {
     types(&mut state, "[progress").await;
     screen.look(&mut rx)?;
     let mut sheet = vec![
-        "Level 1 | 0/5 | 0 of 5 experience",
-        "Soul power | 15/15 | 15 of 15",
-        "Falls you would survive: 3 of 3",
-        "Cycles entered: 0, the last 0 without a fall",
-        "Essences: 0 of 1",
-        "<Bestiary> | <Epitaphs> | <Tales>",
+        "Nível 1 | 0/5 | 0 de 5 de experiência",
+        "Poder da alma | 15/15 | 15 de 15",
+        "Quedas que você ainda aguenta: 3 de 3",
+        "Ciclos no Labirinto: 0; seguidos sem cair: 0",
+        "Essências: 0 de 1",
+        "<Bestiário> | <Epitáfios> | <Boatos>",
     ];
     assert_eq!(screen.reads(PROGRESS), sheet);
 
@@ -323,9 +323,9 @@ async fn the_explorers_sheet_keeps_up_with_it() -> Result<(), String> {
         state.run_tick(0.05).await;
     }
     screen.look(&mut rx)?;
-    sheet[4] = "Essences: 1 of 1";
-    sheet.insert(5, "Of | Grade | Colour | Tamed | Its power");
-    sheet.insert(6, "unknown | 9 | green | 250/1000 | \"essence 0\"");
+    sheet[4] = "Essências: 1 de 1";
+    sheet.insert(5, "Criatura | Grau | Cor | Domada | Poder");
+    sheet.insert(6, "desconhecida | 9 | green | 250/1000 | \"essência 0\"");
     let reads = screen.reads(PROGRESS);
     sheet[1] = reads.get(1).ok_or("soul power")?;
     assert_eq!(reads, sheet);
@@ -342,7 +342,7 @@ async fn the_explorers_sheet_keeps_up_with_it() -> Result<(), String> {
     }
     screen.look(&mut rx)?;
     let reads = screen.reads(PROGRESS);
-    assert_eq!(reads[6], "a goblin | 9 | green | 250/1000 | \"essence 0\"");
+    assert_eq!(reads[6], "a goblin | 9 | green | 250/1000 | \"essência 0\"");
     assert_eq!(screen.lines, Vec::<String>::new());
     Ok(())
 }
@@ -371,10 +371,10 @@ async fn the_bestiary_is_turned_a_page_at_a_time() -> Result<(), String> {
     types(&mut state, "[bestiary").await;
     screen.look(&mut rx)?;
     let first = screen.reads(BESTIARIES);
-    let head = "Species | Grade | Hits | Strikes | Essence | Stones | Killed";
+    let head = "Espécie | Grau | Vida | Dano | Essência | Pedras | Mortes";
     assert_eq!(first.first().map(String::as_str), Some(head));
     assert_eq!(first.len(), 1 + 8 + 1, "{first:?}");
-    assert_eq!(first[9], "<Back> | 1 of 2 | <Next>");
+    assert_eq!(first[9], "<Voltar> | 1 de 2 | <Avançar>");
     let press = |node| {
         ClientPacket::Ui(UiEvent::Pressed {
             window: BESTIARIES,
@@ -385,7 +385,7 @@ async fn the_bestiary_is_turned_a_page_at_a_time() -> Result<(), String> {
     screen.look(&mut rx)?;
     let second = screen.reads(BESTIARIES);
     assert_eq!(second.len(), 1 + 2 + 1, "{second:?}");
-    assert_eq!(second[3], "<Back> | 2 of 2 | <Next>");
+    assert_eq!(second[3], "<Voltar> | 2 de 2 | <Avançar>");
     let lines = first[1..9].iter().chain(&second[1..3]);
     let listed: BTreeSet<&String> = lines.collect();
     assert_eq!(listed.len(), 10, "each species once");
@@ -416,7 +416,7 @@ async fn the_bestiary_is_turned_a_page_at_a_time() -> Result<(), String> {
     types(&mut state, "[epitaphs").await;
     screen.look(&mut rx)?;
     let dead = screen.reads(DEAD);
-    let head = "Name | Level | Cycles | Fell for the last time | To";
+    let head = "Nome | Nível | Ciclos | Onde caiu | Quem matou";
     assert_eq!(dead.first().map(String::as_str), Some(head));
     assert!(dead[1].starts_with("Ann | ") && dead[1].ends_with(" | a ghoul"));
     assert_eq!(dead.len(), 2, "a table of one page has no buttons");
@@ -434,7 +434,7 @@ async fn the_tales_one_was_told_are_listed_with_who_says_so() -> Result<(), Stri
     let mut screen = Screen::default();
     types(&mut state, "[tales").await;
     screen.look(&mut rx)?;
-    assert_eq!(screen.lines, ["Nobody told you any tale."]);
+    assert_eq!(screen.lines, ["Ninguém contou nada a você."]);
 
     let mut people = Vec::new();
     for (n, name) in (51..).zip(["Bob", "Cid", "Dee", "Eve", "Fay"]) {
@@ -474,9 +474,9 @@ async fn the_tales_one_was_told_are_listed_with_who_says_so() -> Result<(), Stri
     types(&mut state, "[progress").await;
     sends(&mut state, ANN, sheet).await;
     screen.look(&mut rx)?;
-    let head = "What they say | Said by | Denied by";
-    let eves = "Eve attacked Ann. | you | nobody";
-    let told = [head, eves, "Bob murdered Cid. | Cid | nobody"];
+    let head = "O que dizem | Quem diz | Quem nega";
+    let eves = "Eve attacked Ann. | você | ninguém";
+    let told = [head, eves, "Bob murdered Cid. | Cid | ninguém"];
     assert_eq!(screen.reads(TOLD), told);
 
     for (teller, stance) in [
@@ -491,7 +491,7 @@ async fn the_tales_one_was_told_are_listed_with_who_says_so() -> Result<(), Stri
         state.run_tick(0.05).await;
     }
     screen.look(&mut rx)?;
-    let bobs = "Bob murdered Cid. | Cid, Dee, Eve and 1 more | Bob";
+    let bobs = "Bob murdered Cid. | Cid, Dee, Eve e mais 1 | Bob";
     assert_eq!(screen.reads(TOLD), [head, bobs, eves], "the news first");
 
     let session = state.sessions.get_mut(&ANN).ok_or("a session")?;
@@ -499,8 +499,8 @@ async fn the_tales_one_was_told_are_listed_with_who_says_so() -> Result<(), Stri
     screen.lines.clear();
     types(&mut state, "[tales").await;
     screen.look(&mut rx)?;
-    let bobs = "Bob murdered Cid. Said by Cid, Dee, Eve and 1 more. Denied by Bob.";
-    let eves = "Eve attacked Ann. Said by you.";
+    let bobs = "Bob murdered Cid. Quem diz: Cid, Dee, Eve e mais 1. Quem nega: Bob.";
+    let eves = "Eve attacked Ann. Quem diz: você.";
     assert_eq!(screen.lines, [bobs, eves]);
     Ok(())
 }

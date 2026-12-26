@@ -417,12 +417,12 @@ async fn essences_make_their_holder_grow_and_shrink() {
         (
             "Essence_StoneGolem_Blue",
             140,
-            "You grow: you are gigantic now.",
+            "Você cresceu: seu tamanho agora é gigantesco.",
         ),
         (
             "Essence_Gnome_Yellow",
             110,
-            "You shrink: you are of middling size now.",
+            "Você encolheu: seu tamanho agora é médio.",
         ),
     ] {
         let define = crate::catalog::catalog()
