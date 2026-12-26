@@ -9,6 +9,7 @@
 //! [`TerrainOverlay`] of runtime edits on top, and [`export_facet`] writes any of them back
 //! to `map`/`staidx`/`statics` files offline.
 
+pub mod atlas;
 mod blob;
 mod bytes;
 mod cache;

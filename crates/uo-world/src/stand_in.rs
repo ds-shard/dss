@@ -26,11 +26,12 @@ pub fn stand_in_rafdonia(seed: u64) -> io::Result<(Arc<ClientData>, Arc<Rafdonia
     )
 }
 
-/// Tile data where only walls, rubble and whatever grows stand in the way and everything past
-/// them stacks, as ore does. `worn` lists the graphics that are worn instead, each with its layer,
+/// Tile data where only walls, rubble, furniture and trees stand in the way, floors are walked on
+/// and everything past them stacks, as ore does. `worn` lists the graphics that are worn instead, each with its layer,
 /// and `piles` those that stack among the walls.
 pub(crate) fn tiles(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, DataError> {
     const IMPASSABLE: u64 = 0x40;
+    const SURFACE: u64 = 0x200;
     const STACKABLE: u64 = 0x800;
     const WEARABLE: u64 = 0x40_0000;
     let mut tiledata = Vec::new();
@@ -45,10 +46,12 @@ pub(crate) fn tiles(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, 
             tiledata.extend_from_slice(&[0; 4]);
         }
         let layer = worn.iter().find(|&&(graphic, _)| graphic == id);
-        let solid = id < 0x1400 && layer.is_none() && !piles.contains(&id);
+        let floor = uo_data::rafdonia::is_walked_on(id);
+        let solid = id < 0x1400 && !floor && layer.is_none() && !piles.contains(&id);
         let flags = match layer {
             Some(_) => WEARABLE,
             None if solid => IMPASSABLE,
+            None if floor => SURFACE,
             None => STACKABLE,
         };
         let mut entry = [0; 41];

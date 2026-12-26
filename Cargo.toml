@@ -74,3 +74,8 @@ opt-level = 3
 
 [profile.dev.package.blake2]
 opt-level = 3
+
+# The land is worked out tile by tile: unoptimised, growing the city takes eight seconds of every
+# test that stands on it.
+[profile.dev.package.uo-data]
+opt-level = 2

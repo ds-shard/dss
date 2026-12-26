@@ -1,0 +1,209 @@
+//! `data/rafdonia/city.toml`: what each district is for and what it is built of (RFC-0040 §4).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Deserialize;
+
+use super::art::{ROOFS, RoofSet, WALLS, WallSet};
+use super::building::BuildingKind;
+use crate::error::DataError;
+use crate::rafdonia::DISTRICT_COUNT;
+
+/// What a block nobody asked anything of becomes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Program {
+    /// Houses side by side round a shared courtyard.
+    Terrace,
+    /// One great house with wings and a garden of its own.
+    Estate,
+    /// A public garden.
+    Garden,
+    /// Stalls in the open.
+    Market,
+    /// A workshop's or a carter's yard.
+    Yard,
+    /// Beds of vegetables and fruit trees, fenced.
+    Allotment,
+    /// Graves.
+    Graveyard,
+}
+
+/// What a street is paved with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Paving {
+    Cobbles,
+    Flagstone,
+    Dirt,
+}
+
+/// How a district is laid out and what it is built of.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Character {
+    /// Least and most side of a block, in tiles.
+    pub(super) blocks: [i32; 2],
+    /// Least and most frontage of a house.
+    pub(super) lots: [i32; 2],
+    /// Least and most depth of a house.
+    pub(super) depths: [i32; 2],
+    walls: Vec<String>,
+    roofs: Vec<String>,
+    /// Houses with an upper storey, per mille.
+    pub(super) upper: u64,
+    /// Houses with an alley beside them, per mille.
+    pub(super) alley: u64,
+    /// Houses set back behind a strip of garden, per mille.
+    pub(super) setback: u64,
+    pub(super) street: Paving,
+    /// Weight of each program.
+    pub(super) mix: BTreeMap<Program, u64>,
+}
+
+impl Character {
+    /// The walls it builds with.
+    pub(super) fn walls(&self) -> Vec<&'static WallSet> {
+        let named = |name: &String| WALLS.iter().find(|set| set.name == name);
+        self.walls.iter().filter_map(named).collect()
+    }
+
+    /// The roofs it builds with; `None` is a terrace.
+    pub(super) fn roofs(&self) -> Vec<Option<&'static RoofSet>> {
+        let named = |name: &String| ROOFS.iter().find(|set| set.name == name);
+        self.roofs.iter().map(named).collect()
+    }
+}
+
+/// One of the thirteen.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DistrictSpec {
+    pub(super) name: String,
+    character: String,
+    /// Name of its square.
+    pub(super) square: String,
+    /// Its public buildings, the most important first.
+    pub(super) public: Vec<BuildingKind>,
+    /// Its shops, those nearest to the square first.
+    pub(super) trades: Vec<BuildingKind>,
+}
+
+/// A kind of building.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BuildingSpec {
+    /// What one is called when there are more of them than `names`.
+    pub(super) title: String,
+    /// Frontage and depth of a public building.
+    #[serde(default)]
+    pub(super) size: Option<[i32; 2]>,
+    pub(super) names: Vec<String>,
+}
+
+/// The whole file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CityManifest {
+    pub(super) women: Vec<String>,
+    pub(super) men: Vec<String>,
+    pub(super) districts: Vec<DistrictSpec>,
+    characters: BTreeMap<String, Character>,
+    buildings: BTreeMap<BuildingKind, BuildingSpec>,
+}
+
+/// The city the island is grown with.
+const CITY: &str = include_str!("../../../../../data/rafdonia/city.toml");
+
+impl CityManifest {
+    /// The manifest compiled in.
+    pub(super) fn embedded() -> Result<Self, DataError> {
+        Self::from_toml(CITY)
+    }
+
+    /// Parses and checks a manifest.
+    ///
+    /// # Errors
+    /// The TOML does not parse, or it names something it does not define, or a size makes no
+    /// sense.
+    pub(super) fn from_toml(source: &str) -> Result<Self, DataError> {
+        let malformed = |what: String| DataError::Malformed {
+            what: format!("city manifest: {what}"),
+        };
+        let manifest: Self = toml::from_str(source).map_err(|err| malformed(err.to_string()))?;
+        manifest.validate().map_err(malformed)?;
+        Ok(manifest)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.districts.len() != DISTRICT_COUNT {
+            return Err(format!(
+                "{} districts, not {DISTRICT_COUNT}",
+                self.districts.len()
+            ));
+        }
+        if self.women.is_empty() || self.men.is_empty() {
+            return Err("nobody lives here".to_string());
+        }
+        for (name, it) in &self.characters {
+            let range = |what: &str, [least, most]: [i32; 2], floor: i32| {
+                if least < floor || most < least {
+                    return Err(format!("{name}: {what} = [{least}, {most}]"));
+                }
+                Ok(())
+            };
+            range("blocks", it.blocks, 24)?;
+            range("lots", it.lots, 7)?;
+            range("depths", it.depths, 7)?;
+            if it.blocks[0] < 2 * it.depths[1] {
+                return Err(format!("{name}: two rows of houses do not fit in a block"));
+            }
+            if it.walls.is_empty() || it.walls().len() != it.walls.len() {
+                return Err(format!("{name}: unknown walls among {:?}", it.walls));
+            }
+            let known =
+                |roof: &String| roof == "terrace" || ROOFS.iter().any(|set| set.name == roof);
+            if it.roofs.is_empty() || !it.roofs.iter().all(known) {
+                return Err(format!("{name}: unknown roofs among {:?}", it.roofs));
+            }
+            if it.mix.values().sum::<u64>() == 0 {
+                return Err(format!("{name}: an empty mix"));
+            }
+        }
+        let mut names = BTreeSet::new();
+        for district in &self.districts {
+            if !names.insert(&district.name) {
+                return Err(format!("two districts are called {}", district.name));
+            }
+            if !self.characters.contains_key(&district.character) {
+                return Err(format!(
+                    "{}: no character {}",
+                    district.name, district.character
+                ));
+            }
+            for &kind in &district.public {
+                let spec = self.building(kind);
+                let fits = |size: [i32; 2]| size.iter().all(|&side| (9..=30).contains(&side));
+                if !spec.is_some_and(|spec| spec.size.is_some_and(fits)) {
+                    return Err(format!("{kind:?} is public and has no size from 9 to 30"));
+                }
+            }
+            for &kind in &district.trades {
+                if !kind.is_trade() || self.building(kind).is_none() {
+                    return Err(format!("{}: {kind:?} is no trade", district.name));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn building(&self, kind: BuildingKind) -> Option<&BuildingSpec> {
+        self.buildings.get(&kind)
+    }
+
+    /// The character of a district.
+    pub(super) fn character_of(&self, district: &DistrictSpec) -> &Character {
+        // `validate` looked every one of them up.
+        &self.characters[&district.character]
+    }
+}

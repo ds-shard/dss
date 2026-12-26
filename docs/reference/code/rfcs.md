@@ -604,6 +604,7 @@ No file cites it.
 - [`crates/uo-world/src/targeting.rs`](../../../crates/uo-world/src/targeting.rs)
 - [`crates/uo-world/src/taxes.rs`](../../../crates/uo-world/src/taxes.rs)
 - [`crates/uo-world/src/tick.rs`](../../../crates/uo-world/src/tick.rs)
+- [`crates/uo-world/src/townsfolk.rs`](../../../crates/uo-world/src/townsfolk.rs)
 - [`crates/uo-world/src/uses.rs`](../../../crates/uo-world/src/uses.rs)
 - [`crates/uo-world/src/veins.rs`](../../../crates/uo-world/src/veins.rs)
 - [`crates/uo-world/src/weight.rs`](../../../crates/uo-world/src/weight.rs)
@@ -668,9 +669,13 @@ No file cites it.
 
 [Mapas Declarativos, Síntese Determinística e Regeneração Procedural (pt-BR)](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md)
 
+- [`crates/uo-data/src/atlas.rs`](../../../crates/uo-data/src/atlas.rs)
 - [`crates/uo-data/src/dungeon/manifest.rs`](../../../crates/uo-data/src/dungeon/manifest.rs)
 - [`crates/uo-data/src/dungeon/mod.rs`](../../../crates/uo-data/src/dungeon/mod.rs)
 - [`crates/uo-data/src/dungeon/synth.rs`](../../../crates/uo-data/src/dungeon/synth.rs)
+- [`crates/uo-data/src/rafdonia/city/layout.rs`](../../../crates/uo-data/src/rafdonia/city/layout.rs)
+- [`crates/uo-data/src/rafdonia/city/manifest.rs`](../../../crates/uo-data/src/rafdonia/city/manifest.rs)
+- [`crates/uo-data/src/rafdonia/city/mod.rs`](../../../crates/uo-data/src/rafdonia/city/mod.rs)
 - [`crates/uo-db/src/mapping/body_scale.rs`](../../../crates/uo-db/src/mapping/body_scale.rs)
 - [`crates/uo-db/src/oplog/body_scale.rs`](../../../crates/uo-db/src/oplog/body_scale.rs)
 - [`crates/uo-ecsr/src/command.rs`](../../../crates/uo-ecsr/src/command.rs)
@@ -684,11 +689,13 @@ No file cites it.
 - [`crates/uo-ecsr/src/world/mod.rs`](../../../crates/uo-ecsr/src/world/mod.rs)
 - [`crates/uo-ecsr/src/world/queries.rs`](../../../crates/uo-ecsr/src/world/queries.rs)
 - [`crates/uo-types/src/body_size.rs`](../../../crates/uo-types/src/body_size.rs)
+- [`crates/uo-world/src/atlas.rs`](../../../crates/uo-world/src/atlas.rs)
 - [`crates/uo-world/src/cavern.rs`](../../../crates/uo-world/src/cavern.rs)
 - [`crates/uo-world/src/floor1.rs`](../../../crates/uo-world/src/floor1.rs)
 - [`crates/uo-world/src/miasma.rs`](../../../crates/uo-world/src/miasma.rs)
 - [`crates/uo-world/src/portals.rs`](../../../crates/uo-world/src/portals.rs)
 - [`crates/uo-world/src/rubble.rs`](../../../crates/uo-world/src/rubble.rs)
+- [`crates/uo-world/src/townsfolk.rs`](../../../crates/uo-world/src/townsfolk.rs)
 
 ## RFC-0041
 

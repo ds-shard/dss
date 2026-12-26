@@ -72,6 +72,7 @@ mod testimony;
 mod thinkers;
 mod threat;
 mod tooltips;
+mod townsfolk;
 mod trade;
 mod veins;
 mod whole_game;
