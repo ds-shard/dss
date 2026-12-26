@@ -51,6 +51,7 @@ mod physical_verbs;
 mod planned;
 mod plaza;
 mod portals;
+mod reference;
 mod repairs;
 mod requests;
 mod rescue;

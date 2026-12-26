@@ -22,19 +22,19 @@ const HERD_RANGE: u8 = 8;
 const SEARCH: u16 = 1_200;
 
 /// One herd: its creature, how many, and which side of the city it grazes on.
-struct Herd {
-    key: &'static str,
-    name: &'static str,
-    body: u16,
-    count: u16,
+pub(crate) struct Herd {
+    pub(crate) key: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) body: u16,
+    pub(crate) count: u16,
     side: (i32, i32),
-    hits: u16,
+    pub(crate) hits: u16,
     stats: [u16; 3],
-    damage: [u16; 2],
+    pub(crate) damage: [u16; 2],
 }
 
 /// The herds of the wild ring (provisional counts and places).
-const HERDS: [Herd; 5] = [
+pub(crate) const HERDS: [Herd; 5] = [
     Herd {
         key: "horse",
         name: "a horse",
