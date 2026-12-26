@@ -53,6 +53,7 @@ mod portals;
 mod repairs;
 mod requests;
 mod rescue;
+mod restarts;
 mod rift;
 mod rubble;
 mod senses;

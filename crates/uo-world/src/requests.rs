@@ -277,9 +277,7 @@ impl ShardState {
             (Request::Claim { named }, Keeper::Person(keeper)) => {
                 self.claim_pets(mobile, keeper, named.as_deref()).await;
             }
-            (Request::Rest, Keeper::Person(innkeeper)) => {
-                self.take_a_room(mobile, innkeeper).await;
-            }
+            (Request::Rest, Keeper::Person(_)) => self.take_a_room(mobile).await,
             (Request::Tax(want), Keeper::Person(_)) => self.settle_tax(mobile, want).await,
             (Request::News, Keeper::Person(teller)) => self.tell_news(mobile, teller).await,
             (Request::Help, Keeper::Person(other)) => self.tell_its_post(session, other).await,
