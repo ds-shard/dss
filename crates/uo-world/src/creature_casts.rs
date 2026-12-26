@@ -13,7 +13,7 @@
 use uo_ecsr::{EcsrWorld, EssenceColor, essence_strike_damage};
 use uo_types::Serial;
 
-use crate::catalog::catalog;
+use crate::catalog::{EssenceKind, catalog};
 use crate::essences::{PendingCast, Power};
 use crate::fight_numbers::*;
 use crate::physical_verbs::in_sight;
@@ -23,7 +23,7 @@ use crate::threat::fighter;
 
 /// When a kind uses its power, besides having a foe in reach.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum When {
+pub(crate) enum When {
     /// As often as it can.
     Always,
     /// While no poison is in its foe.
@@ -38,12 +38,12 @@ pub(crate) struct Innate {
     /// The color and the grade of the essence it leaves.
     color: EssenceColor,
     grade: u8,
-    when: When,
+    pub(crate) when: When,
     /// Ticks from the start of a cast to its landing, and to the start of the next.
-    windup: u64,
-    recharge: u64,
+    pub(crate) windup: u64,
+    pub(crate) recharge: u64,
     /// Whether wounds do not break it: only being moved or held does.
-    steady: bool,
+    pub(crate) steady: bool,
 }
 
 impl Innate {
@@ -69,7 +69,11 @@ pub(crate) fn innate(world: &EcsrWorld, creature: Serial) -> Option<Innate> {
     if Some(snapshot.facet) != uo_ecsr::floor_facet(1) {
         return None;
     }
-    let essence = catalog().essence_of(1, snapshot.rule_key.as_ref()?)?;
+    of_kind(catalog().essence_of(1, snapshot.rule_key.as_ref()?)?)
+}
+
+/// The power of the kind whose essence is `essence`, on the first floor.
+pub(crate) fn of_kind(essence: &EssenceKind) -> Option<Innate> {
     let (color, grade) = (essence.props.color, essence.props.grade);
     let (when, recharge) = match essence.id.as_str() {
         "Essence_Goblin_Green" => (When::FoeNotPoisoned, GOBLIN_RECHARGE),
