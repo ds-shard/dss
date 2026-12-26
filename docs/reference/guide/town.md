@@ -4,9 +4,9 @@
 
 Quem atende, onde fica, o que vende e quanto cobra.
 
-Os lugares contam do meio da praça, onde os exploradores nascem. O que dizer a cada um está em [O que dizer](words.md).
+O posto de cada um conta do meio da praça, onde os exploradores nascem. O que dizer a cada um está em [O que dizer](words.md).
 
-| Quem | O que é | Onde |
+| Quem | O que é | Posto |
 | --- | --- | --- |
 | Ilda the priest | sacerdote | 4 tiles ao norte e 2 a oeste |
 | Tobias the innkeeper | estalajadeiro | 4 tiles ao norte e 2 a leste |
@@ -20,6 +20,23 @@ Os lugares contam do meio da praça, onde os exploradores nascem. O que dizer a 
 | Nadia the apothecary | vendedor | 5 tiles ao sul e 6 a leste |
 
 Perto do ferreiro ficam a bigorna e a forja da cidade, livres para usar.
+
+## O dia de cada um
+
+Fora destas horas, cada um está no posto, e também sempre que um portal do Labirinto está aberto ou para abrir. Mesmo longe do posto ele atende quem o acha, e acorda para isso. As horas são as do mundo: uma delas dura 5 min de relógio, e cada um se atrasa ou se adianta um pouco.
+
+| Quem | Come na estalagem | Descansa na estalagem | Dorme | Vai às lojas |
+| --- | --- | --- | --- | --- |
+| Ilda the priest | 14h às 15h | 20h às 22h | 23h às 5h |  |
+| Tobias the innkeeper |  |  | 3h às 9h | 17h às 18h |
+| Odo the Crown's collector | 10h às 11h | 18h às 22h | 22h às 7h |  |
+| Brom the blacksmith | 15h às 16h | 19h às 22h | 22h às 6h |  |
+| Hugo the stablemaster | 16h às 17h | 19h às 21h | 21h às 5h |  |
+| Livia the exchange broker | 10h às 11h | 18h às 21h | 22h às 7h |  |
+| Ruy the banker | 14h às 15h | 19h às 22h | 23h às 6h |  |
+| Petra the armorer | 15h às 16h | 19h às 22h | 22h às 6h |  |
+| Goran the weaponsmith | 16h às 17h | 20h às 23h | 23h às 7h |  |
+| Nadia the apothecary | 14h às 15h | 18h às 21h | 21h às 6h |  |
 
 ## Lojas
 

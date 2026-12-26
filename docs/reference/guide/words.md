@@ -29,6 +29,7 @@ Quem cobra diz o preço se você perguntar ("quanto custa recuperar?") e só cob
 | "oferecer", "ofereco", "oferenda", "offer" | monumento do 1º andar | recebe a sua oferenda | 3 tiles |
 | "novidades", "novidade", "noticias", "news" | qualquer morador | conta um boato | 4 tiles |
 | "ajuda", "help" | qualquer um com um posto | diz o que faz e que palavras ouve | 4 tiles |
+| "onde", "cade", "where" | qualquer morador | com quem você procura ("onde está o ferreiro?"), diz onde a pessoa está | 4 tiles |
 
 ## Ao próprio jogo
 

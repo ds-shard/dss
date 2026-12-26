@@ -22,6 +22,8 @@ use crate::npcs::{NpcRole, NpcSpawn};
 use crate::pets::{self, Spoken};
 use crate::physical_verbs::{SpokenVerb, parse_speech};
 use crate::requests::Request;
+use crate::routines::Activity;
+use crate::sky::TICKS_PER_UO_MINUTE;
 use crate::windows::Window;
 use crate::words::Word;
 use crate::{
@@ -52,7 +54,7 @@ pub(super) fn pages() -> Vec<Page> {
             file: "town.md",
             title: "A praça de Rafdonia",
             about: "quem atende, onde fica, o que vende e quanto cobra",
-            body: town(&plaza.npcs),
+            body: town(&plaza),
         },
         Page {
             file: "labyrinth.md",
@@ -111,6 +113,10 @@ const fn word_gets(word: Word) -> (&'static str, &'static str) {
         Word::Evidence => ("guarda ou oficial da guilda", "ouve a prova de um crime"),
         Word::Offer => ("monumento do 1º andar", "recebe a sua oferenda"),
         Word::News => ("qualquer morador", "conta um boato"),
+        Word::Where => (
+            "qualquer morador",
+            "com quem você procura (\"onde está o ferreiro?\"), diz onde a pessoa está",
+        ),
         Word::Help => (
             "qualquer um com um posto",
             "diz o que faz e que palavras ouve",
@@ -279,18 +285,74 @@ fn bearing(at: Point3D) -> String {
     format!("{tiles} tiles {way}{more}")
 }
 
-fn town(people: &[NpcSpawn]) -> String {
+/// What `activity` is, as the head of its column. `None` for work, which is the rest of the day.
+const fn activity_name(activity: Activity) -> Option<&'static str> {
+    match activity {
+        Activity::Work => None,
+        Activity::Eat => Some("Come na estalagem"),
+        Activity::Errand => Some("Vai às lojas"),
+        Activity::Company => Some("Descansa na estalagem"),
+        Activity::Sleep => Some("Dorme"),
+    }
+}
+
+/// A minute of the world's day as a clock tells it: "14h", "14h30".
+fn hour(minute: u16) -> String {
+    match minute % 60 {
+        0 => format!("{}h", minute / 60),
+        past => format!("{}h{past:02}", minute / 60),
+    }
+}
+
+/// When each of the townsfolk is away from its post.
+fn days(shard: &ShardConfig) -> String {
+    let mut out = format!(
+        "\n## O dia de cada um\n\nFora destas horas, cada um está no posto, e também sempre que um \
+         portal do Labirinto está aberto ou para abrir. Mesmo longe do posto ele atende quem o \
+         acha, e acorda para isso. As horas são as do mundo: uma delas dura {} de relógio, e cada \
+         um se atrasa ou se adianta um pouco.\n\n",
+        time(60 * TICKS_PER_UO_MINUTE)
+    );
+    let mut away: Vec<(Activity, &str)> = Vec::new();
+    for shift in shard.routines.iter().flat_map(|routine| &routine.shifts) {
+        let known = away.iter().any(|(activity, _)| *activity == shift.activity);
+        if !known && let Some(name) = activity_name(shift.activity) {
+            away.push((shift.activity, name));
+        }
+    }
+    let head = std::iter::once("Quem").chain(away.iter().map(|&(_, name)| name));
+    let mut grid = Grid::new(&head.collect::<Vec<_>>());
+    for person in &shard.npcs {
+        let mut routines = shard.routines.iter();
+        let Some(routine) = routines.find(|it| it.who == person.key.as_str()) else {
+            continue;
+        };
+        let mut cells = vec![person.name.clone()];
+        cells.extend(away.iter().map(|&(activity, _)| {
+            let shifts = routine.shifts.iter().filter(|it| it.activity == activity);
+            let hours = shifts.map(|it| format!("{} às {}", hour(it.from), hour(it.until)));
+            hours.collect::<Vec<_>>().join(", ")
+        }));
+        grid.line(&cells.iter().map(String::as_str).collect::<Vec<_>>());
+    }
+    out.push_str(&grid.0);
+    out
+}
+
+fn town(shard: &ShardConfig) -> String {
+    let people = &shard.npcs;
     let mut out = String::from(
-        "\nOs lugares contam do meio da praça, onde os exploradores nascem. O que dizer a cada um \
+        "\nO posto de cada um conta do meio da praça, onde os exploradores nascem. O que dizer a cada um \
          está em [O que dizer](words.md).\n\n",
     );
-    let mut grid = Grid::new(&["Quem", "O que é", "Onde"]);
+    let mut grid = Grid::new(&["Quem", "O que é", "Posto"]);
     for person in people {
         let role = person.role.map_or("morador", role_name);
         grid.row([person.name.clone(), role.to_string(), bearing(person.home)]);
     }
     out.push_str(&grid.0);
     out.push_str("\nPerto do ferreiro ficam a bigorna e a forja da cidade, livres para usar.\n");
+    out.push_str(&days(shard));
 
     out.push_str(&format!(
         "\n## Lojas\n\nCada loja repõe o estoque a cada {}. Os nomes são os que o jogo mostra \

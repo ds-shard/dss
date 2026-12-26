@@ -1,5 +1,5 @@
 //! The game described by itself: the pages of `docs/reference/` that `cargo xtask docs` writes
-//! (RFC-0055), in Portuguese, the language of the shard.
+//! (RFC-0056), in Portuguese, the language of the shard.
 //!
 //! `guide/` is for who plays: what anybody learns in town, from a shop or from a craft's menu.
 //! `secrets/` is what the game leaves to find out, for who makes it: what an essence does, how its

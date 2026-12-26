@@ -1,5 +1,5 @@
 //! `docs/reference/code/`: the code described by itself, written by `cargo xtask docs`, and
-//! `code-reference-guard`, which fails when a page no longer says what the code says (RFC-0055).
+//! `code-reference-guard`, which fails when a page no longer says what the code says (RFC-0056).
 //!
 //! Everything on these pages is read from the source text: what each file says of itself (`//!`),
 //! the numbers it holds (its documented constants), the words the simulation is made of (the
@@ -90,7 +90,7 @@ pub(crate) fn run(root: &Path) -> Result<(), String> {
     guard_code_reference(root)
 }
 
-/// Ratchet (RFC-0055): `docs/reference/code/` holds what `cargo xtask docs` writes, and nothing
+/// Ratchet (RFC-0056): `docs/reference/code/` holds what `cargo xtask docs` writes, and nothing
 /// else.
 pub(crate) fn guard_code_reference(root: &Path) -> Result<(), String> {
     let problems = tables::check(&render_all(root)?, &written(root)?);

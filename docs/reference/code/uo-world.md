@@ -76,6 +76,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`minds.rs`](../../../crates/uo-world/src/minds.rs) | Pure fact-driven wake queue, read-only observation digests, model-agnostic providers, and protagonist homeostasis (`RFC-0018` Phases 1–2, `social-world.md` §2 & §5). |
 | [`minds/run.rs`](../../../crates/uo-world/src/minds/run.rs) | The minds' part of the tick. |
 | [`minds/thinkers.rs`](../../../crates/uo-world/src/minds/thinkers.rs) | The townsfolk who think before they speak to who comes near ([RFC-0018](../../rfcs/0018-minds-off-the-tick.md) §2 to §5). |
+| [`minds/utility.rs`](../../../crates/uo-world/src/minds/utility.rs) | Utility AI, the second of the four layers a mind decides with ([RFC-0018](../../rfcs/0018-minds-off-the-tick.md) §1). |
 | [`mounts.rs`](../../../crates/uo-world/src/mounts.rs) | Riding a pet ([RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md) §4). |
 | [`movement.rs`](../../../crates/uo-world/src/movement.rs) | Movement: walk requests, steps checked against terrain and stamina, the sequence numbers, resyncs, and telling others who moved. |
 | [`noise.rs`](../../../crates/uo-world/src/noise.rs) | What a step sounds like, and which creatures go and see ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §2). |
@@ -90,13 +91,14 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`poison.rs`](../../../crates/uo-world/src/poison.rs) | Poison ([RFC-0029](../../rfcs/0029-poison-and-paralysis.md)): a poisoned mobile loses hits in pulses until the poison wears off. |
 | [`portals.rs`](../../../crates/uo-world/src/portals.rs) | The Labyrinth on the shard ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2): a new cycle opens on the plaza whenever none is running, a player who steps onto an open portal goes down to the first floor, or from there to the second (`floor2.rs`), and the players a floor's expulsion sends back are shown arriving. Every change is a logged command (`StartLabyrinthCycle`, `StandDescent`, `EnterPortal`, `ExpelFloor`); the planners keep nothing. |
 | [`reference/guide.rs`](../../../crates/uo-world/src/reference/guide.rs) | The player's guide: what is said, bought, made and worn, and how one stays alive. |
-| [`reference/mod.rs`](../../../crates/uo-world/src/reference/mod.rs) | The game described by itself: the pages of `docs/reference/` that `cargo xtask docs` writes ([RFC-0055](../../rfcs/0055-documentation-that-writes-itself.md)), in Portuguese, the language of the shard. |
+| [`reference/mod.rs`](../../../crates/uo-world/src/reference/mod.rs) | The game described by itself: the pages of `docs/reference/` that `cargo xtask docs` writes ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md)), in Portuguese, the language of the shard. |
 | [`reference/secrets.rs`](../../../crates/uo-world/src/reference/secrets.rs) | What the game leaves to find out: essences, creatures and metal. For who makes the game. |
 | [`regen.rs`](../../../crates/uo-world/src/regen.rs) | Regeneration ([RFC-0023](../../rfcs/0023-combat-and-death.md) §7): hits, stamina and mana come back with time. |
 | [`repairs.rs`](../../../crates/uo-world/src/repairs.rs) | The blacksmith ([RFC-0043](../../rfcs/0043-smith-temple-trades-falls-and-the-citadel-exit.md) §4): a player says "repair" near one and picks a piece of metal gear it wears or carries, and all the integrity it lost comes back for magic stones, as one logged `RepairGear`. Gear that wore to nothing is gone, and no smith brings it back. |
 | [`replay.rs`](../../../crates/uo-world/src/replay.rs) | Re-running the logged commands to check that they cause the logged facts again ([RFC-0008](../../rfcs/0008-op-log-ledger.md) invariant 2). |
 | [`requests.rs`](../../../crates/uo-world/src/requests.rs) | What a player asks for, however it asks ([RFC-0052](../../rfcs/0052-one-request-one-rule.md)). |
 | [`rift.rs`](../../../crates/uo-world/src/rift.rs) | The first rift, the Bloody Citadel ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1, Phase 2): an explorer in the running cycle says "offer" by the monument at the heart of the first floor and gives it `OFFERING` magic stones. A rift opens beside the monument (`OpenRift`), and the citadel's six blood knights and its guardian, the Bloody Castellan, rise in a corner of the same floor. The floor's expulsion closes the rift. |
+| [`routines.rs`](../../../crates/uo-world/src/routines.rs) | The day of the townsfolk ([RFC-0018](../../rfcs/0018-minds-off-the-tick.md) §1, layer 2): when each keeps its post, eats and sits with the others at the inn, runs an errand and sleeps. |
 | [`rubble.rs`](../../../crates/uo-world/src/rubble.rs) | What bars a tunnel that fell in ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1), and clearing it. |
 | [`rule_keys.rs`](../../../crates/uo-world/src/rule_keys.rs) | What the shard's rules know a creature, a townsperson or a collective by ([RFC-0053](../../rfcs/0053-a-name-is-only-text.md)): a `RuleKey`, never its name. This file reads the keys the configuration gives and hands one, once, to whoever a save from before the keys holds. |
 | [`senses.rs`](../../../crates/uo-world/src/senses.rs) | What somebody makes out, and what it sees only as a shape ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §2, `Senses`). |
@@ -261,6 +263,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `STEP_PERIOD` | `8` | Ticks between two steps of a walking creature: 400 ms a tile, a player's walking pace. |
 | `MAX_SEARCHES_PER_TICK` | `4` | Most paths searched in one tick, so a crowd waking up together cannot stall the loop. |
 | `WANDER_PATH_NODES` | `256` | Node budget of one wander path search (about 1 ms on Felucca); a goal further than that is given up and the creature rests instead. |
+| `ERRAND_PATH_NODES` | `1_024` | Node budget of the path of one who goes somewhere on purpose (`routines.rs`), which is a few times a day: across the plaza and round what stands on it. |
 | `SPAWN_PATH_NODES` | `128` | Node budget of the check that a new creature's tile can be walked to from its home. |
 | `MAX_SPAWNS_PER_TICK` | `8` | Most creatures spawned in one tick, each with one path check: a boot or a large refill is spread over the next ticks instead of holding up player commands. |
 | `FLEE_RANGE` | `4` | A timid creature runs from a player who comes this close, in tiles (Chebyshev). |
@@ -627,8 +630,19 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `GIVE_UP_TICKS` | `PATIENCE_TICKS as u64 + 5` | When the shard stops waiting for a broker that does not even say it has no answer. |
 | `LEFT_ALONE_TICKS` | `12_000` | How long a thinker leaves alone whom it had something to say to: ten minutes. |
 | `PAUSE_TICKS` | `100` | How long a thinker keeps quiet after it spoke, and whoever was spoken to is left alone by the others: five seconds. |
+| `TOLD_TICKS` | `1_200` | How long whoever was spoken to feels it: a minute. The more did, the more a thinker holds its tongue. |
+| `LONG_AWAY_TICKS` | `72_000` | How long somebody stays away to be met like new: an hour. |
+| `SOON_TICKS` | `6_000` | How soon a portal opens or closes for that to be all there is to tell: five minutes. |
 | `SETTLE_TICKS` | `200` | How often the shard looks who thinks: ten seconds. |
 | `WINDOW_TICKS` | `24 * 60 * 60 * 20` | The ticks of a budget window: one real day, until the owner says otherwise ([RFC-0018](../../rfcs/0018-minds-off-the-tick.md)). |
+| `DICE` | `0x0018_0002` | The salt of the dice utility picks with. |
+
+### `minds/utility.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `FULL` | `1_000` | The most a `Reason` or a worth can be. |
+| `NEARLY` | `750` | What is worth at least this much of the best, in thousandths, may be done in its place. |
 
 ### `mounts.rs`
 
@@ -732,6 +746,23 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `CITADEL_REACH` | `24` | How far from the citadel a player still counts as in it. |
 | `MONUMENT_RANGE` | `3` | How near the monument an explorer must stand to offer. |
 | `MONUMENT_GRAPHIC` | `0x1184` |  |
+
+### `routines.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `LOOK_TICKS` | `200` | How often the scheduler looks up: ten seconds. |
+| `DAY` | `24 * 60` | Minutes in a day of the world. |
+| `EASE` | `30` | How long before its hour, and after it, a shift still pulls, in minutes of the world. |
+| `LATE` | `15` | How far off the clock somebody may be on a day, in minutes of the world. |
+| `POST_WORTH` | `500` | What keeping one's post is worth when nobody waits there. |
+| `RUSH_WORTH` | `1_100` | What it is worth while explorers come and go: more than anything else one is at. |
+| `LEAD` | `1_200` | How long before a portal opens everybody goes to its post: a minute. |
+| `SHIFT_WORTH` | `900` | What anything else is worth in its hour. |
+| `AT_IT` | `100` | What whatever one is at already gains, so that nobody turns back halfway. |
+| `WAITS` | `3` | How near somebody waits for whoever keeps a post, in tiles. |
+| `HELD_TICKS` | `6_000` | How long whoever waits keeps somebody at its post: an hour of the world, five minutes. |
+| `SNORES` | `6` | How often one who sleeps is seen to: a minute, in looks. |
 
 ### `rubble.rs`
 

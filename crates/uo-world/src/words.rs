@@ -61,6 +61,8 @@ words! {
     News: "novidades" | "novidade" | "noticias" | "news";
     /// Whoever keeps a post says what it does.
     Help: "ajuda" | "help";
+    /// The townsfolk tell where one of them is.
+    Where: "onde" | "cade" | "where";
 }
 
 /// `text` in lower case and without its accents: how what was said is compared.

@@ -106,7 +106,10 @@ impl ShardState {
 
     fn hour_lines(&self, explorer: Serial) -> Vec<String> {
         let place = self.world.mobile_snapshot(explorer);
-        let hour = place.ok().and_then(|me| self.labyrinth_hour(me.facet));
+        let hour = place
+            .ok()
+            .and_then(|me| self.labyrinth_hour(me.facet))
+            .map(|(hour, _)| hour);
         vec![hour.unwrap_or_else(|| "No Labyrinth opens here.".to_string())]
     }
 

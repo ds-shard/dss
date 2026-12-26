@@ -1,4 +1,4 @@
-# RFC-0055: A Documentação que se Escreve: Código e Jogo (pt-BR)
+# RFC-0056: A Documentação que se Escreve: Código e Jogo (pt-BR)
 
 - **Status:** Proposed (2026-12-26)
 - **Owner:** `xtask` (`tables.rs`, `code_docs.rs`), `uo-world` (`reference/`), `docs/reference/`

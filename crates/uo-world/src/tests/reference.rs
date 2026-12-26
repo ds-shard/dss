@@ -1,4 +1,4 @@
-//! The pages of `docs/reference/` say what the game does (RFC-0055).
+//! The pages of `docs/reference/` say what the game does (RFC-0056).
 
 use std::collections::BTreeSet;
 use std::path::Path;
