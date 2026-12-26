@@ -351,6 +351,18 @@ async fn the_played_model_serves_the_townsfolk() -> Result<(), String> {
     Ok(())
 }
 
+/// The plaza's own thinkers all keep a post there, and a key nobody has is told apart.
+#[test]
+fn who_thinks_on_the_plaza_keeps_a_post_there() {
+    let mut config = crate::ShardConfig::default();
+    crate::plaza::play_rafdonia_plaza(&mut config, PLAZA);
+    assert_eq!(config.minds.who.as_ref().map(Vec::len), Some(3));
+    assert!(config.minds.nobodys(&config.npcs).is_empty());
+    let who = config.minds.who.get_or_insert_default();
+    who.push("nobody".to_string());
+    assert_eq!(config.minds.nobodys(&config.npcs), ["nobody"]);
+}
+
 /// Without a model, what somebody needs weighs more than a greeting: whoever fell in the
 /// Labyrinth hears from the priest how to mend, and whoever bleeds hears of the wound first.
 #[tokio::test]

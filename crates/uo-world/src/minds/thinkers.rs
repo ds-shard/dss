@@ -95,6 +95,13 @@ impl Default for MindsConfig {
 }
 
 impl MindsConfig {
+    /// The keys in `who` that none of `npcs` has.
+    pub(crate) fn nobodys(&self, npcs: &[NpcSpawn]) -> Vec<&str> {
+        let who = self.who.iter().flatten().map(String::as_str);
+        who.filter(|key| npcs.iter().all(|npc| npc.key.as_str() != *key))
+            .collect()
+    }
+
     /// The broker that serves them on a shard that ticks every `tick`, if there is anybody to
     /// serve and anyone to ask.
     #[must_use]
