@@ -921,3 +921,4 @@ No file cites it.
 
 - [`xtask/src/code_docs.rs`](../../../xtask/src/code_docs.rs)
 - [`xtask/src/main.rs`](../../../xtask/src/main.rs)
+- [`xtask/src/wiki.rs`](../../../xtask/src/wiki.rs)
