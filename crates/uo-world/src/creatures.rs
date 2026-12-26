@@ -79,6 +79,9 @@ pub(crate) const MAX_SEARCHES_PER_TICK: usize = 4;
 /// Node budget of one wander path search (about 1 ms on Felucca); a goal further than that
 /// is given up and the creature rests instead.
 pub(crate) const WANDER_PATH_NODES: usize = 256;
+/// Node budget of the path of one who goes somewhere on purpose (`routines.rs`), which is a few
+/// times a day: across the plaza and round what stands on it.
+const ERRAND_PATH_NODES: usize = 1_024;
 /// Node budget of the check that a new creature's tile can be walked to from its home.
 const SPAWN_PATH_NODES: usize = 128;
 /// Most creatures spawned in one tick, each with one path check: a boot or a large refill is
@@ -136,6 +139,9 @@ pub(crate) struct Wander {
     heard: BTreeMap<Serial, Point3D>,
     /// The tick from which each creature that went after a sound heeds another.
     listens: BTreeMap<Serial, u64>,
+    /// Where those who spend a part of the day elsewhere keep to, and how far they wander from
+    /// there, in place of their home (`routines.rs`).
+    kept: BTreeMap<Serial, (Point3D, u8)>,
 }
 
 /// Where each of `players` in the game stands.
@@ -188,6 +194,7 @@ impl Wander {
         self.plans.retain(|serial, _| alive(serial));
         self.startled.retain(|serial, _| alive(serial));
         self.heard.retain(|serial, _| alive(serial));
+        self.kept.retain(|serial, _| alive(serial));
         self.listens
             .retain(|serial, from| alive(serial) && tick < *from);
         let mut searches = 0;
@@ -222,8 +229,16 @@ impl Wander {
                     continue;
                 }
                 searches += 1;
-                let goal = wander_goal(serial, tick, &creature, snapshot.facet, terrain);
-                let steps = walk(world, terrain, snapshot.facet, (snapshot.pos, goal));
+                let kept = self.kept.get(&serial).copied();
+                let around = kept.unwrap_or((creature.home, creature.range));
+                let goal = wander_goal(serial, tick, around, snapshot.facet, terrain);
+                let way = (snapshot.pos, goal);
+                let steps = match (kept, terrain) {
+                    (Some(_), Some(data)) => {
+                        way_round(world, data, snapshot.facet, way, ERRAND_PATH_NODES)
+                    }
+                    _ => walk(world, terrain, snapshot.facet, way),
+                };
                 *plan = match steps {
                     Some(steps) if !steps.is_empty() => Plan::Walking {
                         steps: steps.into(),
@@ -392,6 +407,13 @@ impl Wander {
     /// replaces an older one that is not served yet.
     pub(crate) fn hear(&mut self, creature: Serial, at: Point3D) {
         self.heard.insert(creature, at);
+    }
+
+    /// Has `mobile` keep within `range` tiles of `at` from `tick` on, in place of its home. It sets
+    /// out at once.
+    pub(crate) fn keep_to(&mut self, mobile: Serial, at: Point3D, range: u8, tick: u64) {
+        self.kept.insert(mobile, (at, range));
+        self.plans.insert(mobile, Plan::Resting { until: tick });
     }
 
     /// Whether `mobile` is walking somewhere now.
@@ -722,20 +744,16 @@ pub(crate) fn snapped(terrain: Option<&ClientData>, facet: Facet, pos: Point3D) 
     Point3D::new(pos.x, pos.y, z)
 }
 
-/// Where `serial` walks to when its rest ends at `tick`: a tile within its range of home.
+/// Where `serial` walks to when its rest ends at `tick`: a tile within `range` of `home`.
 fn wander_goal(
     serial: Serial,
     tick: u64,
-    creature: &Creature,
+    (home, range): (Point3D, u8),
     facet: Facet,
     terrain: Option<&ClientData>,
 ) -> Point3D {
     let seed = mix(u64::from(serial.raw()) ^ mix(tick));
-    snapped(
-        terrain,
-        facet,
-        offset(creature.home, creature.range, facet, seed),
-    )
+    snapped(terrain, facet, offset(home, range, facet, seed))
 }
 
 /// The directions that walk from `from` to `goal`: with terrain, a path round what is in the way;

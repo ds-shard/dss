@@ -26,6 +26,7 @@ use crate::minds::{
     CalibratedChoiceProvider, MindBudgetConfig, MindDecision, MindProvider, MindScheduler,
     ObservationDigest, RulesProvider,
 };
+use crate::routines::Routines;
 use crate::speech::Breath;
 use crate::windows::{Shown, Window};
 use crate::{
@@ -304,6 +305,8 @@ pub(crate) struct ShardState {
     pub(crate) mind_provider: ActiveMindProvider,
     /// The townsfolk who think, and what they are thinking about: never saved.
     pub(crate) thinkers: Thinkers,
+    /// What the townsfolk are at, by the hour (`routines.rs`).
+    pub(crate) routines: Routines,
     /// Maximum coalesced mind dispatches served per tick.
     pub(crate) mind_dispatch_per_tick: usize,
 }
@@ -445,6 +448,7 @@ impl ShardState {
                 MindBudgetConfig::default(),
             )),
             thinkers: Thinkers::default(),
+            routines: Routines::default(),
             mind_dispatch_per_tick: 16,
         }
     }
