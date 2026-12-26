@@ -83,6 +83,7 @@ mod physical_verbs;
 mod plaza;
 mod poison;
 mod portals;
+pub mod reference;
 mod regen;
 mod repairs;
 mod replay;

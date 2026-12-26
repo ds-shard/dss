@@ -30,7 +30,7 @@ use crate::items::ItemType;
 use crate::wilds;
 
 /// The catalog as written.
-const SOURCE: &str = include_str!("../../../data/labyrinth/floors_1_2.toml");
+pub(crate) const SOURCE: &str = include_str!("../../../data/labyrinth/floors_1_2.toml");
 /// The one schema this code reads.
 const SCHEMA: u32 = 1;
 /// Graphic of an essence lying on the ground, unless its entry names another.
