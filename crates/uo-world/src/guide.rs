@@ -75,9 +75,9 @@ pub(crate) const fn offers(role: NpcRole) -> &'static str {
 
 impl ShardState {
     /// What hour of the Labyrinth it is, for someone on the plaza: which portal stands open and
-    /// until when, or which opens next. `None` when the shard plays no Labyrinth or no cycle
-    /// runs.
-    fn hour_of_the_portals(&self) -> Option<String> {
+    /// until when, or which opens next, and in how many ticks that changes. `None` when the shard
+    /// plays no Labyrinth or no cycle runs.
+    fn hour_of_the_portals(&self) -> Option<(String, u64)> {
         let (_, cycle) = self.world.active_cycle()?;
         let now = self.tick;
         let gates = self.world.portal_gates().into_iter().map(|(_, gate)| gate);
@@ -90,36 +90,42 @@ impl ShardState {
             .collect();
         gates.sort_by_key(|(_, gate)| gate.opens_tick);
         if let Some((name, gate)) = gates.iter().find(|(_, gate)| gate.open) {
-            return Some(format!(
+            let left = gate.closes_tick.saturating_sub(now);
+            let hour = format!(
                 "The {name} portal to the Labyrinth stands open on the plaza for {} more. The \
                  first floor casts everyone back here in {}.",
-                minutes(gate.closes_tick.saturating_sub(now)),
+                minutes(left),
                 minutes(cycle.floor1_expulsion_tick.saturating_sub(now))
-            ));
+            );
+            return Some((hour, left));
         }
         let next = gates.iter().find(|(_, gate)| gate.opens_tick > now);
         let (name, at) = next.map_or(("Blue", cycle.floor1_expulsion_tick), |(name, gate)| {
             (name, gate.opens_tick)
         });
-        Some(format!(
+        let left = at.saturating_sub(now);
+        let hour = format!(
             "The Labyrinth is shut. The {name} portal opens on the plaza in {}.",
-            minutes(at.saturating_sub(now))
-        ))
+            minutes(left)
+        );
+        Some((hour, left))
     }
 
     /// The hour of the Labyrinth for someone on `facet`: how long its floor stays open, or how
-    /// the portals stand.
-    pub(crate) fn labyrinth_hour(&self, facet: Facet) -> Option<String> {
+    /// the portals stand, and in how many ticks that changes.
+    pub(crate) fn labyrinth_hour(&self, facet: Facet) -> Option<(String, u64)> {
         let rules = self.world.floor_rules().into_iter().map(|(_, rule)| rule);
         let mut here = rules.filter(|rule| uo_ecsr::floor_facet(rule.floor_number) == Some(facet));
         here.next().map_or_else(
             || self.hour_of_the_portals(),
             |rule| {
-                Some(format!(
+                let left = rule.expulsion_tick.saturating_sub(self.tick);
+                let hour = format!(
                     "Floor {} of the Labyrinth casts everyone back to the plaza in {}.",
                     rule.floor_number,
-                    minutes(rule.expulsion_tick.saturating_sub(self.tick))
-                ))
+                    minutes(left)
+                );
+                Some((hour, left))
             },
         )
     }
@@ -179,7 +185,7 @@ impl ShardState {
             self.tell_mobile(mobile, MAKE_ANOTHER).await;
             return;
         }
-        let Some(hour) = self.labyrinth_hour(facet) else {
+        let Some((hour, _)) = self.labyrinth_hour(facet) else {
             return;
         };
         self.tell_mobile(mobile, &hour).await;

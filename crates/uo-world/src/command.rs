@@ -1289,7 +1289,8 @@ fn execute_mind_act(
         updated.plan_due_tick = rules
             .tick
             .saturating_add(crate::minds::default_plan_cadence(updated.tier));
-        if provider != "rules" && updated.budget_remaining > 0 {
+        // The shard's own layers are free (RFC-0018 §1); a model's choice costs a call.
+        if !matches!(provider, "rules" | "utility") && updated.budget_remaining > 0 {
             updated.budget_remaining -= 1;
         }
         let _ = world.set_mind(mobile, updated);

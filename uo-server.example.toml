@@ -224,10 +224,10 @@ port = 2593
 
 # Which of the shard's people think before they speak to a player who comes within 4 tiles
 # (RFC-0018 §4), by rule key (RFC-0053). Left out, Rafdonia's priest, innkeeper and weaponsmith do;
-# with `who = []` nobody does. The shard writes down what each may do and a model picks one, off
-# the tick. The only model there is is played: it calls nobody, costs nothing and picks by dice.
-# With `model = "none"`, when a cap is reached or when no answer comes within 2 s, the shard's
-# rules pick. The caps are for one day (24 h of running): `calls_each` for each of them (default
+# with `who = []` nobody does. The shard's rules say what each may do, and utility AI picks what is
+# worth the most. `model = "played"` tries out what a model would do in its place: a played one,
+# which calls nobody, costs nothing and picks by dice, off the tick. When a cap is reached or no
+# answer comes within 2 s, utility picks after all. The caps are for one day (24 h of running): `calls_each` for each of them (default
 # 1), `calls_in_all` (default 580) and `tokens_in_all` (default 1160000) for all together.
 #: [minds]
 #: who = ["banker"]
