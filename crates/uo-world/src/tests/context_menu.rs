@@ -3,6 +3,8 @@
 use super::law::{PLAZA, spawn_player};
 use super::portals::{run, sent};
 use super::*;
+use crate::context_menu::Act;
+use crate::npcs;
 use crate::sky::{DAY_LIGHT, NIGHT_LIGHT};
 use crate::vendors::{Purchase, Ware};
 use uo_ecsr::PetOrder;
@@ -195,7 +197,10 @@ async fn a_classic_client_gets_what_it_has_words_for() -> Result<(), String> {
         "it has no text for the rest"
     );
     let first: Vec<_> = entries.iter().take(2).map(|e| (e.label, e.index)).collect();
-    let sells = [(3_006_103, number("Buy")), (3_006_104, number("Sell"))];
+    let sells = [
+        (3_006_103, number("Comprar")),
+        (3_006_104, number("Vender")),
+    ];
     assert_eq!(first, sells);
     state.handle_menu_request(ANN, ann).await;
     let packets = told(&mut rx);
@@ -211,7 +216,7 @@ async fn a_classic_client_gets_what_it_has_words_for() -> Result<(), String> {
 async fn trade_needs_no_word() -> Result<(), String> {
     let (mut state, mut rx, ann) = plaza().await?;
     let vendor = named(&state, "Bram the baker")?;
-    let bought = picks(&mut state, &mut rx, vendor, "Buy").await?;
+    let bought = picks(&mut state, &mut rx, vendor, "Comprar").await?;
     let list = |packet: &ServerPacket| matches!(packet, ServerPacket::VendorBuyList { .. });
     assert!(bought.iter().any(list), "{bought:?}");
     let pack = state.worn_backpack(ann).ok_or("a pack")?;
@@ -223,28 +228,28 @@ async fn trade_needs_no_word() -> Result<(), String> {
         hue: None,
     };
     run(&mut state, bread)?;
-    let sold = picks(&mut state, &mut rx, vendor, "Sell").await?;
+    let sold = picks(&mut state, &mut rx, vendor, "Vender").await?;
     let list = |packet: &ServerPacket| matches!(packet, ServerPacket::VendorSellList { .. });
     assert!(sold.iter().any(list), "{sold:?}");
 
     let banker = named(&state, "Ada the banker")?;
-    let banked = picks(&mut state, &mut rx, banker, "Open bank box").await?;
+    let banked = picks(&mut state, &mut rx, banker, "Abrir o banco").await?;
     let opens = |packet: &ServerPacket| matches!(packet, ServerPacket::OpenContainer { .. });
     assert!(banked.iter().any(opens), "{banked:?}");
-    let balance = picks(&mut state, &mut rx, banker, "Ask for the balance").await?;
+    let balance = picks(&mut state, &mut rx, banker, "Perguntar o saldo").await?;
     let says = "Thy current bank balance is 0 gold.";
     assert!(texts(&balance).contains(&says), "{balance:?}");
 
     let officer = named(&state, "Gwen the guild officer")?;
-    let handed = picks(&mut state, &mut rx, officer, "Hand in evidence").await?;
+    let handed = picks(&mut state, &mut rx, officer, "Entregar uma prova...").await?;
     let cursor = |packet: &ServerPacket| matches!(packet, ServerPacket::TargetCursor { .. });
     assert!(handed.iter().any(cursor), "{handed:?}");
 
     // From farther off they are asked in vain: it is grey, and a pick of it does nothing.
     stands(&mut state, ann, 15)?;
     let far = reads(&mut state, &mut rx, vendor).await?;
-    assert_eq!(far[..2], ["(Buy)", "(Sell)"]);
-    let unheard = picks(&mut state, &mut rx, vendor, "Buy").await?;
+    assert_eq!(far[..2], ["(Comprar)", "(Vender)"]);
+    let unheard = picks(&mut state, &mut rx, vendor, "Comprar").await?;
     assert_eq!(unheard, []);
     Ok(())
 }
@@ -257,12 +262,12 @@ async fn a_thing_is_taken_with_no_drag() -> Result<(), String> {
     let lute = lies(&mut state, "Lute", 1)?;
     let far = lies(&mut state, "Lute", 6)?;
     let says = reads(&mut state, &mut rx, lute).await?;
-    assert_eq!(says, ["Take it", "Examine"]);
+    assert_eq!(says, ["Pegar", "Arremessar...", "Examinar"]);
     let says = reads(&mut state, &mut rx, far).await?;
-    assert_eq!(says, ["(Take it)", "Examine"]);
+    assert_eq!(says, ["(Pegar)", "(Arremessar...)", "Examinar"]);
 
     state.open_container(ANN, pack).await;
-    let packets = picks(&mut state, &mut rx, lute, "Take it").await?;
+    let packets = picks(&mut state, &mut rx, lute, "Pegar").await?;
     let inside = state.world.items_in_container(pack);
     assert!(inside.is_ok_and(|inside| inside.contains(&lute)));
     assert_eq!(state.world.held_item(ann), None);
@@ -274,14 +279,15 @@ async fn a_thing_is_taken_with_no_drag() -> Result<(), String> {
         .position(|packet| matches!(packet, ServerPacket::ContainerItem { .. }));
     assert!(gone.is_some() && gone < shown, "{packets:?}");
     let says = reads(&mut state, &mut rx, lute).await?;
-    assert_eq!(says, ["Examine"], "it is hers already");
+    let hers = ["Largar no chão", "Arremessar...", "Examinar"];
+    assert_eq!(says, hers, "there is nothing to take");
 
     // With something in hand there is no hand to take with, and what she holds stays there.
     let other = lies(&mut state, "Lute", 1)?;
     state.lift(ANN, other, 1).await;
     let near = lies(&mut state, "Lute", 1)?;
-    let refused = picks(&mut state, &mut rx, near, "Take it").await?;
-    assert_eq!(texts(&refused), ["You are already holding something."]);
+    let refused = picks(&mut state, &mut rx, near, "Pegar").await?;
+    assert_eq!(texts(&refused), ["Você já está segurando alguma coisa."]);
     assert_eq!(state.world.held_item(ann), Some(other));
     Ok(())
 }
@@ -306,23 +312,24 @@ async fn a_helm_is_put_on_and_taken_off() -> Result<(), String> {
         let worn = state.world.worn_items(ann).unwrap_or_default();
         worn.iter().any(|worn| worn.serial == helm)
     };
-    picks(&mut state, &mut rx, helm, "Put it on").await?;
+    picks(&mut state, &mut rx, helm, "Vestir ou empunhar").await?;
     assert!(worn(&state));
     let other = lies(&mut state, "Helm", 1)?;
     let says = reads(&mut state, &mut rx, other).await?;
-    assert_eq!(says, ["(Put it on)", "Take it", "Examine"]);
-    picks(&mut state, &mut rx, helm, "Take it off").await?;
+    let another = ["(Vestir ou empunhar)", "Pegar", "Arremessar...", "Examinar"];
+    assert_eq!(says, another);
+    picks(&mut state, &mut rx, helm, "Tirar").await?;
     assert!(!worn(&state));
     let inside = state.world.items_in_container(pack);
     assert!(inside.is_ok_and(|inside| inside.contains(&helm)));
     let says = reads(&mut state, &mut rx, helm).await?;
-    assert_eq!(says, ["Put it on", "Examine"]);
+    assert_eq!(says[..2], ["Vestir ou empunhar", "Largar no chão"]);
 
     // What another wears is not on offer.
     let officer = named(&state, "Gwen the guild officer")?;
     let shoes = state.world.worn_items(officer).unwrap_or_default();
     let shoes = shoes.first().ok_or("she is dressed")?.serial;
-    assert_eq!(reads(&mut state, &mut rx, shoes).await?, ["Examine"]);
+    assert_eq!(reads(&mut state, &mut rx, shoes).await?, ["Examinar"]);
     Ok(())
 }
 
@@ -332,15 +339,15 @@ async fn food_is_eaten_and_a_chest_opened() -> Result<(), String> {
     run(&mut state, GameCommand::GrowHungry { mobile: ann })?;
     let bread = lies(&mut state, "Bread", 0)?;
     let says = reads(&mut state, &mut rx, bread).await?;
-    assert_eq!(says, ["Eat", "Take it", "Examine"]);
-    picks(&mut state, &mut rx, bread, "Eat").await?;
+    assert_eq!(says, ["Comer", "Pegar", "Arremessar...", "Examinar"]);
+    picks(&mut state, &mut rx, bread, "Comer").await?;
     assert!(!state.world.contains(bread), "eaten");
     // Its menu was still on the screen.
     state.handle_menu_pick(ANN, bread, 2).await;
-    assert_eq!(texts(&told(&mut rx)), ["You cannot do that now."]);
+    assert_eq!(texts(&told(&mut rx)), ["Agora não dá para fazer isso."]);
 
     let chest = lies(&mut state, "Chest", 1)?;
-    let opened = picks(&mut state, &mut rx, chest, "Open").await?;
+    let opened = picks(&mut state, &mut rx, chest, "Abrir").await?;
     let opens = |packet: &ServerPacket| matches!(packet, ServerPacket::OpenContainer { serial, .. } if *serial == chest);
     assert!(opened.iter().any(opens), "{opened:?}");
     Ok(())
@@ -352,7 +359,7 @@ async fn an_animal_is_tamed_and_told_what_to_do() -> Result<(), String> {
     let horse = beast(&mut state, "horse", "a horse", 0x00C8, 1)?;
     let wild = reads(&mut state, &mut rx, horse).await?;
     assert!(
-        !wild.contains(&"Tame".to_string()),
+        !wild.contains(&"Domar".to_string()),
         "she knows nothing of it"
     );
     let skills = state.world.skills_of(ann);
@@ -361,9 +368,9 @@ async fn an_animal_is_tamed_and_told_what_to_do() -> Result<(), String> {
     let learned = state.world.set_skills(ann, skills);
     learned.map_err(|e| e.to_string())?;
     let wild = reads(&mut state, &mut rx, horse).await?;
-    assert!(wild.contains(&"Tame".to_string()), "{wild:?}");
-    assert!(wild.contains(&"Attack".to_string()), "{wild:?}");
-    let began = picks(&mut state, &mut rx, horse, "Tame").await?;
+    assert!(wild.contains(&"Domar".to_string()), "{wild:?}");
+    assert!(wild.contains(&"Atacar".to_string()), "{wild:?}");
+    let began = picks(&mut state, &mut rx, horse, "Domar").await?;
     assert_eq!(texts(&began), ["Você começa a domar a criatura."]);
 
     let tame = GameCommand::Tame {
@@ -375,29 +382,29 @@ async fn an_animal_is_tamed_and_told_what_to_do() -> Result<(), String> {
     assert_eq!(
         mine,
         [
-            "Ride it",
-            "Command: follow me",
-            "Command: guard",
-            "Command: attack",
-            "Command: stay",
-            "Command: stop",
-            "Release",
-            "Examine"
+            "Montar",
+            "Me siga",
+            "Me proteja",
+            "Atacar alguém...",
+            "Fique aqui",
+            "Pare",
+            "Libertar para sempre",
+            "Examinar"
         ]
     );
     for (label, order) in [
-        ("Command: stay", PetOrder::Stay),
-        ("Command: guard", PetOrder::Guard),
-        ("Command: follow me", PetOrder::Follow(ann)),
+        ("Fique aqui", PetOrder::Stay),
+        ("Me proteja", PetOrder::Guard),
+        ("Me siga", PetOrder::Follow(ann)),
     ] {
         picks(&mut state, &mut rx, horse, label).await?;
         assert_eq!(state.world.pet_order(horse), Some(order));
     }
-    picks(&mut state, &mut rx, horse, "Ride it").await?;
+    picks(&mut state, &mut rx, horse, "Montar").await?;
     assert_eq!(state.world.mount_of(ann), Some(horse));
-    picks(&mut state, &mut rx, ann, "Dismount").await?;
+    picks(&mut state, &mut rx, ann, "Descer da montaria").await?;
     assert_eq!(state.world.mount_of(ann), None);
-    picks(&mut state, &mut rx, horse, "Release").await?;
+    picks(&mut state, &mut rx, horse, "Libertar para sempre").await?;
     assert_eq!(state.world.controlled_by(horse), None);
     Ok(())
 }
@@ -409,14 +416,14 @@ async fn another_player_is_no_prey() -> Result<(), String> {
     let (mut state, mut rx, ann) = plaza().await?;
     let bob = spawn_player(&mut state, 2, "Bob", BOB)?;
     let says = reads(&mut state, &mut rx, bob).await?;
-    assert_eq!(says, ["Open paperdoll", "Add to party", "Examine"]);
-    picks(&mut state, &mut rx, bob, "Add to party").await?;
+    assert_eq!(says, ["Ver", "Convidar para o grupo", "Examinar"]);
+    picks(&mut state, &mut rx, bob, "Convidar para o grupo").await?;
     let accept = uo_protocol::PartyRequest::Accept(ann);
     state.handle_party_request(BOB, accept).await;
     assert!(state.parties.together(ann, bob));
     let says = reads(&mut state, &mut rx, bob).await?;
-    assert_eq!(says, ["Open paperdoll", "Remove from party", "Examine"]);
-    picks(&mut state, &mut rx, bob, "Remove from party").await?;
+    assert_eq!(says, ["Ver", "Tirar do grupo", "Examinar"]);
+    picks(&mut state, &mut rx, bob, "Tirar do grupo").await?;
     assert!(!state.parties.together(ann, bob));
 
     stands(&mut state, bob, 18)?;
@@ -425,7 +432,7 @@ async fn another_player_is_no_prey() -> Result<(), String> {
     let me = me.map_err(|e| e.to_string())?;
     state.send_light(ANN, &me).await;
     let shape = reads(&mut state, &mut rx, bob).await?;
-    assert_eq!(shape, ["Attack", "(Grapple)", "(Shove)", "(Examine)"]);
+    assert_eq!(shape, ["Atacar", "(Agarrar)", "(Empurrar)", "(Examinar)"]);
     let unseen = reads(&mut state, &mut rx, Serial(0x00FF_FFFF)).await?;
     assert_eq!(unseen, Vec::<String>::new());
     Ok(())
@@ -445,11 +452,237 @@ async fn the_fallen_do_nothing_from_a_menu_either() -> Result<(), String> {
     };
     run(&mut state, blow)?;
     assert!(state.world.downed(ann).is_some());
-    let refused = picks(&mut state, &mut rx, bread, "Take it").await?;
+    let refused = picks(&mut state, &mut rx, bread, "Pegar").await?;
     assert_eq!(texts(&refused), [crate::knockout::KNOCKED_OUT]);
-    let opened = picks(&mut state, &mut rx, ann, "Open backpack").await?;
+    let opened = picks(&mut state, &mut rx, ann, "Abrir a mochila").await?;
     let opens = |packet: &ServerPacket| matches!(packet, ServerPacket::OpenContainer { .. });
     assert!(opened.iter().any(opens), "{opened:?}");
+    Ok(())
+}
+
+/// What Ann's client is told one key does with `serial`, and that it is one entry at most.
+async fn one_key(
+    state: &mut ShardState,
+    rx: &mut mpsc::Receiver<NetCommand>,
+    serial: Serial,
+) -> Result<Option<String>, String> {
+    let entries = menu(state, rx, serial).await?;
+    let mut first = entries.into_iter().filter(|entry| entry.hint.first);
+    let label = first.next().map(|entry| entry.label);
+    assert_eq!(first.next(), None, "after {label:?}");
+    Ok(label)
+}
+
+/// One key with somebody of the town asks and opens, and pays for nothing.
+#[tokio::test]
+async fn one_key_spends_nothing() -> Result<(), String> {
+    let (mut state, mut rx, ann) = plaza().await?;
+    let gwen = state.config.npcs[0].clone();
+    let keepers = (0..).zip(NpcRole::ALL).map(|(dx, &role)| NpcSpawn {
+        name: format!("The {}", role.as_str()),
+        role: Some(role),
+        home: Point3D::new(PLAZA.x - 6 + dx, PLAZA.y + 3, PLAZA.z),
+        ..gwen.clone()
+    });
+    state.config.npcs.extend(keepers);
+    for spawn in npcs::spawn_commands(&state.world, None, &state.config.npcs) {
+        run(&mut state, spawn)?;
+    }
+    state.run_tick(0.05).await;
+    let priced = [
+        "Pagar para recuperar a alma",
+        "Pagar o imposto",
+        "Trocar pedras mágicas por ouro",
+        "Guardar um animal...",
+    ];
+    let mut listed = Vec::new();
+    for role in NpcRole::ALL {
+        let keeper = named(&state, &format!("The {}", role.as_str()))?;
+        let first = one_key(&mut state, &mut rx, keeper).await?;
+        let first = first.ok_or_else(|| format!("nothing first with the {}", role.as_str()))?;
+        assert!(!priced.contains(&first.as_str()), "{first}");
+        listed.extend(reads(&mut state, &mut rx, keeper).await?);
+    }
+    let offered = |label: &str| listed.iter().any(|it| it.trim_matches(['(', ')']) == label);
+    assert!(priced.into_iter().all(offered), "{listed:?}");
+    let own = one_key(&mut state, &mut rx, ann).await?;
+    assert_eq!(own.as_deref(), Some("Abrir a mochila"));
+    Ok(())
+}
+
+/// One key strikes at what is after the player, and never at a neighbour or a beast that grazes.
+#[tokio::test]
+async fn one_key_strikes_only_a_foe() -> Result<(), String> {
+    let (mut state, mut rx, ann) = plaza().await?;
+    let bob = spawn_player(&mut state, 2, "Bob", BOB)?;
+    let first = one_key(&mut state, &mut rx, bob).await?;
+    assert_eq!(first.as_deref(), Some("Ver"));
+    let cow = beast(&mut state, "a cow", 0x00D8, 1)?;
+    let first = one_key(&mut state, &mut rx, cow).await?;
+    assert_eq!(first.as_deref(), Some("Examinar"));
+    let entries = menu(&mut state, &mut rx, cow).await?;
+    let of = |label: &str| {
+        let entry = entries.iter().find(|entry| entry.label == label);
+        entry
+            .map(|entry| entry.hint)
+            .ok_or_else(|| label.to_string())
+    };
+    assert!(of("Atacar")?.hostile && of("Provocar")?.hostile);
+    assert!(of("Examinar")?.look && !of("Examinar")?.hostile);
+    assert_eq!((of("Atacar")?.reach, of("Agarrar")?.reach), (None, Some(1)));
+
+    let turn = GameCommand::Attack {
+        mobile: cow,
+        target: Some(ann),
+    };
+    run(&mut state, turn)?;
+    let first = one_key(&mut state, &mut rx, cow).await?;
+    assert_eq!(first.as_deref(), Some("Atacar"));
+    picks(&mut state, &mut rx, cow, "Atacar").await?;
+    assert_eq!(state.world.combatant(ann), Some(cow));
+    let me = state.world.mobile_snapshot(ann);
+    assert!(me.is_ok_and(|me| me.war_mode), "nobody strikes in peace");
+    Ok(())
+}
+
+/// One key takes nothing that would make a thief of the player.
+#[tokio::test]
+async fn one_key_robs_nobody() -> Result<(), String> {
+    let (mut state, mut rx, ann) = plaza().await?;
+    let bob = spawn_player(&mut state, 2, "Bob", BOB)?;
+    let chest = lies(&mut state, "Chest", 1)?;
+    for innocents in [false, true] {
+        if innocents {
+            // As if the chest were what Bob left behind when he fell.
+            let tick = state.tick;
+            state.law.corpse_fell(&state.world, bob, chest, tick);
+        }
+        assert_eq!(
+            one_key(&mut state, &mut rx, chest).await?.as_deref(),
+            Some("Abrir")
+        );
+        picks(&mut state, &mut rx, chest, "Abrir").await?;
+        let lute = GameCommand::SpawnItemIn {
+            item_type: "Lute".to_string(),
+            container: chest,
+            at: Point3D::new(40, 40, 0),
+            amount: 1,
+            hue: None,
+        };
+        let lute = run(&mut state, lute)?.ok_or("a lute")?;
+        let says = reads(&mut state, &mut rx, lute).await?;
+        assert!(says.contains(&"Pegar".to_string()));
+        // To throw what lies in a corpse is to loot it.
+        assert_eq!(says.contains(&"Arremessar...".to_string()), !innocents);
+        let first = one_key(&mut state, &mut rx, lute).await?;
+        let harmless = if innocents { "Examinar" } else { "Pegar" };
+        assert_eq!(first.as_deref(), Some(harmless));
+        assert!(!state.law.is_criminal(ann, state.tick));
+    }
+    Ok(())
+}
+
+/// What is too far says how near one must come; what waits for something else does not say so by
+/// being near enough already.
+#[tokio::test]
+async fn a_client_knows_how_near_to_walk() -> Result<(), String> {
+    let (mut state, mut rx, ann) = plaza().await?;
+    let far = lies(&mut state, "Lute", 6)?;
+    let entries = menu(&mut state, &mut rx, far).await?;
+    let take = entries.iter().find(|entry| entry.label == "Pegar");
+    let take = take.ok_or("nothing to take")?;
+    assert_eq!((take.ready, take.hint.reach), (false, Some(2)));
+    assert!(take.hint.first, "after a walk");
+    let vendor = named(&state, "Bram the baker")?;
+    stands(&mut state, ann, 15)?;
+    let entries = menu(&mut state, &mut rx, vendor).await?;
+    let buy = entries.first().ok_or("nothing to buy")?;
+    let reach = u8::try_from(crate::vendors::VENDOR_RANGE).ok();
+    assert_eq!((buy.ready, buy.hint.reach), (false, reach));
+    // What she carries is as near as it can be.
+    let pack = state.worn_backpack(ann).ok_or("a pack")?;
+    let entries = menu(&mut state, &mut rx, pack).await?;
+    assert!(entries.iter().all(|entry| entry.hint.reach.is_none()));
+    // One takes a thing from two tiles away, and throws it from the next one.
+    let near = lies(&mut state, "Lute", 2)?;
+    stands(&mut state, ann, 0)?;
+    let entries = menu(&mut state, &mut rx, near).await?;
+    let throw = entries.iter().find(|entry| entry.label == "Arremessar...");
+    let throw = throw.ok_or("nothing to throw")?;
+    assert_eq!((throw.ready, throw.hint.reach), (false, Some(1)));
+    // To walk to a horse is no help to who sits on another.
+    let (one, other) = (
+        beast(&mut state, "Baio", 0xC8, 1)?,
+        beast(&mut state, "Alazão", 0xC8, 9)?,
+    );
+    for creature in [one, other] {
+        let tame = GameCommand::Tame {
+            tamer: ann,
+            creature,
+        };
+        run(&mut state, tame)?;
+    }
+    picks(&mut state, &mut rx, one, "Montar").await?;
+    let entries = menu(&mut state, &mut rx, other).await?;
+    let mount = entries.iter().find(|entry| entry.label == "Montar");
+    let mount = mount.ok_or("no other horse")?;
+    assert_eq!((mount.ready, mount.hint.reach), (false, None));
+    assert!(!mount.hint.first);
+    Ok(())
+}
+
+/// Bandaging, putting down and striking a vein with no cursor to aim.
+#[tokio::test]
+async fn hands_do_what_a_cursor_did() -> Result<(), String> {
+    let (mut state, mut rx, ann) = plaza().await?;
+    let bob = spawn_player(&mut state, 2, "Bob", BOB)?;
+    let healthy = reads(&mut state, &mut rx, bob).await?;
+    let blow = GameCommand::Strike {
+        attacker: ann,
+        defender: bob,
+        damage: 5,
+    };
+    run(&mut state, blow)?;
+    assert_eq!(
+        reads(&mut state, &mut rx, bob).await?,
+        healthy,
+        "with no bandage"
+    );
+    let bandages = super::rescue::bandages(&mut state, ann)?;
+    picks(&mut state, &mut rx, bob, "Enfaixar").await?;
+    let left = state.world.item_stack(bandages).map(|pile| pile.amount);
+    assert_eq!(left.ok(), Some(49));
+
+    picks(&mut state, &mut rx, bandages, "Largar no chão").await?;
+    let lies = state.world.ground_item(bandages);
+    assert!(lies.is_ok_and(|it| (it.pos.x, it.pos.y) == (PLAZA.x, PLAZA.y)));
+    assert_eq!(state.world.held_item(ann), None);
+    Ok(())
+}
+
+/// An open portal is there to walk into, and whoever already stands on it goes too.
+#[tokio::test]
+async fn a_portal_is_entered_from_its_menu() -> Result<(), String> {
+    let (mut state, mut rx, ann, _) = super::portals::plaza().await?;
+    let session = state.sessions.get_mut(&ANN).ok_or("Ann's session")?;
+    session.capabilities = Capabilities::MENU_TEXT;
+    let gates = state.world.portal_gates();
+    let blue = gates.into_iter().find(|(_, gate)| gate.open);
+    let (blue, _) = blue.ok_or("an open portal")?;
+    let entries = menu(&mut state, &mut rx, blue).await?;
+    let enter = entries.first().ok_or("nothing to do with it")?;
+    assert_eq!((enter.label.as_str(), enter.ready), ("Entrar", false));
+    assert_eq!((enter.hint.first, enter.hint.reach), (true, Some(0)));
+    let at = state.world.ground_item(blue).map_err(|e| e.to_string())?;
+    let put = state.world.set_mobile_position(ann, at.facet, at.pos);
+    put.map_err(|e| e.to_string())?;
+    picks(&mut state, &mut rx, blue, "Entrar").await?;
+    let below = state.world.mobile_snapshot(ann).map(|me| me.facet);
+    assert_eq!(below.ok(), uo_ecsr::floor_facet(1));
+    // The step that brought her there came before the pick did: nothing is wrong.
+    let index = Act::Enter.index();
+    state.handle_menu_pick(ANN, blue, index).await;
+    assert_eq!(texts(&told(&mut rx)), Vec::<&str>::new());
     Ok(())
 }
 
@@ -459,22 +692,26 @@ async fn nothing_asks_for_a_command_one_has_to_know() -> Result<(), String> {
     let (mut state, mut rx, ann) = plaza().await?;
     let own = reads(&mut state, &mut rx, ann).await?;
     let says = [
-        "Open backpack",
-        "Open paperdoll",
-        "How you stand",
-        "The Labyrinth's hours",
-        "Your bestiary",
-        "What you were told",
-        "Your dead",
+        "Abrir a mochila",
+        "Ver",
+        "Ver meu progresso",
+        "Ver os horários do Labirinto",
+        "Ver meu bestiário",
+        "Ver o que me contaram",
+        "Ver meus mortos",
     ];
     assert_eq!(own, says);
-    let stands = picks(&mut state, &mut rx, ann, "How you stand").await?;
+    let stands = picks(&mut state, &mut rx, ann, "Ver meu progresso").await?;
     assert!(!texts(&stands).is_empty(), "{stands:?}");
     let officer = named(&state, "Gwen the guild officer")?;
     let says = reads(&mut state, &mut rx, officer).await?;
-    let asked = ["Hand in evidence", "Ask for news", "Ask what they do"];
-    assert_eq!(says, [&asked[..], &["Open paperdoll", "Examine"]].concat());
-    let help = picks(&mut state, &mut rx, officer, "Ask what they do").await?;
+    let asked = [
+        "Entregar uma prova...",
+        "Perguntar as novidades",
+        "Perguntar o que faz",
+    ];
+    assert_eq!(says, [&asked[..], &["Ver", "Examinar"]].concat());
+    let help = picks(&mut state, &mut rx, officer, "Perguntar o que faz").await?;
     assert!(!texts(&help).is_empty(), "{help:?}");
     Ok(())
 }

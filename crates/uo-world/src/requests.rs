@@ -155,9 +155,9 @@ impl Request {
         asked
     }
 
-    /// How near whoever does it must be, in tiles.
-    const fn reach(&self) -> u16 {
-        match self {
+    /// How near whoever does it must be, in tiles; `None` for what the player does itself.
+    pub(crate) const fn reach(&self) -> Option<u16> {
+        Some(match self {
             Self::OpenBank | Self::TellBalance => npcs::BANKER_RANGE,
             Self::Buy | Self::Sell => vendors::VENDOR_RANGE,
             Self::Accuse => law::EVIDENCE_RANGE,
@@ -169,8 +169,9 @@ impl Request {
             Self::Offer(_) => rift::MONUMENT_RANGE,
             Self::News => gossip::NEWS_RANGE,
             Self::Help => guide::HELP_RANGE,
-            Self::Show(_) | Self::Cast { .. } | Self::Perform(_) | Self::Order { .. } => 0,
-        }
+            Self::Order { .. } => pets::ORDER_RANGE,
+            Self::Show(_) | Self::Cast { .. } | Self::Perform(_) => return None,
+        })
     }
 
     /// The post whose keeper does it, for what only one kind of post does.
@@ -321,7 +322,7 @@ impl ShardState {
             _ => {
                 let me = self.world.mobile_snapshot(mobile).ok()?;
                 self.world
-                    .mobiles_in_range(me.facet, me.pos, request.reach())
+                    .mobiles_in_range(me.facet, me.pos, request.reach()?)
                     .into_iter()
                     .filter(|&other| of.is_none_or(|of| of == other))
                     .filter(|&other| self.does(other, request))
