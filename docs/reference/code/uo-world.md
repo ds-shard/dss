@@ -91,6 +91,9 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`plaza.rs`](../../../crates/uo-world/src/plaza.rs) | Rafdonia's Dimensional Plaza ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2, §6, §7 fronts 6 and 7): the Labyrinth's portals, the townsfolk who serve explorers, and the forge of the town. |
 | [`poison.rs`](../../../crates/uo-world/src/poison.rs) | Poison ([RFC-0029](../../rfcs/0029-poison-and-paralysis.md)): a poisoned mobile loses hits in pulses until the poison wears off. |
 | [`portals.rs`](../../../crates/uo-world/src/portals.rs) | The Labyrinth on the shard ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2): a new cycle opens on the plaza whenever none is running, a player who steps onto an open portal goes down to the first floor, or from there to the second (`floor2.rs`), and the players a floor's expulsion sends back are shown arriving. Every change is a logged command (`StartLabyrinthCycle`, `StandDescent`, `EnterPortal`, `ExpelFloor`); the planners keep nothing. |
+| [`reference/guide.rs`](../../../crates/uo-world/src/reference/guide.rs) | The player's guide: what is said, bought, made and worn, and how one stays alive. |
+| [`reference/mod.rs`](../../../crates/uo-world/src/reference/mod.rs) | The game described by itself: the pages of `docs/reference/` that `cargo xtask docs` writes ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md)), in Portuguese, the language of the shard. |
+| [`reference/secrets.rs`](../../../crates/uo-world/src/reference/secrets.rs) | What the game leaves to find out: essences, creatures and metal. For who makes the game. |
 | [`regen.rs`](../../../crates/uo-world/src/regen.rs) | Regeneration ([RFC-0023](../../rfcs/0023-combat-and-death.md) §7): hits, stamina and mana come back with time. |
 | [`repairs.rs`](../../../crates/uo-world/src/repairs.rs) | The blacksmith ([RFC-0043](../../rfcs/0043-smith-temple-trades-falls-and-the-citadel-exit.md) §4): a player says "repair" near one and picks a piece of metal gear it wears or carries, and all the integrity it lost comes back for magic stones, as one logged `RepairGear`. Gear that wore to nothing is gone, and no smith brings it back. |
 | [`replay.rs`](../../../crates/uo-world/src/replay.rs) | Re-running the logged commands to check that they cause the logged facts again ([RFC-0008](../../rfcs/0008-op-log-ledger.md) invariant 2). |
@@ -716,6 +719,12 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `ARRIVAL_SPREAD` | `8` | How far from the landing drawn for it a player arrives (`random_arrival`), in tiles. |
 | `ARRIVAL_DRAWS` | `32` | How many tiles are tried for one the player can stand on. |
 | `ARRIVAL_NODES` | `400` | Most tiles looked at for a walk from an arrival to the middle of it. |
+
+### `reference/guide.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `STEPS` | `6` | How many levels, services and recoveries the tables go through before "e assim por diante". |
 
 ### `regen.rs`
 
