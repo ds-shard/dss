@@ -1,8 +1,7 @@
 //! Pure fact-driven wake queue, read-only observation digests, model-agnostic providers, and
 //! protagonist homeostasis (`RFC-0018` Phases 1–2, `social-world.md` §2 & §5).
 //!
-//! Nothing in this module performs network I/O, touches SQLite, or mutates `EcsrWorld` directly:
-//! it reads snapshots/digests and produces [`GameCommand`]s applied at tick boundaries.
+//! Nothing here does I/O or mutates `EcsrWorld`: digests go in and [`GameCommand`]s come out.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -16,6 +15,7 @@ use uo_types::{Direction, Facet, Point3D, Serial};
 
 mod run;
 pub(crate) mod thinkers;
+mod utility;
 
 /// Tile radius around a move that wakes nearby `Notable`/`Prominent` minds.
 pub const WAKE_PROXIMITY_RANGE: u16 = 12;

@@ -151,7 +151,7 @@ impl From<LandingFile> for Landing {
 #[serde(deny_unknown_fields)]
 struct MindsFile {
     who: Option<Vec<String>>,
-    /// `"played"` (the default) or `"none"`.
+    /// `"none"` (the default) or `"played"`.
     model: Option<String>,
     calls_each: Option<u16>,
     calls_in_all: Option<u32>,
@@ -164,8 +164,8 @@ impl MindsFile {
         Ok(MindsConfig {
             who: self.who,
             model: match self.model.as_deref() {
-                None | Some("played") => by_default.model,
-                Some("none") => None,
+                None | Some("none") => by_default.model,
+                Some("played") => Some(uo_world::Simulated::default()),
                 Some(other) => {
                     return Err(format!("minds model {other:?}: \"played\" or \"none\""));
                 }
