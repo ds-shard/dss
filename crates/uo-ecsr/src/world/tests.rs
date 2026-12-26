@@ -1499,3 +1499,41 @@ fn only_a_corpse_or_a_fixture_decays() {
     assert_eq!(w.decay_corpse(stone), Err(EcsrError::NotACorpse(stone)));
     assert!(!w.contains(rock) && !w.contains(corpse) && w.contains(stone));
 }
+
+/// Flecs gives the id of a corpse that decayed to the next entity, and what lies in the new
+/// corpse is found all the same: the queries used to go on reading the freed record of the
+/// old `(ContainedIn, corpse)` pair, so the second corpse of an expedition opened empty.
+#[test]
+fn a_corpse_with_a_recycled_id_shows_what_it_holds() {
+    let mut w = EcsrWorld::new();
+    w.define_item_type("Coin", &[]).expect("type");
+    let corpse = |w: &mut EcsrWorld| {
+        w.spawn_item("Corpse", None, Some(CORPSE_GRAPHIC))
+            .expect("corpse")
+    };
+    let coins_in = |w: &mut EcsrWorld, corpse: Serial| {
+        w.spawn_item_in("Coin", corpse, Point3D::new(0, 0, 0), 1, None)
+            .expect("coins")
+    };
+    let low_id = |w: &EcsrWorld, item| *w.lookup_id(item).expect("a known item") as u32;
+
+    let (looted, other) = (corpse(&mut w), corpse(&mut w));
+    let coins = coins_in(&mut w, looted);
+    let others = coins_in(&mut w, other);
+    let looted_id = low_id(&w, looted);
+    w.despawn(coins).expect("looted");
+    // The decay reads what is left in the corpse, so the query last read this pair.
+    w.decay_corpse(looted).expect("decays");
+    // This pair is freed after it, so the next one takes its memory and the record of the
+    // looted corpse stays free, with its old contents.
+    w.despawn(others).expect("gone");
+    w.despawn(other).expect("gone");
+
+    let new = [(); 4].map(|()| corpse(&mut w));
+    let recycled = new
+        .into_iter()
+        .find(|&corpse| low_id(&w, corpse) == looted_id)
+        .expect("Flecs gives the id again");
+    let coins = coins_in(&mut w, recycled);
+    assert_eq!(w.items_in_container(recycled), Ok(vec![coins]));
+}
