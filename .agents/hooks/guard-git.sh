@@ -107,30 +107,24 @@ has() { printf '%s' "$cmd" | grep -Eq -- "$1"; }
 #   line 1: hard-deny reason (if any)
 #   line 2: force-ask reason (if any, agy mode)
 # Or single line "PARSE_ERROR" when unbalanced quotes/tokens prevent parsing.
-verdicts=$(python3 -I - "$cmd" "$fmt" <<'PY'
-import os, re, shlex, sys
+verdicts=$(python3 -I - "$cmd" "$fmt" "$(dirname "$0")" <<'PY'
+import os, re, sys
+
+# One reader of shell lines for every rule: what it takes for data, no rule sees.
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[3])
+from guard_git_targets import logical_lines, strip_heredocs
 
 SEPARATORS = {";", "&", "&&", "|", "||", "|&", ";;", "\n", "(", ")"}
 SHELLS = {"sh", "bash", "zsh", "dash"}
 PREFIXES = {"then", "do", "else", "elif", "{", "}", "!", "time", "nohup", "command", "exec"}
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
-def strip_heredocs(text):
-    out, pending = [], []
-    for line in text.split("\n"):
-        if pending:
-            if line.strip() == pending[0]:
-                pending.pop(0)
-            continue
-        out.append(line)
-        pending += [m.group(2) for m in re.finditer(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1", line)]
-    return "\n".join(out)
-
 def tokens(text):
-    lex = shlex.shlex(strip_heredocs(text), posix=True, punctuation_chars="();<>|&\n")
-    lex.whitespace = " \t\r"
-    lex.whitespace_split = True
-    return list(lex)
+    out = []
+    for line in logical_lines(strip_heredocs(text.split("\n"))):
+        out += [*line, "\n"]
+    return out
 
 def is_sep(tok):
     return tok in SEPARATORS or (tok and set(tok) <= set(";&|\n") and "<" not in tok and ">" not in tok)

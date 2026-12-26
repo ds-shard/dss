@@ -64,6 +64,17 @@ allow	gh pr create --body 'Explain why git push --force origin feat/x is forbidd
 allow	git commit -m "never run git push origin main"
 allow	git commit -F - <<'EOF'\ngit push --force is forbidden\nEOF\ngit push -u origin feat/x
 block	git commit -F - <<'EOF'\nmsg\nEOF\ngit push --force origin feat/x
+# what only looks like a heredoc hides nothing, and a shell runs the one it reads
+block	cat <<< x\ngit push --force origin feat/x
+block	cat <<< "x"\ngit push origin main
+block	grep "<<EOF" f\ngit push --force origin feat/x
+block	bash <<'EOF'\ngit push --force origin feat/x\nEOF
+allow	python3 - <<'EOF'\ns = "git push --force"\nEOF\ngit push -u origin feat/x
+# only a `#` that starts a word is a comment; a backslash joins lines
+block	nix build .#pkg && git push --force origin feat/x
+block	git push \\n --force origin feat/x
+allow	git push -u origin feat/x # not --force
+allow	# git push --force\ngit push -u origin feat/x
 # unparseable commands fall back to the strict whole-string rules
 block	git push --force origin "feat/x
 # other rules still hold
