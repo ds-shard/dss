@@ -237,6 +237,8 @@ The planner itself is in `uo-world` (`gossip.rs`, #422):
 - **`news` or `novidades`**, said within four tiles, gets the nearest one's best tale, one the asker lacks first and however old. With none: "I have heard nothing of note."
 - **A town** is a collective: the guarded area a post is in, or Rafdonia for the rest. The priest, the guild officer and the Crown's collector are its officers, so once they are convinced they vouch, and the town follows. Players belong to no town yet: a townsperson's word weighs one to them, and they judge for themselves.
 
+- **`onde`, `cadê` or `where`** with a name or a trade, said as near, gets where that one is and which way ("Brom está na estalagem, ao norte daqui."): the townsfolk of the plaza leave their posts by the hour (RFC-0018 §1).
+
 Not built of phase 4: opinions and chance in who tells whom, `(Knows, …)` pairs, criers, blurring, and tales that travel with people between towns by themselves.
 
 A first slice of phase 5 lets players speak for themselves (`testimony.rs`, #423):

@@ -281,8 +281,8 @@ pub struct LifeMetrics {
 pub struct MindMetrics {
     /// Decisions a model made.
     pub by_model: u64,
-    /// Decisions the rules made, by why no model did.
-    pub by_rules: BTreeMap<String, u64>,
+    /// Decisions utility made, by why no model did.
+    pub by_utility: BTreeMap<String, u64>,
     /// Choices that came to nothing: whom they were about had gone.
     pub moot: u64,
     /// Times a provider was asked, answered or not.
@@ -297,13 +297,13 @@ pub struct MindMetrics {
 
 impl MindMetrics {
     fn since(&self, earlier: &Self) -> Self {
-        let by_rules = self.by_rules.iter().map(|(why, &count)| {
-            let before = earlier.by_rules.get(why).copied().unwrap_or(0);
+        let by_utility = self.by_utility.iter().map(|(why, &count)| {
+            let before = earlier.by_utility.get(why).copied().unwrap_or(0);
             (why.clone(), count.saturating_sub(before))
         });
         Self {
             by_model: self.by_model.saturating_sub(earlier.by_model),
-            by_rules: by_rules.collect(),
+            by_utility: by_utility.collect(),
             moot: self.moot.saturating_sub(earlier.moot),
             calls: self.calls.saturating_sub(earlier.calls),
             tokens_read: self.tokens_read.saturating_sub(earlier.tokens_read),
