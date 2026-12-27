@@ -506,6 +506,9 @@ impl ShardState {
             None => vec![CharacterSlot { name: account_name }],
         };
 
+        // UOHD clients switch their framing only on an offer that comes before `0xA9`.
+        self.send_uohd_offers(session).await;
+
         self.send_packet(
             session,
             ServerPacket::CharacterList {
@@ -973,6 +976,7 @@ impl ShardState {
             return;
         };
         self.serial_to_session.remove(&serial);
+        self.fine_spots.forget(serial);
         self.leave(account, serial).await;
     }
 

@@ -43,6 +43,28 @@ impl CommandRules<'_> {
         (facet, Point3D::new(pos.x, pos.y, z))
     }
 
+    /// Where a one-tile step from `pos` toward `toward` lands whatever the mobile faces, or
+    /// `None` when terrain blocks it or slides it elsewhere ([`GameCommand::Step`]). Without
+    /// terrain every step is accepted at constant Z.
+    pub(crate) fn resolve_step_toward(
+        &self,
+        facet: Facet,
+        pos: Point3D,
+        toward: Direction,
+    ) -> Option<Point3D> {
+        let Some(terrain) = self.terrain else {
+            let (width, height) = facet.dimensions();
+            return Some(pos.stepped(toward, width, height));
+        };
+        match terrain.resolve_step(facet, pos, toward) {
+            Ok(StepOutcome::Stepped {
+                position,
+                direction: walked,
+            }) if walked == toward => Some(position),
+            _ => None,
+        }
+    }
+
     /// With terrain loaded, resolves a *step* (facing already matches `direction`).
     ///
     /// Returns `None` for turns or without terrain (the ECS handles those), `Some(None)` when
@@ -115,6 +137,18 @@ pub(crate) fn execute(
                         .map_err(|err| failed(command, &err))?;
                 }
             }
+            Ok(None)
+        }
+        GameCommand::Step { mobile, toward } => {
+            let snapshot = world
+                .mobile_snapshot(*mobile)
+                .map_err(|err| failed(command, &err))?;
+            let to = rules
+                .resolve_step_toward(snapshot.facet, snapshot.pos, *toward)
+                .ok_or(CommandRejection::Blocked)?;
+            world
+                .set_mobile_position(*mobile, snapshot.facet, to)
+                .map_err(|err| failed(command, &err))?;
             Ok(None)
         }
         GameCommand::CreateCharacter {

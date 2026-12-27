@@ -12,6 +12,7 @@ use tracing::{debug, info, warn};
 use uo_crypto::EncryptionPolicy;
 use uo_protocol::{ClientPacket, ServerPacket};
 use uo_types::ClientVersion;
+use uo_types::UohdMode;
 
 use crate::state::{NetStateMachine, ProtocolState};
 
@@ -34,6 +35,10 @@ pub struct NetConfig {
     pub event_channel_capacity: usize,
     /// Bounded outbound queue per client session (backpressure).
     pub outbound_queue_capacity: usize,
+    /// UOHD v1 framing for every session (RFC-0031): off by default, because a vanilla client
+    /// misframes the UOHD layouts. With it on, client `0x02` and `0x08` frame at their UOHD
+    /// lengths; `uo-world` offers the layouts before `0xA9` and sends them.
+    pub uohd: UohdMode,
 }
 
 impl Default for NetConfig {
@@ -44,6 +49,7 @@ impl Default for NetConfig {
             handshake_idle_timeout: Duration::from_secs(5),
             event_channel_capacity: 4096,
             outbound_queue_capacity: 512,
+            uohd: UohdMode::Off,
         }
     }
 }
@@ -189,6 +195,7 @@ pub async fn spawn_network_server(config: NetConfig) -> std::io::Result<NetHandl
                             let sessions_clone = Arc::clone(&sessions);
                             let sess_shutdown = shutdown_rx.clone();
                             let policy = config.encryption_policy;
+                            let uohd = config.uohd;
                             let idle_timeout = config.handshake_idle_timeout;
 
                             tokio::spawn(async move {
@@ -197,6 +204,7 @@ pub async fn spawn_network_server(config: NetConfig) -> std::io::Result<NetHandl
                                     peer,
                                     stream,
                                     policy,
+                                    uohd,
                                     idle_timeout,
                                     events_tx_clone,
                                     sess_rx,
@@ -234,6 +242,7 @@ async fn run_session(
     peer: SocketAddr,
     mut stream: TcpStream,
     policy: EncryptionPolicy,
+    uohd: UohdMode,
     handshake_idle_timeout: Duration,
     events_tx: mpsc::Sender<NetEvent>,
     mut out_rx: mpsc::Receiver<SessionMsg>,
@@ -248,7 +257,7 @@ async fn run_session(
         return;
     }
 
-    let mut sm = NetStateMachine::new(policy);
+    let mut sm = NetStateMachine::new(policy).with_uohd(uohd);
     let mut read_buf = [0u8; 4096];
     let handshake_deadline = tokio::time::sleep(handshake_idle_timeout);
     tokio::pin!(handshake_deadline);

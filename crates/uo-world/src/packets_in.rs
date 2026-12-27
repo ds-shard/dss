@@ -206,6 +206,17 @@ impl ShardState {
                 self.handle_move_request(session, direction, running, sequence)
                     .await;
             }
+            ClientPacket::FineMoveRequest {
+                direction,
+                running,
+                sequence,
+                fastwalk_key: _,
+                units,
+                facing,
+            } => {
+                self.handle_fine_move_request(session, direction, running, sequence, units, facing)
+                    .await;
+            }
             ClientPacket::ResyncRequest => {
                 self.handle_resync_request(session).await;
             }

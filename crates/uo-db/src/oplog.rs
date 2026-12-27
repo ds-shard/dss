@@ -50,6 +50,9 @@ use crate::mapping::{
 use crate::mapping::{decode_component, encode_component, parse_serial};
 use crate::world::{check_format_version, read_world, write_world};
 
+mod facts;
+use facts::{decode_fact, encode_fact};
+
 /// `ops.kind` codes below this hold facts; codes from it hold commands.
 const FIRST_COMMAND_KIND: i64 = 100;
 
@@ -315,6 +318,7 @@ pub(crate) enum CommandKind {
     Buy = 191,
     Sell = 192,
     Teleport = 210,
+    Step = 211,
     Gather = 240,
     Craft = 241,
     Trade = 250,
@@ -362,6 +366,7 @@ impl CommandKind {
             GameCommand::Hide { .. } => Self::Hide,
             GameCommand::Reveal { .. } => Self::Reveal,
             GameCommand::Teleport { .. } => Self::Teleport,
+            GameCommand::Step { .. } => Self::Step,
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::SpawnNpc { .. } => Self::SpawnNpc,
             GameCommand::Buy { .. } => Self::Buy,
@@ -481,6 +486,7 @@ impl CommandKind {
             191 => Self::Buy,
             192 => Self::Sell,
             210 => Self::Teleport,
+            211 => Self::Step,
             240 => Self::Gather,
             241 => Self::Craft,
             250 => Self::Trade,
@@ -978,6 +984,15 @@ struct TeleportJson {
     mobile: String,
     facet: u8,
     to: PointJson,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "toward": 2, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StepJson {
+    mobile: String,
+    toward: u8,
     result: String,
 }
 
@@ -2235,127 +2250,6 @@ impl fmt::Display for OpContext {
     }
 }
 
-/// The JSON payload of `fact`, as stored in `ops.payload`.
-fn encode_fact(fact: &Fact) -> Result<Vec<u8>, DbError> {
-    let json = match fact {
-        Fact::Spawn {
-            serial,
-            mobile,
-            prefab,
-        } => serde_json::to_vec(&SpawnJson {
-            serial: serial.to_string(),
-            mobile: *mobile,
-            prefab: prefab.clone(),
-        }),
-        Fact::SpawnSocial { serial, prefab } => serde_json::to_vec(&SpawnSocialJson {
-            serial: serial.to_string(),
-            prefab: prefab.clone(),
-        }),
-        Fact::Despawn { serial } | Fact::ReserveSerial { serial } => {
-            serde_json::to_vec(&SerialJson {
-                serial: serial.to_string(),
-            })
-        }
-        Fact::SetComponent { serial, component } => serde_json::to_vec(&SetComponentJson {
-            serial: serial.to_string(),
-            type_name: component.type_name().to_string(),
-            data: serde_json::from_str(&encode_component(component)?)?,
-        }),
-        Fact::RemoveComponent { serial, kind } => serde_json::to_vec(&RemoveComponentJson {
-            serial: serial.to_string(),
-            type_name: kind.as_str().to_string(),
-        }),
-        Fact::AddRelation(relation) => serde_json::to_vec(&RelationJson::of(relation)?),
-        Fact::RemoveRelation(relation) => serde_json::to_vec(&RelationJson::of_removal(relation)),
-        Fact::DefineFaction { name } => serde_json::to_vec(&FactionJson { name: name.clone() }),
-        Fact::DefinePrefab { name, components } => serde_json::to_vec(&DefinePrefabJson {
-            name: name.clone(),
-            components: serde_json::from_str(&encode_components(components, name)?)?,
-        }),
-    };
-    json.map_err(DbError::from)
-}
-
-/// Rebuilds the fact stored with `kind` and `payload`.
-fn decode_fact(kind: i64, payload: &[u8], context: OpContext) -> Result<Fact, DbError> {
-    let kind = OpKind::from_code(kind)
-        .ok_or_else(|| context.error(format_args!("unknown op kind {kind}")))?;
-    let serial =
-        |text: &str| parse_serial(text, &context.to_string()).map_err(|err| context.wrap(err));
-    Ok(match kind {
-        OpKind::Spawn => {
-            let json: SpawnJson = parse_payload(payload, context)?;
-            Fact::Spawn {
-                serial: serial(&json.serial)?,
-                mobile: json.mobile,
-                prefab: json.prefab,
-            }
-        }
-        OpKind::SpawnSocial => {
-            let json: SpawnSocialJson = parse_payload(payload, context)?;
-            Fact::SpawnSocial {
-                serial: serial(&json.serial)?,
-                prefab: json.prefab,
-            }
-        }
-        OpKind::Despawn => {
-            let json: SerialJson = parse_payload(payload, context)?;
-            Fact::Despawn {
-                serial: serial(&json.serial)?,
-            }
-        }
-        OpKind::SetComponent => {
-            let json: SetComponentJson = parse_payload(payload, context)?;
-            let data = serde_json::to_string(&json.data)?;
-            Fact::SetComponent {
-                serial: serial(&json.serial)?,
-                component: decode_component(&json.type_name, &data, &context.to_string())
-                    .map_err(|err| context.wrap(err))?,
-            }
-        }
-        OpKind::RemoveComponent => {
-            let json: RemoveComponentJson = parse_payload(payload, context)?;
-            Fact::RemoveComponent {
-                serial: serial(&json.serial)?,
-                kind: ComponentKind::parse(&json.type_name).ok_or_else(|| {
-                    context.error(format_args!("unknown component type {:?}", json.type_name))
-                })?,
-            }
-        }
-        OpKind::AddRelation => Fact::AddRelation(decode_relation(payload, true, context)?),
-        OpKind::RemoveRelation => Fact::RemoveRelation(decode_relation(payload, false, context)?),
-        OpKind::DefineFaction => {
-            let json: FactionJson = parse_payload(payload, context)?;
-            Fact::DefineFaction { name: json.name }
-        }
-        OpKind::ReserveSerial => {
-            let json: SerialJson = parse_payload(payload, context)?;
-            Fact::ReserveSerial {
-                serial: serial(&json.serial)?,
-            }
-        }
-        OpKind::DefinePrefab => {
-            let json: DefinePrefabJson = parse_payload(payload, context)?;
-            let components = serde_json::to_string(&json.components)?;
-            Fact::DefinePrefab {
-                components: decode_components(&components, &context.to_string())
-                    .map_err(|err| context.wrap(err))?,
-                name: json.name,
-            }
-        }
-    })
-}
-
-fn decode_relation(
-    payload: &[u8],
-    require_data: bool,
-    context: OpContext,
-) -> Result<SnapshotRelation, DbError> {
-    let json: RelationJson = parse_payload(payload, context)?;
-    json.into_relation(require_data, &context.to_string())
-        .map_err(|err| context.wrap(err))
-}
-
 fn parse_payload<J: DeserializeOwned>(payload: &[u8], context: OpContext) -> Result<J, DbError> {
     // As for components: serde would also accept a positional array, which is never written.
     if payload.trim_ascii_start().first() != Some(&b'{') {
@@ -2412,6 +2306,11 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
         }),
         GameCommand::Resurrect { mobile } => serde_json::to_vec(&ResurrectJson {
             mobile: mobile.to_string(),
+            result,
+        }),
+        GameCommand::Step { mobile, toward } => serde_json::to_vec(&StepJson {
+            mobile: mobile.to_string(),
+            toward: *toward as u8,
             result,
         }),
         GameCommand::Teleport { mobile, facet, to } => serde_json::to_vec(&TeleportJson {
@@ -3252,6 +3151,19 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
             CommandRecord {
                 command: GameCommand::Resurrect {
                     mobile: serial(&json.mobile)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Step => {
+            let json: StepJson = parse_payload(payload, context)?;
+            if json.toward > Direction::FACING_MASK {
+                return Err(context.error(format_args!("unknown direction {}", json.toward)));
+            }
+            CommandRecord {
+                command: GameCommand::Step {
+                    mobile: serial(&json.mobile)?,
+                    toward: Direction::from_wire(json.toward).0,
                 },
                 result: result(&json.result)?,
             }

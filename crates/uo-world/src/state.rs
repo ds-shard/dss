@@ -15,6 +15,7 @@ use uo_types::{Capabilities, ClientVersion, MoveSequence, Serial};
 use crate::accounts::{PasswordCheck, PasswordDigest};
 use crate::config::ShardConfig;
 use crate::creatures::Wander;
+use crate::fine::FineSpots;
 use crate::login_guard::LoginGuard;
 use crate::metrics::ShardMetrics;
 use crate::minds::{
@@ -199,6 +200,8 @@ pub(crate) struct ShardState {
     /// Accounts with a character in the world, and the game session playing it. One session
     /// per account (RFC-0012).
     pub(crate) online_accounts: BTreeMap<u64, SessionId>,
+    /// Where each player of a UOHD session stands inside its tile (`fine.rs`, RFC-0031).
+    pub(crate) fine_spots: FineSpots,
     /// Where finished password checks are sent; the loop owns the receiver.
     pub(crate) checks_tx: mpsc::UnboundedSender<PasswordCheck>,
     pub(crate) checks_rx: mpsc::UnboundedReceiver<PasswordCheck>,
@@ -331,6 +334,7 @@ impl ShardState {
             inbox: VecDeque::new(),
             next_seq: 0,
             online_accounts: BTreeMap::new(),
+            fine_spots: FineSpots::default(),
             checks_tx,
             checks_rx,
             login_guard: LoginGuard::default(),

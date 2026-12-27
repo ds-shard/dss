@@ -36,7 +36,9 @@ impl ShardState {
         self.send_poison_bar(session, snapshot).await;
     }
 
+    /// Queues `packet` for `session`, in its UOHD form on a UOHD shard (`fine.rs`).
     pub(crate) async fn send_packet(&self, session: SessionId, packet: ServerPacket) {
+        let packet = self.uohd_form(session, packet);
         if let Err(err) = self
             .commands_tx
             .send(NetCommand::Send { session, packet })

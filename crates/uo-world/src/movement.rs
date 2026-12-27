@@ -9,6 +9,7 @@ use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::{Direction, Facet, MoveSequence, Point3D, Serial};
 
+use crate::fine::WalkPlan;
 use crate::state::ShardState;
 use crate::{creatures, moongates, teleporters, weight};
 
@@ -17,12 +18,27 @@ pub(crate) const TOO_HEAVY_TO_MOVE: &str =
     "You are too fatigued to move, because you are carrying too much weight!";
 
 impl ShardState {
+    /// `0x02`: a classic walk request, a turn or a one-tile step.
     pub(crate) async fn handle_move_request(
         &mut self,
         session: SessionId,
         direction: Direction,
         running: bool,
         sequence: u8,
+    ) {
+        self.walk(session, direction, running, sequence, None).await;
+    }
+
+    /// A walk request: classic when `units` is `None`, otherwise a UOHD step of `units` fine
+    /// units (RFC-0031, `fine.rs`), which may stay inside the tile and then changes no world
+    /// state, logs nothing and triggers nothing a tile entry does.
+    pub(crate) async fn walk(
+        &mut self,
+        session: SessionId,
+        direction: Direction,
+        running: bool,
+        sequence: u8,
+        units: Option<u8>,
     ) {
         let Some(&serial) = self.session_to_serial.get(&session) else {
             return;
@@ -61,7 +77,14 @@ impl ShardState {
             .mobile_snapshot(serial)
             .map(|before| (self.others_in_view(&before), self.items_in_view(&before)))
             .unwrap_or_default();
-        let tire = self.overload_loss(serial, direction, running);
+        let plan = match units {
+            None => WalkPlan::classic(serial, direction, running),
+            Some(units) => self.plan_fine_step(serial, direction, running, units),
+        };
+        let tire = plan
+            .command
+            .as_ref()
+            .and_then(|_| self.overload_loss(serial, direction, running));
         if let Some(loss) = tire
             && self.world.vitals_of(serial).map_or(0, |v| v.stam) <= loss
         {
@@ -74,12 +97,9 @@ impl ShardState {
             .mobile_snapshot(serial)
             .ok()
             .map(|before| (before.facet, before.pos));
-        let moved = self.apply_command(GameCommand::Move {
-            mobile: serial,
-            direction,
-            running,
-        });
-        if moved.is_err() {
+        if let Some(command) = plan.command.clone()
+            && self.apply_command(command).is_err()
+        {
             self.reject_move(session, serial, sequence).await;
             return;
         }
@@ -97,6 +117,9 @@ impl ShardState {
         match self.world.mobile_snapshot(serial) {
             Ok(snapshot) => {
                 self.sessions.entry(session).or_default().expected_move_seq = expected.next();
+                if let Some(sub) = plan.sub_after {
+                    self.fine_spots.place(serial, snapshot.pos, sub);
+                }
 
                 self.send_packet(
                     session,
@@ -107,6 +130,10 @@ impl ShardState {
                 )
                 .await;
 
+                if plan.command.is_none() {
+                    self.announce_move(serial, &in_view_before).await;
+                    return;
+                }
                 if let Some(teleporter) = teleporters::at(snapshot.facet, snapshot.pos) {
                     self.take_teleporter(
                         session,
@@ -170,6 +197,7 @@ impl ShardState {
             warn!(?session, %serial, ?err, "teleport refused");
             return false;
         }
+        self.fine_spots.forget(serial);
         let snapshot = match self.world.mobile_snapshot(serial) {
             Ok(snapshot) => snapshot,
             Err(err) => {

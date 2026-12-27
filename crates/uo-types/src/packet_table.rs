@@ -47,6 +47,43 @@ pub const CAPABILITIES_SUBCOMMAND: u16 = 0x4E54;
 /// Payload length of the capability subcommand, in bytes (the `u32` bitset).
 pub const CAPABILITIES_PAYLOAD_LENGTH: usize = 4;
 
+// UOHD v1 layouts (RFC-0031 §2, as GUO and the ultimate-dream forks frame them). A session
+// switches to them only on a shard that offers them (`0xBF` [`UOHD_FRAMING_SUBCOMMAND`]).
+
+/// `0xBF` subcommand of the UOHD framing offer, sent before the character list.
+pub const UOHD_FRAMING_SUBCOMMAND: u16 = 0x0085;
+/// `0xBF` subcommand of the UOHD movement policy (flags byte, bit 0: sub-tile steps allowed).
+pub const UOHD_POLICY_SUBCOMMAND: u16 = 0x0086;
+/// Whole length of each UOHD offer (`0xBF`, length, subcommand, one byte).
+pub const UOHD_OFFER_LENGTH: usize = 6;
+/// The UOHD framing version this shard speaks.
+pub const UOHD_FRAMING_VERSION: u8 = 1;
+/// Client `0x02` Move Request with a step size and a fine facing.
+pub const MOVE_REQUEST_FINE_LENGTH: usize = 9;
+/// Client `0x08` Drop Request from `6.0.1.7` with a sub-tile spot.
+pub const DROP_REQUEST_FINE_LENGTH: usize = 0x11;
+/// Server `0x20` Draw Game Player with the spot and fine facing.
+pub const DRAW_GAME_PLAYER_FINE_LENGTH: usize = 22;
+/// Server `0x21` Move Reject with the spot and fine facing.
+pub const MOVE_REJECT_FINE_LENGTH: usize = 11;
+/// Server `0x22` Move Ack with the spot (the client's `0x22` resync stays 3 bytes).
+pub const MOVE_ACK_FINE_LENGTH: usize = 5;
+/// Server `0x77` Mobile Moving with the spot and fine facing.
+pub const MOBILE_MOVING_FINE_LENGTH: usize = 20;
+/// Server `0xF3` World Item from `7.0.9.0` with five trailing bytes.
+pub const WORLD_ITEM_FINE_LENGTH: usize = 0x1F;
+/// Bytes `0x78` Mobile Incoming gains before its equipment list (spot and fine facing).
+pub const MOBILE_INCOMING_FINE_EXTRA: usize = 3;
+
+/// Which side of the wire a table frames, for the UOHD lengths that differ by direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WireSide {
+    /// Packets the client sends (what the shard's `uo-net` frames).
+    FromClient,
+    /// Packets the server sends (what a test or headless client frames).
+    FromServer,
+}
+
 /// Complete 256-entry UO packet length table calibrated for a specific client version.
 #[derive(Debug, Clone)]
 pub struct PacketLengthTable {
@@ -181,6 +218,31 @@ impl PacketLengthTable {
         Self { entries: t }
     }
 
+    /// This table with the UOHD v1 lengths for packets sent from `side`. `0x22` differs by
+    /// side: the server's ack grows to five bytes, the client's resync stays three.
+    #[must_use]
+    pub fn with_uohd(mut self, side: WireSide) -> Self {
+        let t = &mut self.entries;
+        match side {
+            WireSide::FromClient => {
+                t[0x02] = MOVE_REQUEST_FINE_LENGTH as i16;
+                if t[0x08] == DROP_REQUEST_GRID_LENGTH as i16 {
+                    t[0x08] = DROP_REQUEST_FINE_LENGTH as i16;
+                }
+            }
+            WireSide::FromServer => {
+                t[0x20] = DRAW_GAME_PLAYER_FINE_LENGTH as i16;
+                t[0x21] = MOVE_REJECT_FINE_LENGTH as i16;
+                t[0x22] = MOVE_ACK_FINE_LENGTH as i16;
+                t[0x77] = MOBILE_MOVING_FINE_LENGTH as i16;
+                if t[0xF3] == WORLD_ITEM_HIGH_SEAS_LENGTH as i16 {
+                    t[0xF3] = WORLD_ITEM_FINE_LENGTH as i16;
+                }
+            }
+        }
+        self
+    }
+
     /// Looks up the framing rule for `packet_id`.
     #[must_use]
     pub const fn get(&self, packet_id: u8) -> PacketLength {
@@ -202,6 +264,23 @@ impl Default for PacketLengthTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uohd_lengths_match_guo_per_side() {
+        // GUO `PacketsTable.GetPacketLength` with `UsesUohdProtocol`; its resync `0x22` is 3.
+        let modern = PacketLengthTable::for_version(ClientVersion::DEFAULT_CLASSIC_UO);
+        let client = modern.clone().with_uohd(WireSide::FromClient);
+        assert_eq!(client.get(0x02), PacketLength::Fixed(9));
+        assert_eq!(client.get(0x08), PacketLength::Fixed(17));
+        assert_eq!(client.get(0x22), PacketLength::Fixed(3));
+        assert_eq!(client.get(0x20), modern.get(0x20));
+        let server = modern.clone().with_uohd(WireSide::FromServer);
+        for (id, len) in [(0x20, 22), (0x21, 11), (0x22, 5), (0x77, 20), (0xF3, 31)] {
+            assert_eq!(server.get(id), PacketLength::Fixed(len), "0x{id:02X}");
+        }
+        assert_eq!(server.get(0x02), PacketLength::Fixed(7));
+        assert_eq!(server.get(0x78), PacketLength::Dynamic);
+    }
 
     #[test]
     fn calibrated_packet_lengths_match_classicuo() {

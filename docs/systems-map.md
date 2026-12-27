@@ -203,9 +203,9 @@ Each leaf uses the same fields:
 
 ### 5.1 How a position is stored
 
-- **Stores:** `Position(Point3D)` (tile and Z) plus the `(InFacet, facet)` pair; `Facing { direction, running }`. No sub-tile offset, no velocity.
+- **Stores:** `Position(Point3D)` (tile and Z) plus the `(InFacet, facet)` pair; `Facing { direction, running }`. No sub-tile offset in the world, no velocity; a UOHD player's spot inside its tile is session state (§5.5).
 - **Indexed:** every positioned, online entity is in `SpatialGrid` (§7.1). Items in containers or on a cursor have no position.
-- **To decide:** sub-tile positions and 16 facings (RFC-0031, suggested).
+- **To decide:** 16 facings and sub-tile positions in the world (RFC-0031, suggested).
 
 ### 5.2 Player steps
 
@@ -227,9 +227,11 @@ Each leaf uses the same fields:
 
 - **Now:** a `Move` whose direction differs from the facing only turns (`move_mobile` in `world.rs`), the classic UO rule.
 
-### 5.5 Fine movement (suggested)
+### 5.5 Fine movement (UOHD v1)
 
-- **Now:** nothing. RFC-0031 (Suggested) studies the ultimate-dream "uohd" 22×22 grid, 16 facings and swept footprints, and what it would cost.
+- **Now:** with `uohd` on in `uo-server.toml` (RFC-0037), every session speaks UOHD v1: the offers before `0xA9`, nine-byte `0x02`, the longer movement packets (`ServerPacket::Fine`, wrapped in `send_packet`). `walk` (`movement.rs`) takes steps of 1–22 fine units on even facings, as GUO predicts them (`uo_types::fine::fine_step`); `fine.rs` keeps each player's spot inside its tile. A step inside a tile logs nothing; a crossing is a `Move`, or a `Step` when the edge is not the facing.
+- **Gaps:** no footprints (nothing blocks inside a tile), no odd facings, creatures walk tile to tile, and the switch is shard-wide: vanilla clients cannot play while it is on.
+- **To decide:** capability-gated offers and footprints (RFC-0031 §1, §3–§4).
 
 ---
 

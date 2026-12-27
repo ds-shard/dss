@@ -13,6 +13,7 @@ mod session;
 mod sky;
 mod status;
 mod trade;
+mod uohd;
 
 use std::collections::BTreeSet;
 use std::io;
@@ -59,9 +60,10 @@ use uo_crypto::huffman::HuffmanDecoder;
 use uo_data::FacetImages;
 use uo_ecsr::{PlayerCharacter, SnapshotComponent, Temper};
 use uo_protocol::{
-    ContainedItem, PartyRequest, TradeAction, decode_server_packet, encode_client_packet,
+    ContainedItem, FineSpot, PartyRequest, TradeAction, decode_server_packet,
+    decode_uohd_server_packet, encode_client_packet,
 };
-use uo_types::packet_table::{PacketLength, PacketLengthTable};
+use uo_types::packet_table::{PacketLength, PacketLengthTable, UOHD_OFFER_LENGTH, WireSide};
 use uo_types::{Layer, Notoriety};
 
 struct GameReader {
@@ -70,6 +72,10 @@ struct GameReader {
     plain: Vec<u8>,
     table: PacketLengthTable,
     version: ClientVersion,
+    /// Whether the shard offered UOHD v1: frames then use its layouts, and each UOHD form is
+    /// read as its classic packet with the spot kept in `last_spot`.
+    uohd: bool,
+    last_spot: Option<FineSpot>,
 }
 
 impl GameReader {
@@ -80,15 +86,34 @@ impl GameReader {
             plain: Vec::new(),
             table: PacketLengthTable::for_version(version),
             version,
+            uohd: false,
+            last_spot: None,
         }
+    }
+
+    /// From the next frame on, reads the UOHD v1 layouts, as GUO does after `0xBF` `0x0085`.
+    fn speak_uohd(&mut self) {
+        self.uohd = true;
+        self.table = PacketLengthTable::for_version(self.version).with_uohd(WireSide::FromServer);
     }
 
     async fn read_packet(&mut self) -> Result<ServerPacket, String> {
         let mut net_buf = [0u8; 4096];
         loop {
             if let Some(frame) = self.try_take_frame() {
-                return decode_server_packet(&frame, self.version)
-                    .map_err(|e| format!("decode error: {e}"));
+                let offer = frame.first() == Some(&0xBF) && frame.len() == UOHD_OFFER_LENGTH;
+                let packet = if self.uohd || offer {
+                    decode_uohd_server_packet(&frame, self.version)
+                } else {
+                    decode_server_packet(&frame, self.version)
+                };
+                return match packet.map_err(|e| format!("decode error: {e}"))? {
+                    ServerPacket::Fine { packet, spot } => {
+                        self.last_spot = Some(spot);
+                        Ok(*packet)
+                    }
+                    packet => Ok(packet),
+                };
             }
             let n = self
                 .stream
@@ -446,7 +471,15 @@ async fn game_login_announcing(
         ServerPacket::SupportedFeatures { extended, .. }
         if extended == ver.extended_supported_features()
     ));
-    let characters = match reader.read_packet().await? {
+    let mut packet = reader.read_packet().await?;
+    if packet == (ServerPacket::UohdFraming { version: 1 }) {
+        if !matches!(reader.read_packet().await?, ServerPacket::UohdPolicy { .. }) {
+            return Err("expected the UOHD policy after the framing offer".to_string());
+        }
+        reader.speak_uohd();
+        packet = reader.read_packet().await?;
+    }
+    let characters = match packet {
         ServerPacket::CharacterList {
             characters,
             new_format,

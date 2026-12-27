@@ -25,6 +25,12 @@ port = 2593
 # `uo-server --add-account <name>` (password on stdin, shard stopped). Default true.
 # auto_create_accounts = true
 
+# UOHD v1 for every game session (RFC-0037), for GUO's "UOHD compatibility": "off" (the
+# default), "whole-tiles" (UOHD framing, one-tile steps) or "sub-tiles" (also half-tile steps,
+# with GUO's "Prefer sub-tile walking"). While it is on, only UOHD clients can play: vanilla
+# ClassicUO and notatree-cuo misframe the longer movement packets.
+# uohd = "sub-tiles"
+
 # The sky (RFC-0024 §2). The world keeps its own clock: a UO day lasts two real hours, and a
 # new world starts at 8 AM. Light follows the hour (night from 10 PM to 6 AM) and dungeons are
 # always dark. `season` is what every facet shows: "spring", "summer" (the default), "fall",

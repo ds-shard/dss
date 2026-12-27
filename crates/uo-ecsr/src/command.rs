@@ -168,6 +168,15 @@ pub enum GameCommand {
         /// Whether the client asked to run.
         running: bool,
     },
+    /// A mobile steps one tile toward `toward` and keeps its facing: a UOHD sub-tile step
+    /// whose tile edge is not the way it faces, as a diagonal step that crosses only the
+    /// east-west edge (RFC-0031 §3). Terrain resolves it as a [`GameCommand::Move`] step.
+    Step {
+        /// The mobile that steps.
+        mobile: Serial,
+        /// Which neighbouring tile it enters.
+        toward: Direction,
+    },
     /// An account creates a player character, offline at the shard's spawn point.
     CreateCharacter {
         /// The account that owns it.
@@ -1085,6 +1094,7 @@ impl GameCommand {
             | Self::LogIn { mobile }
             | Self::LogOut { mobile }
             | Self::Move { mobile, .. }
+            | Self::Step { mobile, .. }
             | Self::SetSkillLock { mobile, .. }
             | Self::GainSkill { mobile, .. }
             | Self::GainStat { mobile, .. }

@@ -4,6 +4,7 @@
 - **Number:** 0031. This study landed as a second RFC-0024 (#119), beside A World to Walk, and took the number that had never been used on 2026-12-19. A citation of "RFC-0024, suggested" written before that date means this RFC.
 - **Owner (if accepted):** `uo-types` (mode-selected packet lengths), `uo-protocol` (fine packet layouts), `uo-net` (framing switch), `uo-data` (footprints, swept steps, path search), `uo-ecsr` (sub-tile placement), `uo-world` (step timing, projection to vanilla sessions, mobile conflicts)
 - **Depends on:** RFC-0002 (wire safety), RFC-0004 (projection boundary), RFC-0008 (op-log, replay), RFC-0009 (terrain cells), RFC-0010 (client fork, vanilla limits), RFC-0017 (capabilities), RFC-0018 (minds off the tick), RFC-0019 (creatures that wander), RFC-0022 (perf pipeline)
+- **Amended by:** [RFC-0037](0037-uohd-sessions-for-guo.md) §1–§4 (UOHD v1 is offered to every session behind a shard-wide switch; spots are session state; crossings are logged as `Move` or `Step`)
 - **Origin:** Owner's question about the `ultimate-dream` 16-direction, sub-tile movement plan, about spatial indexes such as H3, and about current pathfinding research (2026-12-17)
 
 ## Context
@@ -41,6 +42,8 @@ The ideas behind them carry over in square form: an integer cell key whose paren
 
 ### 1. Speak uohd as a capability, never by default
 
+> Amended by [RFC-0037](0037-uohd-sessions-for-guo.md) §1–§3: the shard offers UOHD v1 to every session when `uohd` is on, with no capability bit.
+
 RFC-0010 keeps vanilla ClassicUO, TazUO and CrossUO playable. uohd's offer needs no reply, and a uohd server uses the longer layouts on every connection; a vanilla client would misframe `0x22` and `0x77`. So:
 
 - A session uses the fine layouts only after the client announces them. Suggested: RFC-0017 capability bit 8, `fine_move`. For the ultimate-dream ClassicUO fork, either it sends `0x4E54` with bit 8, or uohd adds a reply to `0x0085`. Which one is an open question (§9).
@@ -58,6 +61,8 @@ AGENTS.md §3.2 keeps every length in `crates/uo-types/src/packet_table.rs`. Tha
 uohd's new `0xFE` physics body packet (35 bytes) needs a `wire-verifier` check against stock client usage of `0xFE` before any table entry changes.
 
 ### 3. Sub-tile placement beside the tile, not inside it
+
+> Amended by [RFC-0037](0037-uohd-sessions-for-guo.md) §5–§6: a spot is session state in `uo-world`, not an ECSR component; footprints are not built yet.
 
 - `uo-ecsr`: a `SubTile { x: i8, y: i8, facing: u8 }` component next to `Position`. Absent means the tile centre and `facing = direction × 2`, the same fallback uohd uses. `SpatialGrid`, area-of-interest ranges and every tile-based rule keep reading `Position` unchanged.
 - `uo-data`: footprints loaded from a `shapes.jsonl` with the same format, stored as 22 rows of `u32` bitmasks per art id, and a `resolve_fine_step` that sweeps the disc point by point and then calls the existing `resolve_step` when the tile changes. Walk Z, slopes and stairs stay per tile.

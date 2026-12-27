@@ -705,6 +705,66 @@ mod tests {
         Ok(())
     }
 
+    /// RFC-0031: a UOHD crossing whose edge is not the way the mobile faces is a logged
+    /// [`GameCommand::Step`], so a replay puts the mobile on the same tile, still facing the
+    /// same way.
+    #[tokio::test]
+    async fn uohd_tile_crossings_come_back_in_a_replay() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let mut state = shard(db, world, tick);
+        let home = Point3D::new(1500, 1629, 10);
+        state.config.creatures = vec![crate::CreatureSpawn {
+            name: "a rabbit".to_string(),
+            body: 0x00CD,
+            hue: 0,
+            temper: uo_ecsr::Temper::Timid,
+            facet: Facet::Felucca,
+            home,
+            range: 0,
+            count: 1,
+            loot: Vec::new(),
+            stats: None,
+            poison: None,
+        }];
+        state.run_tick(0.05).await;
+        let (rabbit, _) = *state.world.creatures().first().ok_or("a rabbit")?;
+        let before = state
+            .world
+            .mobile_snapshot(rabbit)
+            .map_err(|e| e.to_string())?;
+        for toward in [Direction::East, Direction::South] {
+            state
+                .apply_command(GameCommand::Step {
+                    mobile: rabbit,
+                    toward,
+                })
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        state.run_tick(0.05).await;
+        let after = state
+            .world
+            .mobile_snapshot(rabbit)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(
+            (after.pos.x, after.pos.y, after.direction),
+            (before.pos.x + 1, before.pos.y + 1, before.direction),
+            "two steps, no turn"
+        );
+
+        let source = state
+            .db
+            .as_ref()
+            .ok_or("a database")?
+            .load_replay()
+            .map_err(|e| e.to_string())?
+            .ok_or("a checkpoint")?;
+        let (report, world) = replay(&source, rules(&state.config))?;
+        assert_eq!(report.divergence, None, "{report}");
+        assert_eq!(world.snapshot(), state.world.snapshot());
+        Ok(())
+    }
+
     /// RFC-0023: a fight, a death, a resurrection at an ankh and a corpse's decay are all
     /// logged commands (`Strike` carries its rolled damage), so a replay lands the same blows,
     /// kills the same character and ends in the same world without rolling.

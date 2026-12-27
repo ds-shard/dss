@@ -1,9 +1,11 @@
 //! Zero-dependency Ultima Online domain primitives and single-owner packet length table.
 
 pub mod capabilities;
+pub mod fine;
 pub mod packet_table;
 
 pub use capabilities::Capabilities;
+pub use fine::{SubTile, UohdMode};
 
 use std::fmt;
 use std::str::FromStr;

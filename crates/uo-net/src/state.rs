@@ -18,7 +18,8 @@ use uo_crypto::{EncryptionPolicy, huffman};
 use uo_protocol::{
     ClientPacket, ProtocolError, ServerPacket, decode_client_packet, encode_server_packet,
 };
-use uo_types::packet_table::{PacketLength, PacketLengthTable};
+use uo_types::UohdMode;
+use uo_types::packet_table::{PacketLength, PacketLengthTable, WireSide};
 use uo_types::{ClientVersion, MAX_PACKET_SIZE};
 
 /// Maximum queued unread bytes per connection before disconnecting (anti-OOM ratchet).
@@ -105,6 +106,7 @@ pub struct NetStateMachine {
     seed: Option<u32>,
     version: Option<ClientVersion>,
     packet_table: PacketLengthTable,
+    uohd: UohdMode,
     login_cipher: Option<LoginCipher>,
     compression_enabled: bool,
     recv_buf: BytesMut,
@@ -120,9 +122,29 @@ impl NetStateMachine {
             seed: None,
             version: None,
             packet_table: PacketLengthTable::default(),
+            uohd: UohdMode::Off,
             login_cipher: None,
             compression_enabled: false,
             recv_buf: BytesMut::with_capacity(4096),
+        }
+    }
+
+    /// Frames client packets at their UOHD v1 lengths when `mode` is on (RFC-0031 §2). Every
+    /// connection is framed so, login ones included: the packets that grow (`0x02`, `0x08`)
+    /// are only sent in the world.
+    #[must_use]
+    pub fn with_uohd(mut self, mode: UohdMode) -> Self {
+        self.uohd = mode;
+        self.packet_table = self.table_for(ClientVersion::DEFAULT_CLASSIC_UO);
+        self
+    }
+
+    fn table_for(&self, version: ClientVersion) -> PacketLengthTable {
+        let table = PacketLengthTable::for_version(version);
+        if self.uohd.enabled() {
+            table.with_uohd(WireSide::FromClient)
+        } else {
+            table
         }
     }
 
@@ -238,7 +260,7 @@ impl NetStateMachine {
                 }
                 self.seed = Some(seed);
                 self.version = Some(version);
-                self.packet_table = PacketLengthTable::for_version(version);
+                self.packet_table = self.table_for(version);
                 self.state = ProtocolState::LoginAwaitingAccount;
                 return Ok(StepOutcome::Packet(ClientPacket::SeedExtended {
                     seed,
@@ -404,7 +426,7 @@ impl NetStateMachine {
                 return Err(NetError::ClientTooOld { version: parsed });
             }
             self.version = Some(parsed);
-            self.packet_table = PacketLengthTable::for_version(parsed);
+            self.packet_table = self.table_for(parsed);
         }
 
         Ok(StepOutcome::Packet(pkt))
@@ -510,6 +532,43 @@ mod tests {
         assert_eq!(
             decode_server_packet(&plain, ClientVersion::DEFAULT_CLASSIC_UO).expect("decode"),
             ack
+        );
+    }
+
+    #[test]
+    fn a_uohd_session_frames_guo_walks_resyncs_and_drops() {
+        let mut sm =
+            NetStateMachine::new(EncryptionPolicy::UnencryptedOnly).with_uohd(UohdMode::SubTiles);
+        let auth_id = 0x0102_0304;
+        let login = encode_client_packet(&ClientPacket::GameServerLogin {
+            auth_id,
+            username: "hero".to_string(),
+            password: "pass".to_string(),
+        })
+        .expect("encode 0x91");
+        let walk = ClientPacket::FineMoveRequest {
+            direction: Direction::East,
+            running: false,
+            sequence: 0,
+            fastwalk_key: 0,
+            units: 11,
+            facing: 4,
+        };
+        let mut wire = auth_id.to_be_bytes().to_vec();
+        wire.extend_from_slice(&login);
+        wire.extend_from_slice(&encode_client_packet(&walk).expect("encode 0x02"));
+        // GUO's resync stays three bytes; its 6017+ drop gains a two-byte spot.
+        wire.extend_from_slice(&[0x22, 0, 0]);
+        let mut drop = vec![0x08; 17];
+        drop[1..].fill(0);
+        wire.extend_from_slice(&drop);
+
+        let pkts = sm.feed_bytes(&wire).expect("feed");
+        assert_eq!(pkts.len(), 4, "{pkts:?}");
+        assert_eq!(pkts[1], walk);
+        assert_eq!(pkts[2], ClientPacket::ResyncRequest);
+        assert!(
+            matches!(&pkts[3], ClientPacket::Unknown { packet_id: 0x08, raw } if raw.len() == 17)
         );
     }
 
