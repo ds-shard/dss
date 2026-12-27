@@ -1,5 +1,5 @@
-//! The insides of the chambers on the real first floor (RFC-0040 §6): whatever the cycle, all of
-//! it can be walked, and no two cycles look alike.
+//! The insides of the chambers on the real first floor (RFC-0040 §2): whatever the cycle, all of
+//! it can be walked, and each chamber is the place it was.
 
 use super::*;
 
@@ -98,32 +98,38 @@ fn all_of_the_floor_can_be_walked_whatever_the_cycle() -> TestResult {
     Ok(())
 }
 
-/// Of the tiles of the chambers, how many are open in one of two cycles and not in the other.
+/// A chamber is the same place every cycle, but for the ways cut to that cycle's tunnels; and it
+/// is no other chamber of its stamp.
 #[test]
-fn no_two_cycles_have_the_same_chambers() -> TestResult {
+fn a_chamber_is_the_same_place_every_cycle() -> TestResult {
     let plan = floor1()?;
     let mut cycles = Vec::new();
     for seed in 0..6 {
         let dungeon = synthesize(&plan, seed, &CycleEchoSummary::default())?;
         cycles.push(Dug::of(&dungeon)?);
     }
-    let halls = plan
-        .spaces
-        .iter()
-        .filter(|(name, _)| *name != "monument_hall");
-    for (name, space) in halls {
+    let open = |dug: &Dug, space: &SpaceSpec| -> Vec<bool> {
         let xs = space.x..space.x + space.width;
-        let tiles = xs.flat_map(|x| (space.y..space.y + space.height).map(move |y| (x, y)));
-        let tiles: Vec<(u16, u16)> = tiles.collect();
-        for (nth, one) in cycles.iter().enumerate() {
-            for other in &cycles[nth + 1..] {
-                let differ = tiles
-                    .iter()
-                    .filter(|&&at| one.at(at).is_some() != other.at(at).is_some());
-                let differ = differ.count() * 100 / tiles.len();
-                assert!(differ >= 10, "{name}: only {differ}% of it changed");
+        let tiles = (space.y..space.y + space.height).flat_map(|y| xs.clone().map(move |x| (x, y)));
+        tiles.map(|at| dug.at(at).is_some()).collect()
+    };
+    let differ = |one: &[bool], other: &[bool]| {
+        let differ = one.iter().zip(other).filter(|(one, other)| one != other);
+        differ.count() * 100 / one.len()
+    };
+    let mut looks: Vec<(&String, &SpaceSpec, Vec<bool>)> = Vec::new();
+    for (name, space) in &plan.spaces {
+        let first = open(&cycles[0], space);
+        for cycle in &cycles[1..] {
+            let changed = differ(&first, &open(cycle, space));
+            assert!(changed <= 20, "{name}: {changed}% of it changed");
+        }
+        for (other, its, look) in &looks {
+            if its.stamp == space.stamp && look.len() == first.len() {
+                assert!(differ(look, &first) >= 10, "{name} is {other} again");
             }
         }
+        looks.push((name, space, first));
     }
     Ok(())
 }
