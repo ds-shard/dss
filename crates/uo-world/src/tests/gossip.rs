@@ -98,7 +98,7 @@ pub(super) fn murder(about: Serial, against: Serial) -> Said {
 #[tokio::test]
 async fn a_baker_who_saw_a_murder_tells_it_and_nobodys_colour_changes() -> Result<(), String> {
     let db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
-    let far = Point3D::new(PLAZA.x + 15, PLAZA.y, PLAZA.z);
+    let far = Point3D::new(PLAZA.x + crate::law::WITNESS_RANGE + 1, PLAZA.y, PLAZA.z);
     let (mut state, mut rx) = town_of(
         Some(db),
         &[("Bea the baker", None, PLAZA), ("Cid the cook", None, far)],
@@ -129,7 +129,13 @@ async fn a_baker_who_saw_a_murder_tells_it_and_nobodys_colour_changes() -> Resul
         "players speak for themselves"
     );
 
-    // Eve comes to the plaza after it, and hears of it from the baker.
+    // Eve comes to the plaza after it, and hears of it from the baker; the cook walks into
+    // earshot (past WITNESS_RANGE at the time of the murder, within DEFAULT_SPEECH_RANGE now).
+    put(
+        &mut state,
+        cook,
+        Point3D::new(PLAZA.x + 15, PLAZA.y, PLAZA.z),
+    )?;
     put(&mut state, eve, PLAZA)?;
     heard(&mut rx, SessionId(3));
     gossip_once(&mut state).await;

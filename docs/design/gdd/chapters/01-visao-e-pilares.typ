@@ -48,6 +48,19 @@ ontologia plana sem árvores de classes.
   [Estado em 2026-12-18], [Fundação UO jogável na `main@2168c1f` + Experimento 0001 validado; adaptação para Rafdonia estruturada nas Fases 0–3 da RFC-0033],
 )
 
+== Referências de Inspiração
+
+Estas obras orientam sensação, risco e sistemas do *dss*; não são decisões de escopo nem conteúdo a copiar.
+
+#table(
+  columns: (4.2cm, 1fr),
+  table.header([Obra], [O que dialoga com o *dss*]),
+  ..data.inspirations.rows.map(i => (
+    [*#i.name*],
+    i.role,
+  )).flatten(),
+)
+
 == Arquétipos de Jogador Atendidos
 
 Para preservar identidade clara (combinando *Bartle* e *Quantic Foundry*), o desenho

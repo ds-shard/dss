@@ -1151,8 +1151,8 @@ mod tests {
 
     #[test]
     fn line_of_sight_is_symmetric_and_blocked_by_walls() -> Result<(), DataError> {
-        let map = MapGrid::flat(32, 32, GRASS, 0);
-        let mut statics = StaticsGrid::new(32, 32);
+        let map = MapGrid::flat(64, 64, GRASS, 0);
+        let mut statics = StaticsGrid::new(64, 64);
         statics.add(10, 5, WALL, 0);
         let d = data(&map, &statics);
         let a = Point3D::new(5, 5, 0);
@@ -1164,8 +1164,8 @@ mod tests {
         assert!(d.mobiles_see(Facet::Felucca, c, a)?);
         // Over the wall (height 20) from high enough.
         assert!(d.line_of_sight(Facet::Felucca, (5, 5, 40), (15, 5, 40))?);
-        // Beyond 20 tiles there is never sight.
-        assert!(!d.mobiles_see(Facet::Felucca, a, Point3D::new(26, 5, 0))?);
+        // Beyond 40 tiles there is never sight.
+        assert!(!d.mobiles_see(Facet::Felucca, a, Point3D::new(46, 5, 0))?);
         Ok(())
     }
 
