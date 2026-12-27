@@ -3,10 +3,11 @@
 use super::law::{PLAZA, law_shard, spawn_player};
 use super::portals::sent;
 use super::*;
+use crate::DEFAULT_AOI_RANGE;
 use crate::miasma::MIASMA_LIGHT;
 use crate::party::INVITE_TICKS;
 use crate::poison::seen_by_others;
-use crate::senses::{SHAPE_HUE, SHAPE_NAME, SHAPE_NOTORIETY};
+use crate::senses::{SHAPE_HUE, SHAPE_NAME, SHAPE_NOTORIETY, sharp_range};
 use crate::sky::{DAY_LIGHT, LIGHT_CHECK_TICKS, NIGHT_LIGHT};
 use crate::view::notoriety_hue;
 use uo_protocol::{MobileItem, PartyRequest};
@@ -61,29 +62,29 @@ fn drawn(
 
 #[tokio::test]
 async fn at_night_somebody_far_off_is_a_shape_until_it_comes_near() -> Result<(), String> {
-    let (mut state, mut rx, _, bob) = two_apart(NIGHT_LIGHT, 13).await?;
+    let (mut state, mut rx, _, bob) = two_apart(NIGHT_LIGHT, sharp_range(NIGHT_LIGHT) + 1).await?;
     state.send_mobile_incoming(ANN, bob).await;
     let far = drawn(&sent(&mut rx), ANN, bob).ok_or("drawn")?;
     assert_eq!(far, (SHAPE_HUE, SHAPE_NOTORIETY, Vec::new()));
 
-    walk(&mut state, bob, 12).await?;
+    walk(&mut state, bob, sharp_range(NIGHT_LIGHT)).await?;
     let near = drawn(&sent(&mut rx), ANN, bob).ok_or("drawn anew")?;
     assert_ne!(near.0, SHAPE_HUE);
     assert_eq!(near.1, Notoriety::Innocent);
     assert!(!near.2.is_empty(), "what he wears shows");
 
     // Between two steps on the same side of the line he only moves.
-    walk(&mut state, bob, 11).await?;
+    walk(&mut state, bob, sharp_range(NIGHT_LIGHT) - 1).await?;
     let packets = sent(&mut rx);
     assert_eq!(drawn(&packets, ANN, bob), None);
     assert!(packets.iter().any(|(to, packet)| *to == ANN
         && matches!(packet, ServerPacket::MobileMoving { serial, .. } if *serial == bob)));
 
-    walk(&mut state, bob, 13).await?;
+    walk(&mut state, bob, sharp_range(NIGHT_LIGHT) + 1).await?;
     let gone_far = drawn(&sent(&mut rx), ANN, bob).ok_or("a shape again")?;
     assert_eq!(gone_far, far);
 
-    walk(&mut state, bob, 14).await?;
+    walk(&mut state, bob, sharp_range(NIGHT_LIGHT) + 2).await?;
     let packets = sent(&mut rx);
     assert_eq!(drawn(&packets, ANN, bob), None);
     let steps = packets.iter().filter_map(|(to, packet)| match packet {
@@ -104,11 +105,12 @@ async fn at_night_somebody_far_off_is_a_shape_until_it_comes_near() -> Result<()
 /// two walked, it is told anew.
 #[tokio::test]
 async fn the_name_follows_the_picture() -> Result<(), String> {
-    let (mut state, mut rx, ann, bob) = two_apart(NIGHT_LIGHT, 13).await?;
+    let (mut state, mut rx, ann, bob) =
+        two_apart(NIGHT_LIGHT, sharp_range(NIGHT_LIGHT) + 1).await?;
     state.send_mobile_incoming(ANN, bob).await;
     for (who, away, name) in [
-        (bob, 12, "Bob"),
-        (bob, 13, SHAPE_NAME),
+        (bob, sharp_range(NIGHT_LIGHT), "Bob"),
+        (bob, sharp_range(NIGHT_LIGHT) + 1, SHAPE_NAME),
         (ann, 1, "Bob"),
         (ann, 0, SHAPE_NAME),
     ] {
@@ -136,7 +138,7 @@ async fn the_name_follows_the_picture() -> Result<(), String> {
 #[tokio::test]
 async fn nothing_tells_what_a_shape_wears() -> Result<(), String> {
     for (light, shows) in [(DAY_LIGHT, true), (NIGHT_LIGHT, false)] {
-        let (mut state, mut rx, _, bob) = two_apart(light, 13).await?;
+        let (mut state, mut rx, _, bob) = two_apart(light, sharp_range(NIGHT_LIGHT) + 1).await?;
         let garment = state
             .world
             .spawn_worn(bob, "iron plate", Layer::InnerTorso, 0x1415, 0);
@@ -168,7 +170,7 @@ async fn nothing_tells_what_a_shape_wears() -> Result<(), String> {
 
 #[tokio::test]
 async fn the_light_changes_who_is_made_out() -> Result<(), String> {
-    let (mut state, mut rx, ann, bob) = two_apart(DAY_LIGHT, 18).await?;
+    let (mut state, mut rx, ann, bob) = two_apart(DAY_LIGHT, DEFAULT_AOI_RANGE).await?;
     for (light, shape) in [(NIGHT_LIGHT, true), (DAY_LIGHT, false)] {
         let seen = state.world.mobile_snapshot(bob);
         let seen = seen.map_err(|e| e.to_string())?;
@@ -191,7 +193,7 @@ async fn the_light_changes_who_is_made_out() -> Result<(), String> {
 async fn the_light_comes_before_the_picture() -> Result<(), String> {
     let (mut state, mut rx, ann, bob) = two_apart(DAY_LIGHT, 60).await?;
     state.config.sky.fixed_light = Some(NIGHT_LIGHT);
-    walk(&mut state, ann, 60 - 13).await?;
+    walk(&mut state, ann, 60 - (sharp_range(NIGHT_LIGHT) + 1)).await?;
     let mut packets = sent(&mut rx);
     packets.retain(|(to, _)| *to == ANN);
     let mut told = packets.iter().filter_map(|(_, packet)| match packet {
@@ -207,8 +209,9 @@ async fn the_light_comes_before_the_picture() -> Result<(), String> {
 
 #[tokio::test]
 async fn a_shape_has_no_name_and_no_paperdoll() -> Result<(), String> {
-    for (light, name) in [(DAY_LIGHT, "Bob"), (NIGHT_LIGHT, SHAPE_NAME)] {
-        let (mut state, mut rx, _, bob) = two_apart(light, 13).await?;
+    // Test in miasma light so the shape stands past sharp sight (16) yet within speech range (18).
+    for (light, name) in [(DAY_LIGHT, "Bob"), (MIASMA_LIGHT, SHAPE_NAME)] {
+        let (mut state, mut rx, _, bob) = two_apart(light, sharp_range(MIASMA_LIGHT) + 1).await?;
         state.handle_single_click(ANN, bob).await;
         state
             .handle_status_request(ANN, uo_protocol::StatusRequest::Status, bob)
@@ -266,7 +269,8 @@ async fn a_shape_has_no_name_and_no_paperdoll() -> Result<(), String> {
 /// Nobody learns who a shape is by asking it into a party, nor by what a vendor says to it.
 #[tokio::test]
 async fn an_invitation_nobody_answers_names_no_one() -> Result<(), String> {
-    let (mut state, mut rx, ann, bob) = two_apart(NIGHT_LIGHT, 13).await?;
+    let (mut state, mut rx, ann, bob) =
+        two_apart(NIGHT_LIGHT, sharp_range(NIGHT_LIGHT) + 1).await?;
     rescue::sends(&mut state, ANN, ClientPacket::Party(PartyRequest::Add)).await;
     rescue::picks(&mut state, ANN, bob).await;
     // Day breaks before it runs out, and she sees him: the answer still names whom she asked.
@@ -296,7 +300,8 @@ async fn an_invitation_nobody_answers_names_no_one() -> Result<(), String> {
 /// Who joins one's party far off in the dark is drawn as it is soon after, though nobody moves.
 #[tokio::test]
 async fn ones_party_is_known_in_the_dark() -> Result<(), String> {
-    let (mut state, mut rx, ann, bob) = two_apart(NIGHT_LIGHT, 13).await?;
+    let (mut state, mut rx, ann, bob) =
+        two_apart(NIGHT_LIGHT, sharp_range(NIGHT_LIGHT) + 1).await?;
     state.send_mobile_incoming(ANN, bob).await;
     state.send_mobile_incoming(BOB, ann).await;
     let seen = state.world.mobile_snapshot(bob);
@@ -320,8 +325,8 @@ async fn ones_party_is_known_in_the_dark() -> Result<(), String> {
 
 #[tokio::test]
 async fn ones_pet_is_known_in_the_dark() -> Result<(), String> {
-    let (mut state, _rx, ann, bob) = two_apart(NIGHT_LIGHT, 13).await?;
-    let at = Point3D::new(PLAZA.x, PLAZA.y + 13, PLAZA.z);
+    let (mut state, _rx, ann, bob) = two_apart(NIGHT_LIGHT, sharp_range(NIGHT_LIGHT) + 1).await?;
+    let at = Point3D::new(PLAZA.x, PLAZA.y + sharp_range(NIGHT_LIGHT) + 1, PLAZA.z);
     let horse = GameCommand::SpawnCreature {
         name: "a horse".to_string(),
         key: Some(RuleKey::of("horse")),
@@ -351,7 +356,10 @@ async fn ones_pet_is_known_in_the_dark() -> Result<(), String> {
 /// Whoever only sees a shape strike somebody does not know who it was. Whoever is struck does.
 #[tokio::test]
 async fn a_shape_that_strikes_is_not_known() -> Result<(), String> {
-    for (away, knows) in [(8, true), (9, false)] {
+    for (away, knows) in [
+        (sharp_range(MIASMA_LIGHT), true),
+        (sharp_range(MIASMA_LIGHT) + 1, false),
+    ] {
         let (mut state, _rx, ann, bob) = two_apart(MIASMA_LIGHT, away).await?;
         let cid = spawn_player(&mut state, 3, "Cid", SessionId(3))?;
         walk(&mut state, cid, away + 9).await?;
