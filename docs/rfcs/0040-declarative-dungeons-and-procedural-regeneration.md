@@ -149,6 +149,10 @@ Pedido da dona do shard: lojas, casas, prédios públicos, praças, jardins e de
   * O templo e o teatro não têm andar de cima: o salão deles tem a altura do prédio.
   * Uma porta só barra o próprio andar. O que barra um tile vale para quem está a menos de 16 de altura dele (`Bars::at`), então quem está em cima não esbarra na porta de baixo, nem uma impede a outra de fechar.
   * As peças da escada (`0x0738` a `0x073C`) ainda não foram vistas no cliente de verdade.
+* **Um prédio pode ser desenhado à mão (`[[drawn]]` em `city.toml`, `drawn.rs`).** Cada andar é um texto, uma letra por tile: `#` é parede, `+` é porta, um número diz de que cômodo é aquele piso, quatro setas são a escada, e cada móvel tem a sua letra. `rooms` diz para que serve cada cômodo.
+  * O nome, o distrito, as paredes e o telhado também se escolhem. O distrito põe o prédio numa quadra livre e vira o desenho para a rua que ela tiver, então o lugar muda com a semente e o interior não.
+  * Só casa e loja se desenham. Um desenho sem sentido não entra: a carga do arquivo diz o que está errado e em que tile, como uma parede que não separa nada, um cômodo sem porta ou um canto a que ninguém chega.
+  * O Sobrado da Aurora, no distrito 4, é o primeiro, e serve de exemplo. O alfabeto está no próprio arquivo.
 * **Limites desta versão.** As portas não têm chave. Quem mora em cima ainda não sobe: o dono da loja passa o dia no térreo. As casas não têm moradores nem dono. A cidade não muda de um ciclo para outro, só com a semente ou com o manifesto.
 * **Um mundo salvo antes** continua valendo: quem ficou dentro de uma parede volta para a praça (`find_ground`).
 

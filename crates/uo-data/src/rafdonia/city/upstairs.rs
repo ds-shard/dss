@@ -27,12 +27,12 @@ pub(super) struct Flight {
 
 impl Flight {
     /// The tiles of the steps, from the lowest.
-    fn steps(self) -> impl Iterator<Item = Tile> {
+    pub(super) fn steps(self) -> impl Iterator<Item = Tile> {
         (1..=STEPS).map(move |step| moved(self.foot, self.up, step))
     }
 
     /// Where there is no floor above.
-    fn shaft(self) -> impl Iterator<Item = Tile> {
+    pub(super) fn shaft(self) -> impl Iterator<Item = Tile> {
         self.steps().skip(1)
     }
 
@@ -173,6 +173,9 @@ impl Raised {
 
     /// Divides the storey of `canvas` as the one below is, or not at all when it is to be `whole`.
     fn divide(&self, canvas: &mut Canvas, whole: bool, dice: &mut Dice) {
+        if self.design.copy_drawing(canvas, self.number) {
+            return;
+        }
         let hall = Canvas::room_of(self.number, HALL);
         for tile in self.design.all().tiles() {
             if !self.owns(canvas, tile) {
@@ -194,6 +197,13 @@ impl Raised {
 
     /// Where the stairs go: along a wall, and nowhere that cuts a storey in two.
     fn way_up(&self, below: &Canvas, above: &Canvas, dice: &mut Dice) -> Option<Flight> {
+        if let Some(drawn) = &self.design.drawn {
+            let flight = drawn.stairs.get(below.storey as usize)?;
+            return Some(Flight {
+                foot: self.design.drawn_tile(flight.foot),
+                ..*flight
+            });
+        }
         let hall = Canvas::room_of(self.number, HALL);
         let (wide, _) = self.design.size();
         let behind = self.design.inside() + 5;
@@ -266,7 +276,8 @@ impl Raised {
 
     /// Furnishes the storey `canvas` is of, if one gets there.
     pub(super) fn furnish_above(&self, canvas: &mut Canvas, dice: &mut Dice) {
-        if !self.is_reached(canvas.storey) || self.design.kind.is_lofty() {
+        let shut = !self.is_reached(canvas.storey) || self.design.kind.is_lofty();
+        if shut || self.copy_furniture(canvas) {
             return;
         }
         let rooms = self.rooms(canvas);

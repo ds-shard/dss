@@ -2,10 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use std::sync::Arc;
+
 use serde::Deserialize;
 
 use super::art::{ROOFS, RoofSet, WALLS, WallSet};
 use super::building::BuildingKind;
+use super::canvas::Side;
+use super::drawn::{Drawing, Turned};
 use crate::error::DataError;
 use crate::rafdonia::DISTRICT_COUNT;
 
@@ -110,6 +114,12 @@ pub(super) struct CityManifest {
     pub(super) districts: Vec<DistrictSpec>,
     characters: BTreeMap<String, Character>,
     buildings: BTreeMap<BuildingKind, BuildingSpec>,
+    /// The buildings somebody drew.
+    #[serde(default)]
+    drawn: Vec<Drawing>,
+    /// Each of them looking to the north, the east, the south and the west.
+    #[serde(skip)]
+    turned: Vec<[Arc<Turned>; 4]>,
 }
 
 /// The city the island is grown with.
@@ -130,8 +140,28 @@ impl CityManifest {
         let malformed = |what: String| DataError::Malformed {
             what: format!("city manifest: {what}"),
         };
-        let manifest: Self = toml::from_str(source).map_err(|err| malformed(err.to_string()))?;
+        let mut manifest: Self =
+            toml::from_str(source).map_err(|err| malformed(err.to_string()))?;
         manifest.validate().map_err(malformed)?;
+        for drawing in &manifest.drawn {
+            let name = &drawing.name;
+            if !(1..=DISTRICT_COUNT).contains(&usize::from(drawing.district)) {
+                return Err(malformed(format!(
+                    "{name}: no district {}",
+                    drawing.district
+                )));
+            }
+            let turn = |side| {
+                let read = drawing.turned(side);
+                let read = read.map_err(|why| malformed(format!("{name}, {side:?}: {why}")));
+                read.map(Arc::new)
+            };
+            // As it was drawn first, so that what is wrong is told of the drawing as it is read.
+            turn(Side::South)?;
+            let [north, east, south, west] = Side::ALL.map(turn);
+            let sides = [north?, east?, south?, west?];
+            manifest.turned.push(sides);
+        }
         Ok(manifest)
     }
 
@@ -195,6 +225,13 @@ impl CityManifest {
             }
         }
         Ok(())
+    }
+
+    /// The buildings drawn for the district `id`, each with how it is inside by the side it looks
+    /// to, in the order of [`Side::ALL`].
+    pub(super) fn drawn_in(&self, id: u8) -> Vec<(&Drawing, &[Arc<Turned>; 4])> {
+        let all = self.drawn.iter().zip(&self.turned);
+        all.filter(|(it, _)| it.district == id).collect()
     }
 
     pub(super) fn building(&self, kind: BuildingKind) -> Option<&BuildingSpec> {

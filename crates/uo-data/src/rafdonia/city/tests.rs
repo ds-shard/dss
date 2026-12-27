@@ -238,7 +238,11 @@ fn whoever_serves_has_a_name_and_a_sign_to_be_found_by() -> Result<(), DataError
     for it in terrain.buildings() {
         let open = !it.kind.is_home();
         assert_eq!(
-            [it.name.is_some(), it.keeper.is_some(), it.post.is_some()],
+            [
+                it.name.is_some() && !it.drawn || open,
+                it.keeper.is_some(),
+                it.post.is_some()
+            ],
             [open; 3],
             "{it:?}"
         );
@@ -505,4 +509,119 @@ fn every_leaf_shuts_a_doorway() -> Result<(), DataError> {
     println!("{} leaves", leaves.len());
     assert!(leaves.len() > terrain.buildings().len());
     Ok(())
+}
+
+/// A building drawn by hand is there with every seed, with the rooms, the doors and the furniture
+/// it was drawn with, whichever way it looks.
+#[test]
+fn a_drawn_building_stands_as_it_was_drawn() -> Result<(), DataError> {
+    let manifest = CityManifest::embedded()?;
+    let mut looks = BTreeSet::new();
+    for seed in (4..8).chain(SEEDS) {
+        let terrain = rafdonia(seed)?;
+        let land = terrain.land();
+        for id in 1..=DISTRICT_COUNT as u8 {
+            let wanted = manifest.drawn_in(id);
+            if wanted.is_empty() {
+                continue;
+            }
+            let plan = &terrain.city.district(&land, id).plan;
+            let drawn = plan.buildings.iter().filter(|it| it.design.drawn.is_some());
+            let drawn: Vec<_> = drawn.collect();
+            assert_eq!(drawn.len(), wanted.len(), "seed {seed:#x} district {id}");
+            for it in drawn {
+                let sheet = it.design.drawn.as_ref();
+                looks.insert(it.design.front as u8);
+                for storey in sheet.iter().flat_map(|it| (0..).zip(&it.storeys)) {
+                    let (nth, storey): (usize, _) = storey;
+                    let canvas = match nth {
+                        0 => &plan.canvas,
+                        _ => &plan.above[nth - 1],
+                    };
+                    for &(tile, room) in &storey.rooms {
+                        let room = Canvas::room_of(it.number, room);
+                        assert_eq!(canvas.room(it.design.drawn_tile(tile)), room);
+                    }
+                    for &(tile, z, id) in &storey.things {
+                        let (x, y) = it.design.drawn_tile(tile);
+                        let z = (canvas.storey * canvas::STOREY + z) as i8;
+                        let piece = Piece { at: (y, x), z, id };
+                        assert!(plan.canvas.pieces.contains(&piece), "{piece:?}");
+                    }
+                }
+            }
+        }
+        let named = |it: &&Building| it.drawn;
+        for it in terrain.buildings().iter().filter(named) {
+            assert!(it.name.is_some() && it.above.len() == it.stairs.len());
+        }
+    }
+    assert!(looks.len() > 1, "it looks one way with every seed");
+    Ok(())
+}
+
+/// A drawing that makes no sense is refused, with what is wrong and where.
+#[test]
+fn a_drawing_that_makes_no_sense_is_refused() {
+    let good = include_str!("../../../../../data/rafdonia/city.toml");
+    let at = good.find("\n[[drawn]]").unwrap_or(0);
+    for (from, to, why) in [
+        ("district = 4", "district = 14", "no district 14"),
+        (
+            "kind = \"house\"",
+            "kind = \"temple\"",
+            "only a home or a shop",
+        ),
+        (
+            "walls = \"plaster\"",
+            "walls = \"jelly\"",
+            "nothing is built of jelly",
+        ),
+        (
+            "#w....#....t..#",
+            "#w....#....t.#",
+            "row 5 is not 15 letters long",
+        ),
+        ("#w....#....t..#", "#w.........t..#", "has not one number"),
+        ("#w....#....t..#", "#w....#.#..t..#", "a wall parts nothing"),
+        ("#w....#....t..#", "#w....#....t..e", "a wall is missing"),
+        ("#w....#....t..#", "#w....#....e..#", "no `e`"),
+        (
+            "#..2..#...3...#\n#w",
+            "#..4..#...3...#\n#w",
+            "what room 4 is for",
+        ),
+        ("3 = \"kitchen\"", "3 = \"attic\"", "attic"),
+        (
+            "##+############",
+            "###############",
+            "no door to the street",
+        ),
+        (
+            "###+######+####\n#f",
+            "##########+####\n#f",
+            "nobody gets to",
+        ),
+        ("#n...>>>>....u#", "#n...>>>.....u#", "not four in a row"),
+        (
+            "#n...>>>>....u#",
+            "#n...........u#",
+            "stairs go up from every storey",
+        ),
+        (
+            "#n....:::.....#",
+            "#n.....:::....#",
+            "the stairs come up through",
+        ),
+        ("#..1...t......#", "#..1@..t......#", "nobody serves"),
+        ("#B...a#", "#Bx..a#", "no room for `B`"),
+    ] {
+        let bad = format!("{}{}", &good[..at], good[at..].replacen(from, to, 1));
+        assert_ne!(bad, good, "{from}");
+        let Err(err) = CityManifest::from_toml(&bad) else {
+            panic!("{to} is let through");
+        };
+        let err = err.to_string();
+        assert!(err.contains(why), "{to}: {err}");
+    }
 }

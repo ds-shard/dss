@@ -1,9 +1,12 @@
 //! Buildings: what each kind is for, how its rooms are laid out and what stands in them.
 
+use std::sync::Arc;
+
 use serde::Deserialize;
 
 use super::art::{self, Furniture, RoofSet, WallSet};
 use super::canvas::{Area, Canvas, Dice, Ground, OUTDOORS, STOREY, Side, Tile, moved};
+use super::drawn::{Storey, Turned};
 use super::upstairs::Flight;
 
 /// What a building of the city is.
@@ -218,6 +221,8 @@ pub(super) struct Design {
     pub(super) floor: [u16; 4],
     /// Whether it may have a door at its back.
     pub(super) back_door: bool,
+    /// How it is inside, when somebody drew it.
+    pub(super) drawn: Option<Arc<Turned>>,
 }
 
 /// What a craftsman works at, that the shard has to put there itself.
@@ -252,6 +257,31 @@ pub(super) const HALL: u32 = 1;
 pub(super) const WING: u32 = 15;
 
 impl Design {
+    /// The storey `storey` of its drawing, if it was drawn.
+    pub(super) fn storey_drawn(&self, storey: i32) -> Option<&Storey> {
+        self.drawn.as_ref()?.storeys.get(storey as usize)
+    }
+
+    /// The tile a tile of its drawing is.
+    pub(super) const fn drawn_tile(&self, (x, y): Tile) -> Tile {
+        (self.lot.west - 1 + x, self.lot.north - 1 + y)
+    }
+
+    /// Lays the rooms and the doorways it was drawn with on the storey `canvas` is of. Whether it
+    /// was drawn.
+    pub(super) fn copy_drawing(&self, canvas: &mut Canvas, number: u32) -> bool {
+        let Some(storey) = self.storey_drawn(canvas.storey) else {
+            return false;
+        };
+        for &(tile, room) in &storey.rooms {
+            canvas.enclose(self.drawn_tile(tile), Canvas::room_of(number, room));
+        }
+        for &(tile, side) in &storey.doors {
+            canvas.open(self.drawn_tile(tile), side);
+        }
+        true
+    }
+
     /// Tiles along its front, and from its front to its back.
     pub(super) fn size(&self) -> (i32, i32) {
         let (w, h) = (self.lot.width(), self.lot.height());
@@ -331,6 +361,11 @@ impl Raised {
         number: u32,
         dice: &mut Dice,
     ) -> Self {
+        if design.copy_drawing(canvas, number) {
+            let step = design.drawn.as_ref().map(|it| design.drawn_tile(it.step));
+            let step = step.unwrap_or_else(|| design.lot.middle());
+            return Self::standing(canvas, design, number, step);
+        }
         let (wide, deep) = design.size();
         let of = |room: u32| Canvas::room_of(number, room);
         for tile in design.lot.tiles() {
@@ -383,6 +418,11 @@ impl Raised {
             back_door(canvas, &design, of(last), dice);
         }
         let step = moved(entrance, design.front, 1);
+        Self::standing(canvas, design, number, step)
+    }
+
+    /// The building `design` is of, with its door before `step`.
+    fn standing(canvas: &Canvas, design: Design, number: u32, step: Tile) -> Self {
         let mut raised = Self {
             design,
             number,
@@ -538,7 +578,9 @@ impl Raised {
             for tile in gable_end(wing, ridge) {
                 let (up, _) = slope(roof, wing, ridge, tile);
                 let next = moved(tile, if ridge { Side::East } else { Side::South }, 1);
-                if up == 0 || self.owns(canvas, next) {
+                // Over a door somebody drew under the gable of a low house there is none.
+                let door = self.design.storeys == 1 && canvas.is_opened(tile);
+                if up == 0 || door || self.owns(canvas, next) {
                     continue;
                 }
                 let attic = up >= 3 * art::ROOF_STEP && {
@@ -768,6 +810,11 @@ impl Raised {
     /// Puts in the counter, whoever serves and the furniture.
     pub(super) fn furnish(&mut self, canvas: &mut Canvas, dice: &mut Dice) {
         use BuildingKind as Kind;
+        if self.copy_furniture(canvas) {
+            let post = self.design.storey_drawn(0).and_then(|it| it.post);
+            self.post = post.map(|tile| self.design.drawn_tile(tile));
+            return;
+        }
         let (wide, deep) = self.design.size();
         let inside = self.design.inside();
         let kind = self.design.kind;
@@ -1098,6 +1145,19 @@ impl Raised {
                 );
             }
         }
+    }
+
+    /// Puts in what the storey `canvas` is of was drawn with. Whether it was drawn.
+    pub(super) fn copy_furniture(&self, canvas: &mut Canvas) -> bool {
+        let Some(storey) = self.design.storey_drawn(canvas.storey) else {
+            return false;
+        };
+        for &(tile, z, id) in &storey.things {
+            let tile = self.design.drawn_tile(tile);
+            canvas.put(tile, z, id);
+            canvas.make_solid(tile);
+        }
+        true
     }
 
     /// Lays the pool of the baths, before its floor goes down.

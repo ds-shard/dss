@@ -9,13 +9,13 @@
 //!
 //! Each storey one gets to has a plan of its own.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::building::{BuildingKind, Raised, has_window};
 use super::canvas::{Canvas, OUTDOORS, Side, Tile, moved};
 
 /// What a room is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RoomUse {
     /// Where one comes in: the living room of a home, the hall of a public building.
@@ -252,9 +252,11 @@ pub(super) fn of(
     tiles.sort_by_key(|&(room, (x, y))| (room, y, x));
 
     let alone = tiles.first().map(|it| it.0) == tiles.last().map(|it| it.0);
-    let usage = |id: u8| match canvas.storey {
-        0 => raised.design.kind.usage(id),
-        storey => raised.design.kind.usage_above(storey, u32::from(id), alone),
+    let drawn = raised.design.storey_drawn(canvas.storey);
+    let usage = |id: u8| match (drawn, canvas.storey) {
+        (Some(storey), _) => storey.uses[&u32::from(id)],
+        (None, 0) => raised.design.kind.usage(id),
+        (None, storey) => raised.design.kind.usage_above(storey, u32::from(id), alone),
     };
     let mut rooms: Vec<Room> = Vec::new();
     for &(id, tile) in &tiles {

@@ -9,6 +9,7 @@
 mod art;
 mod building;
 mod canvas;
+mod drawn;
 mod layout;
 mod manifest;
 mod outdoors;
@@ -60,6 +61,8 @@ pub struct Building {
     pub keeper: Option<Keeper>,
     /// The district it stands in.
     pub district: u8,
+    /// Whether it was drawn by hand in `city.toml`.
+    pub drawn: bool,
     /// West, north, east and south of its walls, inclusive.
     pub bounds: (u16, u16, u16, u16),
     /// Its storeys.
@@ -251,6 +254,7 @@ impl City {
             spec,
             character: self.manifest.character_of(spec),
             manifest: &self.manifest,
+            drawn: self.manifest.drawn_in(id),
         });
         let area = plan.canvas.area;
         let corner = (area.west.div_euclid(BLOCK), area.north.div_euclid(BLOCK));
@@ -380,10 +384,13 @@ impl City {
                 for raised in raised_here {
                     let design = &raised.design;
                     let public = !design.kind.is_home();
-                    let name = public.then(|| {
-                        let nth = &mut served[design.kind as usize];
-                        *nth += 1;
-                        self.name(design.kind, *nth - 1, id)
+                    let drawn = design.drawn.as_ref().map(|it| it.name.clone());
+                    let name = drawn.or_else(|| {
+                        public.then(|| {
+                            let nth = &mut served[design.kind as usize];
+                            *nth += 1;
+                            self.name(design.kind, *nth - 1, id)
+                        })
                     });
                     let lot = design.lot;
                     // The walls of the north and west sides stand one tile out.
@@ -393,6 +400,7 @@ impl City {
                         name,
                         keeper: raised.post.and_then(|_| keepers.next()),
                         district: id,
+                        drawn: design.drawn.is_some(),
                         bounds: self.bounds(walls),
                         storeys: design.storeys as u8,
                         door: self.facet(raised.step),

@@ -6,10 +6,13 @@
 //! square, houses and shops the next ones, and the rest becomes what the district is given to:
 //! gardens, markets, yards, allotments.
 
+use std::sync::Arc;
+
 use super::BuildingKind;
 use super::art::{self, RoofSet, WallSet};
 use super::building::{Design, Raised, wall_in};
 use super::canvas::{Area, Canvas, Dice, Ground, Side, Tile, biggest, moved};
+use super::drawn::{Drawing, Turned};
 use super::manifest::{Character, CityManifest, DistrictSpec, Paving, Program};
 use super::outdoors::{self, Fence};
 use super::parcels::{PROMENADE, Parcels};
@@ -42,6 +45,8 @@ pub(super) struct Site<'a> {
     pub(super) spec: &'a DistrictSpec,
     pub(super) character: &'a Character,
     pub(super) manifest: &'a CityManifest,
+    /// The buildings drawn for it.
+    pub(super) drawn: Vec<(&'a Drawing, &'a [Arc<Turned>; 4])>,
 }
 
 /// A district laid out.
@@ -60,6 +65,8 @@ pub(super) struct Plan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Use {
     Public(BuildingKind),
+    /// A building somebody drew, by its place among the district's.
+    Drawn(usize),
     Open(Program),
 }
 
@@ -104,6 +111,7 @@ impl Planner<'_> {
         for (&block, &purpose) in blocks.iter().zip(&uses) {
             match purpose {
                 Use::Public(kind) => self.public(kind, block),
+                Use::Drawn(nth) => self.drawn(nth, block),
                 Use::Open(Program::Terrace) => self.terrace(block),
                 Use::Open(Program::Estate) => self.estate(block),
                 Use::Open(program) => places.push((program, block)),
@@ -271,6 +279,27 @@ impl Planner<'_> {
                 uses[index] = Some(Use::Public(kind));
             }
         }
+        for (nth, (drawing, _)) in self.site.drawn.iter().enumerate() {
+            let (front, deep) = drawing.size();
+            let holds = |block: &Area| {
+                let holds = |w: i32, h: i32| block.width() >= w && block.height() >= h;
+                holds(front + 3, deep + 5) && holds(deep + 5, front + 3)
+            };
+            // The smallest block that holds it whichever way it looks, or else the biggest.
+            let empty = (0..blocks.len()).filter(|&index| uses[index].is_none());
+            let place = empty.min_by_key(|&index| {
+                let block = &blocks[index];
+                let side = block.short_side();
+                (
+                    !holds(block),
+                    if holds(block) { side } else { -side },
+                    index,
+                )
+            });
+            if let Some(index) = place {
+                uses[index] = Some(Use::Drawn(nth));
+            }
+        }
         // The shops need houses to be in.
         let mut rows = 2 + self.site.spec.trades.len() / 3;
         for (index, block) in blocks.iter().enumerate() {
@@ -359,6 +388,7 @@ impl Planner<'_> {
             roof: if kind.is_tower() { None } else { roof },
             floor: Self::floor(kind, dice),
             back_door: false,
+            drawn: None,
         }
     }
 
@@ -569,6 +599,43 @@ impl Planner<'_> {
             },
             |side| (side, front, deep),
         );
+        let design = |planner: &Self, lot: Area, dice: &mut Dice| {
+            let mut design = planner.design(kind, lot, side, block, dice);
+            design.back_door = !kind.is_tower();
+            design
+        };
+        self.with_forecourt(block, (side, front, deep), &mut dice, design);
+    }
+
+    /// The building `nth` of those drawn for the district, as a public one stands.
+    fn drawn(&mut self, nth: usize, block: Area) {
+        let (drawing, turned) = self.site.drawn[nth];
+        let (front, deep) = drawing.size();
+        let Some(side) = self.facing(block, front + 1, deep + 3) else {
+            return;
+        };
+        let mut dice = self.dice(SALT_BLOCK, (block.west, block.north));
+        let read = &turned[side as usize];
+        let design = |planner: &Self, lot: Area, dice: &mut Dice| {
+            let mut design = planner.design(drawing.kind, lot, side, block, dice);
+            design.wall = drawing.wall().unwrap_or(design.wall);
+            design.roof = drawing.roof().unwrap_or(design.roof);
+            design.storeys = read.storeys.len() as i32;
+            design.drawn = Some(Arc::clone(read));
+            design
+        };
+        self.with_forecourt(block, (side, front, deep), &mut dice, design);
+    }
+
+    /// A building of its own size behind a forecourt, and houses at its back when the block is
+    /// deep.
+    fn with_forecourt(
+        &mut self,
+        block: Area,
+        (side, front, deep): (Side, i32, i32),
+        dice: &mut Dice,
+        design: impl FnOnce(&Self, Area, &mut Dice) -> Design,
+    ) {
         let depth = if side.is_across() {
             block.height()
         } else {
@@ -576,8 +643,7 @@ impl Planner<'_> {
         };
         let forecourt = ((depth - deep) / 2).clamp(2, 6);
         let lot = Self::lot(block, side, front, deep, forecourt);
-        let mut design = self.design(kind, lot, side, block, &mut dice);
-        design.back_door = !kind.is_tower();
+        let design = design(self, lot, dice);
         self.designs.push(design);
         let left = depth - forecourt - deep - 2;
         let [shallow, _] = self.site.character.depths;
@@ -656,7 +722,7 @@ impl Planner<'_> {
                 } else {
                     it.lot.height()
                 };
-                it.kind == BuildingKind::House && long >= 8
+                it.kind == BuildingKind::House && it.drawn.is_none() && long >= 8
             })
             .collect();
         houses.sort_by_key(|&index| {
@@ -745,12 +811,12 @@ impl Planner<'_> {
             let block = *block;
             let dice = &mut dice((block.west, block.north));
             match purpose {
-                Use::Public(_) => {
+                Use::Public(_) | Use::Drawn(_) => {
                     grass(canvas, block);
                     // The forecourt.
                     let public = |it: &&Raised| {
-                        !it.design.kind.is_home()
-                            && !it.design.kind.is_trade()
+                        let kind = it.design.kind;
+                        (it.design.drawn.is_some() || !(kind.is_home() || kind.is_trade()))
                             && block.contains(it.design.lot.middle())
                     };
                     if let Some(it) = buildings.iter().find(public) {
