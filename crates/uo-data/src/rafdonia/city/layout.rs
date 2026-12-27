@@ -13,6 +13,7 @@ use super::canvas::{Area, Canvas, Dice, Ground, Side, Tile, biggest, moved};
 use super::manifest::{Character, CityManifest, DistrictSpec, Paving, Program};
 use super::outdoors::{self, Fence};
 use super::parcels::{PROMENADE, Parcels};
+use super::upstairs;
 use crate::rafdonia::chart::Ward;
 use crate::rafdonia::core::Core;
 
@@ -25,6 +26,7 @@ const SETBACK: i32 = 3;
 
 const SALT_BLOCK: u64 = 0x5BE0_CD19_137E_2179;
 const SALT_HOUSE: u64 = 0xCBBB_9D5D_C105_9ED8;
+const SALT_UPSTAIRS: u64 = 0x629A_292A_367C_D507;
 const SALT_OUTDOORS: u64 = 0x629A_292A_367C_D507;
 const SALT_SQUARE: u64 = 0x9159_015A_3070_DD17;
 
@@ -46,6 +48,8 @@ pub(super) struct Site<'a> {
 #[derive(Debug, Clone)]
 pub(super) struct Plan {
     pub(super) canvas: Canvas,
+    /// The storeys over it, the lowest first. What stands on them is among the pieces of `canvas`.
+    pub(super) above: Vec<Canvas>,
     pub(super) buildings: Vec<Raised>,
     /// The gardens and other open places, with what each is.
     pub(super) places: Vec<(Program, Area)>,
@@ -106,7 +110,7 @@ impl Planner<'_> {
             }
         }
         self.open_shops();
-        let mut buildings = self.raise();
+        let (mut buildings, mut above) = self.raise();
         self.dress(square, &forts, &blocks, &uses, &buildings);
         self.dress_between(&parcels, &blocks, &graveyards);
         let canvas = &mut self.site.canvas;
@@ -114,8 +118,18 @@ impl Planner<'_> {
             let at = building.step;
             building.furnish(canvas, &mut Dice::new(self.site.seed, SALT_HOUSE, at));
         }
+        for storey in &mut above {
+            let nth = storey.storey;
+            for building in buildings.iter().filter(|it| it.design.storeys > nth) {
+                let at = building.design.at(2, nth);
+                let mut dice = Dice::new(self.site.seed, SALT_UPSTAIRS, at);
+                building.furnish_above(storey, &mut dice);
+            }
+            canvas.pieces.append(&mut storey.pieces);
+        }
         Plan {
             canvas: self.site.canvas,
+            above,
             buildings,
             places,
             square,
@@ -674,7 +688,7 @@ impl Planner<'_> {
     }
 
     /// Lays every building out, walls them in and roofs them.
-    fn raise(&mut self) -> Vec<Raised> {
+    fn raise(&mut self) -> (Vec<Raised>, Vec<Canvas>) {
         let canvas = &mut self.site.canvas;
         let mut buildings = Vec::with_capacity(self.designs.len());
         for (number, design) in (1..).zip(self.designs.drain(..)) {
@@ -686,6 +700,10 @@ impl Planner<'_> {
             buildings.push(Raised::lay_out(canvas, design, number, &mut dice));
         }
         wall_in(canvas, &buildings);
+        let seed = self.site.seed;
+        let above = upstairs::raise(canvas, &mut buildings, |at| {
+            Dice::new(seed, SALT_UPSTAIRS, at)
+        });
         for building in &buildings {
             building.dig_pool(canvas);
             let lot = building.design.lot;
@@ -695,7 +713,7 @@ impl Planner<'_> {
                 canvas.make_solid(tile);
             }
         }
-        buildings
+        (buildings, above)
     }
 
     /// The square, the forts and the blocks out of doors.

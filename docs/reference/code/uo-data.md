@@ -47,6 +47,7 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 | [`rafdonia/city/outdoors.rs`](../../../crates/uo-data/src/rafdonia/city/outdoors.rs) | What lies between the buildings: squares, gardens, markets, yards, allotments, graveyards and the furniture of the streets. |
 | [`rafdonia/city/parcels.rs`](../../../crates/uo-data/src/rafdonia/city/parcels.rs) | What the streets leave of a district's land: the parcels between them, and the blocks one can build on in each ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4). |
 | [`rafdonia/city/plan.rs`](../../../crates/uo-data/src/rafdonia/city/plan.rs) | The plan of a building ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): its rooms, the walls that bound them and what opens each wall. |
+| [`rafdonia/city/upstairs.rs`](../../../crates/uo-data/src/rafdonia/city/upstairs.rs) | The storeys above the ground ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): the stairs that go up to them, how they are divided and what stands there. |
 | [`rafdonia/core.rs`](../../../crates/uo-data/src/rafdonia/core.rs) | The walled core: thirteen districts on islands cut by rivers and canals, after the plan of Recife of 1906 (a flat city of rivers, canals and bridges). |
 | [`rafdonia/mod.rs`](../../../crates/uo-data/src/rafdonia/mod.rs) | Rafdonia ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1): the island facet, generated block by block. |
 | [`rafdonia/palette.rs`](../../../crates/uo-data/src/rafdonia/palette.rs) | Tile ids Rafdonia is painted with: classic client art. The walk-relevant flags in the comments were checked against the 7.0.x `tiledata.mul` (`tests/real_assets.rs` checks them again whenever `UO_DATA_DIR` is set); the unit tests build a tiledata with the same flags. |
@@ -258,7 +259,9 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `FLOOR_RED` | `[1272, 1273, 1274, 1275]` |  |
 | `FLOOR_DARK_WOOD` | `[1199, 1200, 1203, 1204]` |  |
 | `FLOOR_LIGHT_WOOD` | `[1228, 1230, 1233, 1235]` |  |
-| `FLOOR_ABOVE` | `1305` | What the storeys above and the flat roofs are floored with. |
+| `STAIR_BLOCK` | `0x0738` | A block of wooden stairs, and the four steps that go on it, by the way they go up: north, west, south and east. Each is 5 high. |
+| `STAIRS` | `[0x0739, 0x073A, 0x073B, 0x073C]` |  |
+| `FLOOR_ABOVE` | `1305` |  |
 | `COUNTER_EW` | `0x0B3E` | A counter that runs east to west, and one that runs north to south. 6 high. |
 | `COUNTER_NS` | `0x0B3D` |  |
 | `COUNTER_Z` | `6` |  |
@@ -292,12 +295,12 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `HALL` | `1` | The room one walks into. |
 | `WING` | `15` | The room in the wing; those at the back come after `HALL` and before it. |
-| `STOREY` | `20` | Z a storey rises by. |
 
 ### `rafdonia/city/canvas.rs`
 
 | Number | Value | What it is |
 | --- | --- | --- |
+| `STOREY` | `20` | Z a storey rises by. |
 | `OUTDOORS` | `0` | No room: outdoors. |
 | `ROOMS` | `16` | Rooms a building may have. |
 | `OWN` | `1` |  |
@@ -320,6 +323,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `BLOCK` | `8` | Block side of the core. |
+| `STOREY` | `canvas::STOREY as i8` | Z from the floor of a storey to that of the next. |
 
 ### `rafdonia/city/parcels.rs`
 
@@ -331,6 +335,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `HALVINGS` | `3` | How many times a part is halved at most, to see whether shorter blocks cover more of it. |
 | `WORTH_HALVING` | `112` | Percentage more that two halves have to cover than the whole does. |
 | `PASSAGE` | `3` | Tiles between two blocks of the same part. |
+
+### `rafdonia/city/upstairs.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `STEPS` | `4` | Steps from a storey to the next. |
+| `RISE` | `STOREY / STEPS` | Z a step rises by. |
 
 ### `rafdonia/core.rs`
 

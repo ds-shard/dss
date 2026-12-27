@@ -443,20 +443,12 @@ async fn nobody_arrives_on_a_barrier() -> Result<(), String> {
         run(&mut state, raise)?;
         let landing = state.landing(7, leader);
         assert_ne!(landing, drawn);
-        assert!(
-            state
-                .world
-                .barrier_at(floor, landing.x, landing.y)
-                .is_none()
-        );
+        assert!(state.world.barrier_at(floor, landing).is_none());
         for tick in 0..20 {
             state.tick = tick;
             let beside = Point3D::new(drawn.x + 1, drawn.y, drawn.z);
             let at = state.arrival(ann, floor, beside, ARRIVAL_SPREAD);
-            assert!(
-                state.world.barrier_at(floor, at.x, at.y).is_none(),
-                "{at:?}"
-            );
+            assert!(state.world.barrier_at(floor, at).is_none(), "{at:?}");
         }
     }
     Ok(())
@@ -490,7 +482,7 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
                 continue;
             }
             let way = |from, to, nodes| {
-                let barred = |x, y| barriers.contains(&(x, y));
+                let barred = |at: Point3D| barriers.contains(&(at.x, at.y));
                 let path = terrain.find_path_around(floor, from, to, nodes, barred);
                 path.map(|way| way.is_some()).map_err(|e| e.to_string())
             };

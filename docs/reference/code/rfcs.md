@@ -681,6 +681,7 @@ No file cites it.
 - [`crates/uo-data/src/rafdonia/city/mod.rs`](../../../crates/uo-data/src/rafdonia/city/mod.rs)
 - [`crates/uo-data/src/rafdonia/city/parcels.rs`](../../../crates/uo-data/src/rafdonia/city/parcels.rs)
 - [`crates/uo-data/src/rafdonia/city/plan.rs`](../../../crates/uo-data/src/rafdonia/city/plan.rs)
+- [`crates/uo-data/src/rafdonia/city/upstairs.rs`](../../../crates/uo-data/src/rafdonia/city/upstairs.rs)
 - [`crates/uo-data/src/rafdonia/wilds.rs`](../../../crates/uo-data/src/rafdonia/wilds.rs)
 - [`crates/uo-db/src/mapping/body_scale.rs`](../../../crates/uo-db/src/mapping/body_scale.rs)
 - [`crates/uo-db/src/oplog/body_scale.rs`](../../../crates/uo-db/src/oplog/body_scale.rs)

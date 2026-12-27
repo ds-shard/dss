@@ -16,6 +16,7 @@ mod parcels;
 mod plan;
 #[cfg(test)]
 mod tests;
+mod upstairs;
 
 use std::sync::{Arc, OnceLock};
 
@@ -23,7 +24,7 @@ use crate::error::DataError;
 use crate::procgen::hash;
 use crate::statics::StaticTile;
 
-pub(crate) use self::art::{is_underfoot, piece as city_piece};
+pub(crate) use self::art::{is_underfoot, piece as city_piece, stair_of};
 pub use self::building::{BuildingKind, Fixture};
 use self::canvas::{Area, Canvas, Ground, Piece, Tile};
 use self::layout::{Plan, Site};
@@ -71,8 +72,34 @@ pub struct Building {
     pub sign: Option<((u16, u16), u16)>,
     /// What the shard has to stand in it, on tiles kept clear for them.
     pub fixtures: Vec<(Fixture, (u16, u16))>,
-    /// Its rooms and the walls between them.
+    /// The rooms of its ground floor and the walls between them.
     pub plan: BuildingPlan,
+    /// The same of each storey above that one gets to, the lowest first. A temple and a theatre
+    /// have none: their hall is as high as the building.
+    pub above: Vec<BuildingPlan>,
+    /// The stairs between them: the first go up from the ground floor.
+    pub stairs: Vec<Stairs>,
+}
+
+impl Building {
+    /// The plan of each storey one gets to, from the ground floor. Each is [`STOREY`] over the one
+    /// before it.
+    pub fn storeys(&self) -> impl Iterator<Item = &BuildingPlan> {
+        std::iter::once(&self.plan).chain(&self.above)
+    }
+}
+
+/// Z from the floor of a storey to that of the next.
+pub const STOREY: i8 = canvas::STOREY as i8;
+
+/// Stairs from a storey to the next: straight, along a wall, a step to each tile between their two
+/// ends. Over the steps but the lowest there is no floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Stairs {
+    /// The tile one goes up from.
+    pub foot: (u16, u16),
+    /// The tile of the storey above one comes out on.
+    pub head: (u16, u16),
 }
 
 /// What an open place of the city is.
@@ -300,11 +327,17 @@ impl City {
 
     /// Everything that stands in the city, by id: whether it stops whoever walks into it.
     #[cfg(test)]
-    pub(super) fn static_ids(&self, land: &Land<'_>) -> std::collections::BTreeMap<u16, bool> {
+    pub(super) fn static_ids(
+        &self,
+        land: &Land<'_>,
+    ) -> std::collections::BTreeMap<u16, (bool, u8)> {
         let mut ids = std::collections::BTreeMap::new();
         for id in 1..=DISTRICT_COUNT as u8 {
             for piece in &self.district(land, id).plan.canvas.pieces {
-                ids.insert(piece.id, !art::is_underfoot(piece.id));
+                let on = piece.z.rem_euclid(STOREY) as u8;
+                let (_, highest) = ids.entry(piece.id).or_default();
+                let highest = on.max(*highest);
+                ids.insert(piece.id, (!art::is_underfoot(piece.id), highest));
             }
         }
         ids
@@ -340,6 +373,7 @@ impl City {
             for id in 1..=DISTRICT_COUNT as u8 {
                 let Plan {
                     canvas,
+                    above,
                     buildings: raised_here,
                     ..
                 } = &self.district(land, id).plan;
@@ -370,6 +404,19 @@ impl City {
                             .map(|&(fixture, tile)| (fixture, self.facet(tile)))
                             .collect(),
                         plan: plan::of(canvas, raised_here, raised, |tile| self.facet(tile)),
+                        above: above
+                            .iter()
+                            .take(raised.stairs.len())
+                            .map(|it| plan::of(it, raised_here, raised, |tile| self.facet(tile)))
+                            .collect(),
+                        stairs: raised
+                            .stairs
+                            .iter()
+                            .map(|it| Stairs {
+                                foot: self.facet(it.foot),
+                                head: self.facet(it.head()),
+                            })
+                            .collect(),
                     });
                 }
             }

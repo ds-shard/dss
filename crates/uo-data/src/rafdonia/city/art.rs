@@ -5,6 +5,7 @@
 //! The city is laid out as if everything but what [`is_underfoot`] and a roof stopped whoever
 //! walks into it, so no way through it depends on the client's flags.
 
+use super::canvas::Side;
 use crate::atlas::BuildingPiece;
 
 /// The pieces of one kind of wall, 20 high.
@@ -117,7 +118,22 @@ pub(super) const FLOOR_BLUE: [u16; 4] = [1262, 1263, 1264, 1265];
 pub(super) const FLOOR_RED: [u16; 4] = [1272, 1273, 1274, 1275];
 pub(super) const FLOOR_DARK_WOOD: [u16; 4] = [1199, 1200, 1203, 1204];
 pub(super) const FLOOR_LIGHT_WOOD: [u16; 4] = [1228, 1230, 1233, 1235];
-/// What the storeys above and the flat roofs are floored with.
+/// A block of wooden stairs, and the four steps that go on it, by the way they go up: north, west,
+/// south and east. Each is 5 high.
+pub(super) const STAIR_BLOCK: u16 = 0x0738;
+const STAIRS: [u16; 4] = [0x0739, 0x073A, 0x073B, 0x073C];
+
+/// The step one walks up to `side`.
+pub(super) const fn stair(side: Side) -> u16 {
+    match side {
+        Side::North => STAIRS[0],
+        Side::West => STAIRS[1],
+        Side::South => STAIRS[2],
+        Side::East => STAIRS[3],
+    }
+}
+
+/// What the flat roofs are floored with.
 pub(super) const FLOOR_ABOVE: u16 = 1305;
 
 /// A thing of one or more tiles: `(dx, dy, dz, id)` from the tile it is placed at.
@@ -324,6 +340,11 @@ pub(super) const FOUNTAIN: [(i8, i8); 16] = [
     (-2, -2),
 ];
 
+/// Whether `id` is a step, or a block of stairs, or neither.
+pub(crate) fn stair_of(id: u16) -> Option<bool> {
+    (id == STAIR_BLOCK || STAIRS.contains(&id)).then_some(id != STAIR_BLOCK)
+}
+
 /// What piece of a building `id` is, if it is one.
 pub(crate) fn piece(id: u16) -> Option<BuildingPiece> {
     let wall = |south: bool, east: bool, window: bool| {
@@ -362,6 +383,9 @@ pub(crate) fn piece(id: u16) -> Option<BuildingPiece> {
             return Some(BuildingPiece::Roof { set, light });
         }
     }
+    if let Some(step) = stair_of(id) {
+        return Some(BuildingPiece::Stair(step));
+    }
     let floors = [
         FLOOR_PAVERS,
         FLOOR_SANDSTONE,
@@ -375,10 +399,12 @@ pub(crate) fn piece(id: u16) -> Option<BuildingPiece> {
     floor.map(BuildingPiece::Floor)
 }
 
-/// Whether `id` lies under one's feet or grows there: a floor, flowers, crops. It stops nobody.
+/// Whether `id` lies under one's feet or grows there: a floor, stairs, flowers, crops. It stops nobody.
 pub(crate) fn is_underfoot(id: u16) -> bool {
-    matches!(piece(id), Some(BuildingPiece::Floor(_)))
-        || FLOWERS.contains(&id)
+    matches!(
+        piece(id),
+        Some(BuildingPiece::Floor(_) | BuildingPiece::Stair(_))
+    ) || FLOWERS.contains(&id)
         || FERNS.contains(&id)
         || CROPS.iter().any(|crop| crop.contains(&id))
         || RUSHES.contains(&id)

@@ -60,11 +60,11 @@ impl ClientData {
         to: Point3D,
         max_nodes: usize,
     ) -> Result<Option<Vec<Direction>>, DataError> {
-        self.find_path_around(facet, from, to, max_nodes, |_, _| false)
+        self.find_path_around(facet, from, to, max_nodes, |_| false)
     }
 
-    /// [`Self::find_path`] over no tile `(x, y)` that is `barred`: something the map does not know
-    /// of stands there.
+    /// [`Self::find_path`] to no place that is `barred`: something the map does not know of
+    /// stands there.
     ///
     /// # Errors
     /// As [`Self::find_path`].
@@ -74,7 +74,7 @@ impl ClientData {
         from: Point3D,
         to: Point3D,
         max_nodes: usize,
-        barred: impl Fn(u16, u16) -> bool,
+        barred: impl Fn(Point3D) -> bool,
     ) -> Result<Option<Vec<Direction>>, DataError> {
         let mut walker = self.walker(facet)?;
         if !walker.contains(from.x, from.y) || !walker.contains(to.x, to.y) {
@@ -106,7 +106,7 @@ impl ClientData {
             }
             let landed = walker.steps(Point3D::new(at.0, at.1, at.2))?;
             for (direction, position) in Direction::ALL.into_iter().zip(landed) {
-                let Some(position) = position.filter(|at| !barred(at.x, at.y)) else {
+                let Some(position) = position.filter(|at| !barred(*at)) else {
                     continue;
                 };
                 let next = node(position);

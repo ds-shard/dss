@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
+use crate::spatial::BODY_HEIGHT;
 
 impl EcsrWorld {
     /// Makes `doors` the doors of `facet`, and no others, each of the item type `item_type`. A
@@ -30,32 +31,32 @@ impl EcsrWorld {
             let why = format!("no door is made of {item_type}");
             return Err(EcsrError::InvalidFact(why));
         }
+        let place = |door: &Door| (door.at.x, door.at.y, door.at.z);
         let hang: BTreeMap<_, _> = self
             .doors(facet)
             .into_iter()
-            .map(|(leaf, door)| ((door.at.x, door.at.y), (leaf, door)))
+            .map(|(leaf, door)| (place(&door), (leaf, door)))
             .collect();
         let mut tiles = BTreeSet::new();
         for door in doors {
             self.facet_entity(facet, door.at)?;
             self.facet_entity(facet, door.stands(true).0)?;
-            let tile = (door.at.x, door.at.y);
-            let bar = self.grid.bar_at(facet, tile.0, tile.1);
-            if !tiles.insert(tile) || bar.is_some_and(|bar| self.door(bar).is_none()) {
+            let bar = self.grid.bar_at(facet, door.at);
+            if !tiles.insert(place(door)) || bar.is_some_and(|bar| self.door(bar).is_none()) {
                 let why = format!("{door:?} has no room");
                 return Err(EcsrError::InvalidFact(why));
             }
         }
         let same: BTreeSet<Serial> = doors
             .iter()
-            .filter_map(|door| hang.get(&(door.at.x, door.at.y)).filter(|it| it.1 == *door))
+            .filter_map(|door| hang.get(&place(door)).filter(|it| it.1 == *door))
             .map(|&(leaf, _)| leaf)
             .collect();
         for &(leaf, _) in hang.values().filter(|(leaf, _)| !same.contains(leaf)) {
             self.despawn(leaf)?;
         }
         for &door in doors {
-            let there = hang.get(&(door.at.x, door.at.y));
+            let there = hang.get(&place(&door));
             if there.is_some_and(|(leaf, _)| same.contains(leaf)) {
                 continue;
             }
@@ -88,10 +89,10 @@ impl EcsrWorld {
         self.world.entity_from_id(id).try_get::<&Door>(|door| *door)
     }
 
-    /// The leaf that shuts the tile `(x, y)` of `facet`, if one does.
+    /// The leaf that keeps a body from standing at `at`, if one does.
     #[must_use]
-    pub fn shut_door_at(&self, facet: Facet, x: u16, y: u16) -> Option<Serial> {
-        let bar = self.grid.bar_at(facet, x, y)?;
+    pub fn shut_door_at(&self, facet: Facet, at: Point3D) -> Option<Serial> {
+        let bar = self.grid.bar_at(facet, at)?;
         self.door(bar).map(|_| bar)
     }
 
@@ -111,10 +112,16 @@ impl EcsrWorld {
         }
         let facet = self.facet_of_entity(id).unwrap_or(Facet::Felucca);
         if !open {
-            if let Some(&who) = self.mobiles_in_range(facet, door.at, 0).first() {
+            // Whoever stands on the storey above is in nobody's way.
+            let stands = |&who: &Serial| {
+                let me = self.mobile_snapshot(who).map(|me| me.pos.z);
+                me.is_ok_and(|z| z.abs_diff(door.at.z) < BODY_HEIGHT)
+            };
+            let there = self.mobiles_in_range(facet, door.at, 0);
+            if let Some(who) = there.into_iter().find(stands) {
                 return Err(EcsrError::Barred(who));
             }
-            if self.grid.bar_at(facet, door.at.x, door.at.y).is_some() {
+            if self.grid.bar_at(facet, door.at).is_some() {
                 return refused("something lies there");
             }
         }
@@ -167,13 +174,13 @@ mod tests {
         };
         assert!(matches!(step(&world), Err(EcsrError::Barred(who)) if who == ann));
         assert!(!past(&world));
-        assert_eq!(world.shut_door_at(LAND, 101, 100), Some(leaf));
+        assert_eq!(world.shut_door_at(LAND, AT), Some(leaf));
         assert!(world.set_door(leaf, false).is_err(), "it is shut");
 
         world.set_door(leaf, true).expect("opened");
         assert_eq!(step(&world).expect("open"), AT);
         assert!(past(&world));
-        assert_eq!(world.shut_door_at(LAND, 101, 100), None);
+        assert_eq!(world.shut_door_at(LAND, AT), None);
         let shown = world.ground_item(leaf).expect("on the ground");
         assert_eq!(
             (shown.pos, shown.graphic),
@@ -231,6 +238,44 @@ mod tests {
         hang(&mut world, &[other]).expect("one");
         assert!(!world.contains(leaf));
         assert_eq!(world.barriers(LAND), BTreeSet::from([(110, 100)]));
+    }
+
+    /// A door bars its own storey and no other, and shuts under whoever stands on the one above.
+    #[test]
+    fn a_door_is_in_nobodys_way_on_another_storey() {
+        let (mut world, ann, leaf) = hung();
+        let above = Door {
+            at: Point3D::new(101, 100, 20),
+            ..DOOR
+        };
+        world
+            .hang_doors("stone_pillar", LAND, &[DOOR, above])
+            .expect("two on a tile");
+        let upstairs = world.shut_door_at(LAND, above.at).expect("a door above");
+        assert_ne!(upstairs, leaf);
+        assert_eq!(
+            world.shut_door_at(LAND, Point3D::new(101, 100, 2)),
+            Some(leaf)
+        );
+
+        let step = |world: &EcsrWorld| world.step_target(ann, Direction::East);
+        let sees = |world: &EcsrWorld, from: i8, to: i8| {
+            let (from, to) = (Point3D::new(100, 100, from), Point3D::new(103, 100, to));
+            !world.barred_between(LAND, from, to)
+        };
+        world.set_door(leaf, true).expect("opened");
+        assert!(step(&world).is_ok() && sees(&world, 0, 0));
+        assert!(!sees(&world, 20, 20) && !sees(&world, 0, 20));
+        let up = Point3D::new(100, 100, 20);
+        world.set_mobile_position(ann, LAND, up).expect("upstairs");
+        assert!(step(&world).is_err(), "the one above is shut");
+        world.set_door(upstairs, true).expect("opened");
+        world
+            .set_mobile_position(ann, LAND, above.at)
+            .expect("in the doorway above");
+        world.set_door(leaf, false).expect("shut under her");
+        assert!(world.set_door(upstairs, false).is_err());
+        assert!(sees(&world, 20, 20) && !sees(&world, 0, 0));
     }
 
     #[test]

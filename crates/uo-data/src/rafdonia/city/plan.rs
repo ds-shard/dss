@@ -7,7 +7,7 @@
 //! something may fill it (`IfcRelFillsElement`). Rooms and doorways are also the cells and the
 //! ways between them of `IndoorGML`, so [`BuildingPlan::doorways`] is the graph one walks by.
 //!
-//! Only the ground floor has a plan: nobody gets to the storeys above.
+//! Each storey one gets to has a plan of its own.
 
 use serde::Serialize;
 
@@ -208,11 +208,11 @@ impl BuildingKind {
 
     /// Whether the way between the room `id` and what lies beyond it has a door. A stable and a
     /// smithy stand open to the street, and a kitchen to the room it is reached from.
-    const fn shuts(self, id: u8, beyond: Beyond) -> bool {
+    fn shuts(self, id: u8, beyond: Beyond, usage: impl Fn(u8) -> RoomUse) -> bool {
         match beyond {
             Beyond::Outdoors => !matches!(self, Self::Stable | Self::Smithy),
             Beyond::Neighbour => false,
-            Beyond::Room(other) => self.usage(id).is_private() || self.usage(other).is_private(),
+            Beyond::Room(other) => usage(id).is_private() || usage(other).is_private(),
         }
     }
 }
@@ -230,7 +230,7 @@ struct Stretch {
     open: Option<Filling>,
 }
 
-/// The plan of `raised`, once every wall of the district stands. `facet` turns a tile of the
+/// The plan of `raised` on the storey `canvas` is of, once every wall of the district stands. `facet` turns a tile of the
 /// canvas into one of the facet.
 pub(super) fn of(
     canvas: &Canvas,
@@ -251,12 +251,17 @@ pub(super) fn of(
         .collect();
     tiles.sort_by_key(|&(room, (x, y))| (room, y, x));
 
+    let alone = tiles.first().map(|it| it.0) == tiles.last().map(|it| it.0);
+    let usage = |id: u8| match canvas.storey {
+        0 => raised.design.kind.usage(id),
+        storey => raised.design.kind.usage_above(storey, u32::from(id), alone),
+    };
     let mut rooms: Vec<Room> = Vec::new();
     for &(id, tile) in &tiles {
         if rooms.last().is_none_or(|room| room.id != id) {
             rooms.push(Room {
                 id,
-                usage: raised.design.kind.usage(id),
+                usage: usage(id),
                 floor: Vec::new(),
             });
         }
@@ -291,12 +296,9 @@ pub(super) fn of(
                 Side::North | Side::West => next,
                 Side::South | Side::East => tile,
             };
-            let window = || {
-                beyond == Beyond::Outdoors
-                    && has_window(canvas, on, side.is_across(), 0, &|tile| canvas.room(tile))
-            };
+            let window = || beyond == Beyond::Outdoors && has_window(canvas, on, side.is_across());
             let open = if canvas.is_open(tile, side) {
-                let door = raised.design.kind.shuts(room, beyond);
+                let door = raised.design.kind.shuts(room, beyond, usage);
                 Some(if door {
                     Filling::Door
                 } else {

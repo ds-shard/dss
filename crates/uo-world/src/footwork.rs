@@ -153,7 +153,7 @@ impl<'a> Ground<'a> {
                 if far > furthest || !free(lands) || !seen.insert((lands.x, lands.y)) {
                     continue;
                 }
-                if bars(self.world, me.facet, (lands.x, lands.y), opens) {
+                if bars(self.world, me.facet, lands, opens) {
                     continue;
                 }
                 tiles.push((lands, Some((way, looked))));

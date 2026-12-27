@@ -355,7 +355,7 @@ impl EcsrWorld {
         {
             return Err(EcsrError::NarrowPassageBlocked(target));
         }
-        if is_mobile && self.barrier_at(actor_snap.facet, dest.x, dest.y).is_some() {
+        if is_mobile && self.barrier_at(actor_snap.facet, dest).is_some() {
             return Err(EcsrError::Barred(target));
         }
 
@@ -450,7 +450,7 @@ impl EcsrWorld {
         if self.body_scale(target).is_giant() && self.is_narrow_passage(target_snap.facet, dest) {
             return Err(EcsrError::NarrowPassageBlocked(target));
         }
-        if self.barrier_at(target_snap.facet, dest.x, dest.y).is_some() {
+        if self.barrier_at(target_snap.facet, dest).is_some() {
             return Err(EcsrError::Barred(target));
         }
 
@@ -654,7 +654,10 @@ impl EcsrWorld {
         if self.body_scale(actor).is_giant() && me.pos.way_to(dest).iter().any(narrow) {
             return Err(EcsrError::NarrowPassageBlocked(actor));
         }
-        let barred = |&(x, y): &(u16, u16)| self.barrier_at(me.facet, x, y).is_some();
+        let barred = |&(x, y): &(u16, u16)| {
+            let over = Point3D::new(x, y, dest.z);
+            self.barrier_at(me.facet, over).is_some()
+        };
         if me.pos.way_to(dest).iter().any(barred) {
             return Err(EcsrError::Barred(actor));
         }

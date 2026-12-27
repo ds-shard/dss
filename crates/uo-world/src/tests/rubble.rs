@@ -360,8 +360,9 @@ async fn each_cycle_has_falls_of_its_own() -> Result<(), String> {
         let terrain = state.config.terrain.as_ref().ok_or("land")?;
         for &(x, y) in &now {
             let floor = terrain.top_z(FLOOR, x, y).map_err(|e| e.to_string())?;
-            let piece = state.world.barrier_at(FLOOR, x, y).ok_or("a piece")?;
-            assert_eq!(floor, Some(piece.z), "on the tunnel's floor at {x}, {y}");
+            let at = Point3D::new(x, y, floor.ok_or("a floor")?);
+            let piece = state.world.barrier_at(FLOOR, at);
+            assert_eq!(piece, Some(at), "on the tunnel's floor");
         }
         before = now;
         let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
