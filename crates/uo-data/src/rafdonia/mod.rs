@@ -457,13 +457,6 @@ impl RafdoniaTerrain {
         (CORE_MIN, CORE_MIN)
     }
 
-    /// Whether the static `id` is one of stairs, 5 high, and if so whether one stands half way up it, as
-    /// on a step, and not on top of it, as on the blocks beneath.
-    #[must_use]
-    pub fn is_step(id: u16) -> Option<bool> {
-        stair_of(id)
-    }
-
     /// Distance of island-local `(lx, ly)` from the island's centre through the coast warp,
     /// so that the coastline (`SHORE_RADIUS`) wanders.
     fn radius(&self, lx: i32, ly: i32) -> i32 {
