@@ -50,6 +50,7 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 | [`rafdonia/core.rs`](../../../crates/uo-data/src/rafdonia/core.rs) | The walled core: thirteen districts on islands cut by rivers and canals, after the plan of Recife of 1906 (a flat city of rivers, canals and bridges). |
 | [`rafdonia/mod.rs`](../../../crates/uo-data/src/rafdonia/mod.rs) | Rafdonia ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1): the island facet, generated block by block. |
 | [`rafdonia/palette.rs`](../../../crates/uo-data/src/rafdonia/palette.rs) | Tile ids Rafdonia is painted with: classic client art. The walk-relevant flags in the comments were checked against the 7.0.x `tiledata.mul` (`tests/real_assets.rs` checks them again whenever `UO_DATA_DIR` is set); the unit tests build a tiledata with the same flags. |
+| [`rafdonia/wilds.rs`](../../../crates/uo-data/src/rafdonia/wilds.rs) | `data/rafdonia/wilds.toml`: the hills, rivers, mangroves and roads outside the walls, after the land round Recife ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4). |
 | [`statics.rs`](../../../crates/uo-data/src/statics.rs) | Static blocks: the `staidx*.mul` / `statics*.mul` records of the items baked into the map. |
 | [`terrain.rs`](../../../crates/uo-data/src/terrain.rs) | The block-granular terrain seam: anything that can produce land and static blocks. |
 | [`testdata.rs`](../../../crates/uo-data/src/testdata.rs) | Builders for synthetic client-data images used by the unit tests. |
@@ -359,17 +360,20 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `MIASMA_RAMP` | `64` | ...and reaches its full strength over this many tiles. |
 | `BIPRON` | `(800, 2240)` | Centre of Bipron, island-local, on the south coast where the wild ring is widest: the miasma swells inland around it. |
 | `BIPRON_RADIUS` | `330` | Reach of Bipron's miasma from its centre. |
-| `RELIEF_Z` | `18` | Highest Z of the wild ring's hills. |
+| `RELIEF_Z` | `8` | Highest Z of the rolls of the open plain. |
+| `RELIEF_SHARE` | `3` | Of the height of a hill, the share its rolls add at most: one in this many. |
 | `RELIEF_RAMP` | `64` | Hills flatten to Z 0 over this many tiles towards the wall and the beach. |
 | `PLAZA_HALF` | `24` | Half side of the Dimensional Plaza around the seed of district 1. |
 | `RUIN_SECTOR` | `64` | Ruins are placed one per square of this many tiles at most. |
 | `RUIN_PERCENT` | `22` | Percentage of sectors that hold a ruin. |
 | `RUIN_STANDING` | `70` | Percentage of a ruin's outline still standing. |
+| `MANGROVE_PERMILLE` | `[110, 100]` | Trees, and rushes besides, per thousand tiles of mangrove. |
+| `PALM_PERMILLE` | `14` | Palms per thousand tiles of sand. |
+| `REEF_PERMILLE` | `450` | Rocks per thousand tiles of reef. |
 | `GATE_CLEARANCE` | `12` | Tiles round a gate's deck where nothing stands. |
 | `TREE_PERMILLE` | `100` | Trees per thousand forest tiles. |
 | `BOULDER_PERMILLE` | `60` | Boulders per thousand rocky tiles. |
 | `HERB_PERMILLE` | `15` | Herbs per thousand meadow tiles. |
-| `MOST_PERMILLE` | `TREE_PERMILLE` | No ground holds more trees, boulders or herbs per thousand tiles than this. |
 
 ### `rafdonia/palette.rs`
 
@@ -389,6 +393,18 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `BOULDERS` | `[0x1363, 0x1364, 0x1365, 0x1366]` | Boulders of the rocky ground (static, `IMPASSABLE`, height 2..3). |
 | `HERBS` | `[0x18DF, 0x18E9, 0x18E1, 0x18E5]` | Herbs of the meadows: mandrake, ginseng, garlic, nightshade (static, no flags). |
 | `RUINS` | `[0x0277, 0x0278, 0x0279, 0x027A]` | Ruined walls in the wild ring (static, `IMPASSABLE \| WALL`, height 3..5). |
+| `PALMS` | `[0x0C95, 0x0C95, 0x0C96, 0x0C95]` | Palms of the sands (static, `IMPASSABLE`, height 20). |
+| `RUSHES` | `[0x0CB7, 0x0CB8, 0x0CB7, 0x0CB8]` | What grows between the trees of the mangroves (static, no flags). |
+
+### `rafdonia/wilds.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `SIDE` | `ISLAND_SIDE as i32` |  |
+| `STEP` | `8` | Tiles between two points the height of the land is worked out at. |
+| `POINTS` | `SIDE / STEP + 1` | Points on a side. |
+| `VALLEY` | `48` | The land comes down to a river's bank over this many tiles. |
+| `FREE` | `64` | `Lie::ease` where the land may be as high as it likes. |
 
 ### `statics.rs`
 
