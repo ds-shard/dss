@@ -172,6 +172,9 @@ pub(super) struct Piece {
     pub(super) id: u16,
 }
 
+/// Z a storey rises by.
+pub(super) const STOREY: i32 = 20;
+
 /// No room: outdoors.
 pub(super) const OUTDOORS: u32 = 0;
 /// Rooms a building may have.
@@ -220,6 +223,8 @@ pub(super) fn moved((x, y): Tile, side: Side, by: i32) -> Tile {
 #[derive(Debug, Clone)]
 pub(super) struct Canvas {
     pub(super) area: Area,
+    /// The storey it is of, 0 for the ground.
+    pub(super) storey: i32,
     flags: Vec<u8>,
     ground: Vec<Ground>,
     /// The room of each tile: the building's number times [`ROOMS`] plus the room's, or
@@ -238,6 +243,7 @@ impl Canvas {
         let size = (area.width() * area.height()) as usize;
         let mut canvas = Self {
             area,
+            storey: 0,
             flags: vec![0; size],
             ground: vec![Ground::default(); size],
             rooms: vec![OUTDOORS; size],
@@ -251,6 +257,39 @@ impl Canvas {
         }
         canvas.sound_the_shore();
         canvas
+    }
+
+    /// The storey `storey` of the buildings that `have` it, by number, over the rooms they have
+    /// here. Everything round them is outdoors, and nobody's. `None` when none has it.
+    pub(super) fn above(&self, storey: i32, have: impl Fn(u32) -> bool) -> Option<Self> {
+        let inside = |&tile: &Tile| {
+            let number = self.building(tile);
+            number > 0 && have(number)
+        };
+        let area = self.area.tiles().filter(inside).fold(None, |area, tile| {
+            let (x, y) = tile;
+            let here = Area::new(x, y, x, y);
+            Some(area.map_or(here, |area: Area| area.with(tile)))
+        });
+        // Room for the walls of the north and the west, and one more round them.
+        let area = area?.grown(2);
+        let size = (area.width() * area.height()) as usize;
+        let mut above = Self {
+            area,
+            storey,
+            flags: vec![0; size],
+            ground: vec![Ground::default(); size],
+            rooms: vec![OUTDOORS; size],
+            shore: Vec::new(),
+            pieces: Vec::new(),
+        };
+        for (index, tile) in area.tiles().enumerate() {
+            if inside(&tile) {
+                above.flags[index] = OWN;
+                above.rooms[index] = self.room(tile);
+            }
+        }
+        Some(above)
     }
 
     /// Fills `shore` with chessboard distances, in two sweeps.
@@ -306,7 +345,8 @@ impl Canvas {
     /// Chessboard distance to the nearest tile that is not the district's.
     pub(super) fn shore(&self, tile: Tile) -> i32 {
         self.index(tile)
-            .map_or(0, |index| i32::from(self.shore[index]))
+            .and_then(|index| self.shore.get(index))
+            .map_or(0, |&shore| i32::from(shore))
     }
 
     pub(super) fn is_solid(&self, tile: Tile) -> bool {
@@ -371,10 +411,11 @@ impl Canvas {
             && self.ground(tile) != Ground::Water
     }
 
+    /// Puts something `z` over the floor of the storey.
     pub(super) fn put(&mut self, (x, y): Tile, z: i32, id: u16) {
         self.pieces.push(Piece {
             at: (y, x),
-            z: z as i8,
+            z: (self.storey * STOREY + z) as i8,
             id,
         });
     }

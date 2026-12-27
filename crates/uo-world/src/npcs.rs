@@ -7,6 +7,8 @@
 //! world state: the shard finds an NPC's rule by its key, facet and home tile (RFC-0053), the way
 //! the creature spawner counts its creatures.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use uo_data::ClientData;
 use uo_ecsr::{Creature, EcsrWorld, GameCommand, MobileSnapshot, RuleKey, WornLook};
 use uo_types::{Facet, Layer, Notoriety, Point3D, Serial};
@@ -157,8 +159,14 @@ pub(crate) fn spawn_commands(
     terrain: Option<&ClientData>,
     npcs: &[NpcSpawn],
 ) -> Vec<GameCommand> {
+    let kept: BTreeSet<usize> = at_their_posts(world, npcs)
+        .into_iter()
+        .map(|(_, post)| post)
+        .collect();
     npcs.iter()
-        .filter(|npc| at_post(world, npc).is_none())
+        .enumerate()
+        .filter(|(post, _)| !kept.contains(post))
+        .map(|(_, npc)| npc)
         .filter(|npc| {
             terrain.is_none_or(|data| {
                 matches!(data.top_z(npc.facet, npc.home.x, npc.home.y), Ok(Some(_)))
@@ -195,19 +203,6 @@ impl NpcSpawn {
     }
 }
 
-/// The living NPC that keeps `npc`'s post, if any.
-fn at_post(world: &EcsrWorld, npc: &NpcSpawn) -> Option<Serial> {
-    let mut creatures = world.creatures().into_iter();
-    let keeper = creatures.find(|(serial, creature)| {
-        // Most creatures have their home elsewhere, and a look at each of them costs more.
-        (creature.home.x, creature.home.y) == (npc.home.x, npc.home.y)
-            && world
-                .mobile_snapshot(*serial)
-                .is_ok_and(|mobile| npc.is_kept_by(creature, &mobile))
-    });
-    keeper.map(|(serial, _)| serial)
-}
-
 /// The rule of `mobile` among `npcs`, when it is an NPC at one of their posts.
 pub(crate) fn rule_of<'a>(
     world: &EcsrWorld,
@@ -219,14 +214,23 @@ pub(crate) fn rule_of<'a>(
 
 /// Everyone who keeps one of the posts of `npcs` and where its rule stands there, by serial.
 pub(crate) fn at_their_posts(world: &EcsrWorld, npcs: &[NpcSpawn]) -> Vec<(Serial, usize)> {
-    let mut kept = world.creatures();
+    let mut posts: BTreeMap<(u16, u16), Vec<usize>> = BTreeMap::new();
+    for (post, npc) in npcs.iter().enumerate() {
+        posts
+            .entry((npc.home.x, npc.home.y))
+            .or_default()
+            .push(post);
+    }
     // Most creatures have their home elsewhere, and a look at each of them costs more.
-    kept.retain(|(_, creature)| {
-        let home = (creature.home.x, creature.home.y);
-        npcs.iter().any(|npc| (npc.home.x, npc.home.y) == home)
-    });
-    kept.into_iter()
-        .filter_map(|(serial, _)| Some((serial, index_of(world, npcs, serial)?)))
+    let creatures = world.creatures().into_iter();
+    creatures
+        .filter_map(|(serial, creature)| {
+            let here = posts.get(&(creature.home.x, creature.home.y))?;
+            let mobile = world.mobile_snapshot(serial).ok()?;
+            let mut here = here.iter().copied();
+            let post = here.find(|&post| npcs[post].is_kept_by(&creature, &mobile))?;
+            Some((serial, post))
+        })
         .collect()
 }
 

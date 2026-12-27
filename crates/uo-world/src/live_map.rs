@@ -49,6 +49,24 @@ impl LiveLand {
     }
 }
 
+impl LiveLand {
+    /// Block `at` of `facet` is not what it was: whoever was asked about it is sent it.
+    pub(crate) fn change(&mut self, facet: Facet, at: BlockPos) {
+        self.hashes.remove(&(facet, at));
+        let half = SQUARE / 2;
+        for client in self.clients.values_mut() {
+            let there = client.at.is_some_and(|(map, _)| map == facet);
+            let mut asked = client.asked.iter();
+            let has = |middle: &BlockPos| {
+                middle.x.abs_diff(at.x) <= half && middle.y.abs_diff(at.y) <= half
+            };
+            if there && asked.any(has) {
+                client.behind.insert(at);
+            }
+        }
+    }
+}
+
 /// What the shard knows of one client's copy of the map its player is on.
 #[derive(Debug, Default)]
 struct Client {

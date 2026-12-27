@@ -324,7 +324,10 @@ fn step(
         33 => w.break_seal(mobile, item).is_ok(),
         34 => w.revoke_claim(mobile, item).is_ok(),
         35 => {
-            let ok = w.destroy_item(item).is_ok();
+            let ok = match rng.below(2) {
+                0 => w.clear_away(item).is_ok(),
+                _ => w.destroy_item(item).is_ok(),
+            };
             if ok {
                 items.retain(|&s| s != item);
             }

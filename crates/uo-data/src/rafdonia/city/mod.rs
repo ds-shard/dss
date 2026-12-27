@@ -9,13 +9,16 @@
 mod art;
 mod building;
 mod canvas;
+mod drawn;
 mod layout;
 mod manifest;
 mod outdoors;
 mod parcels;
+mod people;
 mod plan;
 #[cfg(test)]
 mod tests;
+mod upstairs;
 
 use std::sync::{Arc, OnceLock};
 
@@ -23,11 +26,13 @@ use crate::error::DataError;
 use crate::procgen::hash;
 use crate::statics::StaticTile;
 
-pub(crate) use self::art::{is_underfoot, piece as city_piece};
+pub(crate) use self::art::{is_set_down, is_underfoot, piece as city_piece, stair_of, wall_of};
 pub use self::building::{BuildingKind, Fixture};
 use self::canvas::{Area, Canvas, Ground, Piece, Tile};
 use self::layout::{Plan, Site};
 use self::manifest::{CityManifest, Program};
+pub use self::people::Person;
+use self::people::Register;
 pub use self::plan::{
     Beyond, BuildingPlan, Filling, Leaf, Room, RoomUse, Wall, WallOpening, WallSide,
 };
@@ -37,16 +42,7 @@ use super::{DISTRICT_COUNT, PLAZA_HALF, Zone, palette};
 /// Block side of the core.
 const BLOCK: i32 = 8;
 
-const SALT_PEOPLE: u64 = 0x1F1D_36F1_A54F_F53A;
-
-/// Whoever serves in a building.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Keeper {
-    /// Their name.
-    pub name: String,
-    /// Whether the manifest lists them among the women.
-    pub woman: bool,
-}
+const SALT_LIVES: u64 = 0x1F83_D9AB_FB41_BD6B;
 
 /// A building of the city, in facet tiles.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,10 +51,20 @@ pub struct Building {
     pub kind: BuildingKind,
     /// What its sign says; `None` for a home.
     pub name: Option<String>,
-    /// Who serves there; `None` for a home.
-    pub keeper: Option<Keeper>,
+    /// Whose it is: whoever serves there, or lives there.
+    pub owner: Person,
+    /// Whether whoever it belongs to is at home there, or minds it from afar and is not to be met.
+    pub lived_in: bool,
+    /// The storey and the tile they sleep on, where they have a bed.
+    pub bedside: Option<(u8, (u16, u16))>,
+    /// Tiles of its ground floor, in the room one walks into, where one stands in nobody's way.
+    pub stands: Vec<(u16, u16)>,
+    /// One in each of the other rooms of its ground floor, by what the room is for.
+    pub nooks: Vec<(RoomUse, (u16, u16))>,
     /// The district it stands in.
     pub district: u8,
+    /// Whether it was drawn by hand in `city.toml`.
+    pub drawn: bool,
     /// West, north, east and south of its walls, inclusive.
     pub bounds: (u16, u16, u16, u16),
     /// Its storeys.
@@ -71,8 +77,34 @@ pub struct Building {
     pub sign: Option<((u16, u16), u16)>,
     /// What the shard has to stand in it, on tiles kept clear for them.
     pub fixtures: Vec<(Fixture, (u16, u16))>,
-    /// Its rooms and the walls between them.
+    /// The rooms of its ground floor and the walls between them.
     pub plan: BuildingPlan,
+    /// The same of each storey above that one gets to, the lowest first. A temple and a theatre
+    /// have none: their hall is as high as the building.
+    pub above: Vec<BuildingPlan>,
+    /// The stairs between them: the first go up from the ground floor.
+    pub stairs: Vec<Stairs>,
+}
+
+impl Building {
+    /// The plan of each storey one gets to, from the ground floor. Each is [`STOREY`] over the one
+    /// before it.
+    pub fn storeys(&self) -> impl Iterator<Item = &BuildingPlan> {
+        std::iter::once(&self.plan).chain(&self.above)
+    }
+}
+
+/// Z from the floor of a storey to that of the next.
+pub const STOREY: i8 = canvas::STOREY as i8;
+
+/// Stairs from a storey to the next: straight, along a wall, a step to each tile between their two
+/// ends. Over the steps but the lowest there is no floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Stairs {
+    /// The tile one goes up from.
+    pub foot: (u16, u16),
+    /// The tile of the storey above one comes out on.
+    pub head: (u16, u16),
 }
 
 /// What an open place of the city is.
@@ -103,6 +135,8 @@ pub struct Place {
     pub district: u8,
     /// West, north, east and south, inclusive.
     pub bounds: (u16, u16, u16, u16),
+    /// Tiles of it where one stands in nobody's way.
+    pub stands: Vec<(u16, u16)>,
 }
 
 /// The city of one seed.
@@ -224,6 +258,7 @@ impl City {
             spec,
             character: self.manifest.character_of(spec),
             manifest: &self.manifest,
+            drawn: self.manifest.drawn_in(id),
         });
         let area = plan.canvas.area;
         let corner = (area.west.div_euclid(BLOCK), area.north.div_euclid(BLOCK));
@@ -300,11 +335,17 @@ impl City {
 
     /// Everything that stands in the city, by id: whether it stops whoever walks into it.
     #[cfg(test)]
-    pub(super) fn static_ids(&self, land: &Land<'_>) -> std::collections::BTreeMap<u16, bool> {
+    pub(super) fn static_ids(
+        &self,
+        land: &Land<'_>,
+    ) -> std::collections::BTreeMap<u16, (bool, u8)> {
         let mut ids = std::collections::BTreeMap::new();
         for id in 1..=DISTRICT_COUNT as u8 {
             for piece in &self.district(land, id).plan.canvas.pieces {
-                ids.insert(piece.id, !art::is_underfoot(piece.id));
+                let on = piece.z.rem_euclid(STOREY) as u8;
+                let (_, highest) = ids.entry(piece.id).or_default();
+                let highest = on.max(*highest);
+                ids.insert(piece.id, (!art::is_underfoot(piece.id), highest));
             }
         }
         ids
@@ -323,42 +364,50 @@ impl City {
     /// Every building of the city, district by district.
     pub(super) fn buildings(&self, land: &Land<'_>) -> &[Building] {
         self.drawn.buildings.get_or_init(|| {
-            let people = [(true, &self.manifest.women), (false, &self.manifest.men)];
-            let mut people: Vec<Keeper> = people
-                .into_iter()
-                .flat_map(|(woman, names)| {
-                    names.iter().map(move |name| Keeper {
-                        name: name.clone(),
-                        woman,
-                    })
-                })
-                .collect();
-            canvas::Dice::new(self.seed, SALT_PEOPLE, (0, 0)).shuffle(&mut people);
-            let mut keepers = people.into_iter().cycle();
+            let mut register = Register::new(&self.manifest, self.seed);
             let mut served = [0; BuildingKind::ALL.len()];
             let mut buildings = Vec::new();
             for id in 1..=DISTRICT_COUNT as u8 {
+                let laid = &self.district(land, id).plan;
+                let beds = people::beds(laid);
                 let Plan {
                     canvas,
+                    above,
                     buildings: raised_here,
                     ..
-                } = &self.district(land, id).plan;
+                } = laid;
                 for raised in raised_here {
                     let design = &raised.design;
                     let public = !design.kind.is_home();
-                    let name = public.then(|| {
-                        let nth = &mut served[design.kind as usize];
-                        *nth += 1;
-                        self.name(design.kind, *nth - 1, id)
+                    let drawn = design.drawn.as_ref().map(|it| it.name.clone());
+                    let name = drawn.or_else(|| {
+                        public.then(|| {
+                            let nth = &mut served[design.kind as usize];
+                            *nth += 1;
+                            self.name(design.kind, *nth - 1, id)
+                        })
                     });
+                    let mut dice = canvas::Dice::new(self.seed, SALT_LIVES, raised.step);
+                    let lived_in = public || dice.chance(self.manifest.residents);
+                    let bedside = people::bedside(laid, &beds, raised);
+                    let stands = people::indoors(canvas, raised, &mut dice);
+                    let plan = plan::of(canvas, raised_here, raised, |tile| self.facet(tile));
+                    let nooks = people::nooks(canvas, raised, &plan).into_iter();
                     let lot = design.lot;
                     // The walls of the north and west sides stand one tile out.
                     let walls = Area::new(lot.west - 1, lot.north - 1, lot.east, lot.south);
                     buildings.push(Building {
                         kind: design.kind,
                         name,
-                        keeper: raised.post.and_then(|_| keepers.next()),
+                        owner: register.next(),
+                        lived_in,
+                        bedside: bedside.map(|(storey, tile)| (storey, self.facet(tile))),
+                        stands: stands.into_iter().map(|tile| self.facet(tile)).collect(),
+                        nooks: nooks
+                            .map(|(usage, tile)| (usage, self.facet(tile)))
+                            .collect(),
                         district: id,
+                        drawn: design.drawn.is_some(),
                         bounds: self.bounds(walls),
                         storeys: design.storeys as u8,
                         door: self.facet(raised.step),
@@ -369,7 +418,20 @@ impl City {
                             .iter()
                             .map(|&(fixture, tile)| (fixture, self.facet(tile)))
                             .collect(),
-                        plan: plan::of(canvas, raised_here, raised, |tile| self.facet(tile)),
+                        plan,
+                        above: above
+                            .iter()
+                            .take(raised.stairs.len())
+                            .map(|it| plan::of(it, raised_here, raised, |tile| self.facet(tile)))
+                            .collect(),
+                        stairs: raised
+                            .stairs
+                            .iter()
+                            .map(|it| Stairs {
+                                foot: self.facet(it.foot),
+                                head: self.facet(it.head()),
+                            })
+                            .collect(),
                     });
                 }
             }
@@ -393,11 +455,17 @@ impl City {
             let mut places = Vec::new();
             for (id, spec) in (1..).zip(&self.manifest.districts) {
                 let plan = &self.district(land, id).plan;
+                let stands = |area: Area| {
+                    let mut dice = canvas::Dice::new(self.seed, SALT_LIVES, area.middle());
+                    let stands = people::outdoors(&plan.canvas, area, &mut dice);
+                    stands.into_iter().map(|tile| self.facet(tile)).collect()
+                };
                 places.push(Place {
                     kind: PlaceKind::Square,
                     name: Some(spec.square.clone()),
                     district: id,
                     bounds: self.bounds(plan.square),
+                    stands: stands(plan.square),
                 });
                 places.extend(plan.places.iter().filter_map(|&(program, area)| {
                     let kind = match program {
@@ -413,6 +481,7 @@ impl City {
                         name: None,
                         district: id,
                         bounds: self.bounds(area),
+                        stands: stands(area),
                     })
                 }));
             }

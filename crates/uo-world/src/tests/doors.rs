@@ -33,7 +33,10 @@ async fn before_a_door() -> Result<(ShardState, mpsc::Receiver<NetCommand>, Seri
         run(&mut state, GameCommand::Teleport { mobile, facet, to })?;
     }
     ticks(&mut state, 1).await;
-    let leaf = state.world.shut_door_at(HERE, 11, 20).ok_or("a door")?;
+    let leaf = state
+        .world
+        .shut_door_at(HERE, Point3D::new(11, 20, 0))
+        .ok_or("a door")?;
     let _ = step(&mut state, ann, Direction::East);
     Ok((state, rx, ann, leaf))
 }
@@ -206,5 +209,24 @@ async fn the_doors_of_the_city_hang_once() -> Result<(), String> {
         shut_out += u32::from(way(None).is_none());
     }
     assert!(shut_out > 0, "a beast is kept out of somewhere");
+
+    // One gets to a bedroom upstairs through its door, and a beast does not.
+    let island = config.rafdonia.as_ref().ok_or("an island")?;
+    let house = island.buildings().iter().find_map(|it| {
+        let above = it.above.first()?;
+        let leaf = above.leaves().next()?;
+        Some((it.door, leaf.at))
+    });
+    let (street, leaf) = house.ok_or("a house with rooms upstairs")?;
+    let street = Point3D::new(street.0, street.1, 0);
+    let doorway = Point3D::new(leaf.0, leaf.1, uo_data::rafdonia::STOREY);
+    assert!(state.world.shut_door_at(HERE, doorway).is_some());
+    let ends = (
+        crate::creatures::snapped(Some(&terrain), HERE, street),
+        doorway,
+    );
+    let way = |who| way_round(&state.world, &terrain, (HERE, who), ends, 20_000);
+    assert!(way(Some(ann)).is_some(), "up to {doorway:?}");
+    assert!(way(None).is_none());
     Ok(())
 }

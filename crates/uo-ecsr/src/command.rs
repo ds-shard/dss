@@ -1319,6 +1319,12 @@ pub enum GameCommand {
         /// Whether it stands open from now on.
         open: bool,
     },
+    /// An item that lies in the open is gone (`CommandKind = 357`, RFC-0040 §4): the shard put it
+    /// there and takes it away.
+    ClearAway {
+        /// Which.
+        item: Serial,
+    },
     /// `facet` is planned like this from now on, in place of the plan it had
     /// (`CommandKind = 354`, RFC-0040 §1): which chambers it has, and what joins them.
     SetFloorPlan {
@@ -1609,6 +1615,7 @@ impl GameCommand {
             | Self::RaiseBarrier { .. }
             | Self::HangDoors { .. }
             | Self::SetDoor { .. }
+            | Self::ClearAway { .. }
             | Self::SetFloorPlan { .. }
             | Self::SetRuleKey { .. }
             | Self::DefineEssence { .. }

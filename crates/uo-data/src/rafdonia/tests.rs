@@ -67,8 +67,8 @@ fn golden_checksum_pins_cross_platform_output() -> Result<(), DataError> {
     Ok(())
 }
 
-const GOLDEN: u64 = 0xE9DF_59E7_071D_8C76;
-const GOLDEN_LAYOUT: u64 = 0xD06B_DA6B_13A2_5045;
+const GOLDEN: u64 = 0x09B1_A218_18D2_1DEC;
+const GOLDEN_LAYOUT: u64 = 0xA4D9_F942_27A2_5045;
 
 /// Blocks covering the inclusive facet rectangle `(west, north, east, south)`.
 fn blocks_under((west, north, east, south): (u16, u16, u16, u16)) -> Vec<BlockPos> {
@@ -490,7 +490,7 @@ fn client_data(terrain: RafdoniaTerrain) -> Result<ClientData, DataError> {
     };
     let mut statics = Vec::new();
     let solid = (TileFlags::IMPASSABLE | TileFlags::WALL).bits();
-    statics.extend(palette::WALL.map(|id| StaticDef::simple(id, solid, 22)));
+    statics.extend(palette::WALL.map(|id| StaticDef::simple(id, solid, 20)));
     statics.extend(palette::DECK.map(|id| StaticDef::simple(id, TileFlags::SURFACE.bits(), 0)));
     statics
         .extend(palette::TREES.map(|id| StaticDef::simple(id, TileFlags::IMPASSABLE.bits(), 20)));
@@ -502,13 +502,19 @@ fn client_data(terrain: RafdoniaTerrain) -> Result<ClientData, DataError> {
     statics.extend(palette::RUINS.map(|id| StaticDef::simple(id, solid, 3)));
     // In the city, as if everything but a floor and a flower bed stopped people.
     let known: Vec<u16> = statics.iter().map(|def| def.id).collect();
-    for (id, stops) in terrain.city.static_ids(&terrain.land()) {
+    for (id, (stops, on)) in terrain.city.static_ids(&terrain.land()) {
         if !known.contains(&id) {
             let (flags, height) = match (stops, city_piece(id)) {
                 (_, Some(BuildingPiece::Roof { .. } | BuildingPiece::Floor(_))) => {
                     (TileFlags::SURFACE.bits(), 0)
                 }
-                (true, _) => (solid, 20),
+                (_, Some(BuildingPiece::Stair(step))) => {
+                    let bridge = if step { TileFlags::BRIDGE.bits() } else { 0 };
+                    (TileFlags::SURFACE.bits() | bridge, 5)
+                }
+                (true, Some(_)) => (solid, 20),
+                // What stands on something else does not reach the storey above either.
+                (true, None) => (solid, 20 - on),
                 (false, _) => (0, 1),
             };
             statics.push(StaticDef::simple(id, flags, height));
@@ -518,6 +524,48 @@ fn client_data(terrain: RafdoniaTerrain) -> Result<ClientData, DataError> {
     let mut data = ClientData::from_memory(&tiledata, Vec::new())?;
     data.mount(Facet::Felucca, Arc::new(terrain))?;
     Ok(data)
+}
+
+/// One walks from the street up to every room of every storey, and down again.
+#[test]
+fn one_goes_up_to_every_room_and_down_again() -> Result<(), DataError> {
+    let terrain = rafdonia(0x5EED)?;
+    let data = client_data(terrain.clone())?;
+    let walks = |from: Point3D, to: Point3D| -> Result<bool, DataError> {
+        Ok(data.find_path(Facet::Felucca, from, to, 3_000)?.is_some())
+    };
+    let mut rooms = 0;
+    for it in terrain.buildings() {
+        let street = Point3D::new(it.door.0, it.door.1, 0);
+        for (storey, plan) in (1..).zip(&it.above) {
+            for room in &plan.rooms {
+                let label = format!("{:?} {:?} storey {storey} {room:?}", it.kind, it.bounds);
+                let tiles = room.floor.iter().flat_map(|&[west, north, east, south]| {
+                    (north..=south).flat_map(move |y| (west..=east).map(move |x| (x, y)))
+                });
+                let mut there = None;
+                for (x, y) in tiles {
+                    let to = Point3D::new(x, y, 20 * storey);
+                    // Its walls and the stairwell are of the room too.
+                    let stands = data.rest_z(Facet::Felucca, x, y, to.z)? == Some(to.z);
+                    if stands && walks(street, to)? {
+                        there = Some(to);
+                        break;
+                    }
+                }
+                let Some(there) = there else {
+                    panic!("no way up: {label}");
+                };
+                assert!(walks(there, street)?, "no way down: {label}");
+                let below = Point3D::new(there.x, there.y, there.z - 20);
+                let through = data.mobiles_see(Facet::Felucca, below, there)?;
+                assert!(!through, "seen through the floor: {label}");
+                rooms += 1;
+            }
+        }
+    }
+    assert!(rooms > 1_000, "{rooms} rooms");
+    Ok(())
 }
 
 /// Walks from `from` to `to` by the walk rules and returns the zones stepped on.

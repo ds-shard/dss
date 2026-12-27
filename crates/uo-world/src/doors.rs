@@ -6,7 +6,7 @@
 //! after [`STANDS_OPEN`] ticks, or as soon after as nobody stands in it.
 
 use uo_data::ClientData;
-use uo_data::rafdonia::{Leaf, RafdoniaTerrain};
+use uo_data::rafdonia::{Leaf, RafdoniaTerrain, STOREY};
 use uo_ecsr::{Door, EcsrError, EcsrWorld, GameCommand};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
@@ -48,14 +48,16 @@ pub(crate) fn of_the_city(island: &RafdoniaTerrain) -> Vec<Door> {
     let mut doors = Vec::new();
     for (nth, building) in island.buildings().iter().enumerate() {
         let wood = WOODS[usize::try_from(mix(nth as u64) % 4).unwrap_or(0)];
-        doors.extend(building.plan.leaves().map(|leaf| {
-            let (pair, aside) = hung(leaf);
-            Door {
-                at: Point3D::new(leaf.at.0, leaf.at.1, 0),
-                graphic: wood + 2 * pair,
-                aside,
-            }
-        }));
+        for (storey, plan) in (0..).zip(building.storeys()) {
+            doors.extend(plan.leaves().map(|leaf| {
+                let (pair, aside) = hung(leaf);
+                Door {
+                    at: Point3D::new(leaf.at.0, leaf.at.1, storey * STOREY),
+                    graphic: wood + 2 * pair,
+                    aside,
+                }
+            }));
+        }
     }
     doors
 }
@@ -74,7 +76,7 @@ fn before(world: &EcsrWorld, mobile: Serial, way: Direction) -> Option<Serial> {
     let me = world.mobile_snapshot(mobile).ok()?;
     let (width, height) = me.facet.dimensions();
     let at = me.pos.stepped(way, width, height);
-    let leaf = world.shut_door_at(me.facet, at.x, at.y)?;
+    let leaf = world.shut_door_at(me.facet, at)?;
     opens_doors(world, mobile).then_some(leaf)
 }
 
@@ -83,9 +85,9 @@ pub(crate) fn can_step(world: &EcsrWorld, mobile: Serial, way: Direction) -> boo
     world.step_target(mobile, way).is_ok() || before(world, mobile, way).is_some()
 }
 
-/// Whether something on the tile `(x, y)` keeps off whoever `opens` doors, or does not.
-pub(crate) fn bars(world: &EcsrWorld, facet: Facet, (x, y): (u16, u16), opens: bool) -> bool {
-    match world.grid().bar_at(facet, x, y) {
+/// Whether something keeps whoever `opens` doors, or does not, from standing at `at`.
+pub(crate) fn bars(world: &EcsrWorld, facet: Facet, at: Point3D, opens: bool) -> bool {
+    match world.grid().bar_at(facet, at) {
         Some(bar) => !opens || world.door(bar).is_none(),
         None => false,
     }
@@ -102,7 +104,7 @@ impl ShardState {
             ..*door
         };
         let mut doors: Vec<Door> = self.config.doors.iter().map(ground).collect();
-        let place = |door: &Door| (door.at.x, door.at.y);
+        let place = |door: &Door| (door.at.x, door.at.y, door.at.z);
         doors.sort_unstable_by_key(place);
         let mut hang: Vec<Door> = self.world.doors(facet).into_iter().map(|it| it.1).collect();
         hang.sort_unstable_by_key(place);
@@ -171,10 +173,11 @@ impl ShardState {
         else {
             return;
         };
-        let near = self
-            .world
-            .mobile_snapshot(own)
-            .is_ok_and(|me| me.facet == facet && me.pos.chebyshev_distance(door.at) <= REACH);
+        let near = self.world.mobile_snapshot(own).is_ok_and(|me| {
+            me.facet == facet
+                && me.pos.chebyshev_distance(door.at) <= REACH
+                && me.pos.z.abs_diff(door.at.z) < STOREY.unsigned_abs()
+        });
         if !near {
             self.tell(session, "You are too far away to do that.").await;
             return;
@@ -228,9 +231,9 @@ pub(crate) fn way_round(
 ) -> Option<Vec<Direction>> {
     let opens = walker.is_some_and(|walker| opens_doors(world, walker));
     let way = world.grid().with_bars(facet, |bars| {
-        let barred = |x, y| {
-            let bar = bars.get(&(x, y)).and_then(|here| here.first());
-            bar.is_some_and(|&bar| !opens || world.door(bar).is_none())
+        let barred = |at| {
+            let bar = bars.at(at);
+            bar.is_some_and(|bar| !opens || world.door(bar).is_none())
         };
         terrain.find_path_around(facet, from, to, nodes, barred)
     });

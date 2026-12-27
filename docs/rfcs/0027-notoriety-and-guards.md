@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-17)
 - **Amends:** [RFC-0016](0016-names-paperdolls-status.md) §2 (a clicked mobile's name color is computed for its viewer), [RFC-0020](0020-reflexes.md) §1 (a fourth temper, `Guard`)
-- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 and invariant 5 (guards and automatic notoriety only in Rafdonia), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§3: a party loots without crime a member who lets it), [RFC-0038](0038-knowledge-gossip-and-names.md) §6 and §8 (§1, §3, §4, §6 and invariant 1: a crime is known only to those who saw it)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 and invariant 5 (guards and automatic notoriety only in Rafdonia), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§3: a party loots without crime a member who lets it), [RFC-0038](0038-knowledge-gossip-and-names.md) §6 and §8 (§1, §3, §4, §6 and invariant 1: a crime is known only to those who saw it), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4 (§3: breaking into a building is a crime)
 - **Owner:** `uo-world` (the law planner, guards, per-viewer notoriety in packets), `uo-ecsr` (`Murders`, `Temper::Guard`, `CountMurder`, `DespawnCreature`), `uo-db` (storage, `CommandKind` 200 and 201), `uo-server` (`[[guarded]]`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0019 (creatures), RFC-0020 (tempers, the planner pattern), RFC-0023 (combat and death)
 
@@ -53,6 +53,8 @@ Only a person (a character, not a creature) commits crimes. Two acts are crimes:
 - **Lifting anything out of the corpse of a person who died innocent**, unless it is your own, or you were fighting them when they died.
 
 > Amended by [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3: nor when you are in the party of someone who lets it loot their corpse.
+
+> Amended by [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4: a third act is a crime, striking a wall of one of the city's buildings inside a guarded area.
 
 A crime makes its doer a criminal (`You've committed a criminal act!!` the first time) for 2 minutes from the last one. Every tick the planner drops what ran out and the shard redraws whoever changed.
 

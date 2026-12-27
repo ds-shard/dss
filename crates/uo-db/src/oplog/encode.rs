@@ -781,6 +781,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::RaiseBarrier { .. }
         | GameCommand::HangDoors { .. }
         | GameCommand::SetDoor { .. }
+        | GameCommand::ClearAway { .. }
         | GameCommand::SetFloorPlan { .. }) => super::body_scale::encode(command, result),
         command @ GameCommand::SetRuleKey { .. } => super::rule_keys::encode(command, result),
         command @ GameCommand::Tell { .. } => super::tales::encode(command, result),

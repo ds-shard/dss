@@ -60,6 +60,14 @@ struct SetDoorJson {
     result: String,
 }
 
+/// `{"item": "0x40000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClearAwayJson {
+    item: String,
+    result: String,
+}
+
 /// `{"facet": 1, "spaces": [["hall", [10, 10, 19, 19], 700]], "openings": [["grate", [[20, 14, 23,
 /// 15]], 900]], "flooded": [0], "result": "ok"}`: the name, the floor (each piece's west, north,
 /// east and south edge) and what is left of a sound there, per mille; and which openings miasma
@@ -123,6 +131,10 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
         GameCommand::SetDoor { door, open } => serde_json::to_vec(&SetDoorJson {
             door: door.to_string(),
             open: *open,
+            result,
+        }),
+        GameCommand::ClearAway { item } => serde_json::to_vec(&ClearAwayJson {
+            item: item.to_string(),
             result,
         }),
         GameCommand::SetFloorPlan { facet, plan } => {
@@ -213,6 +225,12 @@ pub(super) fn decode(
                 parse_serial(&json.door, &context.to_string()).map_err(|err| context.wrap(err))?;
             let open = json.open;
             (GameCommand::SetDoor { door, open }, json.result)
+        }
+        CommandKind::ClearAway => {
+            let json: ClearAwayJson = parse_payload(payload, context)?;
+            let item =
+                parse_serial(&json.item, &context.to_string()).map_err(|err| context.wrap(err))?;
+            (GameCommand::ClearAway { item }, json.result)
         }
         CommandKind::SetFloorPlan => {
             let json: SetFloorPlanJson = parse_payload(payload, context)?;

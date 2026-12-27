@@ -440,6 +440,10 @@ pub(crate) fn execute(
             .set_door(*door, *open)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::ClearAway { item } => world
+            .clear_away(*item)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SetFloorPlan { facet, plan } => world
             .set_floor_plan(*facet, plan)
             .map(|()| None)

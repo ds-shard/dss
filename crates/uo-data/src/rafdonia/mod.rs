@@ -39,12 +39,12 @@ use crate::statics::StaticTile;
 use crate::terrain::{BlockPos, TerrainSource, block_out_of_range, validate_dimensions};
 
 pub(crate) use self::city::city_piece;
-use self::city::is_underfoot;
 pub use self::city::{
-    Beyond, Building, BuildingKind, BuildingPlan, Filling, Fixture, Keeper, Leaf, Place, PlaceKind,
-    Room, RoomUse, Wall, WallOpening, WallSide,
+    Beyond, Building, BuildingKind, BuildingPlan, Filling, Fixture, Leaf, Person, Place, PlaceKind,
+    Room, RoomUse, STOREY, Stairs, Wall, WallOpening, WallSide,
 };
 use self::city::{City, Land};
+use self::city::{is_set_down, is_underfoot, stair_of, wall_of};
 use self::core::Core;
 use self::wilds::{FREE, Lie, Wilds};
 
@@ -707,6 +707,25 @@ impl RafdoniaTerrain {
 #[must_use]
 pub fn is_walked_on(id: u16) -> bool {
     palette::DECK.contains(&id) || palette::RUSHES.contains(&id) || is_underfoot(id)
+}
+
+/// Whether the static `id` is one the city lays on tables and counters, a few high.
+#[must_use]
+pub fn is_on_a_table(id: u16) -> bool {
+    is_set_down(id)
+}
+
+/// What the static `id` is built of, as `city.toml` calls it, if it is a wall of a building.
+#[must_use]
+pub fn wall_material(id: u16) -> Option<&'static str> {
+    wall_of(id)
+}
+
+/// Whether the static `id` is one of stairs, 5 high, and if so whether one stands half way up it, as
+/// on a step, and not on top of it, as on the blocks beneath.
+#[must_use]
+pub fn is_step(id: u16) -> Option<bool> {
+    stair_of(id)
 }
 
 /// Distance of island-local `(lx, ly)` from the island's centre once the coast noises
