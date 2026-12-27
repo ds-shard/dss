@@ -73,10 +73,10 @@ struct CloseRiftJson {
     result: String,
 }
 
-/// `{"at": {..}, "result": "ok"}`
+/// Either end of a way down: `{"at": {..}, "result": "ok"}`
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct StandDescentJson {
+struct StandWayJson {
     at: PointJson,
     result: String,
 }
@@ -168,10 +168,12 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             far_end: (*far_end).into(),
             result,
         }),
-        GameCommand::StandDescent { at } => serde_json::to_vec(&StandDescentJson {
-            at: (*at).into(),
-            result,
-        }),
+        GameCommand::StandDescent { at } | GameCommand::StandAscent { at } => {
+            serde_json::to_vec(&StandWayJson {
+                at: (*at).into(),
+                result,
+            })
+        }
         GameCommand::ClearFloor { facet } => serde_json::to_vec(&ClearFloorJson {
             facet: facet.id(),
             result,
@@ -276,8 +278,13 @@ pub(super) fn decode(
             (command, json.result)
         }
         CommandKind::StandDescent => {
-            let json: StandDescentJson = parse_payload(payload, context)?;
+            let json: StandWayJson = parse_payload(payload, context)?;
             let command = GameCommand::StandDescent { at: json.at.into() };
+            (command, json.result)
+        }
+        CommandKind::StandAscent => {
+            let json: StandWayJson = parse_payload(payload, context)?;
+            let command = GameCommand::StandAscent { at: json.at.into() };
             (command, json.result)
         }
         CommandKind::ClearFloor => {

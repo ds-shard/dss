@@ -178,6 +178,7 @@ fn portal_lines(world: &EcsrWorld, item: Serial) -> Vec<String> {
     let leads = match gate.kind {
         PortalKind::Blue | PortalKind::Red => "Leads into the Labyrinth",
         PortalKind::Descent => "Leads down to the next floor",
+        PortalKind::Ascent => "Leads back up to the floor above",
         PortalKind::Rift => "Leads into a rift",
         PortalKind::RiftExit => "Leads out of the rift",
     };

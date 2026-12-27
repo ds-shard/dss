@@ -11,8 +11,8 @@ title = "dss"
 subtitle = "Ilha de Rafdonia, Labirinto de Dois Portais & Ontologia ECRS"
 doc_kind = "Documento de Game Design"
 tagline = "Um mundo insular compacto e sistêmico — onde exploradores, guildas, contratos, pedras mágicas, essências, biomas de miasma e espíritos compartilham a mesma ontologia e toda ação deixa rastro no tempo."
-version = "0.4.2-living"
-date = "2026-12-19"
+version = "0.4.3-living"
+date = "2026-12-27"
 date_display = "Dezembro de 2026"
 status = "Edição Viva (RFC-0033)"
 snapshot_ref = "RFC-0033 · main@2168c1f"
@@ -29,6 +29,17 @@ tick_budget_ms = "50 ms"
 history_retention = "≥ 7 dias"
 rafdonia_size = "2400×2400"
 rafdonia_cells = "90.000"
+
+[inspirations]
+rows = [
+  { name = "Ultima Online", role = "Tato clássico contínuo: skills por uso, combate pré-AOS, montarias, doma, crafting e mundo persistente." },
+  { name = "Dungeon and Stone", role = "Rafdonia, ciclo de dois portais, essências, permadeath e Labirinto em ciclos." },
+  { name = "Project Zomboid", role = "Sandbox de sobrevivência sistêmico: peso e logística de recursos, ferimentos, construção e mundo persistente." },
+  { name = "The Legend of Zelda: Breath of the Wild", role = "Química e física emergentes: propriedades materiais que se combinam em vez de puzzles roteirizados." },
+  { name = "Tiny Rogues", role = "Expedições curtas e letais: morte permanente, progressão horizontal e leitura de risco." },
+  { name = "Caves of Qud", role = "Simulação profunda de facções, mutações e mundo vivo de alto risco." },
+  { name = "Streets of Rogue", role = "Cidade sistêmica: NPCs que reagem uns aos outros e vários caminhos para o mesmo objetivo (força, furtividade, suborno, conversa), sem solução roteirizada." },
+]
 
 [pillars_simulation]
 items = [
@@ -253,4 +264,5 @@ rows = [
   { version = "0.4.0-living", date = "2026-12-19", ref = "RFC-0033", summary = "Capítulos VII–XI reescritos para a RFC-0033: economia de Pedras e drenos, isolamento epistêmico e FragmentStone, sinais diegéticos, critérios de saída da Fase 1, telemetria de design e remoção dos capítulos da estrutura antiga." },
   { version = "0.4.1-living", date = "2026-12-19", ref = "RFC-0033", summary = "Decisões do owner: Rafdonia 2400×2400 com núcleo murado ~1200×1200 (OQ-2 parcial), ExecuteDowned drena 1 carga com cooldown de 24 h por vítima (OQ-3), expulsão ancorada no ciclo (OQ-5) e imposto anual leve (OQ-7)." },
   { version = "0.4.2-living", date = "2026-12-19", ref = "RFC-0033", summary = "OQ-2 fechada: núcleo murado de Rafdonia com silhueta do Recife." },
+  { version = "0.4.3-living", date = "2026-12-27", ref = "inspirações", summary = "Referências de inspiração: Ultima Online, Dungeon and Stone, Project Zomboid, Zelda: Breath of the Wild, Tiny Rogues, Caves of Qud e Streets of Rogue." },
 ]
