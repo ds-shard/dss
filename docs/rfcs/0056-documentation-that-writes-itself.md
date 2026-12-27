@@ -1,7 +1,7 @@
 # RFC-0056: A Documentação que se Escreve: Código e Jogo (pt-BR)
 
 - **Status:** Proposed (2026-12-26)
-- **Owner:** `xtask` (`tables.rs`, `code_docs.rs`), `uo-world` (`reference/`), `docs/reference/`
+- **Owner:** `xtask` (`tables.rs`, `code_docs.rs`, `wiki.rs`), `uo-world` (`reference/`), `docs/reference/`
 - **Depends on:** [RFC-0003](0003-agent-governance-and-land.md) (guards), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) (o jogo descrito), [RFC-0053](0053-a-name-is-only-text.md) (a chave de cada criatura)
 
 ## Context
@@ -22,13 +22,16 @@ O dono pediu uma documentação automática, do código e do jogo.
 
 2. **O que entra no código entra na página sem ninguém lembrar.** Arquivo, constante numérica, comando, fato, receita, mercadoria e essência novos aparecem sozinhos. Arquivo sem `//!` não passa. Onde a página precisa de uma frase que o código não tem (o que faz uma palavra, um posto, uma ordem ao bicho), a frase está num `match` sem caso geral: um tipo novo não compila até ser descrito.
 3. **Página velha não passa.** `cargo xtask guards` confere os catálogos e o código (só texto, em segundos). Um teste de `uo-world` confere as páginas do jogo, e roda no `cargo test`. Os dois dizem que página mudou e que comando rodar.
-4. **Guia e segredos ficam separados.** `guide/` tem o que qualquer um aprende na praça, numa loja ou num ofício. `secrets/` tem o que o jogo deixa descobrir (o que uma essência faz, como as criaturas lutam, onde está o metal), é para quem faz o jogo e avisa isso no alto. Nada é publicado fora do repositório: um site para jogadores é outra decisão, do dono.
+4. **Guia e segredos ficam separados.** `guide/` tem o que qualquer um aprende na praça, numa loja ou num ofício. `secrets/` tem o que o jogo deixa descobrir (o que uma essência faz, como as criaturas lutam, onde está o metal), é para quem faz o jogo e avisa isso no alto.
 5. **Duas PRs não brigam pela página.** Cada fato tem uma linha só, em ordem fixa, sem total nem número de linha. Se ainda assim houver conflito, fique com qualquer lado e rode o comando de novo.
+6. **As páginas também são uma wiki.** `cargo xtask wiki` monta com mdBook um site com menu e busca, feito das páginas geradas e das RFCs. O site não tem texto próprio: página nova entra no menu sozinha, e link que sai dele leva ao arquivo no GitHub. O dono pediu o site em 2026-12-26. `wiki.yml` o monta a cada PR que mexe em `docs/` e só o publica quando o dono liga o GitHub Pages; até lá, nada sai do repositório.
+7. **A busca é nossa, a caixa é do mdBook.** O mdBook lê tudo como inglês: corta o acento do começo da palavra e só acha "essência" escrita com acento. `xtask/src/wiki_search.js` procura com e sem acento, por palavra inteira ou parte dela, e exige todas as palavras digitadas.
 
 ## Invariants
 
 - Nenhum número é escrito à mão numa página gerada nem no texto que a gera. O que o módulo tem de seu são as frases.
 - O que o catálogo já diz (vida, dano, saque e arte de cada criatura) não se repete em `secrets/`, que aponta para ele.
+- Todo link das páginas da wiki leva a um arquivo que existe (`wiki-guard`).
 - O gerador não roda no shard e não muda o mundo.
 
 ## Limits
@@ -41,5 +44,6 @@ O dono pediu uma documentação automática, do código e do jogo.
 
 - **Publicar o `cargo doc`.** Continua servindo a quem abre o código, mas não serve a jogador nem mostra o que uma tabela vale, e precisa de um lugar para ficar.
 - **Mover todas as regras para TOML e gerar só dele.** É mexer no jogo inteiro para documentá-lo, e regra que é conta não cabe em tabela.
+- **A wiki do próprio GitHub.** É outro repositório, sem menu gerado, e aceita edição à mão, que a próxima geração apagaria.
 - **Pedir a um modelo que escreva as páginas.** Não dá para conferir por igualdade, então envelhece calada.
 - **Gerar na CI e commitar de volta.** Um commit que ninguém revisou, e uma PR que não mostra o que mudou no jogo. Do jeito escolhido, mudar um número mostra a linha da página na própria PR.
