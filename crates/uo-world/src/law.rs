@@ -43,8 +43,8 @@ use crate::words;
 /// Ticks a criminal act keeps its doer a criminal: 2 minutes at 20 ticks a second, renewed by
 /// each new act (ModernUO `Mobile.ExpireCriminalDelay`).
 pub(crate) const CRIMINAL_TICKS: u64 = 2_400;
-/// How far from its doer a deed is seen, in tiles (RFC-0038 §6).
-pub(crate) const WITNESS_RANGE: u16 = 12;
+/// How far from its doer a deed is seen, in tiles (RFC-0038 §6; provisory 2x vision range).
+pub(crate) const WITNESS_RANGE: u16 = 24;
 /// Ticks an attack lets the two sides fight without crime: 2 minutes, renewed by each blow
 /// (ModernUO `Mobile.ExpireAggressorsDelay`).
 pub(crate) const AGGRESSION_TICKS: u64 = 2_400;

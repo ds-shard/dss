@@ -545,7 +545,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `CRIMINAL_TICKS` | `2_400` | Ticks a criminal act keeps its doer a criminal: 2 minutes at 20 ticks a second, renewed by each new act (ModernUO `Mobile.ExpireCriminalDelay`). |
-| `WITNESS_RANGE` | `12` | How far from its doer a deed is seen, in tiles ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §6). |
+| `WITNESS_RANGE` | `24` | How far from its doer a deed is seen, in tiles ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §6; provisory 2x vision range). |
 | `AGGRESSION_TICKS` | `2_400` | Ticks an attack lets the two sides fight without crime: 2 minutes, renewed by each blow (ModernUO `Mobile.ExpireAggressorsDelay`). |
 | `GUARD_CALL_TICKS` | `300` | Ticks guards can be called on someone after a crime in a guarded area: 15 seconds (ModernUO `GuardedRegion.GuardTimer`). |
 | `GUARD_CALL_RANGE` | `14` | How far from the caller "guards" reaches, in tiles (ModernUO `CallGuards`). |
@@ -556,7 +556,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `DEFAULT_AOI_RANGE` | `18` | Default Area-of-Interest tile radius (Chebyshev distance) for movement and removal broadcasts. |
+| `DEFAULT_AOI_RANGE` | `36` | Default Area-of-Interest tile radius (Chebyshev distance) for movement and removal broadcasts. Provisory 2x vision range paired with `dss-client`. |
 | `ITEM_REACH` | `2` | How many tiles away a player reaches to lift an item or drop it (ModernUO's 2; ClassicUO lets the player try from 3 and shows the server's refusal). |
 | `DEFAULT_SPEECH_RANGE` | `18` | Default speech hear radius (Chebyshev distance). |
 
@@ -564,7 +564,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `REACH` | `3` | Blocks around its player's that a client is brought up to date with: 24 tiles or more each way, past what a client is shown of the world. |
+| `REACH` | `6` | Blocks around its player's that a client is brought up to date with: 48 tiles or more each way, past what a client is shown of the world (provisory 2x vision range). |
 | `SQUARE` | `5` | Blocks across the square one question is about. |
 | `SIDE` | `8` | Tiles across a block. |
 | `BLOCKS_PER_TICK` | `8` | Blocks one client is sent in a tick, two packets each. Most blocks of a wood or a cavern are some 400 bytes, so this is as much as a crowded view of items is given (`filling.rs`), and all a player can walk to in the next second follows within one. |

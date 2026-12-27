@@ -426,7 +426,7 @@ async fn another_player_is_no_prey() -> Result<(), String> {
     picks(&mut state, &mut rx, bob, "Tirar do grupo").await?;
     assert!(!state.parties.together(ann, bob));
 
-    stands(&mut state, bob, 18)?;
+    stands(&mut state, bob, crate::DEFAULT_AOI_RANGE)?;
     state.config.sky.fixed_light = Some(NIGHT_LIGHT);
     let me = state.world.mobile_snapshot(ann);
     let me = me.map_err(|e| e.to_string())?;
