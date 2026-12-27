@@ -40,6 +40,8 @@ O mundo abandona Felucca inteira (29 M de tiles) em favor de facetas compactas e
 
   * *Anel silvestre/humanoide:* assentamentos menores de monstros humanoides, ruínas, recursos de coleta (mineração/lenha/ervas) e fauna domável (montarias e bestas de carga).
 
+    > Relevo, rios, manguezais e estradas construídos pela [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4: `data/rafdonia/wilds.toml`, segundo o relevo do Recife.
+
   * *Perímetro Cinza (`WitchMiasma` — Bioma Actante, RFC-0009):* anel externo (incluindo Bipron/zona de exílio). Com `2400×2400` tiles, a grade inteira de células 8×8 tem **90.000 células (\~11 MB de RAM)**, ainda folgada para o Terreno Vivo da RFC-0009 no orçamento de 50 ms.
 
   * *Corte visual discreto:* ao entrar em uma célula cujo campo `miasma >= MIASMA_GREY_THRESHOLD`, o servidor projeta o estado visual cinza (filtro de dessaturação/morte do ClassicUO ou LUT do `dss-client`) + redução de luz (`0x4E`). Itens expostos sem proteção sofrem corrosão determinística via `chemistry.rs`.

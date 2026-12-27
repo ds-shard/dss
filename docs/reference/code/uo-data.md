@@ -365,6 +365,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `RUIN_SECTOR` | `64` | Ruins are placed one per square of this many tiles at most. |
 | `RUIN_PERCENT` | `22` | Percentage of sectors that hold a ruin. |
 | `RUIN_STANDING` | `70` | Percentage of a ruin's outline still standing. |
+| `GATE_CLEARANCE` | `12` | Tiles round a gate's deck where nothing stands. |
 | `TREE_PERMILLE` | `100` | Trees per thousand forest tiles. |
 | `BOULDER_PERMILLE` | `60` | Boulders per thousand rocky tiles. |
 | `HERB_PERMILLE` | `15` | Herbs per thousand meadow tiles. |

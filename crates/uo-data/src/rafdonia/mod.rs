@@ -101,6 +101,8 @@ const MANGROVE_PERMILLE: [u64; 2] = [110, 100];
 const PALM_PERMILLE: u64 = 14;
 /// Rocks per thousand tiles of reef.
 const REEF_PERMILLE: u64 = 450;
+/// Tiles round a gate's deck where nothing stands.
+const GATE_CLEARANCE: u16 = 12;
 /// Trees per thousand forest tiles.
 const TREE_PERMILLE: u64 = 100;
 /// Boulders per thousand rocky tiles.
@@ -656,7 +658,7 @@ impl RafdoniaTerrain {
             return None;
         }
         let r = self.radius(lx, ly);
-        if self.ring_zone(lx, ly, r) != zone {
+        if self.ring_zone(lx, ly, r) != zone || self.is_before_a_gate(x, y) {
             return None;
         }
         let pick = (hash(self.seed, SALT_PICK, u64::from(x), u64::from(y)) & 3) as usize;
@@ -667,6 +669,15 @@ impl RafdoniaTerrain {
             hill(lx, ly, r, relief, self.wilds.lie(lx, ly))
         };
         Some((ids[pick], z))
+    }
+
+    /// Whether facet tile `(x, y)` lies just outside a gate, where nothing may shut it.
+    fn is_before_a_gate(&self, x: u16, y: u16) -> bool {
+        let near = |low: u16, high: u16, at: u16| {
+            (low.saturating_sub(GATE_CLEARANCE)..=high.saturating_add(GATE_CLEARANCE)).contains(&at)
+        };
+        let mut gates = self.bridges.iter().filter(|it| it.from.is_none());
+        gates.any(|it| near(it.west, it.east, x) && near(it.north, it.south, y))
     }
 
     /// Which of a palette's four ids facet tile `(x, y)` shows.
