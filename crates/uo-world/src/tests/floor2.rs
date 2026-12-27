@@ -165,6 +165,85 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
     Ok(())
 }
 
+/// Every way down has its lower end where it leads to, and whoever steps onto it goes back up
+/// beside that same way, as often as she likes until the first floor closes (RFC-0045 §4).
+#[tokio::test]
+async fn whoever_went_down_comes_back_up_beside_the_same_way() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = plaza().await?;
+    let (first, second) = (
+        uo_ecsr::floor_facet(1).ok_or("floor 1")?,
+        uo_ecsr::floor_facet(2).ok_or("floor 2")?,
+    );
+    let place = |state: &ShardState, mobile| {
+        let seen = state.world.mobile_snapshot(mobile);
+        seen.map(|s| (s.facet, s.pos)).map_err(|e| e.to_string())
+    };
+    let stands = |state: &ShardState, portal| {
+        let ground = state.world.ground_item(portal);
+        ground.map(|g| (g.facet, g.pos)).map_err(|e| e.to_string())
+    };
+    let ends = |state: &ShardState| state.world.portals_of(PortalKind::Ascent);
+    let open = |state: &ShardState, end| state.world.portal_gate(end).is_some_and(|g| g.open);
+    both_below(&mut state, ann, bob)?;
+    let stood: Vec<_> = ends(&state)
+        .into_iter()
+        .map(|end| stands(&state, end))
+        .collect::<Result<_, _>>()?;
+    let landings: Vec<_> = wilds::landings().map(|at| (second, at)).collect();
+    assert_eq!(stood, landings, "one wherever a way down leads");
+    assert!(ends(&state).iter().all(|&end| !open(&state, end)), "closed");
+
+    // Log this tick's commands before the clock jumps.
+    ticks(&mut state, 1).await;
+    let cycle = open_ways(&mut state).await?;
+    assert!(ends(&state).iter().all(|&end| open(&state, end)));
+    for (way, _) in standing_ways(&state) {
+        let (_, above) = stands(&state, way)?;
+        let landing = wilds::landing(above, cycle.start_tick, ann).ok_or("a landing")?;
+        for (floor, on, arrives, near) in [
+            (first, above, second, landing),
+            (second, landing, first, above),
+        ] {
+            let to = GameCommand::Teleport {
+                mobile: ann,
+                facet: floor,
+                to: on,
+            };
+            run(&mut state, to)?;
+            let at = state.world.mobile_snapshot(ann);
+            let at = at.map_err(|e| e.to_string())?;
+            let (in_view, items) = (state.others_in_view(&at), state.items_in_view(&at));
+            let _ = sent(&mut rx);
+            assert!(state.take_portal(ANN, ann, &at, &in_view, &items).await);
+            let (facet, pos) = place(&state, ann)?;
+            assert_eq!(facet, arrives);
+            assert!(
+                pos.chebyshev_distance(near) <= crate::portals::ARRIVAL_SPREAD,
+                "{pos:?} is not by {near:?}"
+            );
+        }
+        let told = sent(&mut rx).into_iter().filter(|(session, packet)| {
+            *session == ANN && format!("{packet:?}").contains("You go back up")
+        });
+        assert_eq!(told.count(), 1);
+        ticks(&mut state, 1).await;
+    }
+
+    state.tick = cycle.floor1_expulsion_tick - 1;
+    ticks(&mut state, 1).await;
+    assert_eq!(
+        place(&state, ann)?.0,
+        state.config.spawn.0,
+        "cast out above"
+    );
+    ticks(&mut state, 1).await;
+    let next = ends(&state);
+    assert_eq!(next.len(), landings.len(), "the next cycle's alone stand");
+    assert!(next.iter().all(|&end| !open(&state, end)), "and wait");
+    assert!(replays(&state)? > 0);
+    Ok(())
+}
+
 /// Whoever takes a way down can walk from wherever it may arrive to the middle of that landing,
 /// in all four regions.
 #[test]

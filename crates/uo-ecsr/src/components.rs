@@ -1712,6 +1712,8 @@ pub enum PortalKind {
     Red,
     /// A way down to the next floor.
     Descent,
+    /// The lower end of a way down (RFC-0045 §4): back up to the floor it came from.
+    Ascent,
     /// The way into a rift, an instance opened on demand.
     Rift,
     /// The way out of a rift whose guardian fell (RFC-0043 §6). It has two ends: the one in the

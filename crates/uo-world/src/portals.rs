@@ -2,7 +2,7 @@
 //! running, a player who steps onto an open portal goes down to the first floor, or from there
 //! to the second (`floor2.rs`), and the players a floor's expulsion sends back are shown
 //! arriving. Every change is a logged command (`StartLabyrinthCycle`, `StandDescent`,
-//! `EnterPortal`, `ExpelFloor`); the planners keep nothing.
+//! `StandAscent`, `EnterPortal`, `ExpelFloor`); the planners keep nothing.
 
 use std::collections::BTreeSet;
 
@@ -106,10 +106,10 @@ impl ShardState {
     }
 
     /// A player's accepted step onto an open portal: it goes down to the first floor, near its
-    /// home, from there down to the second, in the region that way leads to, through a rift into the Bloody Citadel, or out of
-    /// it by the monument. Returns
-    /// whether it went. One who steps onto the outer end of the citadel's way out hears that it
-    /// leads nowhere from there (RFC-0043 §6).
+    /// home, from there down to the second, in the region that way leads to, and back up to that
+    /// same way (RFC-0045 §4), through a rift into the Bloody Citadel, or out of it by the
+    /// monument. Returns whether it went. One who steps onto the outer end of the citadel's way
+    /// out hears that it leads nowhere from there (RFC-0043 §6).
     pub(crate) async fn take_portal(
         &mut self,
         session: SessionId,
@@ -136,6 +136,7 @@ impl ShardState {
         let rift = gate.kind == PortalKind::Rift;
         let way_out = gate.kind == PortalKind::RiftExit;
         let down = gate.kind == PortalKind::Descent;
+        let up = gate.kind == PortalKind::Ascent;
         let cycle = self.world.active_cycle();
         let start_tick = cycle.map_or(0, |(_, cycle)| cycle.start_tick);
         let leader = self.parties.group_of(serial);
@@ -145,6 +146,11 @@ impl ShardState {
             FLOOR1_HOME
         } else if down {
             let Some(home) = wilds::landing(snapshot.pos, start_tick, leader) else {
+                return false;
+            };
+            self.arrival(serial, gate.target_facet, home, ARRIVAL_SPREAD)
+        } else if up {
+            let Some(home) = self.way_above(snapshot.pos) else {
                 return false;
             };
             self.arrival(serial, gate.target_facet, home, ARRIVAL_SPREAD)
@@ -187,6 +193,14 @@ impl ShardState {
         if down {
             self.tell_mobile(serial, "You go down to the second floor of the Labyrinth.")
                 .await;
+            return true;
+        }
+        if up {
+            self.tell_mobile(
+                serial,
+                "You go back up to the first floor of the Labyrinth.",
+            )
+            .await;
             return true;
         }
         self.tell_mobile(serial, "You step through the portal into the Labyrinth.")
