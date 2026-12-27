@@ -219,7 +219,8 @@ impl ShardState {
     /// shard's land; else it is as the shard opened it, for they walk on the map files they were
     /// given.
     ///
-    /// A cavern is some 2000 tiles across and takes under a tick to dig, once every two hours.
+    /// A cavern is some 2000 tiles across and takes under a tick to dig, once every two hours. The
+    /// inside of each chamber is drawn the first time somebody needs it, in a few milliseconds.
     pub(crate) fn next_floor1(&self, cycle_id: u64) -> NextFloor {
         let config = &self.config;
         if let (true, Some(island), Some(opened)) =

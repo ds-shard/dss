@@ -11,7 +11,9 @@ mod carving;
 mod corridors;
 mod facet;
 mod heights;
+mod interiors;
 pub mod manifest;
+mod niches;
 mod open;
 #[cfg(test)]
 mod open_tests;

@@ -266,7 +266,9 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `MAX_SEARCHES_PER_TICK` | `4` | Most paths searched in one tick, so a crowd waking up together cannot stall the loop. |
 | `WANDER_PATH_NODES` | `256` | Node budget of one wander path search (about 1 ms on Felucca); a goal further than that is given up and the creature rests instead. |
 | `ERRAND_PATH_NODES` | `1_024` | Node budget of the path of one who goes somewhere on purpose (`routines.rs`), which is a few times a day: across the plaza and round what stands on it. |
-| `SPAWN_PATH_NODES` | `128` | Node budget of the check that a new creature's tile can be walked to from its home. |
+| `SPAWN_PATH_NODES` | `256` | Node budget of the check that a new creature's tile can be walked to from its home. |
+| `TILE_DRAWS` | `16` | Tiles drawn for one a creature can stand on, where it rises and where it wanders to: rock and water fill half of some chambers. |
+| `NEAR_GOAL` | `32` | A goal no further than this is taken before any other: past it a search seldom gets round the walls between. |
 | `MAX_SPAWNS_PER_TICK` | `8` | Most creatures spawned in one tick, each with one path check: a boot or a large refill is spread over the next ticks instead of holding up player commands. |
 | `FLEE_RANGE` | `4` | A timid creature runs from a player who comes this close, in tiles (Chebyshev). |
 | `AGGRO_RANGE` | `8` | An aggressive creature attacks a living player who comes this close, in tiles (Chebyshev). Inside `crate::combat::CHASE_RANGE`, so the creature chases what it picks. |
@@ -772,6 +774,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `BOULDERS` | `[0x134F, 0x1350, 0x1351, 0x1352]` | Boulders as high as a body, which a client lets nobody walk over. |
 | `WRECKAGE` | `[0x0C24, 0x0C25]` | Broken furniture, as high. |
+| `BARS` | `[0x06F5]` | Its bars. |
+| `WALL` | `[0x0080]` | Blocks of a stone wall. |
 | `BLOW` | `300` | What a blow is worth, of `StimulusKind::Kinetic`: this much, and more for each point of strength. |
 | `BLOW_PER_STRENGTH` | `4` |  |
 | `BLOW_HEARD` | `12` | How far a blow is heard, in tiles: about as far as somebody running with a load. |

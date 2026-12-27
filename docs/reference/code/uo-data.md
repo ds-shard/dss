@@ -19,8 +19,10 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 | [`dungeon/corridors.rs`](../../../crates/uo-data/src/dungeon/corridors.rs) | The tunnels of a floor: where each opening leaves its rooms, how it bends and climbs, and the branches the grammar adds. |
 | [`dungeon/facet.rs`](../../../crates/uo-data/src/dungeon/facet.rs) | A facet made of dungeons, carved or open: each lies where it was placed, and solid void fills the rest. |
 | [`dungeon/heights.rs`](../../../crates/uo-data/src/dungeon/heights.rs) | Floor heights where tunnels meet: no two tiles side by side differ by more than a step. |
+| [`dungeon/interiors.rs`](../../../crates/uo-data/src/dungeon/interiors.rs) | What a chamber looks like inside ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §6): a stamp names what the place is, and the chamber's name draws one of the forms such a place takes. The manifest alone says how a chamber looks: its walls, its rooms, its water and what lies about are the same every cycle, so people learn the place. Only the ways to the tunnels, which are new each cycle, are cut anew. |
 | [`dungeon/manifest.rs`](../../../crates/uo-data/src/dungeon/manifest.rs) | TOML BIM-lite dungeon manifest schema, strict validation, and canonical deterministic hashing. |
 | [`dungeon/mod.rs`](../../../crates/uo-data/src/dungeon/mod.rs) | Declarative BIM-lite dungeon manifests, deterministic synthesis, and clash detection ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md)). |
+| [`dungeon/niches.rs`](../../../crates/uo-data/src/dungeon/niches.rs) | What widens a tunnel here and there ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §6): niches in its walls, some with something in them. A niche is floor beside the tunnel's own, at its height, and never in its way; it keeps clear of every other room and tunnel, so it opens no way round. |
 | [`dungeon/open.rs`](../../../crates/uo-data/src/dungeon/open.rs) | Open floors ([RFC-0045](../../rfcs/0045-labyrinth-floor-size-nests-and-exits.md) §2): regions of wild ground side by side under one manifest, with places in them and trails between the places. |
 | [`dungeon/reach.rs`](../../../crates/uo-data/src/dungeon/reach.rs) | What a carved floor is checked for: every tile that a walk from the hub reaches, and the sight inside each room. |
 | [`dungeon/synth.rs`](../../../crates/uo-data/src/dungeon/synth.rs) | Deterministic BIM-lite dungeon synthesizer and clash detection ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §2). |
@@ -79,6 +81,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
+| `LONG_TUNNEL` | `90` | Tunnels at least this long, from door to door, bend more than once. |
+| `STRAY` | `22` | How far a long tunnel strays from the line between its doors, at most. |
 | `FALL_DEPTH` | `3` | How many tiles of a collapsed tunnel's length fell in. |
 
 ### `dungeon/heights.rs`
@@ -86,6 +90,25 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `BOTTOMLESS` | `i32::MIN / 2` | Lower than any floor, with room to spare for sums. |
+
+### `dungeon/interiors.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `LEAST_SIDE` | `48` | Chambers smaller than this on a side stay bare. |
+| `CLEARING` | `12` | Clear floor round the middle, where nests, ways down and the Monument stand. |
+| `PORTAL_CLEARING` | `4` | Clear floor round a place a portal may stand on. |
+| `WAY` | `2` | Half the width of the way from a tunnel to the middle. |
+| `STALAGMITES` | `[0x08E0, 0x08E1, 0x08E4, 0x08E5, 0x08E7, 0x08E9, 0x08EA]` |  |
+| `MUSHROOMS` | `[ 0x0D0C, 0x0D0D, 0x0D0E, 0x0D0F, 0x0D10, 0x0D11, 0x0D12, 0x0D13, ]` |  |
+| `FERNS` | `[0x0C9F, 0x0CA0, 0x0CA2, 0x0CA4]` |  |
+| `BONES` | `[0x0ECA, 0x0ECB, 0x0ECC, 0x0ECD, 0x0ECE, 0x0ED2]` |  |
+| `WEBS` | `[0x0EE3, 0x0EE4, 0x0EE5, 0x0EE6]` |  |
+| `GRAVES` | `[0x0ED4, 0x0ED5, 0x1165, 0x1167, 0x1169, 0x116B]` |  |
+| `CAMP` | `[ 0x0E3C, 0x0E3D, 0x0E7E, 0x0FAE, 0x0E77, 0x0F34, 0x0F36, 0x1039, ]` | Crates, barrels, hay and sacks: what goblins carry home. |
+| `WORKSHOP` | `[0x0E3E, 0x0E3F, 0x0FAE, 0x0E77, 0x0B22, 0x0B24]` | Crates and barrels, and a lamp to dig by. |
+| `BRAZIERS` | `[0x0E31]` |  |
+| `STATUES` | `[0x139A, 0x139B, 0x1224, 0x1225]` |  |
 
 ### `dungeon/manifest.rs`
 
@@ -99,6 +122,14 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `HASH_SCHEMA_VERSION` | `1` | Canonical hash schema version tag for domain separation. |
 | `FNV_OFFSET_BASIS` | `0xcbf2_9ce4_8422_2325` | FNV-1a 64-bit offset basis. |
 | `FNV_PRIME` | `0x0000_0100_0000_01b3` | FNV-1a 64-bit prime. |
+
+### `dungeon/niches.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `LEAST_LENGTH` | `24` | Tunnels shorter than this have none. |
+| `FROM_THE_END` | `8` | Niches keep this far from the ends of their stretch of tunnel. |
+| `APART` | `3` | Clear rock between a niche and anything else. |
 
 ### `dungeon/open.rs`
 
@@ -130,7 +161,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `SYNTH_SCHEMA_VERSION` | `4` | Schema version tag folded into `SynthesizedDungeon::derivation_hash`. |
+| `SYNTH_SCHEMA_VERSION` | `5` | Schema version tag folded into `SynthesizedDungeon::derivation_hash`. |
 | `ECHO_HASH_SCHEMA_VERSION` | `1` | Canonical hash schema version tag for `CycleEchoSummary::echo_hash`. |
 | `SPLITMIX_INC` | `0x9E37_79B9_7F4A_7C15` | SplitMix64 increment constant (golden ratio). |
 
