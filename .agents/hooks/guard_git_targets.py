@@ -58,7 +58,7 @@ MID_WORD_HASH = "\ue000"
 
 
 class Unbalanced(ValueError):
-    """The command has a quote that never closes, and mentions git."""
+    """The command has a quote that never closes; holds the text from its line on."""
 
 
 def is_switching(sub, args):
@@ -142,14 +142,23 @@ def logical_lines(lines):
             continue
         yield tokens
         text, in_quote = "", False
-    if "git" in text:
+    if text.strip():
         raise Unbalanced(text)
+
+
+def lines_that_matter(lines):
+    """The logical lines, without an unreadable end that never mentions git."""
+    try:
+        yield from logical_lines(lines)
+    except Unbalanced as rest:
+        if "git" in str(rest):
+            raise
 
 
 def tokenize(lines):
     """The (words, separator) of each simple command, without redirections; separators include "(" and ")"."""
     items = []
-    for tokens in logical_lines(lines):
+    for tokens in lines_that_matter(lines):
         words, is_file = [], False
         for tok in tokens:
             if tok and set(tok) <= set(PUNCTUATION):
