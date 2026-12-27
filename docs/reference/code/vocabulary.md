@@ -149,6 +149,10 @@ What may change the world, each logged with its outcome. In [`crates/uo-ecsr/src
 | `HangDoors` | The doors of `facet` are `doors` from now on, and no others (`CommandKind = 355`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1). One that hangs already stays as it is, open or shut and however worn; a new one is shut. |
 | `SetDoor` | A door opens or shuts (`CommandKind = 356`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1). |
 | `SetFloorPlan` | `facet` is planned like this from now on, in place of the plan it had (`CommandKind = 354`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1): which chambers it has, and what joins them. |
+| `RaiseStructure` | Raises a building of rooms with its origin at the north-west corner of a tile (`CommandKind = 380`, [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). Yields the building. |
+| `SetWallPortal` | A door or a window of a building is opened, shut, locked or barred (`CommandKind = 381`, [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
+| `StrikeWall` | A wall of a building takes `damage`; one with nothing left is broken through (`CommandKind = 382`, [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). Yields the breach, if it made one. |
+| `SettleAir` | The rooms whose walls were broken through are found to be open to the weather, or not (`CommandKind = 383`, [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
 | `Tell` | `teller` says something of somebody to `hearers`, and stands by it as `stance` (`CommandKind = 360`, [RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7). With no hearers it gives its word and has told nobody yet, as a witness does. Yields the tale. |
 | `PerformAction` | Performs a universal physical verb (`Throw`, `Shove`, `Scrutinize`) (`CommandKind = 351`, [RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §3). |
 | `LiftItem` | A mobile lifts an item onto its cursor (`0x07`). |
@@ -241,6 +245,12 @@ What an entity may be made of, in a save. In [`crates/uo-ecsr/src/snapshot.rs`](
 | `Space` | A chamber of a floor ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1). |
 | `Opening` | What joins a floor's chambers ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1). |
 | `Tale` | Something people say ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7). |
+| `StructureRoot` | A building ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
+| `BlueprintKey` | What a part of a building is in its blueprint ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
+| `SpaceCell` | A room of a building ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
+| `BoundarySegment` | A wall of a building ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
+| `WallPortal` | A way through a wall ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
+| `AirtightDirty` | A room whose walls changed ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
 
 ## RelationKind
 
@@ -276,3 +286,7 @@ How two entities may be tied. In [`crates/uo-ecsr/src/snapshot.rs`](../../../cra
 | `About` | `DontFragment` tag relation `(Tale, About, Whom)`: who is said to have done it ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md)). |
 | `Against` | `DontFragment` tag relation `(Tale, Against, Victim)`: to whom ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md)). |
 | `Holds` | `DontFragment` relation `(Listener, Holds, Tale)` with `RelationData::Holds` ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md)). |
+| `PartOfStructure` | `(cell \| wall \| portal, PartOfStructure, building)` ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
+| `BoundedBy` | `DontFragment` tag relation `(cell, BoundedBy, wall)` ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
+| `HostedIn` | `DontFragment` tag relation `(portal, HostedIn, wall)` ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
+| `Connects` | `DontFragment` tag relation `(portal, Connects, cell)` ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |

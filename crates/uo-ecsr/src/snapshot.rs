@@ -10,13 +10,14 @@
 use uo_types::{Facet, Serial};
 
 use crate::components::{
-    AbsorbedEssence, Amount, AuthoritySeal, Barrier, Body, BodyScale, ChronicleEntry, ClaimRecord,
-    Collective, CollectiveRole, Creature, Crisis, CycleEntry, Dead, Door, Downed, Epitaph,
-    EquipSlot, EssenceDrop, EssenceProps, ExecuteCooldown, ExplorerProgress, Facing, FloorRule,
-    FragmentStone, Hidden, Hue, Hunger, InnRest, LabyrinthCycle, LiftOrigin, MagicStone,
-    MaterialProps, MaterialState, MiasmaProtection, Mind, MirrorSpirit, Murders, Name,
-    NarrowPassage, Opening, Permadead, PetOrder, PlayerCharacter, Poisoned, PortalGate, Position,
-    RuleKey, Skills, Space, StatLocks, Stats, TerrainMark, Vitals, WarMode, Weight, WildName,
+    AbsorbedEssence, AirtightDirty, Amount, AuthoritySeal, Barrier, BlueprintKey, Body, BodyScale,
+    BoundarySegment, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature, Crisis,
+    CycleEntry, Dead, Door, Downed, Epitaph, EquipSlot, EssenceDrop, EssenceProps, ExecuteCooldown,
+    ExplorerProgress, Facing, FloorRule, FragmentStone, Hidden, Hue, Hunger, InnRest,
+    LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState, MiasmaProtection, Mind,
+    MirrorSpirit, Murders, Name, NarrowPassage, Opening, Permadead, PetOrder, PlayerCharacter,
+    Poisoned, PortalGate, Position, RuleKey, Skills, Space, SpaceCell, StatLocks, Stats,
+    StructureRoot, TerrainMark, Vitals, WallPortal, WarMode, Weight, WildName,
 };
 use crate::tales::{Holding, Tale};
 
@@ -138,6 +139,18 @@ pub enum SnapshotComponent {
     Opening(Opening),
     /// Something people say (RFC-0038 §7).
     Tale(Tale),
+    /// A building (RFC-0065 §4).
+    StructureRoot(StructureRoot),
+    /// What a part of a building is in its blueprint (RFC-0065 §4).
+    BlueprintKey(BlueprintKey),
+    /// A room of a building (RFC-0065 §4).
+    SpaceCell(SpaceCell),
+    /// A wall of a building (RFC-0065 §4).
+    BoundarySegment(BoundarySegment),
+    /// A way through a wall (RFC-0065 §4).
+    WallPortal(WallPortal),
+    /// A room whose walls changed (RFC-0065 §4).
+    AirtightDirty(AirtightDirty),
 }
 
 impl SnapshotComponent {
@@ -211,11 +224,19 @@ pub enum RelationKind {
     Against,
     /// `DontFragment` relation `(Listener, Holds, Tale)` with [`RelationData::Holds`] (RFC-0038).
     Holds,
+    /// `(cell | wall | portal, PartOfStructure, building)` (RFC-0065 §4).
+    PartOfStructure,
+    /// `DontFragment` tag relation `(cell, BoundedBy, wall)` (RFC-0065 §4).
+    BoundedBy,
+    /// `DontFragment` tag relation `(portal, HostedIn, wall)` (RFC-0065 §4).
+    HostedIn,
+    /// `DontFragment` tag relation `(portal, Connects, cell)` (RFC-0065 §4).
+    Connects,
 }
 
 impl RelationKind {
     /// Every relationship kind, in canonical order.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 32] = [
         Self::InFacet,
         Self::ContainedIn,
         Self::EquippedBy,
@@ -244,6 +265,10 @@ impl RelationKind {
         Self::About,
         Self::Against,
         Self::Holds,
+        Self::PartOfStructure,
+        Self::BoundedBy,
+        Self::HostedIn,
+        Self::Connects,
     ];
 
     /// Whether this relation carries a [`RelationData`] payload.
@@ -313,6 +338,10 @@ impl RelationKind {
             Self::About => "About",
             Self::Against => "Against",
             Self::Holds => "Holds",
+            Self::PartOfStructure => "PartOfStructure",
+            Self::BoundedBy => "BoundedBy",
+            Self::HostedIn => "HostedIn",
+            Self::Connects => "Connects",
         }
     }
 

@@ -125,11 +125,23 @@ pub enum ComponentKind {
     Opening,
     /// Something people say (RFC-0038 §7).
     Tale,
+    /// A building (RFC-0065 §4).
+    StructureRoot,
+    /// What a part of a building is in its blueprint (RFC-0065 §4).
+    BlueprintKey,
+    /// A room of a building (RFC-0065 §4).
+    SpaceCell,
+    /// A wall of a building (RFC-0065 §4).
+    BoundarySegment,
+    /// A way through a wall (RFC-0065 §4).
+    WallPortal,
+    /// A room whose walls changed (RFC-0065 §4).
+    AirtightDirty,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 62] = [
         Self::Name,
         Self::RuleKey,
         Self::Position,
@@ -186,6 +198,12 @@ impl ComponentKind {
         Self::Space,
         Self::Opening,
         Self::Tale,
+        Self::StructureRoot,
+        Self::BlueprintKey,
+        Self::SpaceCell,
+        Self::BoundarySegment,
+        Self::WallPortal,
+        Self::AirtightDirty,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -248,6 +266,12 @@ impl ComponentKind {
             Self::Space => "Space",
             Self::Opening => "Opening",
             Self::Tale => "Tale",
+            Self::StructureRoot => "StructureRoot",
+            Self::BlueprintKey => "BlueprintKey",
+            Self::SpaceCell => "SpaceCell",
+            Self::BoundarySegment => "BoundarySegment",
+            Self::WallPortal => "WallPortal",
+            Self::AirtightDirty => "AirtightDirty",
         }
     }
 
@@ -390,6 +414,12 @@ impl SnapshotComponent {
             Self::Space(_) => ComponentKind::Space,
             Self::Opening(_) => ComponentKind::Opening,
             Self::Tale(_) => ComponentKind::Tale,
+            Self::StructureRoot(_) => ComponentKind::StructureRoot,
+            Self::BlueprintKey(_) => ComponentKind::BlueprintKey,
+            Self::SpaceCell(_) => ComponentKind::SpaceCell,
+            Self::BoundarySegment(_) => ComponentKind::BoundarySegment,
+            Self::WallPortal(_) => ComponentKind::WallPortal,
+            Self::AirtightDirty(_) => ComponentKind::AirtightDirty,
         }
     }
 }

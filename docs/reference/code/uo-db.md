@@ -24,6 +24,7 @@ Relational-graph persistence (SQLite WAL) for `dss`.
 | [`mapping/mirror.rs`](../../../crates/uo-db/src/mapping/mirror.rs) | Component JSON of a Mirror World spirit ([RFC-0006](../../rfcs/0006-design-pillars.md) B4). |
 | [`mapping/relations.rs`](../../../crates/uo-db/src/mapping/relations.rs) | Relation payloads (`relations.payload_json` and op-log relation facts): the JSON of the data a non-fragmenting pair carries. |
 | [`mapping/rule_keys.rs`](../../../crates/uo-db/src/mapping/rule_keys.rs) | Component JSON for what the shard's rules know an entity by ([RFC-0053](../../rfcs/0053-a-name-is-only-text.md)). |
+| [`mapping/structures.rs`](../../../crates/uo-db/src/mapping/structures.rs) | Component JSON for buildings of rooms and their parts ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). The op-log writes a plan with the same shapes. |
 | [`mapping/tales.rs`](../../../crates/uo-db/src/mapping/tales.rs) | JSON of what people say ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7): the `Tale` component and the payload of `Holds`. |
 | [`oplog.rs`](../../../crates/uo-db/src/oplog.rs) | The op-log ([RFC-0008](../../rfcs/0008-op-log-ledger.md)): tick-stamped commands and facts, and the checkpoints behind them. |
 | [`oplog/body_scale.rs`](../../../crates/uo-db/src/oplog/body_scale.rs) | Op-log JSON of body scale commands, of what stops bodies and of floor plans ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §1, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md); codes `350..=359`, `PerformAction` apart). |
@@ -43,6 +44,7 @@ Relational-graph persistence (SQLite WAL) for `dss`.
 | [`oplog/rule_keys.rs`](../../../crates/uo-db/src/oplog/rule_keys.rs) | Op-log JSON of what the shard's rules know an entity by ([RFC-0053](../../rfcs/0053-a-name-is-only-text.md); codes `370..=379`). |
 | [`oplog/sql.rs`](../../../crates/uo-db/src/oplog/sql.rs) | SQLite integer columns that hold unsigned counters. |
 | [`oplog/stables.rs`](../../../crates/uo-db/src/oplog/stables.rs) | Op-log JSON of stables and pets' names ([RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md) §5 and §6; codes `225..=227`). |
+| [`oplog/structures.rs`](../../../crates/uo-db/src/oplog/structures.rs) | Op-log JSON of the commands on buildings of rooms ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4; codes `380..=389`). |
 | [`oplog/tales.rs`](../../../crates/uo-db/src/oplog/tales.rs) | Op-log JSON of what people say ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7; codes `360..=369`). |
 | [`retention.rs`](../../../crates/uo-db/src/retention.rs) | History retention ([RFC-0008](../../rfcs/0008-op-log-ledger.md) phase 4c): how long the whole history is kept, and what is left of it after that. |
 | [`schema.rs`](../../../crates/uo-db/src/schema.rs) | Versioned schema migrations. |

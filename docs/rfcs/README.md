@@ -82,3 +82,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0062](0062-six-material-tiers-numbers-items-and-resonance.md) | Seis Patamares Materiais, Itens Numerados, Talismãs, Bolsas Espaciais e Ressonância de Conjuntos (pt-BR) | Suggested |
 | [0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) | Labirinto em Dez Andares (+ B1), Fendas, Efeitos de Campo, Peças Ocultas e Conquistas (pt-BR) | Suggested |
 | [0064](0064-raphdonia-districts-economy-and-polities.md) | Rafdonia: Os 14 Distritos, Economia de Pedras Graduadas, Nobreza e Facções (pt-BR) | Suggested |
+| [0065](0065-parametric-bim-lite-buildings.md) | Edificações Paramétricas BIM-Lite (`dss-bim`) (pt-BR) | Proposed |

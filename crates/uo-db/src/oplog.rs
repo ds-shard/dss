@@ -63,6 +63,7 @@ mod read;
 mod rule_keys;
 mod sql;
 mod stables;
+mod structures;
 mod tales;
 
 use decode::decode_command;

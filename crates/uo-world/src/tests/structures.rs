@@ -1,0 +1,184 @@
+//! Buildings of rooms on a headless shard (RFC-0065 §7): what is heard and smelt in the bedroom of
+//! the stone cottage while its door is open, shut, and beside a hole in the partition.
+
+use std::path::Path;
+
+use dss_bim_compiler::{Blueprint, Library, snapshot};
+use uo_ecsr::{Enclosure, Structure, StructureCell, WallPortalKind, WallPortalState};
+
+use super::*;
+use crate::{HeadlessShard, raise_building};
+
+const AT: Point3D = Point3D::new(1_000, 1_000, 0);
+/// Steps the smoke of a fire has to get about.
+const STEPS: usize = 20;
+const SMOKE: u64 = 1_000_000;
+
+/// The cottage as the compiler leaves it on disk.
+fn cottage() -> Result<Vec<u8>, String> {
+    let blueprints = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blueprints");
+    let library = Library::open(&blueprints)?;
+    let source = blueprints.join("buildings/stone_cottage_v1.toml");
+    let source = std::fs::read_to_string(source).map_err(|err| err.to_string())?;
+    let source = Blueprint::parse(&source).map_err(|err| err.to_string())?;
+    let compiled = library.compile(&source, &BTreeMap::new(), 7)?;
+    let building = compiled.building.ok_or("the cottage does not compile")?;
+    Ok(snapshot::encode(&building))
+}
+
+fn shard(db_path: Option<std::path::PathBuf>) -> Result<HeadlessShard, String> {
+    let config = ShardConfig {
+        db_path,
+        ..ShardConfig::default()
+    };
+    HeadlessShard::open(config).map_err(|err| err.to_string())
+}
+
+fn raise(shard: &mut HeadlessShard) -> Result<Serial, String> {
+    let command = raise_building(&cottage()?, Facet::Trammel, AT, 0);
+    let command = command.map_err(|err| err.to_string())?;
+    let raised = shard.apply_command(command);
+    raised
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or_else(|| "no building".to_owned())
+}
+
+fn read(shard: &HeadlessShard, serial: Serial) -> Result<Structure, String> {
+    let structure = shard.world().structure(serial);
+    structure.ok_or_else(|| "no building".to_owned())
+}
+
+fn set(shard: &mut HeadlessShard, portal: Serial, state: WallPortalState) -> Result<(), String> {
+    let command = GameCommand::SetWallPortal { portal, state };
+    let set = shard.apply_command(command);
+    set.map(|_| ()).map_err(|err| format!("{err:?}"))
+}
+
+/// What is left in the bedroom of a sound made in the hall, per mille, and how much of the smoke
+/// of a fire in the hall gets there in [`STEPS`] steps.
+fn in_the_bedroom(house: &Structure) -> Result<(u16, u64), String> {
+    let hall = house.cell("hall").ok_or("a hall")?.serial;
+    let bedroom = house.cell("bedroom").ok_or("a bedroom")?.serial;
+    let mut smoke = BTreeMap::from([(hall, SMOKE)]);
+    for _ in 0..STEPS {
+        house.spread_gas(&mut smoke);
+    }
+    let sound = house.sound_between(Some(hall), Some(bedroom));
+    Ok((sound, smoke.get(&bedroom).copied().unwrap_or_default()))
+}
+
+#[tokio::test]
+async fn sound_and_smoke_reach_the_bedroom_by_the_door_and_by_the_hole() -> Result<(), String> {
+    let (dir, path) = temp_db("structures")?;
+    let mut shard = shard(Some(path))?;
+    let cottage = raise(&mut shard)?;
+    shard.step_default_tick().await;
+
+    let house = read(&shard, cottage)?;
+    let door = house.portal("bedroom_door").ok_or("a door")?;
+    let (door, partition) = (door.serial, door.wall);
+    let shut = WallPortalState::Closed;
+    if door_state(&house)? != shut {
+        set(&mut shard, door, shut)?;
+    }
+    let closed = in_the_bedroom(&read(&shard, cottage)?)?;
+    set(&mut shard, door, WallPortalState::Open)?;
+    let open = in_the_bedroom(&read(&shard, cottage)?)?;
+    set(&mut shard, door, shut)?;
+    assert_eq!(in_the_bedroom(&read(&shard, cottage)?)?, closed);
+
+    // A shut door leaves a fifth of the sound and lets little smoke by; an open one, all of the
+    // sound and fourteen times the smoke.
+    assert_eq!(closed, (200, 14_499));
+    assert_eq!(open, (1_000, 203_170));
+
+    // Blow by blow, the partition holds until it does not.
+    let wall = house.walls.iter().find(|it| it.serial == partition);
+    let hp = wall.ok_or("a partition")?.wall.hp;
+    let strike = |damage| GameCommand::StrikeWall {
+        wall: partition,
+        damage,
+    };
+    let struck = shard.apply_command(strike(hp - 1));
+    assert_eq!(struck, Ok(None));
+    assert_eq!(in_the_bedroom(&read(&shard, cottage)?)?, closed, "cracked");
+    let breach = shard.apply_command(strike(1));
+    let breach = breach.map_err(|err| format!("{err:?}"))?;
+    let house = read(&shard, cottage)?;
+    let hole = house.portals.iter().find(|it| Some(it.serial) == breach);
+    let hole = hole.ok_or("a breach")?;
+    assert_eq!(hole.portal.kind, WallPortalKind::Breach);
+    assert_eq!((hole.wall, hole.cells.len()), (partition, 2));
+    assert_eq!(door_state(&house)?, shut, "the door is still shut");
+    let breached = in_the_bedroom(&house)?;
+    assert_eq!(breached, (1_000, 249_429), "wider than the door");
+
+    // The next tick settles the air: both rooms are still indoors.
+    assert!(house.cells.iter().any(|it| it.dirty));
+    shard.step_default_tick().await;
+    let house = read(&shard, cottage)?;
+    let indoor = |it: &StructureCell| !it.dirty && it.cell.enclosure == Enclosure::Indoor;
+    assert!(house.cells.iter().all(indoor));
+
+    // A hole in an outer wall lets the weather into the bedroom, and by the partition the hall.
+    let bedroom = house.cell("bedroom").ok_or("a bedroom")?.serial;
+    let outer = house.walls.iter().find(|it| it.cells == [bedroom]);
+    let command = GameCommand::StrikeWall {
+        wall: outer.ok_or("an outer wall")?.serial,
+        damage: u32::MAX,
+    };
+    assert!(shard.apply_command(command).is_ok_and(|it| it.is_some()));
+    shard.step_default_tick().await;
+    let house = read(&shard, cottage)?;
+    let open = |it: &StructureCell| !it.dirty && it.cell.enclosure == Enclosure::SemiOpen;
+    assert!(house.cells.iter().all(open), "{:?}", house.cells);
+
+    // The op-log alone tells the same story, with no blueprint at hand.
+    shard.step_default_tick().await;
+    let commands = floor1::replays(&shard.state)?;
+    assert!(commands >= 8, "{commands}");
+    drop(shard);
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+fn door_state(house: &Structure) -> Result<WallPortalState, String> {
+    let door = house.portal("bedroom_door").ok_or("a door")?;
+    Ok(door.portal.state)
+}
+
+#[tokio::test]
+async fn the_shard_raises_what_the_compiler_worked_out() -> Result<(), String> {
+    let mut shard = shard(None)?;
+    let serial = raise(&mut shard)?;
+    let house = read(&shard, serial)?;
+    let bytes = cottage()?;
+    let built = snapshot::decode(&bytes).map_err(|err| err.to_string())?;
+    assert_eq!(house.blueprint, built.id);
+    assert_eq!(
+        house.root.blueprint_hash,
+        snapshot::hash(&bytes).map_err(|err| err.to_string())?
+    );
+    assert_eq!(house.cells.len(), built.cells.len());
+    assert_eq!(house.walls.len(), built.walls.len());
+    assert_eq!(house.portals.len(), built.portals.len());
+    let far = [i32::from(AT.x) * 4, i32::from(AT.y) * 4];
+    for cell in &built.cells {
+        let raised = house.cell(&cell.id).ok_or("a cell")?;
+        let min_q = [cell.min_q[0] + far[0], cell.min_q[1] + far[1]];
+        assert_eq!(raised.cell.min_q, min_q, "{}", cell.id);
+        assert_eq!(raised.cell.volume_dm3, cell.volume_dm3);
+    }
+
+    // Nothing changes while no wall does, and there is no room for a second one there.
+    let before = shard.world().snapshot();
+    let again = raise_building(&bytes, Facet::Trammel, AT, 2).map_err(|err| err.to_string())?;
+    assert!(shard.apply_command(again).is_ok(), "back to back");
+    assert_ne!(shard.world().snapshot(), before);
+    assert!(raise(&mut shard).is_err());
+
+    let mut damaged = bytes;
+    damaged[20] ^= 1;
+    assert!(raise_building(&damaged, Facet::Trammel, AT, 0).is_err());
+    Ok(())
+}

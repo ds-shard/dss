@@ -3,14 +3,15 @@
 
 use super::*;
 use crate::components::{
-    AbsorbedEssence, ConnectedVia, CycleEntry, Downed, Epitaph, EssenceDrop, EssenceProps,
-    ExecuteCooldown, ExplorerProgress, FirstKill, FloorRule, FragmentStone, InnRest,
-    LabyrinthCycle, MagicStone, MiasmaProtection, NarrowPassage, Opening, Permadead, PortalGate,
-    Space, SpeciesKills,
+    AbsorbedEssence, AirtightDirty, BlueprintKey, BoundarySegment, BoundedBy, ConnectedVia,
+    Connects, CycleEntry, Downed, Epitaph, EssenceDrop, EssenceProps, ExecuteCooldown,
+    ExplorerProgress, FirstKill, FloorRule, FragmentStone, HostedIn, InnRest, LabyrinthCycle,
+    MagicStone, MiasmaProtection, NarrowPassage, Opening, PartOfStructure, Permadead, PortalGate,
+    Space, SpaceCell, SpeciesKills, StructureRoot, WallPortal,
 };
 use crate::tales::{About, Against, Holding, Tale};
 
-pub(super) const TAG_RELATIONS: [RelationKind; 21] = [
+pub(super) const TAG_RELATIONS: [RelationKind; 25] = [
     RelationKind::InFacet,
     RelationKind::ContainedIn,
     RelationKind::EquippedBy,
@@ -32,6 +33,10 @@ pub(super) const TAG_RELATIONS: [RelationKind; 21] = [
     RelationKind::ConnectedVia,
     RelationKind::About,
     RelationKind::Against,
+    RelationKind::PartOfStructure,
+    RelationKind::BoundedBy,
+    RelationKind::HostedIn,
+    RelationKind::Connects,
 ];
 
 impl EcsrWorld {
@@ -483,6 +488,10 @@ pub(super) fn relation_target(
         RelationKind::About => view.target(About::id(), index),
         RelationKind::Against => view.target(Against::id(), index),
         RelationKind::Holds => view.target(Holding::id(), index),
+        RelationKind::PartOfStructure => view.target(PartOfStructure::id(), index),
+        RelationKind::BoundedBy => view.target(BoundedBy::id(), index),
+        RelationKind::HostedIn => view.target(HostedIn::id(), index),
+        RelationKind::Connects => view.target(Connects::id(), index),
     }
 }
 
@@ -516,6 +525,10 @@ pub(super) fn has_relation(view: EntityView<'_>, kind: RelationKind, target: Ent
         RelationKind::About => view.has((About::id(), target)),
         RelationKind::Against => view.has((Against::id(), target)),
         RelationKind::Holds => view.has((Holding::id(), target)),
+        RelationKind::PartOfStructure => view.has((PartOfStructure::id(), target)),
+        RelationKind::BoundedBy => view.has((BoundedBy::id(), target)),
+        RelationKind::HostedIn => view.has((HostedIn::id(), target)),
+        RelationKind::Connects => view.has((Connects::id(), target)),
     }
 }
 
@@ -549,6 +562,10 @@ pub(super) fn remove_relation(view: EntityView<'_>, kind: RelationKind, target: 
         RelationKind::About => view.remove((About::id(), target)),
         RelationKind::Against => view.remove((Against::id(), target)),
         RelationKind::Holds => view.remove((Holding::id(), target)),
+        RelationKind::PartOfStructure => view.remove((PartOfStructure::id(), target)),
+        RelationKind::BoundedBy => view.remove((BoundedBy::id(), target)),
+        RelationKind::HostedIn => view.remove((HostedIn::id(), target)),
+        RelationKind::Connects => view.remove((Connects::id(), target)),
     };
 }
 
@@ -632,6 +649,12 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
         ComponentKind::Space => remove_owned!(Space),
         ComponentKind::Opening => remove_owned!(Opening),
         ComponentKind::Tale => remove_owned!(Tale),
+        ComponentKind::StructureRoot => remove_owned!(StructureRoot),
+        ComponentKind::BlueprintKey => remove_owned!(BlueprintKey),
+        ComponentKind::SpaceCell => remove_owned!(SpaceCell),
+        ComponentKind::BoundarySegment => remove_owned!(BoundarySegment),
+        ComponentKind::WallPortal => remove_owned!(WallPortal),
+        ComponentKind::AirtightDirty => remove_owned!(AirtightDirty),
     }
 }
 
@@ -734,6 +757,18 @@ pub(super) fn add_relation_with_data(
         }
         (RelationKind::ConnectedVia, _) => {
             view.add((ConnectedVia::id(), target));
+        }
+        (RelationKind::PartOfStructure, _) => {
+            view.add((PartOfStructure::id(), target));
+        }
+        (RelationKind::BoundedBy, _) => {
+            view.add((BoundedBy::id(), target));
+        }
+        (RelationKind::HostedIn, _) => {
+            view.add((HostedIn::id(), target));
+        }
+        (RelationKind::Connects, _) => {
+            view.add((Connects::id(), target));
         }
         (RelationKind::About, _) => {
             view.add((About::id(), target));

@@ -444,6 +444,26 @@ pub(crate) fn execute(
             .set_floor_plan(*facet, plan)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::RaiseStructure {
+            facet,
+            origin,
+            rotation,
+            plan,
+        } => world
+            .raise_structure(*facet, *origin, *rotation, plan)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SetWallPortal { portal, state } => world
+            .set_wall_portal(*portal, *state)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::StrikeWall { wall, damage } => world
+            .strike_wall(*wall, *damage)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SettleAir => world
+            .settle_air()
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::Tell {
             teller,
             hearers,

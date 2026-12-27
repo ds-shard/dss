@@ -133,6 +133,10 @@ pub(crate) enum CommandKind {
     SetDoor = 356,
     Tell = 360,
     SetRuleKey = 370,
+    RaiseStructure = 380,
+    SetWallPortal = 381,
+    StrikeWall = 382,
+    SettleAir = 383,
 }
 
 impl CommandKind {
@@ -262,6 +266,10 @@ impl CommandKind {
             GameCommand::SetDoor { .. } => Self::SetDoor,
             GameCommand::Tell { .. } => Self::Tell,
             GameCommand::SetRuleKey { .. } => Self::SetRuleKey,
+            GameCommand::RaiseStructure { .. } => Self::RaiseStructure,
+            GameCommand::SetWallPortal { .. } => Self::SetWallPortal,
+            GameCommand::StrikeWall { .. } => Self::StrikeWall,
+            GameCommand::SettleAir => Self::SettleAir,
             GameCommand::PerformAction { .. } => Self::PerformAction,
         }
     }
@@ -395,6 +403,10 @@ impl CommandKind {
             356 => Self::SetDoor,
             360 => Self::Tell,
             370 => Self::SetRuleKey,
+            380 => Self::RaiseStructure,
+            381 => Self::SetWallPortal,
+            382 => Self::StrikeWall,
+            383 => Self::SettleAir,
             _ => return None,
         })
     }

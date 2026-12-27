@@ -1013,6 +1013,10 @@ pub(super) fn decode_command(
         | CommandKind::SetDoor
         | CommandKind::SetFloorPlan => body_scale::decode(kind, payload, context)?,
         CommandKind::SetRuleKey => rule_keys::decode(kind, payload, context)?,
+        CommandKind::RaiseStructure
+        | CommandKind::SetWallPortal
+        | CommandKind::StrikeWall
+        | CommandKind::SettleAir => structures::decode(kind, payload, context)?,
         CommandKind::Tell => tales::decode(kind, payload, context)?,
         CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })
