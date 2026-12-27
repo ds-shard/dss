@@ -917,6 +917,12 @@ No file cites it.
 
 - [`xtask/src/main.rs`](../../../xtask/src/main.rs)
 
+## RFC-0055
+
+[Os Dados do Mundo Fora do Binário (pt-BR)](../../rfcs/0055-world-data-out-of-the-binary.md)
+
+No file cites it.
+
 ## RFC-0056
 
 [A Documentação que se Escreve: Código e Jogo (pt-BR)](../../rfcs/0056-documentation-that-writes-itself.md)
