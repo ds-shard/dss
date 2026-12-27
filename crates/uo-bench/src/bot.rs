@@ -63,6 +63,11 @@ pub enum BotEvent {
         /// The bot.
         index: u32,
     },
+    /// The bot, sent down to hunt, stands on the first floor.
+    Down {
+        /// The bot.
+        index: u32,
+    },
     /// The bot stopped early.
     Failed {
         /// The bot.
@@ -677,7 +682,11 @@ impl Bot {
                     if let Some(ServerPacket::LiveMap(LiveMap::AskHashes { facet, block })) = pkt {
                         self.tell_hashes(facet, block).await?;
                     }
+                    let above = !self.is_hunting();
                     self.on_packet(id, pkt);
+                    if above && self.is_hunting() {
+                        let _ = events.send(BotEvent::Down { index: self.index });
+                    }
                     // Its way home led over an open portal: it is part of the crowd already.
                     if travel.is_some() && self.facet != PLAZA_FACET {
                         self.reach_home(events);
