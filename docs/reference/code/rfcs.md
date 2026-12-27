@@ -808,10 +808,14 @@ No file cites it.
 
 - [`crates/uo-data/src/dungeon/interiors.rs`](../../../crates/uo-data/src/dungeon/interiors.rs)
 - [`crates/uo-data/src/dungeon/open.rs`](../../../crates/uo-data/src/dungeon/open.rs)
+- [`crates/uo-ecsr/src/command.rs`](../../../crates/uo-ecsr/src/command.rs)
+- [`crates/uo-ecsr/src/components.rs`](../../../crates/uo-ecsr/src/components.rs)
+- [`crates/uo-ecsr/src/world/labyrinth.rs`](../../../crates/uo-ecsr/src/world/labyrinth.rs)
 - [`crates/uo-server/src/export.rs`](../../../crates/uo-server/src/export.rs)
 - [`crates/uo-world/src/catalog.rs`](../../../crates/uo-world/src/catalog.rs)
 - [`crates/uo-world/src/cavern.rs`](../../../crates/uo-world/src/cavern.rs)
 - [`crates/uo-world/src/floor2.rs`](../../../crates/uo-world/src/floor2.rs)
+- [`crates/uo-world/src/portals.rs`](../../../crates/uo-world/src/portals.rs)
 - [`crates/uo-world/src/tooltips.rs`](../../../crates/uo-world/src/tooltips.rs)
 - [`crates/uo-world/src/wilds.rs`](../../../crates/uo-world/src/wilds.rs)
 
