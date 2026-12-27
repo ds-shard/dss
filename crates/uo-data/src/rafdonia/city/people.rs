@@ -8,6 +8,7 @@ use super::building::{HALL, Raised};
 use super::canvas::{Area, Canvas, Dice, STOREY, Side, Tile, moved};
 use super::layout::Plan;
 use super::manifest::CityManifest;
+use super::plan::{BuildingPlan, Room, RoomUse};
 
 const SALT_PEOPLE: u64 = 0x5BE0_CD19_137E_2179;
 /// Most tiles to stand on that a room or a square lists.
@@ -101,6 +102,20 @@ pub(super) fn indoors(canvas: &Canvas, raised: &Raised, dice: &mut Dice) -> Vec<
     let hall = Canvas::room_of(raised.number, HALL);
     let own = raised.design.lot.tiles();
     stands(canvas, own.filter(|&tile| canvas.room(tile) == hall), dice)
+}
+
+/// A tile to stand on in each other room of its ground floor that has one, by what the room is for.
+pub(super) fn nooks(canvas: &Canvas, raised: &Raised, plan: &BuildingPlan) -> Vec<(RoomUse, Tile)> {
+    let rooms = plan.rooms.iter().filter(|room| u32::from(room.id) != HALL);
+    let nook = |room: &Room| {
+        let number = Canvas::room_of(raised.number, u32::from(room.id));
+        let mut own = raised.design.lot.tiles();
+        let free = |tile: &Tile| {
+            canvas.room(*tile) == number && canvas.is_walkable(*tile) && !canvas.is_kept(*tile)
+        };
+        Some((room.usage, own.find(free)?))
+    };
+    rooms.filter_map(nook).collect()
 }
 
 /// The same of an open place.

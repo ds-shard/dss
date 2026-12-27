@@ -163,7 +163,12 @@ Pedido da dona do shard: lojas, casas, prédios públicos, praças, jardins e de
   * Numa área guardada isso é crime (RFC-0027 §3): quem vê fica sabendo, e pode chamar os guardas.
   * O que se guarda é a peça gasta ou o entulho, que são itens. Quem religa o shard, ou relê o registro, tira da terra as paredes onde eles estão.
   * Só vale com `live_map`, porque sem ele o cliente seguiria vendo a parede inteira. Fogo só pega numa parede de madeira que já levou um golpe. A muralha, os fortes e os telhados não quebram.
-* **Limites desta versão.** As portas não têm chave. Quem mora na cidade não conversa sobre a própria casa. A cidade não muda de um ciclo para outro, só com a semente ou com o manifesto.
+* **Quem mora na cidade conhece a planta (`bearings.rs`).** São regras sobre a planta, a camada 1 da RFC-0018, e nenhum modelo é consultado.
+  * "Onde está Fulano?" responde com o cômodo: "está em casa, na sala, ao norte daqui".
+  * "Onde fica a padaria?" responde com a mais perto: o nome, o lado e a distância em passos. Também vale o nome do prédio, ou o nome completo de quem mora numa casa.
+  * Quem mora numa casa com cozinha cozinha nela por volta do meio-dia, e com escritório lê nele à tarde.
+  * Quem entra num cômodo particular (quarto, escritório, depósito, oficina) com o dono em casa, acordado e a até 10 tiles ouve que ali só entra quem é de casa, e de novo 15 segundos depois. Não é crime. Estalagem e casa de banhos não têm cômodo particular.
+* **Limites desta versão.** As portas não têm chave. Quem mora na cidade não reage a um buraco na parede. A cidade não muda de um ciclo para outro, só com a semente ou com o manifesto.
 * **Um mundo salvo antes** continua valendo: quem ficou dentro de uma parede volta para a praça (`find_ground`).
 
 ### 5. O atlas (2026-12-26)

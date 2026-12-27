@@ -701,6 +701,7 @@ No file cites it.
 - [`crates/uo-ecsr/src/world/queries.rs`](../../../crates/uo-ecsr/src/world/queries.rs)
 - [`crates/uo-types/src/body_size.rs`](../../../crates/uo-types/src/body_size.rs)
 - [`crates/uo-world/src/atlas.rs`](../../../crates/uo-world/src/atlas.rs)
+- [`crates/uo-world/src/bearings.rs`](../../../crates/uo-world/src/bearings.rs)
 - [`crates/uo-world/src/breaches.rs`](../../../crates/uo-world/src/breaches.rs)
 - [`crates/uo-world/src/cavern.rs`](../../../crates/uo-world/src/cavern.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)

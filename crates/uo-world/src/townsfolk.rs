@@ -11,7 +11,7 @@
 //! at the nearest tavern in the evening (`routines.rs`). Whoever keeps a shop sleeps over it.
 
 use uo_data::RafdoniaTerrain;
-use uo_data::rafdonia::{Building, BuildingKind, Fixture, STOREY};
+use uo_data::rafdonia::{Building, BuildingKind, Fixture, RoomUse, STOREY};
 use uo_ecsr::{FIXED_WEIGHT, RuleKey};
 use uo_types::{Facet, Point3D};
 
@@ -244,6 +244,19 @@ fn day_of(
         shifts.push(shift(Activity::Sleep, (22, 5), 0, at, z));
     }
     if resident {
+        let nook = |usage| {
+            building
+                .nooks
+                .iter()
+                .find(|it| it.0 == usage)
+                .map(|it| it.1)
+        };
+        if let Some(at) = nook(RoomUse::Kitchen) {
+            shifts.push(shift(Activity::Cook, (11, 13), 12, at, 0));
+        }
+        if let Some(at) = nook(RoomUse::Study) {
+            shifts.push(shift(Activity::Read, (15, 17), 14, at, 0));
+        }
         let near = |bounds: (u16, u16, u16, u16)| {
             let (x, y) = building.door;
             let (west, north, east, south) = bounds;

@@ -66,6 +66,10 @@ pub enum Activity {
     Eat,
     /// Seeing to something at the shops.
     Errand,
+    /// In its own kitchen.
+    Cook,
+    /// In its own study.
+    Read,
     /// Out for a walk, or on its own doorstep.
     Stroll,
     /// Sitting with the others at the inn, where tales go round.
@@ -82,6 +86,8 @@ impl Activity {
             Self::Home => "Vou para casa.",
             Self::Eat => "Hora de comer. Quem precisar de mim me acha na estalagem.",
             Self::Errand => "Vou ali nas lojas e já volto.",
+            Self::Cook => "Vou ver a panela.",
+            Self::Read => "Vou ler um pouco.",
             Self::Stroll => "Vou tomar um ar.",
             Self::Company => "Por hoje chega. Quem precisar de mim me acha na estalagem.",
             Self::Sleep => "Boa noite, vou dormir. Se for preciso, me acorde.",
@@ -95,6 +101,8 @@ impl Activity {
             Self::Home => "está em casa",
             Self::Eat | Self::Company => "está na estalagem",
             Self::Errand => "foi às lojas",
+            Self::Cook => "está fazendo comida",
+            Self::Read => "está lendo",
             Self::Stroll => "saiu para tomar um ar",
             Self::Sleep => "foi dormir",
         }
@@ -218,7 +226,7 @@ fn is_rush(since: u64, lasts: u64) -> bool {
 }
 
 /// Which way `to` lies from `from`, as one says it.
-fn way(from: Point3D, to: Point3D) -> &'static str {
+pub(crate) fn way(from: Point3D, to: Point3D) -> &'static str {
     let (dx, dy) = (
         i32::from(to.x) - i32::from(from.x),
         i32::from(to.y) - i32::from(from.y),
@@ -389,11 +397,17 @@ impl ShardState {
     }
 
     /// `teller` says aloud where whoever `text` names is, by its first name or by what it does
-    /// ([`Routine::called`]). It says nothing when `text` names nobody of the town.
+    /// ([`Routine::called`]), or where the building is that it names (`bearings.rs`). It says
+    /// nothing when `text` names nobody and nothing of the town.
     pub(crate) async fn tell_where(&mut self, teller: Serial, text: &str) {
         let Ok(me) = self.world.mobile_snapshot(teller) else {
             return;
         };
+        let here = (me.facet, me.pos);
+        if let Some(line) = self.way_to_named(here, text) {
+            self.say_aloud(teller, &line).await;
+            return;
+        }
         // Many of the city go by one name: it means those of the plaza, or else whoever is nearest.
         let mut townsfolk = npcs::at_their_posts(&self.world, &self.config.npcs);
         let days = Routine::by_post(&self.config.routines, &self.config.npcs);
@@ -406,7 +420,8 @@ impl ShardState {
         });
         let line = townsfolk
             .into_iter()
-            .find_map(|(npc, post)| self.whereabouts(&me, (npc, post), whose(post), text));
+            .find_map(|(npc, post)| self.whereabouts(&me, (npc, post), whose(post), text))
+            .or_else(|| self.way_to_a(here, text));
         if let Some(line) = line {
             self.say_aloud(teller, &line).await;
         }
@@ -437,8 +452,10 @@ impl ShardState {
         let doing = self.routines.doing.get(&npc);
         let keeps = routine.map_or(Activity::Work, |routine| routine.keeps);
         let doing = doing.map_or(keeps, |doing| doing.activity);
+        let room = self.room_of(rule.facet, at);
+        let room = room.map_or_else(String::new, |room| format!("{}, ", room.told()));
         Some(format!(
-            "{name} {}, {}.",
+            "{name} {}, {room}{}.",
             doing.whereabouts(),
             way(from.pos, at)
         ))

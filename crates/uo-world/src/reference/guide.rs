@@ -299,6 +299,8 @@ const fn activity_name(activity: Activity) -> Option<&'static str> {
         Activity::Work | Activity::Home => None,
         Activity::Eat => Some("Come na estalagem"),
         Activity::Errand => Some("Vai às lojas"),
+        Activity::Cook => Some("Cozinha"),
+        Activity::Read => Some("Lê"),
         Activity::Stroll => Some("Toma um ar"),
         Activity::Company => Some("Descansa na estalagem"),
         Activity::Sleep => Some("Dorme"),

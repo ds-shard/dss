@@ -17,6 +17,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`armor.rs`](../../../crates/uo-world/src/armor.rs) | Armor ([RFC-0023](../../rfcs/0023-combat-and-death.md) §7): how much of a blow the pieces a mobile wears take away. |
 | [`atlas.rs`](../../../crates/uo-world/src/atlas.rs) | The atlas: the shard's land as pictures and one page that shows them, with every shop, public building, square and chamber on it ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §5). |
 | [`bank.rs`](../../../crates/uo-world/src/bank.rs) | Bank boxes ([RFC-0025](../../rfcs/0025-gold-stacks-weight-bank.md) §3): a container a player wears on the bank layer, which it can reach only while a banker it spoke to is near. |
+| [`bearings.rs`](../../../crates/uo-world/src/bearings.rs) | What the people of the city know of its plan ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): which room somebody stands in, where the nearest bakery is, and whose bedroom a stranger just walked into. |
 | [`bestiary.rs`](../../../crates/uo-world/src/bestiary.rs) | What a player asks the shard about its explorer ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.1, §6.3), by typing a word after a `[`: `[progresso`, `[bestiario`, `[epitafios`, `[boatos` (`hearsay.rs`) and `[labirinto` (`guide.rs`). Only the one who asks sees the question and the answer: a window on a client that draws them (`windows.rs`, `sheets.rs`), system messages on any other, or when there is nothing to show. |
 | [`blacksmithy.rs`](../../../crates/uo-world/src/blacksmithy.rs) | Blacksmithy (basic parity front 15, [RFC-0028](../../rfcs/0028-gathering-and-crafting.md) §5): the smith's tools, the anvil and the forge it must stand by, and what it makes of iron ingots. |
 | [`bodies.rs`](../../../crates/uo-world/src/bodies.rs) | What a body looks and sounds like in a fight ([RFC-0023](../../rfcs/0023-combat-and-death.md) §5): which animation group it uses, which action plays a swing or a blow taken, and its sounds. |
@@ -185,6 +186,14 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `ODDS` | `10_000` | Rolls are counted out of this many. |
+
+### `bearings.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `LOOK_TICKS` | `20` | Ticks between two looks at who stands where it should not: a second. |
+| `NOTICES` | `10` | How near somebody notices who comes into a private room of theirs, in tiles. |
+| `PATIENCE` | `300` | Ticks a stranger is given to leave before it is told again. |
 
 ### `blacksmithy.rs`
 

@@ -14,6 +14,7 @@ mod appearance;
 mod armor;
 mod atlas;
 mod bank;
+mod bearings;
 mod bestiary;
 mod blacksmithy;
 mod bodies;

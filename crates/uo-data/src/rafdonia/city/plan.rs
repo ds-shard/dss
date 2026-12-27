@@ -38,7 +38,8 @@ pub enum RoomUse {
 
 impl RoomUse {
     /// Whether one goes in only by leave.
-    const fn is_private(self) -> bool {
+    #[must_use]
+    pub const fn is_private(self) -> bool {
         !matches!(self, Self::Hall | Self::Shop | Self::Kitchen)
     }
 }

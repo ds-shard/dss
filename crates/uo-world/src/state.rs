@@ -16,6 +16,7 @@ use uo_net::{NetCommand, NetEvent, SessionId};
 use uo_types::{Capabilities, ClientVersion, MoveSequence, Serial};
 
 use crate::accounts::{PasswordCheck, PasswordDigest};
+use crate::bearings::Intrusions;
 use crate::breaches::Breaches;
 use crate::config::ShardConfig;
 use crate::creatures::{Wander, is_awake, places_of};
@@ -296,6 +297,8 @@ pub(crate) struct ShardState {
     pub(crate) open_doors: Option<BTreeMap<Serial, u64>>,
     /// The walls of the city that were struck (`breaches.rs`); `None` until they are looked for.
     pub(crate) breaches: Option<Breaches>,
+    /// Strangers who were told to leave a private room (`bearings.rs`).
+    pub(crate) intrusions: Intrusions,
     /// The tick at which the shard next fills the tester's box.
     pub(crate) next_tester_box_check: u64,
     /// The tick at which the shard next looks at every player's light (RFC-0024 §2).
@@ -446,6 +449,7 @@ impl ShardState {
             next_item_check: 0,
             open_doors: None,
             breaches: None,
+            intrusions: Intrusions::default(),
             next_tester_box_check: 0,
             next_light_check: 0,
             next_weather_check: 0,

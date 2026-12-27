@@ -59,6 +59,8 @@ pub struct Building {
     pub bedside: Option<(u8, (u16, u16))>,
     /// Tiles of its ground floor, in the room one walks into, where one stands in nobody's way.
     pub stands: Vec<(u16, u16)>,
+    /// One in each of the other rooms of its ground floor, by what the room is for.
+    pub nooks: Vec<(RoomUse, (u16, u16))>,
     /// The district it stands in.
     pub district: u8,
     /// Whether it was drawn by hand in `city.toml`.
@@ -389,6 +391,8 @@ impl City {
                     let lived_in = public || dice.chance(self.manifest.residents);
                     let bedside = people::bedside(laid, &beds, raised);
                     let stands = people::indoors(canvas, raised, &mut dice);
+                    let plan = plan::of(canvas, raised_here, raised, |tile| self.facet(tile));
+                    let nooks = people::nooks(canvas, raised, &plan).into_iter();
                     let lot = design.lot;
                     // The walls of the north and west sides stand one tile out.
                     let walls = Area::new(lot.west - 1, lot.north - 1, lot.east, lot.south);
@@ -399,6 +403,9 @@ impl City {
                         lived_in,
                         bedside: bedside.map(|(storey, tile)| (storey, self.facet(tile))),
                         stands: stands.into_iter().map(|tile| self.facet(tile)).collect(),
+                        nooks: nooks
+                            .map(|(usage, tile)| (usage, self.facet(tile)))
+                            .collect(),
                         district: id,
                         drawn: design.drawn.is_some(),
                         bounds: self.bounds(walls),
@@ -411,7 +418,7 @@ impl City {
                             .iter()
                             .map(|&(fixture, tile)| (fixture, self.facet(tile)))
                             .collect(),
-                        plan: plan::of(canvas, raised_here, raised, |tile| self.facet(tile)),
+                        plan,
                         above: above
                             .iter()
                             .take(raised.stairs.len())
