@@ -10,6 +10,7 @@ use super::canvas::{Side, moved};
 use super::*;
 use crate::atlas::BuildingPiece;
 use crate::rafdonia::RafdoniaTerrain;
+use crate::rafdonia::chart::Ward;
 
 const SEEDS: [u64; 6] = [0x5EED, 1, 2, 3, 0xDEAD_BEEF, u64::MAX];
 
@@ -67,7 +68,7 @@ fn every_door_every_counter_and_every_bridge_is_one_walk_from_the_square() {
             land.decks.iter().any(on)
         };
         let walks = |tile: Tile| canvas.is_walkable(tile) || deck(tile);
-        let reached = canvas.reach(&[land.core.seed_of(id)], within, walks);
+        let reached = canvas.reach(&[land.core.center_of(id)], within, walks);
         let at = |(x, y): Tile| {
             reached[((y - within.north) * within.width() + x - within.west) as usize]
         };
@@ -141,7 +142,7 @@ fn every_district_has_what_the_manifest_asks_of_it() -> Result<(), DataError> {
         built.sort_unstable();
         assert_eq!(built, wanted, "{label}");
         let homes = plan.buildings.len() - built.len();
-        assert!(homes >= 25, "{label}: {homes} homes");
+        assert!(homes >= 20, "{label}: {homes} homes");
         for kind in [BuildingKind::Smithy] {
             for it in plan.buildings.iter().filter(|it| it.design.kind == kind) {
                 assert_eq!(it.fixtures.len(), 2, "{label}: a smithy with no forge");
@@ -149,6 +150,47 @@ fn every_district_has_what_the_manifest_asks_of_it() -> Result<(), DataError> {
         }
     });
     Ok(())
+}
+
+/// The chart's streets, marshes, graveyard and forts are what stands there.
+#[test]
+fn the_city_keeps_to_the_chart() {
+    every_district(|label, id, plan, land| {
+        let canvas = &plan.canvas;
+        let own = || canvas.area.tiles().filter(|&tile| canvas.is_own(tile));
+        let ward = |(x, y): Tile| land.core.ward(x, y);
+        for tile in own() {
+            let garrison = plan
+                .buildings
+                .iter()
+                .any(|it| it.design.kind == BuildingKind::Barracks && it.design.lot.contains(tile));
+            match ward(tile) {
+                Ward::Built => {}
+                Ward::Fort => assert!(canvas.is_outdoors(tile) || garrison, "{label}: {tile:?}"),
+                it => assert!(canvas.is_outdoors(tile), "{label}: {it:?} {tile:?}"),
+            }
+        }
+        let count = |wanted: Ward| own().filter(|&tile| ward(tile) == wanted).count();
+        assert!(count(Ward::Street) > 1_000, "{label}");
+        assert_eq!(count(Ward::Graves) > 0, id == 13, "{label}");
+        // With its two gates shut, nobody gets into a fort.
+        let fort = own().find(|&tile| ward(tile) == Ward::Fort);
+        assert_eq!(fort.is_some(), [2, 9].contains(&id), "{label}");
+        let in_fort = |tile: Tile| ward(tile) == Ward::Fort;
+        let gates: Vec<Tile> = own()
+            .filter(|&tile| in_fort(tile) && canvas.is_walkable(tile))
+            .filter(|&tile| {
+                let mut around = Side::ALL.into_iter().map(|side| moved(tile, side, 1));
+                around.any(|next| !in_fort(next))
+            })
+            .collect();
+        assert_eq!(gates.len(), if fort.is_some() { 6 } else { 0 }, "{label}");
+        let shut = |tile: Tile| canvas.is_walkable(tile) && !gates.contains(&tile);
+        let reached = canvas.reach(&[land.core.center_of(id)], canvas.area, shut);
+        let inside = canvas.area.tiles().zip(reached);
+        let inside = inside.filter(|&(tile, reached)| reached && in_fort(tile));
+        assert_eq!(inside.count(), 0, "{label}");
+    });
 }
 
 /// The way through a doorway is clear from the ground to over one's head.

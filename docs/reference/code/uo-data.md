@@ -37,15 +37,17 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 | [`physics.rs`](../../../crates/uo-data/src/physics.rs) | Movement physics: the Z a mobile lands on when it steps, and whether it fits there. |
 | [`procgen.rs`](../../../crates/uo-data/src/procgen.rs) | Reference procedural generator: seeded fractal value noise turned into UO land and statics. |
 | [`rafdonia/bridges.rs`](../../../crates/uo-data/src/rafdonia/bridges.rs) | Bridge planning: where each deck crosses the water, decided once when the generator is built. |
+| [`rafdonia/chart.rs`](../../../crates/uo-data/src/rafdonia/chart.rs) | `data/rafdonia/chart.toml`: the ground plan of the city, traced over the plan of Recife of 1906 ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4), and the grid it is worked out into. |
 | [`rafdonia/city/art.rs`](../../../crates/uo-data/src/rafdonia/city/art.rs) | The classic client art the city is built of: walls, roofs, floors and furniture, by what they are for. A wall piece stands on the south or the east edge of its tile, as the art is drawn, so the walls of a room's north and west sides stand on the tiles just outside it. |
 | [`rafdonia/city/building.rs`](../../../crates/uo-data/src/rafdonia/city/building.rs) | Buildings: what each kind is for, how its rooms are laid out and what stands in them. |
 | [`rafdonia/city/canvas.rs`](../../../crates/uo-data/src/rafdonia/city/canvas.rs) | What a district is drawn on: its ground, its rooms and what stands on every tile. |
 | [`rafdonia/city/layout.rs`](../../../crates/uo-data/src/rafdonia/city/layout.rs) | From a district's land to its streets, its blocks and the buildings on them ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4). |
 | [`rafdonia/city/manifest.rs`](../../../crates/uo-data/src/rafdonia/city/manifest.rs) | `data/rafdonia/city.toml`: what each district is for and what it is built of ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4). |
-| [`rafdonia/city/mod.rs`](../../../crates/uo-data/src/rafdonia/city/mod.rs) | The city inside the walls ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): streets, houses, shops, public buildings, squares and gardens, grown from the island's seed and `data/rafdonia/city.toml`. |
+| [`rafdonia/city/mod.rs`](../../../crates/uo-data/src/rafdonia/city/mod.rs) | The city inside the walls ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): streets, houses, shops, public buildings, squares and gardens, grown from the island's seed and `data/rafdonia/city.toml` on the ground plan of `data/rafdonia/chart.toml`. |
 | [`rafdonia/city/outdoors.rs`](../../../crates/uo-data/src/rafdonia/city/outdoors.rs) | What lies between the buildings: squares, gardens, markets, yards, allotments, graveyards and the furniture of the streets. |
+| [`rafdonia/city/parcels.rs`](../../../crates/uo-data/src/rafdonia/city/parcels.rs) | What the streets leave of a district's land: the parcels between them, and the blocks one can build on in each ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4). |
 | [`rafdonia/city/plan.rs`](../../../crates/uo-data/src/rafdonia/city/plan.rs) | The plan of a building ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): its rooms, the walls that bound them and what opens each wall. |
-| [`rafdonia/core.rs`](../../../crates/uo-data/src/rafdonia/core.rs) | The walled core: thirteen districts on islands cut by rivers and canals, after the silhouette of Recife (a flat city of rivers, canals and bridges). |
+| [`rafdonia/core.rs`](../../../crates/uo-data/src/rafdonia/core.rs) | The walled core: thirteen districts on islands cut by rivers and canals, after the plan of Recife of 1906 (a flat city of rivers, canals and bridges). |
 | [`rafdonia/mod.rs`](../../../crates/uo-data/src/rafdonia/mod.rs) | Rafdonia ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1): the island facet, generated block by block. |
 | [`rafdonia/palette.rs`](../../../crates/uo-data/src/rafdonia/palette.rs) | Tile ids Rafdonia is painted with: classic client art. The walk-relevant flags in the comments were checked against the 7.0.x `tiledata.mul` (`tests/real_assets.rs` checks them again whenever `UO_DATA_DIR` is set); the unit tests build a tiledata with the same flags. |
 | [`statics.rs`](../../../crates/uo-data/src/statics.rs) | Static blocks: the `staidx*.mul` / `statics*.mul` records of the items baked into the map. |
@@ -226,12 +228,17 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `DISTRICT_DECK` | `3` | Lanes of a deck between two districts. |
 | `GATE_DECK` | `5` | Lanes of a gate deck. |
-| `DISTRICT_SHIFT` | `60` | How far along the water a district bridge may move from the middle of its seeds. |
-| `GATE_SHIFT` | `400` | How far along the wall a gate may move from the middle of its side. |
-| `MAX_SPAN` | `48` | Longest stretch of water (and wall) one deck spans. |
+| `MAX_SHIFT` | `24` | How far a deck may move from its place on the chart. |
+| `MAX_SPAN` | `170` | Longest stretch of water (and wall) one deck spans: the rivers are wide. |
 | `GATE_APRON` | `3` | Tiles of wild ground a gate deck reaches out over before the wall. |
+
+### `rafdonia/chart.rs`
+
+| Number | Value |
+| --- | --- |
+| `DISTRICT_BITS` | `0x0F` |
+| `WARD_SHIFT` | `4` |
 
 ### `rafdonia/city/art.rs`
 
@@ -268,6 +275,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `FLOWERS` | `[0x0C83, 0x0C85, 0x0C86, 0x0C88, 0x0CC1]` |  |
 | `FERNS` | `[0x0C9F, 0x0CA0, 0x0CA1, 0x0CA2, 0x0CA3, 0x0CA4]` |  |
 | `LILY` | `0x0D09` |  |
+| `RUSHES` | `[0x0CB7, 0x0CB8]` | Cattails. |
 | `CYPRESS` | `&[0x0CFE]` |  |
 | `FRUIT_TREES` | `[ &[0x0D94, 0x0D95], &[0x0D98, 0x0D99], &[0x0D9C, 0x0D9D], &[0x0DA4, 0x0DA5], ]` |  |
 | `WOODEN_FENCE` | `[0x0863, 0x0864, 0x0865]` | A fence along a north or south side, along an east or west one, and its corner. |
@@ -302,10 +310,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `PROMENADE` | `4` | Width of the open band along the water. |
-| `STREETS` | `[6, 5, 4, 4, 3, 3]` | Streets by how late they are cut. |
 | `RING` | `6` | Width of the street round the square. |
-| `LEAST_BLOCK` | `11` | Least side of a block at the water's edge. |
+| `ESPLANADE` | `4` | Open ground round a fort. |
 | `SETBACK` | `3` | Rows of garden before a house set back from the street. |
 
 ### `rafdonia/city/mod.rs`
@@ -313,6 +319,17 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `BLOCK` | `8` | Block side of the core. |
+
+### `rafdonia/city/parcels.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `PROMENADE` | `4` | Width of the open band along the water. |
+| `STREETS` | `[4, 4, 3, 3]` | Streets that cut a parcel, by how late they are cut. |
+| `LEAST_BLOCK` | `9` | Least side of a block. |
+| `HALVINGS` | `3` | How many times a part is halved at most, to see whether shorter blocks cover more of it. |
+| `WORTH_HALVING` | `112` | Percentage more that two halves have to cover than the whole does. |
+| `PASSAGE` | `3` | Tiles between two blocks of the same part. |
 
 ### `rafdonia/core.rs`
 
@@ -322,12 +339,6 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `WALL_THICKNESS` | `2` | Thickness of the city wall on the outer edge of the core. |
 | `MOAT_WIDTH` | `12` | Width of the moat inside the wall. |
 | `INNER` | `WALL_THICKNESS + MOAT_WIDTH` | Districts start this far inside the core edge. |
-| `CANAL_HALF` | `2` | Half width of a canal between two districts of the same bank. |
-| `RIVER_HALF` | `6` | Half width of a river between two banks. |
-| `WARP` | `40` | Largest displacement of the domain warp that makes borders meander. |
-| `JITTER` | `24` | Largest seeded displacement of a district seed from its place in `LAYOUT`. |
-| `GABRIEL_MARGIN` | `40` | A bridge joins two districts only when no third seed comes this much closer to the middle of the two seeds than they are (so the two share a long stretch of water there). |
-| `MAX_BRIDGE_REACH` | `480` | Districts whose seeds are farther apart than this get no bridge of their own. |
 
 ### `rafdonia/mod.rs`
 
@@ -354,6 +365,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `RUIN_SECTOR` | `64` | Ruins are placed one per square of this many tiles at most. |
 | `RUIN_PERCENT` | `22` | Percentage of sectors that hold a ruin. |
 | `RUIN_STANDING` | `70` | Percentage of a ruin's outline still standing. |
+| `GATE_CLEARANCE` | `12` | Tiles round a gate's deck where nothing stands. |
 | `TREE_PERMILLE` | `100` | Trees per thousand forest tiles. |
 | `BOULDER_PERMILLE` | `60` | Boulders per thousand rocky tiles. |
 | `HERB_PERMILLE` | `15` | Herbs per thousand meadow tiles. |

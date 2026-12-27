@@ -36,7 +36,7 @@ O mundo abandona Felucca inteira (29 M de tiles) em favor de facetas compactas e
 
   * *Núcleo murado (Distritos 1–13, \~`1200×1200` tiles no centro da ilha):* traçado inspirado na silhueta do **Recife**: cidade plana cortada por rios e canais, com ilhas ligadas por pontes. A água separa os distritos e as pontes são passagens obrigatórias e pontos de disputa. Abriga as Praças Dimensionais, Guilda dos Exploradores, Casa de Câmbio, Torre dos Magos, Templos, Estalagens e ofícios.
 
-    > Construído pela [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4: `data/rafdonia/city.toml` diz para que serve cada distrito, e a semente traça as ruas, os prédios e os jardins.
+    > Construído pela [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4: `data/rafdonia/chart.toml` traz as águas, os distritos, as pontes e as ruas, decalcados da planta do Recife de 1906; `data/rafdonia/city.toml` diz para que serve cada distrito, e a semente ergue os prédios e os jardins.
 
   * *Anel silvestre/humanoide:* assentamentos menores de monstros humanoides, ruínas, recursos de coleta (mineração/lenha/ervas) e fauna domável (montarias e bestas de carga).
 

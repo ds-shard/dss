@@ -117,11 +117,17 @@ A linguagem declarativa de dungeons e sua síntese comportam-se como uma **funç
 
 ### 4. A cidade de Rafdonia (2026-12-26)
 
-Pedido da dona do shard: lojas, casas, prédios públicos, praças, jardins e detalhes, "não apenas grandes caixas e corredores ligando". Os distritos eram só calçamento; agora saem do mesmo processo dos andares: um manifesto que gente edita e uma síntese pura da semente.
+Pedido da dona do shard: lojas, casas, prédios públicos, praças, jardins e detalhes, "não apenas grandes caixas e corredores ligando". Os distritos eram só calçamento; agora saem do mesmo processo dos andares: arquivos que gente edita e uma síntese pura da semente.
 
+* **O traçado é `data/rafdonia/chart.toml`, igual em toda ilha.** A dona do shard pediu que Rafdonia saísse de mapas históricos do Recife. A base é a *Planta da Cidade do Recife* de 1906, levantada para o saneamento da cidade por Sir Douglas Fox e Sócios e H. Michell Whitley, em 1:10.000 ([Museu Universo Compesa, em historiadorecife.com](https://www.historiadorecife.com/mapas/1906.html)). O arquivo foi decalcado sobre ela, a uns 2,3 m por tile, com o norte para cima, e diz em tiles:
+  * o contorno de cada distrito, os canais e os viveiros (o que nenhum distrito cobre é água), as ruas, os alagados e o cemitério;
+  * as 34 pontes entre distritos e os quatro portões;
+  * os fortes do Brum e das Cinco Pontas, com um quartel dentro de cada um.
+
+  O distrito 1 é Santo Antônio, com a Praça Dimensional onde é a Praça da República. São José é o 2; o Recife antigo, o 3 e o 9; a Boa Vista, o 4 e o 5; os outros estão nos comentários do arquivo. O que não é do mapa: os canais entre distritos de uma mesma margem, abertos sobre ruas e valas porque cada distrito tem de ser uma ilha (RFC-0033 §1), o muro, o fosso e os portões. A semente não muda nada disso, só o que se constrói em cada quadra.
 * **O manifesto é `data/rafdonia/city.toml`.** Ele diz para que serve cada um dos treze distritos (nome, praça, prédios públicos, ofícios) e do que cada *caráter* de distrito é feito (lado das quadras, frente e fundo das casas, paredes, telhados, calçamento, peso dos usos). Nomes e números são provisórios.
 * **A síntese (`uo_data::rafdonia::city`) traça o distrito inteiro de uma vez** na primeira vez que alguém pede um bloco dele, e corta os blocos `8×8` do resultado:
-  1. A praça fica no coração do distrito. As ruas cortam o resto em quadras, mais estreitas quanto mais tarde são cortadas. Uma faixa de 4 tiles ao longo da água fica livre.
+  1. As ruas são as do traçado, tortas como lá. A praça fica no coração do distrito, e uma faixa de 4 tiles ao longo da água fica livre. Ruas menores, da semente, cortam o que sobra até o tamanho das quadras (`parcels.rs`). O que se constrói é reto e a rua não: onde quadras mais curtas cobrem melhor o terreno, elas recuam em degraus ao longo da rua.
   2. Os prédios públicos tomam as quadras mais próximas da praça; as lojas, as casas seguintes; o resto vira jardim, feira, pátio, horta, cemitério ou casarão, pelo peso do caráter.
   3. Cada prédio é uma planta de cômodos. Paredes, portas e janelas saem da fronteira entre um cômodo e outro; telhado e andar de cima, da altura; a mobília, do uso.
 * **A planta de cada prédio é um dado, não só um desenho (`plan.rs`).** `Building::plan` traz os cômodos, com o uso de cada um, as paredes de cada cômodo, com o que há do outro lado (outro cômodo, o vizinho, a rua) e o material, e os vãos de cada parede, com o que os preenche (nada ou uma janela). São as partes e as relações do IFC (§1); os vãos por onde se passa dão o grafo do IndoorGML (`BuildingPlan::doorways`). Os testes comparam a planta com o que está de pé, tile por tile, e chegam da rua a cada cômodo pelos vãos que ela lista. Só o térreo tem planta: ninguém sobe.

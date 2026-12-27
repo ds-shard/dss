@@ -3,10 +3,10 @@
 //! A [`ISLAND_SIDE`]-tile island sits in the middle of a facet of sea. From the centre out:
 //!
 //! - **The walled core** ([`CORE_SIDE`] tiles square): a flat city of thirteen districts on
-//!   islands, cut by rivers and canals after the silhouette of Recife. Water separates every
-//!   district from every other, a moat runs inside the wall, and bridges are the only way
-//!   from one district to the next (forced crossings). Four gate bridges cross the wall and
-//!   the moat. District 1 holds the Dimensional Plaza ([`RafdoniaTerrain::plaza`]).
+//!   islands, cut by rivers and canals after the plan of Recife of 1906 (`chart.rs`), the same on
+//!   every island. Water separates every district from every other, a moat runs inside the
+//!   wall, and bridges are the only way from one district to the next (forced crossings). Four
+//!   gate bridges cross the wall and the moat. District 1 holds the Dimensional Plaza ([`RafdoniaTerrain::plaza`]).
 //! - **The wild ring**: rolling meadows (herbs), forests (lumber) and rocky ground
 //!   (boulders to mine), with ruins scattered about.
 //! - **The grey perimeter**: where the witch's miasma ([`RafdoniaTerrain::miasma`]) reaches
@@ -20,6 +20,7 @@
 //! on the tiles where something can stand.
 
 mod bridges;
+mod chart;
 mod city;
 mod core;
 pub(crate) mod palette;
@@ -88,6 +89,8 @@ const RUIN_SECTOR: u32 = 64;
 const RUIN_PERCENT: u64 = 22;
 /// Percentage of a ruin's outline still standing.
 const RUIN_STANDING: u64 = 70;
+/// Tiles round a gate's deck where nothing stands.
+const GATE_CLEARANCE: u16 = 12;
 /// Trees per thousand forest tiles.
 const TREE_PERMILLE: u64 = 100;
 /// Boulders per thousand rocky tiles.
@@ -246,15 +249,14 @@ impl RafdoniaTerrain {
             };
             FractalTerrain::with_config(seed ^ salt, width, height, config)
         };
-        let core_origin = ((origin.0 + CORE_MIN) as u32, (origin.1 + CORE_MIN) as u32);
-        let core = Core::new(seed, core_origin, width, height)?;
+        let core = Core::new()?;
         let mut districts = [District {
             id: 0,
             center: (0, 0),
         }; DISTRICT_COUNT];
         for (index, district) in districts.iter_mut().enumerate() {
             let id = index as u8 + 1;
-            let (x, y) = core.seed_of(id);
+            let (x, y) = core.center_of(id);
             *district = District {
                 id,
                 center: (
@@ -611,11 +613,20 @@ impl RafdoniaTerrain {
         };
         let (lx, ly) = self.local(x, y);
         let r = self.radius(lx, ly);
-        if self.ring_zone(lx, ly, r) != Zone::Wild {
+        if self.ring_zone(lx, ly, r) != Zone::Wild || self.is_before_a_gate(x, y) {
             return None;
         }
         let pick = (hash(self.seed, SALT_PICK, u64::from(x), u64::from(y)) & 3) as usize;
         Some((ids[pick], hill(lx, ly, r, self.relief.height(fx, fy))))
+    }
+
+    /// Whether facet tile `(x, y)` lies just outside a gate, where nothing may shut it.
+    fn is_before_a_gate(&self, x: u16, y: u16) -> bool {
+        let near = |low: u16, high: u16, at: u16| {
+            (low.saturating_sub(GATE_CLEARANCE)..=high.saturating_add(GATE_CLEARANCE)).contains(&at)
+        };
+        let mut gates = self.bridges.iter().filter(|it| it.from.is_none());
+        gates.any(|it| near(it.west, it.east, x) && near(it.north, it.south, y))
     }
 
     /// Which of a palette's four ids facet tile `(x, y)` shows.

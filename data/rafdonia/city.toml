@@ -1,6 +1,7 @@
 # The city of Rafdonia as a BIM-lite manifest (RFC-0040 §4): what each district is for, what it is
-# built of and which buildings it must have. The generator (`uo_data::rafdonia::city`) lays the
-# streets and raises the walls from the island's seed; nothing here is a tile.
+# built of and which buildings it must have. Where the land, the water and the streets are is
+# `chart.toml`; the generator (`uo_data::rafdonia::city`) raises the walls between them from the
+# island's seed. Nothing here is a tile.
 #
 # Everything here is provisional: change a number or a name and the city changes with it, streets
 # and bridges aside. `character` names an entry of [characters], `public` and `trades` entries of
@@ -37,7 +38,7 @@ trades = ["armorer", "weaponsmith", "apothecary", "bakery", "tailor", "tavern"]
 name = "Komelbi do Mercado"
 character = "market"
 square = "Praça do Mercado"
-public = ["exchange", "inn", "warehouse"]
+public = ["exchange", "inn", "warehouse", "barracks"]
 trades = ["weaponsmith", "armorer", "provisioner", "tavern", "bakery", "apothecary", "carpenter", "tailor"]
 
 [[districts]] # 3
@@ -86,7 +87,7 @@ trades = ["bakery", "tavern", "weaponsmith", "tailor"]
 name = "Ravigion do Farol"
 character = "harbour"
 square = "Largo do Farol"
-public = ["lighthouse", "warehouse", "inn"]
+public = ["lighthouse", "warehouse", "inn", "barracks"]
 trades = ["tavern", "provisioner", "bakery"]
 
 [[districts]] # 10
@@ -137,7 +138,7 @@ upper = 700
 alley = 350
 setback = 500
 street = "flagstone"
-mix = { terrace = 5, estate = 4, garden = 4 }
+mix = { terrace = 12, estate = 3, garden = 4 }
 
 [characters.market]
 blocks = [28, 40]
@@ -149,7 +150,7 @@ upper = 550
 alley = 250
 setback = 100
 street = "cobbles"
-mix = { terrace = 9, market = 3, garden = 2, yard = 1 }
+mix = { terrace = 20, market = 2, garden = 3, yard = 1 }
 
 [characters.harbour]
 blocks = [30, 42]
@@ -161,7 +162,7 @@ upper = 350
 alley = 300
 setback = 50
 street = "cobbles"
-mix = { terrace = 7, yard = 4, market = 2, garden = 1 }
+mix = { terrace = 16, yard = 4, market = 1, garden = 2 }
 
 [characters.craft]
 blocks = [28, 40]
@@ -173,7 +174,7 @@ upper = 400
 alley = 350
 setback = 150
 street = "cobbles"
-mix = { terrace = 9, yard = 3, garden = 2, market = 1, allotment = 1 }
+mix = { terrace = 18, yard = 3, garden = 3, market = 1, allotment = 1 }
 
 [characters.garden]
 blocks = [36, 52]
@@ -185,7 +186,7 @@ upper = 500
 alley = 600
 setback = 900
 street = "flagstone"
-mix = { estate = 6, garden = 7, terrace = 1 }
+mix = { estate = 6, garden = 7, terrace = 5 }
 
 [characters.homes]
 blocks = [28, 42]
@@ -197,7 +198,7 @@ upper = 300
 alley = 400
 setback = 350
 street = "cobbles"
-mix = { terrace = 12, garden = 2, allotment = 3, graveyard = 1, market = 1 }
+mix = { terrace = 24, garden = 3, allotment = 3, graveyard = 1, market = 1 }
 
 [characters.allotments]
 blocks = [30, 46]
@@ -209,7 +210,7 @@ upper = 100
 alley = 700
 setback = 600
 street = "dirt"
-mix = { terrace = 6, allotment = 7, garden = 2, yard = 1, graveyard = 1 }
+mix = { terrace = 8, allotment = 8, garden = 2, yard = 1 }
 
 # ---------------------------------------------------------------------------
 # Buildings. size: frontage and depth of a public building (a trade takes a house's lot). names:
@@ -265,7 +266,7 @@ names = ["Forja da Torre", "Forja do Poço", "Forja do Alto", "Forja dos Tecelõ
 [buildings.barracks]
 title = "Quartel"
 size = [22, 15]
-names = ["Quartel da Guarda", "Quartel do Cais"]
+names = ["Forte das Cinco Pontas", "Quartel do Cais", "Quartel da Guarda", "Forte do Farol"]
 
 [buildings.mage_tower]
 title = "Torre"

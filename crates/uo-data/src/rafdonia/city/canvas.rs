@@ -68,6 +68,16 @@ impl Area {
         )
     }
 
+    /// The smallest rectangle that holds this one and `tile`.
+    pub(super) fn with(&self, (x, y): Tile) -> Self {
+        Self::new(
+            self.west.min(x),
+            self.north.min(y),
+            self.east.max(x),
+            self.south.max(y),
+        )
+    }
+
     pub(super) fn meet(&self, other: &Self) -> Self {
         Self::new(
             self.west.max(other.west),

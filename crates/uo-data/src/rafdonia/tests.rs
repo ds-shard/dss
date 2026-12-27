@@ -67,8 +67,8 @@ fn golden_checksum_pins_cross_platform_output() -> Result<(), DataError> {
     Ok(())
 }
 
-const GOLDEN: u64 = 0x0BE7_CFB2_EEE9_D98D;
-const GOLDEN_LAYOUT: u64 = 0x2C00_B18C_5351_5B31;
+const GOLDEN: u64 = 0x4950_F716_82B1_00D0;
+const GOLDEN_LAYOUT: u64 = 0x6E69_E8FE_DBB7_FAD5;
 
 /// Blocks covering the inclusive facet rectangle `(west, north, east, south)`.
 fn blocks_under((west, north, east, south): (u16, u16, u16, u16)) -> Vec<BlockPos> {
@@ -162,7 +162,7 @@ fn other_seeds_build_too() -> Result<(), DataError> {
             .iter()
             .filter(|b| b.from.is_some())
             .count();
-        assert_eq!(joined, terrain.core.bridge_pairs().len(), "seed {seed:#x}");
+        assert_eq!(joined, terrain.core.chart().bridges.len(), "seed {seed:#x}");
         assert_gates_cross_their_sides(&terrain);
         // `new` rejects a seed whose plaza is not all district land; check it holds.
         let (w, n, e, s) = terrain.plaza_bounds();
