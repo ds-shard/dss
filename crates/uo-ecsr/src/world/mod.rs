@@ -7,6 +7,7 @@ mod chronicle;
 mod combat;
 mod creatures;
 mod documents;
+mod doors;
 mod drag;
 mod economy;
 mod entities;
@@ -72,7 +73,7 @@ use crate::command::{
 use crate::components::{
     AlliedWith, Amount, AuthoritySeal, BackedBy, Barrier, Body, BodyScale, ChronicleEntry,
     ClaimRecord, Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn,
-    ControlledBy, Creature, Crisis, CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot,
+    ControlledBy, Creature, Crisis, CrisisStage, CrisisTag, Dead, Door, EntangledWith, EquipSlot,
     EquippedBy, Facing, GrappledBy, HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet,
     IssuedBy, ItemTag, KnownMurders, Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf,
     Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN,
@@ -705,7 +706,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 35] = [
+const INSTANCE_ONLY: [ComponentKind; 36] = [
     ComponentKind::RuleKey,
     ComponentKind::Position,
     ComponentKind::EquipSlot,
@@ -725,6 +726,7 @@ const INSTANCE_ONLY: [ComponentKind; 35] = [
     ComponentKind::Poisoned,
     ComponentKind::MiasmaProtection,
     ComponentKind::Barrier,
+    ComponentKind::Door,
     ComponentKind::ExplorerProgress,
     ComponentKind::Downed,
     ComponentKind::Permadead,

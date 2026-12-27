@@ -12,6 +12,7 @@ use uo_ecsr::{FIXED_WEIGHT, RuleKey};
 use uo_types::{Facet, Point3D};
 
 use crate::config::ShardConfig;
+use crate::doors;
 use crate::items::{ItemPlacement, ItemType};
 use crate::npcs::{NpcRole, NpcSpawn, default_outfit};
 use crate::plaza::{ARMOR, STOCK, SUPPLIES, SUPPLY_STOCK, WEAPONS, wares};
@@ -130,6 +131,7 @@ pub(crate) fn served_in(kind: BuildingKind) -> Option<(Option<NpcRole>, Vec<Ware
 
 /// Opens every shop and public building of `island` on facet 0.
 pub(crate) fn open_the_city(config: &mut ShardConfig, island: &RafdoniaTerrain) {
+    config.doors.extend(doors::of_the_city(island));
     for (nth, building) in island.buildings().iter().enumerate() {
         if let Some(npc) = keeper_of(building) {
             config.npcs.push(npc);

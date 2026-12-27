@@ -36,6 +36,13 @@ pub enum RoomUse {
     ChangingRoom,
 }
 
+impl RoomUse {
+    /// Whether one goes in only by leave.
+    const fn is_private(self) -> bool {
+        !matches!(self, Self::Hall | Self::Shop | Self::Kitchen)
+    }
+}
+
 /// A room, by its number in the building.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Room {
@@ -81,6 +88,8 @@ pub enum WallSide {
 pub enum Filling {
     /// Nothing: one walks through.
     Nothing,
+    /// A door, with a leaf to a tile: one walks through while it is open.
+    Door,
     /// A window.
     Window,
 }
@@ -116,6 +125,17 @@ pub struct Wall {
     pub openings: Vec<WallOpening>,
 }
 
+/// The leaf of a door.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Leaf {
+    /// The tile of the wall it shuts.
+    pub at: (u16, u16),
+    /// Whether the wall runs from west to east.
+    pub across: bool,
+    /// Whether it is the second leaf of a pair, to the east or the south of the first.
+    pub second: bool,
+}
+
 /// The rooms of a building and the walls between them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BuildingPlan {
@@ -130,8 +150,26 @@ impl BuildingPlan {
     pub fn doorways(&self) -> impl Iterator<Item = (u8, Beyond)> {
         self.walls.iter().flat_map(|wall| {
             let ways = wall.openings.iter();
-            let ways = ways.filter(|it| it.filling == Filling::Nothing);
+            let ways = ways.filter(|it| it.filling != Filling::Window);
             ways.map(|_| (wall.room, wall.beyond))
+        })
+    }
+
+    /// Every leaf of every door.
+    pub fn leaves(&self) -> impl Iterator<Item = Leaf> {
+        self.walls.iter().flat_map(|wall| {
+            let across = matches!(wall.side, WallSide::North | WallSide::South);
+            let doors = wall.openings.iter();
+            let doors = doors.filter(|it| it.filling == Filling::Door);
+            doors.flat_map(move |it| {
+                let ((west, north), (east, south)) = (it.from, it.to);
+                let tiles = (north..=south).flat_map(move |y| (west..=east).map(move |x| (x, y)));
+                tiles.map(move |at| Leaf {
+                    at,
+                    across,
+                    second: at != it.from,
+                })
+            })
         })
     }
 
@@ -165,6 +203,16 @@ impl BuildingKind {
             (_, 2..) => RoomUse::Store,
             _ if self.has_counter() => RoomUse::Shop,
             _ => RoomUse::Hall,
+        }
+    }
+
+    /// Whether the way between the room `id` and what lies beyond it has a door. A stable and a
+    /// smithy stand open to the street, and a kitchen to the room it is reached from.
+    const fn shuts(self, id: u8, beyond: Beyond) -> bool {
+        match beyond {
+            Beyond::Outdoors => !matches!(self, Self::Stable | Self::Smithy),
+            Beyond::Neighbour => false,
+            Beyond::Room(other) => self.usage(id).is_private() || self.usage(other).is_private(),
         }
     }
 }
@@ -248,7 +296,12 @@ pub(super) fn of(
                     && has_window(canvas, on, side.is_across(), 0, &|tile| canvas.room(tile))
             };
             let open = if canvas.is_open(tile, side) {
-                Some(Filling::Nothing)
+                let door = raised.design.kind.shuts(room, beyond);
+                Some(if door {
+                    Filling::Door
+                } else {
+                    Filling::Nothing
+                })
             } else {
                 window().then_some(Filling::Window)
             };

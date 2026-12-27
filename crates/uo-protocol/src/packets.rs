@@ -95,24 +95,6 @@ pub const HEALTHBAR_POISON: u16 = 1;
 /// `0x17` bar color: yellow, invulnerable. Its value is `1` or `0`.
 pub const HEALTHBAR_YELLOW: u16 = 2;
 
-/// `0x12` command type of a skill used from the skill window or a macro: the text is the
-/// zero-based skill id, a space and `0` (`"21 0"` for Hiding).
-pub const TEXT_COMMAND_USE_SKILL: u8 = 0x24;
-
-impl ClientPacket {
-    /// The zero-based skill a `0x12` "use skill" command asks for, if this is one with a
-    /// readable id.
-    #[must_use]
-    pub fn used_skill(&self) -> Option<u16> {
-        match self {
-            Self::TextCommand { kind, text } if *kind == TEXT_COMMAND_USE_SKILL => {
-                text.split_whitespace().next()?.parse().ok()
-            }
-            _ => None,
-        }
-    }
-}
-
 /// Account Login Rejection (`0x82`) reason codes (ModernUO `ALRReason`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -759,7 +741,7 @@ pub enum ClientPacket {
         /// What was clicked.
         serial: Serial,
     },
-    /// `0x12` (dynamic): a text command: use a skill ([`TEXT_COMMAND_USE_SKILL`]), cast a
+    /// `0x12` (dynamic): a text command: use a skill ([`crate::TEXT_COMMAND_USE_SKILL`]), cast a
     /// spell, open a door or a spellbook, or an action like a bow, by `kind`.
     TextCommand {
         /// Command type.
@@ -4677,7 +4659,7 @@ mod tests {
         assert_eq!(
             packet,
             ClientPacket::TextCommand {
-                kind: TEXT_COMMAND_USE_SKILL,
+                kind: crate::TEXT_COMMAND_USE_SKILL,
                 text: "21 0".to_string(),
             }
         );
@@ -4689,7 +4671,7 @@ mod tests {
         };
         assert_eq!(door.used_skill(), None);
         let junk = ClientPacket::TextCommand {
-            kind: TEXT_COMMAND_USE_SKILL,
+            kind: crate::TEXT_COMMAND_USE_SKILL,
             text: "hide".to_string(),
         };
         assert_eq!(junk.used_skill(), None);

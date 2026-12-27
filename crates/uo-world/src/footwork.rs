@@ -17,8 +17,8 @@ use uo_types::{Direction, Facet, Point3D, Serial};
 
 use crate::combat::toward;
 use crate::creatures::{STEP_PERIOD, Step, mix};
+use crate::doors::{bars, can_step, opens_doors, way_round};
 use crate::fight_numbers::*;
-use crate::rubble::way_round;
 use crate::threat::threat_of;
 
 /// Salt that keeps these rolls apart from the other planners'.
@@ -110,7 +110,7 @@ impl<'a> Ground<'a> {
     /// Where each step `me` can take lands.
     fn ways(&self, me: &MobileSnapshot) -> Vec<(Direction, Point3D)> {
         let mut ways = self.ways_from(me.facet, me.pos);
-        ways.retain(|&(way, _)| self.world.step_target(me.serial, way).is_ok());
+        ways.retain(|&(way, _)| can_step(self.world, me.serial, way));
         ways
     }
 
@@ -141,6 +141,7 @@ impl<'a> Ground<'a> {
         // Each tile looked at, with the step onto it and the place of the tile it came from.
         let mut tiles: Vec<(Point3D, Option<(Direction, usize)>)> = vec![(me.pos, None)];
         let mut looked = 0;
+        let opens = opens_doors(self.world, me.serial);
         while looked < tiles.len().min(CROWD_TILES) {
             let ways = if looked == 0 {
                 self.ways(me)
@@ -152,7 +153,7 @@ impl<'a> Ground<'a> {
                 if far > furthest || !free(lands) || !seen.insert((lands.x, lands.y)) {
                     continue;
                 }
-                if self.world.barrier_at(me.facet, lands.x, lands.y).is_some() {
+                if bars(self.world, me.facet, (lands.x, lands.y), opens) {
                     continue;
                 }
                 tiles.push((lands, Some((way, looked))));
@@ -413,7 +414,8 @@ impl Footwork {
         ground.searches -= 1;
         feet.search_from = tick + SEARCH_PERIOD;
         let ends = (me.pos, foe);
-        let found = way_round(ground.world, terrain, me.facet, ends, CHASE_PATH_NODES);
+        let walker = (me.facet, Some(me.serial));
+        let found = way_round(ground.world, terrain, walker, ends, CHASE_PATH_NODES);
         let Some(way) = found.filter(|way| !way.is_empty()) else {
             feet.lost += 1;
             if feet.lost < SEARCHES {

@@ -428,6 +428,18 @@ pub(crate) fn execute(
             .set_narrow_passages(*facet, passages)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::HangDoors {
+            item_type,
+            facet,
+            doors,
+        } => world
+            .hang_doors(item_type, *facet, doors)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SetDoor { door, open } => world
+            .set_door(*door, *open)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SetFloorPlan { facet, plan } => world
             .set_floor_plan(*facet, plan)
             .map(|()| None)

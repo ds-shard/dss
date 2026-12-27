@@ -39,7 +39,9 @@ mod rule_keys;
 mod tales;
 
 use body_scale::{BodyScaleJson, NarrowPassageJson, OpeningJson, SpaceJson};
-use conditions::{BarrierJson, HungerJson, MiasmaProtectionJson, PoisonedJson, WildNameJson};
+use conditions::{
+    BarrierJson, DoorJson, HungerJson, MiasmaProtectionJson, PoisonedJson, WildNameJson,
+};
 use essences::{EssenceDropJson, FragmentStoneJson, MagicStoneJson};
 pub(crate) use essences::{EssencePropsJson, essence_color_from_name, essence_color_name};
 use explorers::{
@@ -1351,6 +1353,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Poisoned(value) => encode::<PoisonedJson>(value),
         SnapshotComponent::MiasmaProtection(v) => encode::<MiasmaProtectionJson>(v),
         SnapshotComponent::Barrier(v) => encode::<BarrierJson>(v),
+        SnapshotComponent::Door(v) => encode::<DoorJson>(v),
         SnapshotComponent::ExplorerProgress(v) => encode::<ExplorerProgressJson>(v),
         SnapshotComponent::Downed(v) => encode::<DownedJson>(v),
         SnapshotComponent::Permadead(v) => encode::<PermadeadJson>(v),
@@ -1435,6 +1438,7 @@ pub(crate) fn decode_component(
         "RuleKey" => decode::<RuleKeyJson>(json, context).map(SnapshotComponent::RuleKey),
         "Poisoned" => decode::<PoisonedJson>(json, context).map(SnapshotComponent::Poisoned),
         "Barrier" => decode::<BarrierJson>(json, context).map(SnapshotComponent::Barrier),
+        "Door" => decode::<DoorJson>(json, context).map(SnapshotComponent::Door),
         "Space" => decode::<SpaceJson>(json, context).map(SnapshotComponent::Space),
         "Opening" => decode::<OpeningJson>(json, context).map(SnapshotComponent::Opening),
         "Tale" => decode::<TaleJson>(json, context).map(SnapshotComponent::Tale),

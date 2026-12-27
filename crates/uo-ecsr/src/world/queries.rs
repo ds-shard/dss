@@ -15,10 +15,10 @@
 //! still sorts what it collects (RFC-0008 invariant 4).
 
 use crate::components::{
-    AbsorbedEssence, Barrier, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveMember,
-    ContainedIn, ControlledBy, Creature, Crisis, Downed, Epitaph, EquipSlot, EquippedBy,
-    EssenceDrop, FloorRule, GrappledBy, HeldBy, InnRest, ItemTag, LabyrinthCycle, MaterialState,
-    Mind, MirrorSpirit, MobileTag, NarrowPassage, Opening, PlayerCharacter, Poisoned, PortalGate,
+    AbsorbedEssence, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveMember, ContainedIn,
+    ControlledBy, Creature, Crisis, Door, Downed, Epitaph, EquipSlot, EquippedBy, EssenceDrop,
+    FloorRule, GrappledBy, HeldBy, InnRest, ItemTag, LabyrinthCycle, MaterialState, Mind,
+    MirrorSpirit, MobileTag, NarrowPassage, Opening, PlayerCharacter, Poisoned, PortalGate,
     Position, SerialComponent, Space, Targeting, TerrainMark, Vitals,
 };
 use crate::tales::{Holding, Tale};
@@ -89,9 +89,9 @@ pub(crate) struct CachedQueries {
     pub(crate) spaces: Each<Space>,
     /// What joins them (RFC-0040 §1).
     pub(crate) openings: Each<Opening>,
-    /// Pieces of barriers, with where they lie (RFC-0040 §1).
-    pub(crate) barriers: Each<Position>,
-    /// Items with their graphic, for corpse decay (RFC-0023 §6).
+    /// The leaves of doors (RFC-0040 §1).
+    pub(crate) doors: Each<Door>,
+    /// Items with their graphic, for corpse decay (RFC-0023 §6): all but the thousands of doors.
     pub(crate) item_bodies: Each<Body>,
     /// Mobiles with their pools, for regeneration (RFC-0023 §7).
     pub(crate) mobile_vitals: Each<Vitals>,
@@ -167,8 +167,13 @@ impl CachedQueries {
             narrow_passages: world.query().set_cached().build(),
             spaces: world.query().set_cached().build(),
             openings: world.query().set_cached().build(),
-            barriers: world.query().with(Barrier::id()).set_cached().build(),
-            item_bodies: world.query().with(ItemTag::id()).set_cached().build(),
+            doors: world.query().set_cached().build(),
+            item_bodies: world
+                .query()
+                .with(ItemTag::id())
+                .without(Door::id())
+                .set_cached()
+                .build(),
             mobile_vitals: world.query().with(MobileTag::id()).set_cached().build(),
             characters: world.query().set_cached().build(),
             minds: world.query().set_cached().build(),

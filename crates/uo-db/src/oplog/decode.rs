@@ -1008,6 +1008,8 @@ pub(super) fn decode_command(
         CommandKind::SetBodyScale
         | CommandKind::SetNarrowPassages
         | CommandKind::RaiseBarrier
+        | CommandKind::HangDoors
+        | CommandKind::SetDoor
         | CommandKind::SetFloorPlan => body_scale::decode(kind, payload, context)?,
         CommandKind::SetRuleKey => rule_keys::decode(kind, payload, context)?,
         CommandKind::Tell => tales::decode(kind, payload, context)?,

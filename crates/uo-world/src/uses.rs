@@ -167,6 +167,12 @@ impl ShardState {
             self.absorb(session, own, item).await;
             return true;
         }
+        if self.world.door(item).is_some() {
+            if self.world.dead(own).is_none() && !self.refuse_the_fallen(session).await {
+                self.use_door(session, own, item).await;
+            }
+            return true;
+        }
         let used = self.world.item_stack(item).ok().and_then(|stack| {
             let item_type = stack.item_type.unwrap_or_default();
             use_of(stack.graphic, &item_type)

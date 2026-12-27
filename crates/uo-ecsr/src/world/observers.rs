@@ -20,8 +20,8 @@ use flecs_ecs::prelude::*;
 use uo_types::{Facet, Point3D};
 
 use crate::components::{
-    ContainedIn, EquippedBy, HeldBy, InFacet, ItemTag, MobileTag, PlayerCharacter, Position,
-    RiddenBy, SerialComponent, StabledBy,
+    Barrier, ContainedIn, EquippedBy, HeldBy, InFacet, ItemTag, MobileTag, PlayerCharacter,
+    Position, RiddenBy, SerialComponent, StabledBy,
 };
 use crate::spatial::{GridKind, SharedGrid};
 
@@ -46,6 +46,8 @@ enum Gone {
     StabledBy,
     /// Its `PlayerCharacter`.
     Character,
+    /// Its `Barrier`.
+    Barrier,
 }
 
 /// Facet entities and the facets they stand for.
@@ -84,6 +86,14 @@ pub(super) fn observe_grid(world: &World, grid: &SharedGrid, facets: &BTreeMap<F
         .observer::<flecs::OnAdd, ()>()
         .with(ItemTag::id())
         .each_entity(watch(Gone::Nothing));
+    world
+        .observer::<flecs::OnAdd, ()>()
+        .with(Barrier::id())
+        .each_entity(watch(Gone::Nothing));
+    world
+        .observer::<flecs::OnRemove, ()>()
+        .with(Barrier::id())
+        .each_entity(watch(Gone::Barrier));
     macro_rules! relation {
         ($relation:ty, $gone:expr) => {
             world
@@ -110,10 +120,15 @@ fn sync(grid: &SharedGrid, view: EntityView<'_>, facets: &[(Entity, Facet)], gon
         return;
     };
     let entry = placement(view, facets, gone);
-    grid.update(|grid| match entry {
-        Some((kind, facet, pos)) => grid.insert(serial, kind, facet, pos),
-        None => {
-            grid.remove(serial);
+    let bars = gone != Gone::Barrier && view.owns(Barrier::id());
+    let barred = entry.filter(|_| bars);
+    grid.update(|grid| {
+        grid.bar(serial, barred.map(|(_, facet, pos)| (facet, pos)));
+        match entry {
+            Some((kind, facet, pos)) => grid.insert(serial, kind, facet, pos),
+            None => {
+                grid.remove(serial);
+            }
         }
     });
 }

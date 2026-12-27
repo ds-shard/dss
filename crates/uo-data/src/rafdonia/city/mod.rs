@@ -28,7 +28,9 @@ pub use self::building::{BuildingKind, Fixture};
 use self::canvas::{Area, Canvas, Ground, Piece, Tile};
 use self::layout::{Plan, Site};
 use self::manifest::{CityManifest, Program};
-pub use self::plan::{Beyond, BuildingPlan, Filling, Room, RoomUse, Wall, WallOpening, WallSide};
+pub use self::plan::{
+    Beyond, BuildingPlan, Filling, Leaf, Room, RoomUse, Wall, WallOpening, WallSide,
+};
 use super::core::{Core, SIDE};
 use super::{DISTRICT_COUNT, PLAZA_HALF, Zone, palette};
 

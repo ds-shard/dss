@@ -22,7 +22,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::rubble::way_round;
+use crate::doors::way_round;
 use crate::state::ShardState;
 use crate::{floor1, npcs, pets};
 use uo_data::ClientData;
@@ -248,11 +248,10 @@ impl Wander {
                     terrain,
                 );
                 let way = (snapshot.pos, goal);
+                let walker = (snapshot.facet, Some(serial));
                 let steps = match (kept, terrain) {
-                    (Some(_), Some(data)) => {
-                        way_round(world, data, snapshot.facet, way, ERRAND_PATH_NODES)
-                    }
-                    _ => walk(world, terrain, snapshot.facet, way),
+                    (Some(_), Some(data)) => way_round(world, data, walker, way, ERRAND_PATH_NODES),
+                    _ => walk(world, terrain, walker, way),
                 };
                 *plan = match steps {
                     Some(steps) if !steps.is_empty() => Plan::Walking {
@@ -330,7 +329,8 @@ impl Wander {
                     break;
                 }
                 *searches += 1;
-                let flight = walk(world, terrain, snapshot.facet, (snapshot.pos, goal))
+                let walker = (snapshot.facet, Some(serial));
+                let flight = walk(world, terrain, walker, (snapshot.pos, goal))
                     .filter(|steps| !steps.is_empty());
                 if let Some(steps) = flight {
                     self.plans.insert(
@@ -383,7 +383,8 @@ impl Wander {
             }
             *searches += 1;
             self.listens.insert(serial, tick + LISTEN_PERIOD);
-            let way = walk(world, terrain, snapshot.facet, (snapshot.pos, at));
+            let walker = (snapshot.facet, Some(serial));
+            let way = walk(world, terrain, walker, (snapshot.pos, at));
             if let Some(steps) = way.filter(|steps| !steps.is_empty()) {
                 let plan = Plan::Walking {
                     steps: steps.into(),
@@ -727,8 +728,16 @@ pub(crate) fn birth(
     let drawn = standable(terrain, rule.facet, (home, rule.range), seed);
     let mut drawn = drawn.take(SPAWN_TRIES);
     let at = match terrain {
-        Some(data) => drawn
-            .find(|&at| way_round(world, data, rule.facet, (home, at), SPAWN_PATH_NODES).is_some()),
+        Some(data) => drawn.find(|&at| {
+            way_round(
+                world,
+                data,
+                (rule.facet, None),
+                (home, at),
+                SPAWN_PATH_NODES,
+            )
+            .is_some()
+        }),
         None => drawn.next(),
     }
     .unwrap_or(home);
@@ -801,11 +810,11 @@ fn wander_goal(
 fn walk(
     world: &EcsrWorld,
     terrain: Option<&ClientData>,
-    facet: Facet,
+    walker: (Facet, Option<Serial>),
     (from, goal): (Point3D, Point3D),
 ) -> Option<Vec<Direction>> {
     match terrain {
-        Some(data) => way_round(world, data, facet, (from, goal), WANDER_PATH_NODES),
+        Some(data) => way_round(world, data, walker, (from, goal), WANDER_PATH_NODES),
         None => Some(straight_line(from, goal)),
     }
 }
@@ -916,6 +925,7 @@ impl ShardState {
                 .mobile_snapshot(mobile)
                 .map(|before| self.others_in_view(&before))
                 .unwrap_or_default();
+            self.open_the_way(mobile, step.direction).await;
             for command in step_commands(&self.world, step) {
                 if self.apply_command(command).is_err() {
                     self.wander.refused(mobile, tick);
@@ -931,6 +941,7 @@ impl ShardState {
                 .mobile_snapshot(mobile)
                 .map(|before| self.others_in_view(&before))
                 .unwrap_or_default();
+            self.open_the_way(mobile, step.direction).await;
             for command in step_commands(&self.world, step) {
                 if self.apply_command(command).is_err() {
                     break;

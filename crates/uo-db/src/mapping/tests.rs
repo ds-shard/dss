@@ -263,6 +263,7 @@ fn every_component_variant_keeps_its_pinned_json_shape() {
             "Poisoned",
             "MiasmaProtection",
             "Barrier",
+            "Door",
             "Position",
             "ExplorerProgress",
             "Downed",

@@ -33,6 +33,7 @@ mod creature_casts;
 mod creature_file;
 mod creatures;
 mod death;
+mod doors;
 mod drag_drop;
 #[cfg(test)]
 mod equivalence;

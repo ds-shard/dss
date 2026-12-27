@@ -145,6 +145,8 @@ What may change the world, each logged with its outcome. In [`crates/uo-ecsr/src
 | `SetBodyScale` | Sets a mobile's `BodyScale` percentage, clamped to `50..=250` (`CommandKind = 350`, [RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §1). |
 | `SetNarrowPassages` | The narrow passages of `facet` are `passages` from now on, and no others (`CommandKind = 352`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §2, [RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §1): a giant fits none. |
 | `RaiseBarrier` | Lays pieces of an item type on tiles, and nobody passes over them or sees past them until they break (`CommandKind = 353`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1). |
+| `HangDoors` | The doors of `facet` are `doors` from now on, and no others (`CommandKind = 355`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1). One that hangs already stays as it is, open or shut and however worn; a new one is shut. |
+| `SetDoor` | A door opens or shuts (`CommandKind = 356`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1). |
 | `SetFloorPlan` | `facet` is planned like this from now on, in place of the plan it had (`CommandKind = 354`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1): which chambers it has, and what joins them. |
 | `Tell` | `teller` says something of somebody to `hearers`, and stands by it as `stance` (`CommandKind = 360`, [RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7). With no hearers it gives its word and has told nobody yet, as a witness does. Yields the tale. |
 | `PerformAction` | Performs a universal physical verb (`Throw`, `Shove`, `Scrutinize`) (`CommandKind = 351`, [RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §3). |
@@ -218,6 +220,7 @@ What an entity may be made of, in a save. In [`crates/uo-ecsr/src/snapshot.rs`](
 | `Poisoned` | A poisoned mobile (basic parity front 12). |
 | `MiasmaProtection` | A mobile the miasma does not dim ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §7). |
 | `Barrier` | An item that stands in the way ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1). |
+| `Door` | The leaf of a door ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1). |
 | `ExplorerProgress` | An explorer's progression and knockout charges ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.1). |
 | `Downed` | A knocked-out mobile ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §6). |
 | `Permadead` | A mobile dead for good ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §6). |

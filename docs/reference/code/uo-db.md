@@ -46,6 +46,7 @@ Relational-graph persistence (SQLite WAL) for `dss`.
 | [`oplog/tales.rs`](../../../crates/uo-db/src/oplog/tales.rs) | Op-log JSON of what people say ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7; codes `360..=369`). |
 | [`retention.rs`](../../../crates/uo-db/src/retention.rs) | History retention ([RFC-0008](../../rfcs/0008-op-log-ledger.md) phase 4c): how long the whole history is kept, and what is left of it after that. |
 | [`schema.rs`](../../../crates/uo-db/src/schema.rs) | Versioned schema migrations. |
+| [`shut_doors.rs`](../../../crates/uo-db/src/shut_doors.rs) | The doors of a kept world, packed ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1). The city has thousands, and nearly all stand shut and whole at any time: written out like any item they would be most of every copy that `crate::history` keeps, one every few minutes for a week. |
 | [`world.rs`](../../../crates/uo-db/src/world.rs) | Saving and loading the world snapshot. |
 
 ## Numbers

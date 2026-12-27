@@ -11,12 +11,12 @@ use uo_types::{Facet, Serial};
 
 use crate::components::{
     AbsorbedEssence, Amount, AuthoritySeal, Barrier, Body, BodyScale, ChronicleEntry, ClaimRecord,
-    Collective, CollectiveRole, Creature, Crisis, CycleEntry, Dead, Downed, Epitaph, EquipSlot,
-    EssenceDrop, EssenceProps, ExecuteCooldown, ExplorerProgress, Facing, FloorRule, FragmentStone,
-    Hidden, Hue, Hunger, InnRest, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps,
-    MaterialState, MiasmaProtection, Mind, MirrorSpirit, Murders, Name, NarrowPassage, Opening,
-    Permadead, PetOrder, PlayerCharacter, Poisoned, PortalGate, Position, RuleKey, Skills, Space,
-    StatLocks, Stats, TerrainMark, Vitals, WarMode, Weight, WildName,
+    Collective, CollectiveRole, Creature, Crisis, CycleEntry, Dead, Door, Downed, Epitaph,
+    EquipSlot, EssenceDrop, EssenceProps, ExecuteCooldown, ExplorerProgress, Facing, FloorRule,
+    FragmentStone, Hidden, Hue, Hunger, InnRest, LabyrinthCycle, LiftOrigin, MagicStone,
+    MaterialProps, MaterialState, MiasmaProtection, Mind, MirrorSpirit, Murders, Name,
+    NarrowPassage, Opening, Permadead, PetOrder, PlayerCharacter, Poisoned, PortalGate, Position,
+    RuleKey, Skills, Space, StatLocks, Stats, TerrainMark, Vitals, WarMode, Weight, WildName,
 };
 use crate::tales::{Holding, Tale};
 
@@ -98,6 +98,8 @@ pub enum SnapshotComponent {
     MiasmaProtection(MiasmaProtection),
     /// An item that stands in the way (RFC-0040 §1).
     Barrier(Barrier),
+    /// The leaf of a door (RFC-0040 §1).
+    Door(Door),
     /// An explorer's progression and knockout charges (RFC-0033 §3.1).
     ExplorerProgress(ExplorerProgress),
     /// A knocked-out mobile (RFC-0033 §6).

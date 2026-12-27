@@ -3,8 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 use uo_ecsr::{
-    Barrier, HUNGER_MAX, Hunger, MiasmaProtection, POISON_LEVEL_MAX, Poisoned, WildName,
+    Barrier, Door, HUNGER_MAX, Hunger, MiasmaProtection, POISON_LEVEL_MAX, Poisoned, WildName,
 };
+use uo_types::Point3D;
 
 use super::ComponentJson;
 use crate::error::DbError;
@@ -120,6 +121,36 @@ impl ComponentJson for BarrierJson {
     }
 }
 
+/// `{"at": [10, 20, 0], "graphic": 1701, "aside": [-1, 0]}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DoorJson {
+    at: (u16, u16, i8),
+    graphic: u16,
+    aside: (i8, i8),
+}
+
+impl ComponentJson for DoorJson {
+    type Domain = Door;
+
+    fn from_domain(door: &Door) -> Self {
+        Self {
+            at: (door.at.x, door.at.y, door.at.z),
+            graphic: door.graphic,
+            aside: door.aside,
+        }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<Door, DbError> {
+        let (x, y, z) = self.at;
+        Ok(Door {
+            at: Point3D::new(x, y, z),
+            graphic: self.graphic,
+            aside: self.aside,
+        })
+    }
+}
+
 /// One pinned document per component here.
 #[cfg(test)]
 pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
@@ -135,6 +166,14 @@ pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
             r#"{"until_tick":6000}"#,
         ),
         (SnapshotComponent::Barrier(Barrier), "{}"),
+        (
+            SnapshotComponent::Door(Door {
+                at: Point3D::new(10, 20, 0),
+                graphic: 1701,
+                aside: (-1, 0),
+            }),
+            r#"{"at":[10,20,0],"graphic":1701,"aside":[-1,0]}"#,
+        ),
         (
             SnapshotComponent::WildName(WildName("a pack horse".to_string())),
             r#"{"wild_name":"a pack horse"}"#,

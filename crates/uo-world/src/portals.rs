@@ -14,9 +14,9 @@ use uo_types::{Facet, Point3D, Serial};
 use crate::cavern;
 use crate::config::Landing;
 use crate::creatures::mix;
+use crate::doors::way_round;
 use crate::floor1::FLOOR1_HOME;
 use crate::rift::{CITADEL, CITADEL_SPREAD};
-use crate::rubble::way_round;
 use crate::state::ShardState;
 use crate::{atlas, wilds};
 
@@ -257,7 +257,13 @@ impl ShardState {
                     return Some(at);
                 };
                 // The next tunnel may be a few tiles away and a long walk.
-                let way = way_round(&self.world, terrain, floor, (at, home), ARRIVAL_NODES);
+                let way = way_round(
+                    &self.world,
+                    terrain,
+                    (floor, None),
+                    (at, home),
+                    ARRIVAL_NODES,
+                );
                 way.map(|_| at)
             })
             .unwrap_or(home)

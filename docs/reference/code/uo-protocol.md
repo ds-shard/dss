@@ -22,6 +22,7 @@ Safe, bounds-checked Ultima Online binary packet codec.
 | [`properties.rs`](../../../crates/uo-protocol/src/properties.rs) | `0xD6`, tooltips ([RFC-0010](../../rfcs/0010-server-driven-ui-and-client-fork.md) §3): the client asks for those of what its player points at, and the server answers each with its lines, the name first. |
 | [`shard_ext.rs`](../../../crates/uo-protocol/src/shard_ext.rs) | Shard-extension `0xBF` subcommands ([RFC-0017](../../rfcs/0017-shard-client.md) §3, [RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1, [RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §1). |
 | [`skills_ext.rs`](../../../crates/uo-protocol/src/skills_ext.rs) | Extended 2-layer skills wire protocol (`0xBF` subcommand `0x4E57`, "NW"; [RFC-0046](../../rfcs/0046-original-skills-catalog.md) Phase C). |
+| [`text_commands.rs`](../../../crates/uo-protocol/src/text_commands.rs) | What the client asks for with a `0x12` text command. |
 | [`ui_tree.rs`](../../../crates/uo-protocol/src/ui_tree.rs) | Windows the shard draws on the client ([RFC-0010](../../rfcs/0010-server-driven-ui-and-client-fork.md) §2): a tree of widgets, what changes in it, and what the player does with it. All of it rides in `0xBF`, for sessions that negotiated `Capabilities::UI_TREE`. |
 
 ## Numbers
@@ -68,7 +69,6 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `TARGET_CANCEL_FLAGS` | `3` | `0x6C` flags byte of a cancelled target (Escape in the client). |
 | `HEALTHBAR_POISON` | `1` | `0x17` bar color: green, poisoned. Its value is the poison level plus one, `0` for none. |
 | `HEALTHBAR_YELLOW` | `2` | `0x17` bar color: yellow, invulnerable. Its value is `1` or `0`. |
-| `TEXT_COMMAND_USE_SKILL` | `0x24` | `0x12` command type of a skill used from the skill window or a macro: the text is the zero-based skill id, a space and `0` (`"21 0"` for Hiding). |
 | `TRADE_OPEN` | `0` | `0x6F` action of the window that opens a trade (ModernUO `DisplaySecureTrade`). |
 | `TRADE_CLOSE` | `1` | `0x6F` action that closes a trade window, and that a client sends to cancel. |
 | `TRADE_CHECK` | `2` | `0x6F` action that updates the accept boxes, and that a client sends to tick its own. |
@@ -143,6 +143,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `MIN_DOMAIN_BYTES` | `6` |  |
 | `MIN_SKILL_BYTES` | `16` |  |
 | `MIN_DEFAULT_BYTES` | `4` |  |
+
+### `text_commands.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `TEXT_COMMAND_USE_SKILL` | `0x24` | `0x12` command type of a skill used from the skill window or a macro: the text is the zero-based skill id, a space and `0` (`"21 0"` for Hiding). |
+| `TEXT_COMMAND_OPEN_DOOR` | `0x58` | `0x12` command type of the client's own "open door", from a macro or as it walks into one: the door is the one before the player. |
 
 ### `ui_tree.rs`
 

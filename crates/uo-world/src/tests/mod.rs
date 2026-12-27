@@ -10,6 +10,7 @@ mod context_menu;
 mod crafting;
 mod creature_casts;
 mod creatures;
+mod doors;
 mod drag_drop;
 mod essences;
 mod exchange;

@@ -1,6 +1,6 @@
-//! Op-log cases: body scale commands (RFC-0041 §1, codes 350 and 352 to 354).
+//! Op-log cases: body scale commands (RFC-0041 §1, codes 350 and 352 to 356).
 
-use uo_ecsr::{FloorPlan, GameCommand, NarrowPassage, Opening, Space};
+use uo_ecsr::{Door, FloorPlan, GameCommand, NarrowPassage, Opening, Space};
 use uo_types::{Facet, Point3D, Serial, TileRect};
 
 use super::{Case, record};
@@ -43,6 +43,33 @@ pub(super) fn cases() -> Vec<Case> {
             ),
             kind: 353,
             payload: r#"{"item_type":"FallenRock","facet":1,"tiles":[[10,20,-5,4946]],"result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::HangDoors {
+                    item_type: "CityDoor".to_string(),
+                    facet: Facet::Felucca,
+                    doors: vec![Door {
+                        at: Point3D::new(10, 20, 0),
+                        graphic: 1701,
+                        aside: (-1, 0),
+                    }],
+                },
+                Ok(()),
+            ),
+            kind: 355,
+            payload: r#"{"item_type":"CityDoor","facet":0,"doors":[[10,20,0,1701,-1,0]],"result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::SetDoor {
+                    door: Serial::new(0x4000_0001),
+                    open: true,
+                },
+                Ok(()),
+            ),
+            kind: 356,
+            payload: r#"{"door":"0x40000001","open":true,"result":"ok"}"#,
         },
         Case {
             record: record(
