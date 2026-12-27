@@ -316,8 +316,8 @@ fn fill(outline: &[Tile], mut set: impl FnMut(Tile)) {
             }
         }
         crossings.sort_unstable();
-        for pair in crossings.chunks_exact(2) {
-            for x in pair[0] + 1..=pair[1] {
+        for &[into, out] in crossings.as_chunks().0 {
+            for x in into + 1..=out {
                 set((x, y));
             }
         }

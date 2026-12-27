@@ -107,15 +107,8 @@ impl Planner<'_> {
         }
         self.open_shops();
         let mut buildings = self.raise();
-        self.dress(
-            square,
-            &parcels,
-            &blocks,
-            &uses,
-            &buildings,
-            &graveyards,
-            &forts,
-        );
+        self.dress(square, &forts, &blocks, &uses, &buildings);
+        self.dress_between(&parcels, &blocks, &graveyards);
         let canvas = &mut self.site.canvas;
         for building in &mut buildings {
             let at = building.step;
@@ -705,16 +698,14 @@ impl Planner<'_> {
         buildings
     }
 
-    /// Everything out of doors.
+    /// The square, the forts and the blocks out of doors.
     fn dress(
         &mut self,
         square: Area,
-        parcels: &Parcels,
+        forts: &[(Area, Area)],
         blocks: &[Area],
         uses: &[Use],
         buildings: &[Raised],
-        graveyards: &[(Program, Area)],
-        forts: &[(Area, Area)],
     ) {
         let (seed, spec) = (self.site.seed, self.site.character);
         let hedged = spec.street == Paving::Flagstone;
@@ -728,9 +719,9 @@ impl Planner<'_> {
             outdoors::square(canvas, square, &mut dice(square.middle()));
         }
         let core = self.site.core;
-        let set_aside = |ward: Ward| move |(x, y): Tile| core.ward(x, y) == ward;
         for &(fort, yard) in forts {
-            outdoors::fort(canvas, fort, yard, set_aside(Ward::Fort));
+            let on = |(x, y): Tile| core.ward(x, y) == Ward::Fort;
+            outdoors::fort(canvas, fort, yard, on);
         }
         for (block, purpose) in blocks.iter().zip(uses) {
             let block = *block;
@@ -788,6 +779,19 @@ impl Planner<'_> {
                 Use::Open(Program::Graveyard) => outdoors::graveyard(canvas, block, dice),
             }
         }
+    }
+
+    /// The streets, the graveyards, the marshes and what else nobody built on.
+    fn dress_between(
+        &mut self,
+        parcels: &Parcels,
+        blocks: &[Area],
+        graveyards: &[(Program, Area)],
+    ) {
+        let (seed, core) = (self.site.seed, self.site.core);
+        let dice = |at: Tile| Dice::new(seed, SALT_OUTDOORS, at);
+        let set_aside = |ward: Ward| move |(x, y): Tile| core.ward(x, y) == ward;
+        let canvas = &mut self.site.canvas;
         let streets = core.chart().streets.iter();
         for (index, street) in (0..).zip(streets) {
             let on = |(x, y): Tile| core.ward(x, y) == Ward::Street;
