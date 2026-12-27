@@ -33,3 +33,7 @@ pub(crate) const BOULDERS: [u16; 4] = [0x1363, 0x1364, 0x1365, 0x1366];
 pub(crate) const HERBS: [u16; 4] = [0x18DF, 0x18E9, 0x18E1, 0x18E5];
 /// Ruined walls in the wild ring (static, `IMPASSABLE | WALL`, height 3..5).
 pub(crate) const RUINS: [u16; 4] = [0x0277, 0x0278, 0x0279, 0x027A];
+/// Palms of the sands (static, `IMPASSABLE`, height 20).
+pub(crate) const PALMS: [u16; 4] = [0x0C95, 0x0C95, 0x0C96, 0x0C95];
+/// What grows between the trees of the mangroves (static, no flags).
+pub(crate) const RUSHES: [u16; 4] = [0x0CB7, 0x0CB8, 0x0CB7, 0x0CB8];
