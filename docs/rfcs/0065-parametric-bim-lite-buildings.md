@@ -115,8 +115,8 @@ A RFC-0040 §4 já dá planta e porta aos prédios da cidade, e esta RFC dá out
 | Onde vive | `BuildingPlan` em `uo-data`, dado de leitura | entidades e relações no mundo |
 | Grade | tile inteiro; a parede ocupa tiles | quarto de tile; a parede é uma aresta |
 | Porta | item `Door`; fechada, é uma `Barrier` que quebra | `WallPortal`, com cinco estados |
-| Parede que quebra | proposta no PR #499: tile a tile, com entulho, e os pedreiros a refazem | `StrikeWall` abre uma brecha; sem conserto |
-| Andar de cima | proposto no PR #494 | não |
+| Parede que quebra | tile a tile, com entulho, e os pedreiros a refazem | `StrikeWall` abre uma brecha; sem conserto |
+| Andar de cima | sim, por escada | não |
 | Som e fumaça por cômodo | não | sim |
 | O jogador vê | sim | não |
 
@@ -124,9 +124,9 @@ Na v1 eles **não se encontram**: nenhum prédio da cidade é uma `Structure`, e
 
 1. **Ficam os dois, cada um com os seus prédios.** Num prédio de blueprint, a folha que o jogador vê é um `Door` que obedece ao `WallPortal`. É o mais barato. A cidade fica sem som nem fumaça por cômodo.
 2. **A cidade passa para este modelo.** `BuildingPlan` vira `StructurePlan`, e `Door` passa a ser só a folha à vista em toda parte. Um modelo só, e a cidade inteira simula. São uns 1.900 prédios e 4.400 folhas de porta, com várias entidades por prédio: é preciso medir memória, tamanho do save e tick antes.
-3. **Este modelo cede ao da cidade.** O compilador passa a gerar plantas da cidade, e os componentes do §4 saem. O som e a fumaça são reescritos sobre `BuildingPlan`, as folhas `Door` e as paredes quebradas do PR #499. Aproveita tudo o que a cidade já tem e o jogador já vê. Perdem-se a parede fina, a porta barrada e o vão mais estreito que um tile.
+3. **Este modelo cede ao da cidade.** O compilador passa a gerar plantas da cidade, e os componentes do §4 saem. O som e a fumaça são reescritos sobre `BuildingPlan`, as folhas `Door` e as paredes quebradas do PR #500. Aproveita tudo o que a cidade já tem e o jogador já vê. Perdem-se a parede fina, a porta barrada e o vão mais estreito que um tile.
 
-A proposta é a 1 enquanto nenhum prédio de blueprint vai para o mapa, e escolher entre a 2 e a 3 depois que os PRs #494 a #500 se resolverem, porque é neles que o modelo da cidade está crescendo. Nada na v1 impede nenhuma das três.
+A proposta é a 1 enquanto nenhum prédio de blueprint vai para o mapa, e escolher entre a 2 e a 3 antes que o primeiro vá. O modelo da cidade já traz as escadas, os moradores e as paredes que quebram, que entraram juntos no PR #500. Nada na v1 impede nenhuma das três.
 
 ## Invariants
 
