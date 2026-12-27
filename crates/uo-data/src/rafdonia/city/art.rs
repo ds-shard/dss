@@ -405,6 +405,22 @@ pub(crate) fn is_set_down(id: u16) -> bool {
     goods.iter().any(|goods| goods.contains(&id))
 }
 
+/// What the wall `id` is a piece of is built of, if it is one of a building's.
+pub(crate) fn wall_of(id: u16) -> Option<&'static str> {
+    let set = WALLS.iter().find(|it| {
+        [
+            it.south,
+            it.corner,
+            it.east,
+            it.post,
+            it.window_south,
+            it.window_east,
+        ]
+        .contains(&id)
+    })?;
+    Some(set.name)
+}
+
 /// Whether `id` is a piece of a bed.
 pub(super) fn is_bed(id: u16) -> bool {
     [BED, WIDE_BED].iter().any(|bed| {

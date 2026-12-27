@@ -49,6 +49,15 @@ impl EcsrWorld {
         Ok(raised)
     }
 
+    /// Takes away `item`, which lies in the open.
+    ///
+    /// # Errors
+    /// `item` is no item, or somebody has it, or it lies in something: nothing changes.
+    pub fn clear_away(&mut self, item: Serial) -> Result<(), EcsrError> {
+        self.ground_item(item)?;
+        self.despawn(item)
+    }
+
     /// Whether `item` is a piece of a barrier.
     #[must_use]
     pub fn is_barrier(&self, item: Serial) -> bool {

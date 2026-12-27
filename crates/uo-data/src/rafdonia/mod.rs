@@ -44,7 +44,7 @@ pub use self::city::{
     Room, RoomUse, STOREY, Stairs, Wall, WallOpening, WallSide,
 };
 use self::city::{City, Land};
-use self::city::{is_set_down, is_underfoot, stair_of};
+use self::city::{is_set_down, is_underfoot, stair_of, wall_of};
 use self::core::Core;
 use self::wilds::{FREE, Lie, Wilds};
 
@@ -713,6 +713,12 @@ pub fn is_walked_on(id: u16) -> bool {
 #[must_use]
 pub fn is_on_a_table(id: u16) -> bool {
     is_set_down(id)
+}
+
+/// What the static `id` is built of, as `city.toml` calls it, if it is a wall of a building.
+#[must_use]
+pub fn wall_material(id: u16) -> Option<&'static str> {
+    wall_of(id)
 }
 
 /// Whether the static `id` is one of stairs, 5 high, and if so whether one stands half way up it, as

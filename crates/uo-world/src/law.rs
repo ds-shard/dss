@@ -543,6 +543,15 @@ impl Law {
         })
     }
 
+    /// `mobile` breaks into what is somebody's at `tick`.
+    pub(crate) fn vandal(&mut self, mobile: Serial, tick: u64) -> Act {
+        Act {
+            criminal: true,
+            became_criminal: self.commit_crime(mobile, tick),
+            new_aggression: false,
+        }
+    }
+
     /// Lets guards be called on `mobile` for [`GUARD_CALL_TICKS`] from `tick`, and says
     /// whether they could not be before (ModernUO `CheckGuardCandidate`).
     pub(crate) fn make_callable(&mut self, mobile: Serial, tick: u64) -> bool {
@@ -736,7 +745,7 @@ impl ShardState {
     }
 
     /// Whether `mobile` stands in a guarded area outside the Labyrinth.
-    fn in_town(&self, mobile: Serial) -> bool {
+    pub(crate) fn in_town(&self, mobile: Serial) -> bool {
         self.world.mobile_snapshot(mobile).is_ok_and(|snapshot| {
             !is_labyrinth_facet(&self.world, snapshot.facet)
                 && guarded(&self.config.guarded, snapshot.facet, snapshot.pos)

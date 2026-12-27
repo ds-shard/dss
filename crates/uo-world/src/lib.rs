@@ -19,6 +19,7 @@ mod blacksmithy;
 mod bodies;
 mod body_scale;
 mod boot;
+mod breaches;
 mod catalog;
 mod cavern;
 mod chemistry;

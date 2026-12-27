@@ -73,6 +73,16 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
+                GameCommand::ClearAway {
+                    item: Serial::new(0x4000_0001),
+                },
+                Ok(()),
+            ),
+            kind: 357,
+            payload: r#"{"item":"0x40000001","result":"ok"}"#,
+        },
+        Case {
+            record: record(
                 GameCommand::SetFloorPlan {
                     facet: Facet::Trammel,
                     plan: FloorPlan {

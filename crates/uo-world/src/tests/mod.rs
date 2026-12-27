@@ -4,6 +4,7 @@
 mod alchemy;
 mod alloys;
 mod body_scale;
+mod breaches;
 mod chemistry;
 mod combat;
 mod context_menu;

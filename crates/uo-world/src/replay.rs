@@ -30,6 +30,7 @@ use uo_db::{HistoryReplay, LoggedCommand, LoggedFact, LoggedOp, ReplaySource, Wo
 use uo_ecsr::{CommandRejection, EcsrWorld, Fact, GameCommand, WorldSnapshot};
 use uo_types::Serial;
 
+use crate::breaches::{self, Holes};
 use crate::command::{self, CommandRules};
 use crate::floor1;
 use crate::{boot::invalid_data, config::ShardConfig, state::SessionMobiles};
@@ -272,13 +273,16 @@ fn replay_checking(
         .map_err(|e| format!("restore checkpoint {}: {e}", source.checkpoint.id))?;
     world.set_fact_recording(true);
     let mut replay = Replay {
-        land: floor1::land_of(&world, rules.terrain).map_err(|e| e.to_string())?,
+        land: None,
+        floor: None,
+        holes: breaches::holes(&world),
         world,
         checkpoint: &source.snapshot,
         rules,
         session_mobiles: SessionMobiles::default(),
         report: ReplayReport::starting_at(source.checkpoint.tick),
     };
+    replay.dig().map_err(|e| e.to_string())?;
     let mut ops = source.ops.iter().peekable();
     while let Some(op) = ops.next() {
         if let Some(check) = saved.take_if(|check| op.id() > check.last_op_id)
@@ -315,8 +319,14 @@ fn replay_checking(
 }
 
 struct Replay<'a> {
-    /// The land once it is no longer the one in `rules`: each cycle has a first floor of its own.
+    /// The land once it is no longer the one in `rules`: each cycle has a first floor of its own,
+    /// and walls of the city come down.
     land: Option<Arc<ClientData>>,
+    /// The land with the first floor of the last cycle and every wall standing, when that is not
+    /// the one in `rules`.
+    floor: Option<Arc<ClientData>>,
+    /// Where walls of the city are down.
+    holes: Holes,
     world: EcsrWorld,
     checkpoint: &'a WorldSnapshot,
     rules: CommandRules<'a>,
@@ -325,6 +335,21 @@ struct Replay<'a> {
 }
 
 impl Replay<'_> {
+    /// The first floor of the last cycle, and the walls that are down.
+    fn dig(&mut self) -> io::Result<()> {
+        self.floor = floor1::land_of(&self.world, self.rules.terrain)?;
+        self.open_walls()
+    }
+
+    /// Takes the walls that are down out of the land.
+    fn open_walls(&mut self) -> io::Result<()> {
+        let opened = self.floor.as_deref().or(self.rules.terrain);
+        let holed = opened.map(|land| breaches::with_holes(land, &self.holes));
+        let holed = holed.transpose().map_err(io::Error::other)?.flatten();
+        self.land = holed.map(Arc::new).or_else(|| self.floor.clone());
+        Ok(())
+    }
+
     /// Applies a fact that no command caused.
     fn input(&mut self, logged: &LoggedFact) -> Result<(), Divergence> {
         if let Some(cause) = logged.cause {
@@ -364,6 +389,7 @@ impl Replay<'_> {
             tick: logged.tick,
             ..self.rules
         };
+        let hole = breaches::hole_of(&self.world, &record.command);
         let outcome = command::execute(&mut self.world, cmd_rules, &record.command);
         self.session_mobiles.note(&record.command, outcome);
         let replayed = self.session_mobiles.loggable(self.world.drain_facts());
@@ -381,7 +407,16 @@ impl Replay<'_> {
         }
         compare_facts(logged, caused, &replayed)?;
         if matches!(record.command, GameCommand::StartLabyrinthCycle { .. }) && result.is_ok() {
-            self.land = floor1::land_of(&self.world, self.rules.terrain)
+            self.dig()
+                .map_err(|err| diverged_at_command(logged, err.to_string()))?;
+        }
+        if let (Some((place, open)), true) = (hole, result.is_ok()) {
+            if open {
+                self.holes.insert(place);
+            } else {
+                self.holes.remove(&place);
+            }
+            self.open_walls()
                 .map_err(|err| diverged_at_command(logged, err.to_string()))?;
         }
         self.report.commands += 1;

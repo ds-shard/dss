@@ -22,6 +22,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`bodies.rs`](../../../crates/uo-world/src/bodies.rs) | What a body looks and sounds like in a fight ([RFC-0023](../../rfcs/0023-combat-and-death.md) §5): which animation group it uses, which action plays a swing or a blow taken, and its sounds. |
 | [`body_scale.rs`](../../../crates/uo-world/src/body_scale.rs) | How big a body is, who is told, and how far it reaches ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §1). |
 | [`boot.rs`](../../../crates/uo-world/src/boot.rs) | Booting a shard: client data, the database, the world it loads, and the handle that stops it. |
+| [`breaches.rs`](../../../crates/uo-world/src/breaches.rs) | Holes in the walls of the city's buildings ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): a tool brings a wall down tile by tile, and masons put it up again. |
 | [`catalog.rs`](../../../crates/uo-world/src/catalog.rs) | The Labyrinth's catalog of its first two floors ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.3, §7 front 5): essences, creatures, monster parts and artifacts, written in `data/labyrinth/floors_1_2.toml` and embedded when the crate is built. That file owns these numbers; the code only says where the creatures live and when they rise (`crate::floor1`, `crate::floor2`, `crate::rift`). |
 | [`cavern.rs`](../../../crates/uo-world/src/cavern.rs) | Where things stand on the Labyrinth's first floor ([RFC-0045](../../rfcs/0045-labyrinth-floor-size-nests-and-exits.md) §3), read from the plan of the Crystal Cavern: the nests of each species, the great nests its guardian picks one of, where explorers arrive, and the chambers veins lie in. |
 | [`chemistry.rs`](../../../crates/uo-world/src/chemistry.rs) | What chemistry does to the screens ([RFC-0006](../../rfcs/0006-design-pillars.md) B1). |
@@ -193,6 +194,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `HAMMER_GRAPHIC` | `0x13E3` | Graphic of the smith's hammer. |
 | `ANVIL_REACH` | `2` | How far, in tiles, the anvil and the forge may be (ModernUO's range of 2). |
 | `NOT_NEAR_CLILOC` | `1_044_267` | Cliloc "You must be near an anvil and a forge to smith items." |
+
+### `breaches.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `MENDED_AFTER` | `24 * 6_000` | Ticks from the first blow until masons have put a wall up again: a day of the world. |
+| `LOOK_TICKS` | `5` | Ticks between two looks at the holes. |
 
 ### `catalog.rs`
 

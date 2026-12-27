@@ -16,6 +16,7 @@ use uo_net::{NetCommand, NetEvent, SessionId};
 use uo_types::{Capabilities, ClientVersion, MoveSequence, Serial};
 
 use crate::accounts::{PasswordCheck, PasswordDigest};
+use crate::breaches::Breaches;
 use crate::config::ShardConfig;
 use crate::creatures::{Wander, is_awake, places_of};
 use crate::fragment::{Reading, Readings};
@@ -293,6 +294,8 @@ pub(crate) struct ShardState {
     /// When each door that stands open is due to shut (`doors.rs`); `None` until the shard hung
     /// them. Never saved: a door found open then is due anew.
     pub(crate) open_doors: Option<BTreeMap<Serial, u64>>,
+    /// The walls of the city that were struck (`breaches.rs`); `None` until they are looked for.
+    pub(crate) breaches: Option<Breaches>,
     /// The tick at which the shard next fills the tester's box.
     pub(crate) next_tester_box_check: u64,
     /// The tick at which the shard next looks at every player's light (RFC-0024 §2).
@@ -442,6 +445,7 @@ impl ShardState {
             next_spawn_check: 0,
             next_item_check: 0,
             open_doors: None,
+            breaches: None,
             next_tester_box_check: 0,
             next_light_check: 0,
             next_weather_check: 0,

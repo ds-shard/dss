@@ -26,7 +26,7 @@ use crate::error::DataError;
 use crate::procgen::hash;
 use crate::statics::StaticTile;
 
-pub(crate) use self::art::{is_set_down, is_underfoot, piece as city_piece, stair_of};
+pub(crate) use self::art::{is_set_down, is_underfoot, piece as city_piece, stair_of, wall_of};
 pub use self::building::{BuildingKind, Fixture};
 use self::canvas::{Area, Canvas, Ground, Piece, Tile};
 use self::layout::{Plan, Site};

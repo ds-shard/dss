@@ -2,7 +2,7 @@
 
 * **Status:** Accepted (2026-12-21)
 
-* **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente; os distritos da cidade também saem de um manifesto)
+* **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente; os distritos da cidade também saem de um manifesto), [RFC-0027](0027-notoriety-and-guards.md) §3 (quebrar a parede de um prédio é crime)
 
 * **Amended by:** [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §1 (a Caverna de Cristal tem 2048×2048 tiles, não 512×512)
 
@@ -157,7 +157,13 @@ Pedido da dona do shard: lojas, casas, prédios públicos, praças, jardins e de
   * O dia de cada um é uma rotina da RFC-0018 §1. O dono da loja sobe para dormir em cima dela. Quem mora numa casa dorme na própria cama das 22h às 5h, passeia na praça mais perto de manhã e, à noite, vai à taverna ou estalagem do distrito, se houver uma a até 24 tiles. As horas variam em até uma hora e meia de um para outro.
   * O caminho é a pé, pelas portas e escadas da planta. Um teste percorre o dia de todos. Quem não acha caminho espera onde está, e só é posto no lugar quando ninguém vê.
   * O atlas mostra o dono de cada prédio.
-* **Limites desta versão.** As portas não têm chave. As paredes da cidade não quebram. Quem mora na cidade não conversa sobre a própria casa. A cidade não muda de um ciclo para outro, só com a semente ou com o manifesto.
+* **As paredes dos prédios quebram (`breaches.rs`).** A planta diz como o prédio deve ser, e aqui se guarda onde o que está de pé difere dela.
+  * Uma picareta ou um machado apontado para uma parede a transforma, tile a tile, em algo que se gasta a cada golpe, como o que tampa um túnel (§1). Madeira e estuque cedem antes de pedra. Quebrada, a parede deixa entulho, e por ali se passa, se vê e se acha caminho.
+  * Um dia do mundo depois do primeiro golpe os pedreiros a refazem como a planta manda, assim que ninguém estiver no buraco.
+  * Numa área guardada isso é crime (RFC-0027 §3): quem vê fica sabendo, e pode chamar os guardas.
+  * O que se guarda é a peça gasta ou o entulho, que são itens. Quem religa o shard, ou relê o registro, tira da terra as paredes onde eles estão.
+  * Só vale com `live_map`, porque sem ele o cliente seguiria vendo a parede inteira. Fogo só pega numa parede de madeira que já levou um golpe. A muralha, os fortes e os telhados não quebram.
+* **Limites desta versão.** As portas não têm chave. Quem mora na cidade não conversa sobre a própria casa. A cidade não muda de um ciclo para outro, só com a semente ou com o manifesto.
 * **Um mundo salvo antes** continua valendo: quem ficou dentro de uma parede volta para a praça (`find_ground`).
 
 ### 5. O atlas (2026-12-26)

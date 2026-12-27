@@ -326,6 +326,26 @@ impl ClientData {
         Ok(new)
     }
 
+    /// Whether anything on `facet` was edited since it was loaded.
+    ///
+    /// # Errors
+    /// Unknown facet, or the overlay lock was poisoned.
+    pub fn is_edited(&self, facet: Facet) -> Result<bool, DataError> {
+        Ok(!self.facet(facet)?.overlay()?.is_empty())
+    }
+
+    /// The same data with `facet` as it was loaded, whatever was edited since, and with edits of
+    /// its own from here on. The other facets are shared.
+    ///
+    /// # Errors
+    /// Unknown facet.
+    pub fn with_unedited(&self, facet: Facet) -> Result<Self, DataError> {
+        let base = Arc::clone(&self.facet(facet)?.base);
+        let mut new = self.clone();
+        new.mount(facet, base)?;
+        Ok(new)
+    }
+
     /// Lays a world project over the facets it edits: from here on its blocks are the base that
     /// runtime edits patch and [`Self::revert_block`] goes back to. Call it before the first
     /// runtime edit: those of an edited facet are dropped.
