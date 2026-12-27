@@ -179,7 +179,8 @@ pub use vendors::{MAX_WARES, Purchase, Ware};
 /// Where characters are born on flat ground. On Rafdonia it is the plaza.
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
 /// Default Area-of-Interest tile radius (Chebyshev distance) for movement and removal broadcasts.
-pub const DEFAULT_AOI_RANGE: u16 = 18;
+/// Provisory 2x vision range paired with `dss-client`.
+pub const DEFAULT_AOI_RANGE: u16 = 36;
 
 /// How many tiles away a player reaches to lift an item or drop it (ModernUO's 2; ClassicUO
 /// lets the player try from 3 and shows the server's refusal).

@@ -271,7 +271,7 @@ async fn a_closed_chest_does_not_say_what_it_holds() -> Result<(), String> {
 async fn a_shape_is_a_shape_in_its_tooltip_too() -> Result<(), String> {
     let (mut state, mut rx, ann) = ann_alone().await?;
     let bob = spawn_player(&mut state, 2, "Bob", BOB)?;
-    let away = Point3D::new(PLAZA.x + 18, PLAZA.y, PLAZA.z);
+    let away = Point3D::new(PLAZA.x + crate::DEFAULT_AOI_RANGE, PLAZA.y, PLAZA.z);
     let moved = state.world.set_mobile_position(bob, Facet::Felucca, away);
     moved.map_err(|e| e.to_string())?;
     assert_eq!(reads(&mut state, &mut rx, bob).await?, ["Bob"]);
