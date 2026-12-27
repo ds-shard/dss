@@ -929,3 +929,51 @@ No file cites it.
 - [`xtask/src/code_docs.rs`](../../../xtask/src/code_docs.rs)
 - [`xtask/src/main.rs`](../../../xtask/src/main.rs)
 - [`xtask/src/wiki.rs`](../../../xtask/src/wiki.rs)
+
+## RFC-0057
+
+[Linha de RFCs Dungeon and Stone (Arquivo Deokhu): Arquitetura, Convergências e Mapa de Impacto (pt-BR)](../../rfcs/0057-dungeon-and-stone-canon-roadmap.md)
+
+No file cites it.
+
+## RFC-0058
+
+[Atributos em Três Pilares, Subatributos com Coeficientes, Valores Negativos e Contagem Regressiva na Quarta Queda (pt-BR)](../../rfcs/0058-three-pillar-stats-substats-and-countdown.md)
+
+No file cites it.
+
+## RFC-0059
+
+[Sistema Pleno de Essências: Graus 9–0, Cores, Guardiões, Senhores de Andar, Síntese e Grau de Explorador (pt-BR)](../../rfcs/0059-essence-system-grades-colors-and-synthesis.md)
+
+No file cites it.
+
+## RFC-0060
+
+[As Seis Raças de Rafdonia e Seus Sistemas Próprios de Fortalecimento (pt-BR)](../../rfcs/0060-six-races-and-divergent-growth-systems.md)
+
+No file cites it.
+
+## RFC-0061
+
+[Feitiços como Perícias, Tradições Mágicas, Profissões e Magia de Distorção (pt-BR)](../../rfcs/0061-magic-traditions-professions-and-ability-layer.md)
+
+No file cites it.
+
+## RFC-0062
+
+[Seis Patamares Materiais, Itens Numerados, Talismãs, Bolsas Espaciais e Ressonância de Conjuntos (pt-BR)](../../rfcs/0062-six-material-tiers-numbers-items-and-resonance.md)
+
+No file cites it.
+
+## RFC-0063
+
+[Labirinto em Dez Andares (+ B1), Fendas, Efeitos de Campo, Peças Ocultas e Conquistas (pt-BR)](../../rfcs/0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md)
+
+No file cites it.
+
+## RFC-0064
+
+[Rafdonia: Os 14 Distritos, Economia de Pedras Graduadas, Nobreza e Facções (pt-BR)](../../rfcs/0064-raphdonia-districts-economy-and-polities.md)
+
+No file cites it.

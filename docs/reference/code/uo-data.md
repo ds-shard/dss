@@ -190,7 +190,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `EYE_HEIGHT` | `16` | Height of a mobile's eyes above the Z it stands on. |
-| `MAX_LOS_RANGE` | `20` | Largest X or Y distance at which line of sight is ever granted. |
+| `MAX_LOS_RANGE` | `40` | Largest X or Y distance at which line of sight is ever granted (provisory 2x vision range). |
 
 ### `map.rs`
 
