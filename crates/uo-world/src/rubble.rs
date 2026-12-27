@@ -6,12 +6,12 @@
 //! wood, or a pickaxe or an axe, whose blows go on until the piece breaks or the player walks off.
 //! Every number here is provisional.
 
-use uo_data::ClientData;
 use uo_data::dungeon::{OpeningKind, SynthesizedDungeon};
-use uo_ecsr::{EcsrWorld, FIXED_WEIGHT, GameCommand, MaterialProps, StimulusKind};
-use uo_types::{Direction, Facet, Point3D, Serial};
+use uo_ecsr::{FIXED_WEIGHT, GameCommand, MaterialProps, StimulusKind};
+use uo_types::{Facet, Point3D, Serial};
 
 use crate::creatures::{mix, snapped};
+use crate::doors::{CITY_DOOR, DOOR};
 use crate::items::ItemType;
 use crate::noise::NoiseImpulse;
 use crate::state::ShardState;
@@ -110,6 +110,7 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<(ItemType, MaterialProps)>
         WRECK => ("the wreck of a door", WRECKAGE[0], wood),
         PORTCULLIS => ("a fallen portcullis", BARS[0], iron),
         CRACKED_WALL => ("a cracked wall", WALL[0], cracked),
+        CITY_DOOR => ("a door", DOOR, wood),
         _ => return None,
     };
     let piece = ItemType {
@@ -120,21 +121,6 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<(ItemType, MaterialProps)>
         weight: FIXED_WEIGHT,
     };
     Some((piece, props))
-}
-
-/// The walk from `from` to `to` over `terrain`, looking at `nodes` places at most, round the
-/// barriers that stand on `facet`. `None` when it finds none.
-pub(crate) fn way_round(
-    world: &EcsrWorld,
-    terrain: &ClientData,
-    facet: Facet,
-    (from, to): (Point3D, Point3D),
-    nodes: usize,
-) -> Option<Vec<Direction>> {
-    let barriers = world.barriers(facet);
-    let barred = |x, y| barriers.contains(&(x, y));
-    let way = terrain.find_path_around(facet, from, to, nodes, barred);
-    way.ok().flatten()
 }
 
 impl ShardState {

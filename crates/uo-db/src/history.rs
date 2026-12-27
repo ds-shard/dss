@@ -21,7 +21,8 @@
 //! ```
 //!
 //! Components use the snapshot's component encoding and relations the op-log's relation
-//! encoding, so the world still has one encoder.
+//! encoding, so the world still has one encoder. The doors that stand shut are packed under
+//! `shut_doors` (`crate::shut_doors`).
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,7 @@ use crate::oplog::{
     read_facts_through, read_head, read_latest_checkpoint, to_sql_int, visit_all_ops,
 };
 use crate::retention::read_horizon;
+use crate::shut_doors::{self, ShutDoorsJson};
 use crate::world::check_format_version;
 
 /// Everything needed to rebuild the world as it was at the end of one tick.
@@ -76,6 +78,8 @@ struct WorldJson {
     prefabs: Vec<PrefabJson>,
     entities: Vec<EntityJson>,
     relations: Vec<RelationJson>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shut_doors: Vec<ShutDoorsJson>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -452,8 +456,10 @@ fn encode_world(snapshot: &WorldSnapshot) -> Result<WorldJson, DbError> {
             components: serde_json::from_str(&encode_components(&prefab.components, &context)?)?,
         });
     }
-    let mut entities = Vec::with_capacity(snapshot.entities.len());
-    for entity in &snapshot.entities {
+    let (shut_doors, packed) = shut_doors::pack(snapshot)?;
+    let mut entities = Vec::with_capacity(snapshot.entities.len() - packed.len());
+    let loose = |serial| !packed.contains(serial);
+    for entity in snapshot.entities.iter().filter(|it| loose(&it.serial)) {
         let context = format!("entity {}", entity.serial);
         entities.push(EntityJson {
             serial: entity.serial.to_string(),
@@ -463,8 +469,8 @@ fn encode_world(snapshot: &WorldSnapshot) -> Result<WorldJson, DbError> {
             components: serde_json::from_str(&encode_components(&entity.components, &context)?)?,
         });
     }
-    let mut relations = Vec::with_capacity(snapshot.relations.len());
-    for relation in &snapshot.relations {
+    let mut relations = Vec::with_capacity(snapshot.relations.len() - packed.len());
+    for relation in snapshot.relations.iter().filter(|it| loose(&it.subject)) {
         relations.push(RelationJson::of(relation)?);
     }
     Ok(WorldJson {
@@ -476,6 +482,7 @@ fn encode_world(snapshot: &WorldSnapshot) -> Result<WorldJson, DbError> {
         prefabs,
         entities,
         relations,
+        shut_doors,
     })
 }
 
@@ -510,11 +517,12 @@ fn decode_world(payload: &[u8], context: &str) -> Result<WorldSnapshot, DbError>
             components: decode_components(&entity.components.to_string(), &where_)?,
         });
     }
-    let relations = json
+    let mut relations = json
         .relations
         .into_iter()
         .map(|relation| relation.into_relation(true, context))
         .collect::<Result<_, _>>()?;
+    shut_doors::unpack(json.shut_doors, &mut entities, &mut relations, context)?;
     Ok(WorldSnapshot {
         format_version: json.format_version,
         prefabs,

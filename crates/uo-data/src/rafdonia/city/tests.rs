@@ -302,7 +302,7 @@ fn the_plan_of_a_building_is_what_stands() -> Result<(), DataError> {
                     });
                     let filling = opening.next().map(|it| it.filling);
                     assert!(opening.next().is_none(), "{label}: {wall:?}");
-                    let gap = filling == Some(Filling::Nothing);
+                    let gap = matches!(filling, Some(Filling::Nothing | Filling::Door));
                     assert_eq!(canvas.is_solid(tile), !gap, "{label}: {tile:?} {wall:?}");
                 }
             }
@@ -418,5 +418,35 @@ fn a_client_reads_every_block_of_the_city_whole() -> Result<(), DataError> {
         }
     }
     assert!(most > 0);
+    Ok(())
+}
+
+/// How many doors the city has, and that each leaf shuts a tile one walks through.
+#[test]
+fn every_leaf_shuts_a_doorway() -> Result<(), DataError> {
+    let terrain = rafdonia(0x5EED)?;
+    let land = terrain.land();
+    let (ox, oy) = terrain.city.origin;
+    let mut leaves = BTreeSet::new();
+    let mut outer = 0;
+    for it in terrain.buildings() {
+        let canvas = &terrain.city.district(&land, it.district).plan.canvas;
+        for leaf in it.plan.leaves() {
+            let (x, y) = (i32::from(leaf.at.0) - ox, i32::from(leaf.at.1) - oy);
+            assert!(
+                canvas.is_opened((x, y)) && canvas.is_walkable((x, y)),
+                "{leaf:?}"
+            );
+            assert!(leaves.insert(leaf.at), "{leaf:?} twice");
+        }
+        outer += usize::from(it.plan.doorways().any(|(_, to)| to == Beyond::Outdoors));
+    }
+    assert_eq!(
+        outer,
+        terrain.buildings().len(),
+        "one gets into every building"
+    );
+    println!("{} leaves", leaves.len());
+    assert!(leaves.len() > terrain.buildings().len());
     Ok(())
 }

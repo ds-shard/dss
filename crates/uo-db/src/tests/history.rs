@@ -1,8 +1,8 @@
 //! Tests for the kept history: the world copy of every checkpoint and the world at a tick.
 
 use rusqlite::Connection;
-use uo_ecsr::{Fact, GameCommand, Hue, SnapshotComponent};
-use uo_types::{Direction, Serial};
+use uo_ecsr::{Door, EcsrWorld, Fact, GameCommand, Hue, SnapshotComponent, StimulusKind};
+use uo_types::{Direction, Facet, Point3D, Serial};
 
 use super::{canonicalize, count, empty_snapshot, raw, rich_snapshot};
 use crate::schema::{MIGRATIONS, migrate};
@@ -311,5 +311,50 @@ fn ops_since_a_tick_are_the_end_of_the_log() -> Result<(), DbError> {
         since(3)?.first(),
         Some(crate::LoggedOp::Command(_))
     ));
+    Ok(())
+}
+
+/// A copy lists the doors that stand shut in a few bytes each, and gives back the world it was
+/// made of; an open one is an entity like the rest.
+#[test]
+fn a_world_copy_packs_the_shut_doors() -> Result<(), Box<dyn std::error::Error>> {
+    let mut world = EcsrWorld::new();
+    let door = |x: u16| Door {
+        at: Point3D::new(x, 20, -5),
+        graphic: 1701,
+        aside: (-1, 0),
+    };
+    let doors: Vec<Door> = (10..60).step_by(5).map(door).collect();
+    world.hang_doors("stone_pillar", Facet::Trammel, &doors)?;
+    let hung = world.doors(Facet::Trammel);
+    world.set_door(hung[3].0, true)?;
+    let blow = StimulusKind::Kinetic;
+    world.apply_stimulus(
+        Facet::Trammel,
+        hung[5].1.at,
+        0,
+        Some(hung[5].0),
+        blow,
+        100,
+        1,
+    )?;
+    let snapshot = world.snapshot();
+
+    let mut db = WorldDb::open_in_memory()?;
+    let checkpoint = db.save_checkpoint(&snapshot, 0)?;
+    assert_eq!(db.checkpoint_world(checkpoint.id)?, Some(snapshot.clone()));
+    assert_eq!(db.load_world()?, Some(snapshot));
+    let payload: Vec<u8> = db.conn.query_row(
+        "SELECT payload FROM checkpoint_worlds WHERE checkpoint_id = ?1",
+        [i64::try_from(checkpoint.id)?],
+        |row| row.get(0),
+    )?;
+    let kept: serde_json::Value = serde_json::from_slice(&payload)?;
+    let entities = kept["entities"].as_array().ok_or("entities")?;
+    assert_eq!(entities.len(), 1, "the open one");
+    let packed = |group: &serde_json::Value| group["doors"].as_array().map(Vec::len);
+    let groups = kept["shut_doors"].as_array().ok_or("shut doors")?;
+    let groups: Vec<_> = groups.iter().map(packed).collect();
+    assert_eq!(groups, [Some(8), Some(1)], "whole, and struck");
     Ok(())
 }

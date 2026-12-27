@@ -2,7 +2,7 @@
 //! RFC-0040; codes `350..=359`, `PerformAction` apart).
 
 use serde::{Deserialize, Serialize};
-use uo_ecsr::{FloorPlan, GameCommand, NarrowPassage, Opening, Space};
+use uo_ecsr::{Door, FloorPlan, GameCommand, NarrowPassage, Opening, Space};
 use uo_types::{Facet, Point3D, TileRect};
 
 use super::{CommandKind, CommandRecord, OpContext, kind::parse_result, parse_payload};
@@ -36,6 +36,27 @@ struct RaiseBarrierJson {
     item_type: String,
     facet: u8,
     tiles: Vec<(u16, u16, i8, u16)>,
+    result: String,
+}
+
+/// `{"item_type": "CityDoor", "facet": 0, "doors": [[10, 20, 0, 1701, -1, 0]], "result": "ok"}`: the
+/// tile each shuts, its graphic when shut, and how far to the east and to the south it stands when
+/// open.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HangDoorsJson {
+    item_type: String,
+    facet: u8,
+    doors: Vec<(u16, u16, i8, u16, i8, i8)>,
+    result: String,
+}
+
+/// `{"door": "0x40000001", "open": true, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetDoorJson {
+    door: String,
+    open: bool,
     result: String,
 }
 
@@ -83,6 +104,27 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
                 result,
             })
         }
+        GameCommand::HangDoors {
+            item_type,
+            facet,
+            doors,
+        } => {
+            let leaf = |door: &Door| {
+                let (at, (east, south)) = (door.at, door.aside);
+                (at.x, at.y, at.z, door.graphic, east, south)
+            };
+            serde_json::to_vec(&HangDoorsJson {
+                item_type: item_type.clone(),
+                facet: facet.id(),
+                doors: doors.iter().map(leaf).collect(),
+                result,
+            })
+        }
+        GameCommand::SetDoor { door, open } => serde_json::to_vec(&SetDoorJson {
+            door: door.to_string(),
+            open: *open,
+            result,
+        }),
         GameCommand::SetFloorPlan { facet, plan } => {
             let space =
                 |(name, it): &(String, Space)| (name.clone(), it.area.edges(), it.sound_permille);
@@ -150,6 +192,27 @@ pub(super) fn decode(
                 tiles: tiles.map(piece).collect(),
             };
             (command, json.result)
+        }
+        CommandKind::HangDoors => {
+            let json: HangDoorsJson = parse_payload(payload, context)?;
+            let leaf = |(x, y, z, graphic, east, south)| Door {
+                at: Point3D::new(x, y, z),
+                graphic,
+                aside: (east, south),
+            };
+            let command = GameCommand::HangDoors {
+                item_type: json.item_type,
+                facet: facet(json.facet)?,
+                doors: json.doors.into_iter().map(leaf).collect(),
+            };
+            (command, json.result)
+        }
+        CommandKind::SetDoor => {
+            let json: SetDoorJson = parse_payload(payload, context)?;
+            let door =
+                parse_serial(&json.door, &context.to_string()).map_err(|err| context.wrap(err))?;
+            let open = json.open;
+            (GameCommand::SetDoor { door, open }, json.result)
         }
         CommandKind::SetFloorPlan => {
             let json: SetFloorPlanJson = parse_payload(payload, context)?;

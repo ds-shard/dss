@@ -290,6 +290,9 @@ pub(crate) struct ShardState {
     pub(crate) next_spawn_check: u64,
     /// The tick at which the shard next defines its item types and fills its placements.
     pub(crate) next_item_check: u64,
+    /// When each door that stands open is due to shut (`doors.rs`); `None` until the shard hung
+    /// them. Never saved: a door found open then is due anew.
+    pub(crate) open_doors: Option<BTreeMap<Serial, u64>>,
     /// The tick at which the shard next fills the tester's box.
     pub(crate) next_tester_box_check: u64,
     /// The tick at which the shard next looks at every player's light (RFC-0024 §2).
@@ -438,6 +441,7 @@ impl ShardState {
             vendor_stock: BTreeMap::new(),
             next_spawn_check: 0,
             next_item_check: 0,
+            open_doors: None,
             next_tester_box_check: 0,
             next_light_check: 0,
             next_weather_check: 0,

@@ -243,6 +243,7 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     if view.owns(Barrier::id()) {
         out.push(SnapshotComponent::Barrier(Barrier));
     }
+    owned!(Door);
     owned!(ExplorerProgress);
     owned!(Downed);
     owned!(Permadead);
@@ -381,6 +382,9 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
             }
             SnapshotComponent::Barrier(Barrier) => {
                 view.add(Barrier::id());
+            }
+            SnapshotComponent::Door(c) => {
+                view.set(c);
             }
             SnapshotComponent::ExplorerProgress(c) => {
                 view.set(c);

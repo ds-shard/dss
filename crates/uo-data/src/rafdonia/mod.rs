@@ -41,8 +41,8 @@ use crate::terrain::{BlockPos, TerrainSource, block_out_of_range, validate_dimen
 pub(crate) use self::city::city_piece;
 use self::city::is_underfoot;
 pub use self::city::{
-    Beyond, Building, BuildingKind, BuildingPlan, Filling, Fixture, Keeper, Place, PlaceKind, Room,
-    RoomUse, Wall, WallOpening, WallSide,
+    Beyond, Building, BuildingKind, BuildingPlan, Filling, Fixture, Keeper, Leaf, Place, PlaceKind,
+    Room, RoomUse, Wall, WallOpening, WallSide,
 };
 use self::city::{City, Land};
 use self::core::Core;

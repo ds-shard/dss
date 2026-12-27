@@ -11,6 +11,7 @@ pub(super) fn is_fixed(item: EntityView<'_>) -> bool {
     item.has(TerrainMark::id())
         || item.has(PortalGate::id())
         || item.owns(Barrier::id())
+        || item.owns(Door::id())
         || item.try_get::<&Weight>(|w| w.0) == Some(FIXED_WEIGHT)
         || (item.owns(Body::id()) && item.try_get::<&Body>(|b| b.0) == Some(CORPSE_GRAPHIC))
 }

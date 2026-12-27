@@ -36,6 +36,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`creature_file.rs`](../../../crates/uo-world/src/creature_file.rs) | The `[[creatures]]` table of a TOML file ([RFC-0019](../../rfcs/0019-creatures-that-wander.md)): one spawn rule, as the shard's configuration (`uo-server.example.toml`) and the Labyrinth's catalog (`data/labyrinth/floors_1_2.toml`, `crate::catalog`) both write it, and what makes it a `CreatureSpawn`. One parser, so the two read every field the same way. |
 | [`creatures.rs`](../../../crates/uo-world/src/creatures.rs) | Creatures the shard plays by itself ([RFC-0019](../../rfcs/0019-creatures-that-wander.md)): spawn rules that keep their numbers up, and wandering that walks each creature around its home with the A\* of `uo-data`. |
 | [`death.rs`](../../../crates/uo-world/src/death.rs) | Death ([RFC-0023](../../rfcs/0023-combat-and-death.md) §6): falling, corpses and what they hold, announcing deaths, and ghosts brought back to life. |
+| [`doors.rs`](../../../crates/uo-world/src/doors.rs) | The doors of the city's buildings ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1): where the plan hangs them, who opens them, and how they shut by themselves. |
 | [`drag_drop.rs`](../../../crates/uo-world/src/drag_drop.rs) | Dragging and dropping ([RFC-0021](../../rfcs/0021-items-on-the-ground.md)): lifting items, dropping them on the ground, in containers or on stacks, and wearing them. |
 | [`equivalence.rs`](../../../crates/uo-world/src/equivalence.rs) | [RFC-0008](../../rfcs/0008-op-log-ledger.md) end to end: a long random game, played through the shard's own entry points, ends in the same world whichever way the world is rebuilt. |
 | [`essences.rs`](../../../crates/uo-world/src/essences.rs) | Essence combat loop ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3, §7 front 9): a drop fading on the ground or absorbed with a double click, speech/macro activation, brief wind-up interruptible by `Shove`/damage, cooldowns, wire visual effects (`0x70`/`0xC0`), and `0x11` status sync after `SoulPower` expenditure. |
@@ -278,6 +279,17 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `REST_MIN` | `20` | A creature rests between `REST_MIN` and `REST_MIN + REST_SPAN - 1` ticks between walks. |
 | `REST_SPAN` | `80` |  |
 | `LISTEN_PERIOD` | `20` | Ticks before a creature that went to see what made a sound heeds another: one second. |
+
+### `doors.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `WOODS` | `[DOOR, 0x06B5, 0x06D5, 0x06E5]` | What a shut leaf looks like: dark, medium, light and strong wood, the first of the sixteen graphics each comes in. |
+| `DOOR` | `0x06A5` | The first graphic of the first wood. |
+| `STANDS_OPEN` | `200` | Ticks a door stands open: 20 seconds, as in the classic game. |
+| `REACH` | `2` | How near a door one opens it from. |
+| `OPENS` | `0x00EA` | The sounds of a wooden door. |
+| `SHUTS` | `0x00F1` |  |
 
 ### `equivalence.rs`
 

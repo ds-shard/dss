@@ -228,6 +228,7 @@ impl ShardState {
         self.run_trades().await;
         self.run_parties().await;
         self.run_items().await;
+        self.run_doors().await;
         self.run_tester_box().await;
         self.metrics.lap("items", &mut lap);
         self.run_fading_essences().await;
@@ -368,6 +369,7 @@ pub(crate) async fn run_shard_loop(
     atlas::redraw(&state.config, atlas::Part::Whole);
     state.log_out_characters();
     state.give_rule_keys();
+    state.hang_doors();
     state.seed_characters(seeds);
     let mut deadline = Instant::now() + tick_interval;
 

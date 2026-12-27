@@ -1301,6 +1301,24 @@ pub enum GameCommand {
         /// Where each lies, and the graphic it shows.
         tiles: Vec<(Point3D, u16)>,
     },
+    /// The doors of `facet` are `doors` from now on, and no others (`CommandKind = 355`, RFC-0040
+    /// §1). One that hangs already stays as it is, open or shut and however worn; a new one is
+    /// shut.
+    HangDoors {
+        /// What they are; a type made of something ([`Self::DefineMaterialPrefab`]).
+        item_type: String,
+        /// The facet they stand on.
+        facet: Facet,
+        /// Each leaf.
+        doors: Vec<crate::Door>,
+    },
+    /// A door opens or shuts (`CommandKind = 356`, RFC-0040 §1).
+    SetDoor {
+        /// Which.
+        door: Serial,
+        /// Whether it stands open from now on.
+        open: bool,
+    },
     /// `facet` is planned like this from now on, in place of the plan it had
     /// (`CommandKind = 354`, RFC-0040 §1): which chambers it has, and what joins them.
     SetFloorPlan {
@@ -1589,6 +1607,8 @@ impl GameCommand {
             | Self::ClearFloor { .. }
             | Self::SetNarrowPassages { .. }
             | Self::RaiseBarrier { .. }
+            | Self::HangDoors { .. }
+            | Self::SetDoor { .. }
             | Self::SetFloorPlan { .. }
             | Self::SetRuleKey { .. }
             | Self::DefineEssence { .. }

@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use uo_data::{ClientData, RafdoniaTerrain};
 use uo_db::Retention;
+use uo_ecsr::Door;
 use uo_net::NetConfig;
 use uo_types::{Facet, Point3D};
 
@@ -84,6 +85,9 @@ pub struct ShardConfig {
     pub item_types: Vec<ItemType>,
     /// Items the shard keeps lying on the ground, by type (RFC-0021). Empty by default.
     pub items: Vec<ItemPlacement>,
+    /// The doors on facet 0 (RFC-0040 §1), those of the city's buildings among them. Empty by
+    /// default.
+    pub doors: Vec<Door>,
     /// Where guards answer a "guards" call (RFC-0027). Empty by default: no guards anywhere.
     pub guarded: Vec<GuardedArea>,
     /// People the shard keeps at their posts, bankers among them (RFC-0026). Empty by default.
@@ -169,6 +173,7 @@ impl Default for ShardConfig {
             creatures: Vec::new(),
             item_types: Vec::new(),
             items: Vec::new(),
+            doors: Vec::new(),
             guarded: Vec::new(),
             npcs: Vec::new(),
             minds: MindsConfig::default(),

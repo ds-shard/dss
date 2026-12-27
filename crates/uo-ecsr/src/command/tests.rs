@@ -290,6 +290,15 @@ fn actor_is_the_mobile_that_acts() {
             facet: Facet::Trammel,
             tiles: Vec::new(),
         },
+        GameCommand::HangDoors {
+            item_type: "stone_pillar".to_string(),
+            facet: Facet::Trammel,
+            doors: Vec::new(),
+        },
+        GameCommand::SetDoor {
+            door: biter,
+            open: true,
+        },
         GameCommand::SetFloorPlan {
             facet: Facet::Trammel,
             plan: crate::FloorPlan::default(),

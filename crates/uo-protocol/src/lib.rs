@@ -13,6 +13,7 @@ mod pet_names;
 mod properties;
 mod shard_ext;
 mod skills_ext;
+mod text_commands;
 mod ui_tree;
 
 pub use codec::{PacketReader, PacketWriter, ProtocolError};
@@ -26,9 +27,9 @@ pub use packets::{
     CharacterCreation, CharacterSlot, CityEntry, ClientPacket, ContainedItem,
     DeleteCharacterRefusal, GroundItem, HEALTHBAR_POISON, HEALTHBAR_YELLOW, LiftRejectReason,
     LoginPopup, LoginRejectReason, MobileItem, ServerPacket, ShardEntry, SkillEntry, StatusDetails,
-    StatusRequest, TARGET_CANCEL_FLAGS, TARGET_GROUND, TARGET_OBJECT, TEXT_COMMAND_USE_SKILL,
-    TargetFlags, TradeAction, VendorSellOffer, VendorWare, WorldItemLayout, decode_client_packet,
-    decode_server_packet, encode_client_packet, encode_server_packet,
+    StatusRequest, TARGET_CANCEL_FLAGS, TARGET_GROUND, TARGET_OBJECT, TargetFlags, TradeAction,
+    VendorSellOffer, VendorWare, WorldItemLayout, decode_client_packet, decode_server_packet,
+    encode_client_packet, encode_server_packet,
 };
 pub use party::{PARTY_SUBCOMMAND, PartyRequest};
 pub use pet_names::RenameRequest;
@@ -38,6 +39,7 @@ pub use skills_ext::{
     WireSkillDefault, WireSkillDifficulty, WireSkillDomain, WireSkillKind, WireSkillLayer,
     WireSkillState,
 };
+pub use text_commands::{TEXT_COMMAND_OPEN_DOOR, TEXT_COMMAND_USE_SKILL};
 pub use ui_tree::{
     UI_MAX_CHANGES, UI_MAX_DEPTH, UI_MAX_NODES, UI_MAX_TEXT, UiChange, UiEvent, UiNode, UiUpdate,
     UiWidget,

@@ -225,6 +225,8 @@ impl ShardState {
             packet @ ClientPacket::TextCommand { .. } => {
                 if let Some(skill) = packet.used_skill() {
                     self.handle_use_skill(session, skill).await;
+                } else if packet.opens_door() {
+                    self.open_the_door_ahead(session).await;
                 } else {
                     debug!(?session, ?packet, "0x12 text command ignored");
                 }
