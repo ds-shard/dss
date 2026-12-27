@@ -1,5 +1,6 @@
 //! The city inside the walls (RFC-0040 §4): streets, houses, shops, public buildings, squares
-//! and gardens, grown from the island's seed and `data/rafdonia/city.toml`.
+//! and gardens, grown from the island's seed and `data/rafdonia/city.toml` on the ground plan of
+//! `data/rafdonia/chart.toml`.
 //!
 //! A district is laid out whole, the first time anything asks for one of its blocks, and kept:
 //! a block is then cut out of it. So the city costs nothing to a program that never looks inside

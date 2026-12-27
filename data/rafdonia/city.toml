@@ -1,6 +1,7 @@
 # The city of Rafdonia as a BIM-lite manifest (RFC-0040 §4): what each district is for, what it is
-# built of and which buildings it must have. The generator (`uo_data::rafdonia::city`) lays the
-# streets and raises the walls from the island's seed; nothing here is a tile.
+# built of and which buildings it must have. Where the land, the water and the streets are is
+# `chart.toml`; the generator (`uo_data::rafdonia::city`) raises the walls between them from the
+# island's seed. Nothing here is a tile.
 #
 # Everything here is provisional: change a number or a name and the city changes with it, streets
 # and bridges aside. `character` names an entry of [characters], `public` and `trades` entries of

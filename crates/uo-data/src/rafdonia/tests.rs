@@ -67,8 +67,8 @@ fn golden_checksum_pins_cross_platform_output() -> Result<(), DataError> {
     Ok(())
 }
 
-const GOLDEN: u64 = 0x0BE7_CFB2_EEE9_D98D;
-const GOLDEN_LAYOUT: u64 = 0x2C00_B18C_5351_5B31;
+const GOLDEN: u64 = 0x4950_F716_82B1_00D0;
+const GOLDEN_LAYOUT: u64 = 0x3793_8BF9_7A99_71D7;
 
 /// Blocks covering the inclusive facet rectangle `(west, north, east, south)`.
 fn blocks_under((west, north, east, south): (u16, u16, u16, u16)) -> Vec<BlockPos> {

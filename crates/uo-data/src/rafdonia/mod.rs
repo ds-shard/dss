@@ -3,10 +3,10 @@
 //! A [`ISLAND_SIDE`]-tile island sits in the middle of a facet of sea. From the centre out:
 //!
 //! - **The walled core** ([`CORE_SIDE`] tiles square): a flat city of thirteen districts on
-//!   islands, cut by rivers and canals after the silhouette of Recife. Water separates every
-//!   district from every other, a moat runs inside the wall, and bridges are the only way
-//!   from one district to the next (forced crossings). Four gate bridges cross the wall and
-//!   the moat. District 1 holds the Dimensional Plaza ([`RafdoniaTerrain::plaza`]).
+//!   islands, cut by rivers and canals after the plan of Recife of 1906 (`chart.rs`), the same on
+//!   every island. Water separates every district from every other, a moat runs inside the
+//!   wall, and bridges are the only way from one district to the next (forced crossings). Four
+//!   gate bridges cross the wall and the moat. District 1 holds the Dimensional Plaza ([`RafdoniaTerrain::plaza`]).
 //! - **The wild ring**: rolling meadows (herbs), forests (lumber) and rocky ground
 //!   (boulders to mine), with ruins scattered about.
 //! - **The grey perimeter**: where the witch's miasma ([`RafdoniaTerrain::miasma`]) reaches
