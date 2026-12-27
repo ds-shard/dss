@@ -75,6 +75,16 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
+                GameCommand::StandAscent {
+                    at: Point3D::new(88, 156, 0),
+                },
+                Ok(()),
+            ),
+            kind: 319,
+            payload: r#"{"at":{"x":88,"y":156,"z":0},"result":"ok"}"#,
+        },
+        Case {
+            record: record(
                 GameCommand::ClearFloor {
                     facet: Facet::Trammel,
                 },

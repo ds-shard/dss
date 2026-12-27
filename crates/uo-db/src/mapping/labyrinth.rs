@@ -8,12 +8,13 @@ use uo_types::Point3D;
 use super::{ComponentJson, PointJson, facet_from_name, facet_name};
 use crate::error::DbError;
 
-/// A [`PortalKind`] by name: `"Blue"`, `"Red"`, `"Descent"`, `"Rift"` or `"RiftExit"`.
+/// A [`PortalKind`] by name: `"Blue"`, `"Red"`, `"Descent"`, `"Ascent"`, `"Rift"` or `"RiftExit"`.
 const fn portal_kind_name(kind: PortalKind) -> &'static str {
     match kind {
         PortalKind::Blue => "Blue",
         PortalKind::Red => "Red",
         PortalKind::Descent => "Descent",
+        PortalKind::Ascent => "Ascent",
         PortalKind::Rift => "Rift",
         PortalKind::RiftExit => "RiftExit",
     }
@@ -25,6 +26,7 @@ fn portal_kind_from_name(name: &str, context: &str) -> Result<PortalKind, DbErro
         "Blue" => Ok(PortalKind::Blue),
         "Red" => Ok(PortalKind::Red),
         "Descent" => Ok(PortalKind::Descent),
+        "Ascent" => Ok(PortalKind::Ascent),
         "Rift" => Ok(PortalKind::Rift),
         "RiftExit" => Ok(PortalKind::RiftExit),
         other => Err(DbError::invalid(

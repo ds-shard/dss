@@ -662,6 +662,13 @@ pub enum GameCommand {
         /// Where it stands, on the first floor.
         at: Point3D,
     },
+    /// The lower end of a way down stands at `at` on the second floor, for the running cycle
+    /// (RFC-0045 §4): it leads back up to the first floor, and opens and closes with the ways
+    /// down. Refused with no cycle running or when `at` lies off the floor.
+    StandAscent {
+        /// Where it stands, on the second floor.
+        at: Point3D,
+    },
     /// `mobile` walks through the open `portal` and arrives at `dest_pos` on the floor it
     /// leads to; through a plaza portal it enters the running cycle (RFC-0033 §2.2). The
     /// arrival spot is the shard's draw, carried so a replay never draws.
@@ -1595,6 +1602,7 @@ impl GameCommand {
             | Self::StartLabyrinthCycle { .. }
             | Self::SetPortalState { .. }
             | Self::StandDescent { .. }
+            | Self::StandAscent { .. }
             | Self::ExpelFloor { .. }
             | Self::ClearFloor { .. }
             | Self::SetNarrowPassages { .. }

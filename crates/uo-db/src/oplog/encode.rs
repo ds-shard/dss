@@ -760,6 +760,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::CloseRift { .. }
         | GameCommand::OpenRiftExit { .. }
         | GameCommand::StandDescent { .. }
+        | GameCommand::StandAscent { .. }
         | GameCommand::ClearFloor { .. }) => labyrinth::encode(command, result),
         command @ (GameCommand::DefineEssence { .. }
         | GameCommand::DefineMagicStone { .. }

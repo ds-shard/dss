@@ -747,6 +747,10 @@ pub(crate) fn execute(
             .stand_descent(*at)
             .map(Some)
             .map_err(|err| failed(command, &err)),
+        GameCommand::StandAscent { at } => world
+            .stand_ascent(*at)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
         GameCommand::ClearFloor { facet } => world
             .clear_floor(*facet)
             .map(|()| None)

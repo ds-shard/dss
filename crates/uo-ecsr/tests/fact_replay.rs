@@ -661,7 +661,7 @@ fn step(
                 .portal_gates()
                 .get(rng.below(5))
                 .map_or(item, |(gate, _)| *gate);
-            match rng.below(7) {
+            match rng.below(8) {
                 0 => {
                     let start = uo_ecsr::LabyrinthStart {
                         cycle_id: u64::try_from(rng.below(5)).unwrap_or(0),
@@ -678,7 +678,8 @@ fn step(
                     .open_rift_exit(Facet::Trammel, tile(rng), tile(rng), now)
                     .is_ok(),
                 4 => w.stand_descent(tile(rng)).is_ok(),
-                5 => w
+                5 => w.stand_ascent(tile(rng)).is_ok(),
+                6 => w
                     .expel_floor(Facet::Ilshenar, Facet::Felucca, tile(rng), now)
                     .is_ok(),
                 _ => w
