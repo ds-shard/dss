@@ -20,6 +20,7 @@
 //! on the tiles where something can stand.
 
 mod bridges;
+mod city;
 mod core;
 pub(crate) mod palette;
 #[cfg(test)]
@@ -33,6 +34,10 @@ use crate::procgen::{FractalConfig, FractalTerrain, WATER_Z, hash};
 use crate::statics::StaticTile;
 use crate::terrain::{BlockPos, TerrainSource, block_out_of_range, validate_dimensions};
 
+pub(crate) use self::city::city_piece;
+use self::city::is_underfoot;
+pub use self::city::{Building, BuildingKind, Fixture, Keeper, Place, PlaceKind};
+use self::city::{City, Land};
 use self::core::Core;
 
 /// Side of the island's square, in tiles. A facet must be at least this big on both axes.
@@ -175,6 +180,7 @@ pub struct RafdoniaTerrain {
     core: Core,
     districts: [District; DISTRICT_COUNT],
     bridges: Vec<Bridge>,
+    city: City,
 }
 
 /// Ground of the wild ring.
@@ -266,6 +272,7 @@ impl RafdoniaTerrain {
             core,
             districts,
             bridges: Vec::new(),
+            city: City::new(seed, (origin.0 + CORE_MIN, origin.1 + CORE_MIN))?,
         };
         validate_dimensions(&terrain)?;
         terrain.bridges = bridges::plan(&terrain)?;
@@ -360,6 +367,42 @@ impl RafdoniaTerrain {
         }
     }
 
+    /// What a district (`1..=DISTRICT_COUNT`) is called.
+    #[must_use]
+    pub fn district_name(&self, id: u8) -> &str {
+        self.city.district_name(id)
+    }
+
+    /// Every building of the city, district by district.
+    #[must_use]
+    pub fn buildings(&self) -> &[Building] {
+        self.city.buildings(&self.land())
+    }
+
+    /// Every square, garden and other open place of the city, district by district.
+    #[must_use]
+    pub fn places(&self) -> &[Place] {
+        self.city.places(&self.land())
+    }
+
+    /// The land the city stands on.
+    fn land(&self) -> Land<'_> {
+        let decks = self.bridges.iter().map(|deck| {
+            let (west, north) = self.local(deck.west, deck.north);
+            let (east, south) = self.local(deck.east, deck.south);
+            (
+                west - CORE_MIN,
+                north - CORE_MIN,
+                east - CORE_MIN,
+                south - CORE_MIN,
+            )
+        });
+        Land {
+            core: &self.core,
+            decks: decks.collect(),
+        }
+    }
+
     /// The witch's miasma at facet tile `(x, y)`: 0 inside the walls and over the wild
     /// ring, rising towards the coast and around Bipron to 255, and 255 over the sea.
     /// Grey from [`MIASMA_GREY_THRESHOLD`] up.
@@ -441,11 +484,15 @@ impl RafdoniaTerrain {
     fn city_land(&self, ox: u16, oy: u16) -> [LandCell; LAND_CELLS] {
         let (lx, ly) = self.local(ox, oy);
         let zones = self.core.block_zones(lx - CORE_MIN, ly - CORE_MIN);
-        let (w, n, e, s) = self.plaza_bounds();
+        let land = self.land();
         self.paint(ox, oy, |cell, x, y| match zones[cell] {
             Zone::Canal => (&palette::WATER, WATER_Z),
-            Zone::District(_) if (w..=e).contains(&x) && (n..=s).contains(&y) => {
-                (&palette::FLAGSTONE, 0)
+            Zone::District(id) => {
+                let (lx, ly) = self.local(x, y);
+                (
+                    self.city.ground(&land, id, (lx - CORE_MIN, ly - CORE_MIN)),
+                    0,
+                )
             }
             _ => (&palette::COBBLES, 0),
         })
@@ -590,6 +637,13 @@ impl RafdoniaTerrain {
     }
 }
 
+/// Whether the static `id` is one the island lays for people to walk on or through: a bridge's
+/// deck, a building's floor, flowers and crops.
+#[must_use]
+pub fn is_walked_on(id: u16) -> bool {
+    palette::DECK.contains(&id) || is_underfoot(id)
+}
+
 /// Distance of island-local `(lx, ly)` from the island's centre once the coast noises
 /// `(x, y)` have displaced it by up to [`COAST_WARP`] on each axis.
 fn warped_radius((lx, ly): (i32, i32), x: u32, y: u32) -> i32 {
@@ -691,7 +745,7 @@ impl TerrainSource for RafdoniaTerrain {
                 (palette::WALL[pick % palette::WALL.len()], 0)
             })
         };
-        Ok((0..LAND_CELLS as u16)
+        let mut statics: Vec<StaticTile> = (0..LAND_CELLS as u16)
             .filter_map(|cell| {
                 let (x, y) = (cell % 8, cell / 8);
                 standing(ox + x, oy + y).map(|(id, z)| StaticTile {
@@ -702,6 +756,25 @@ impl TerrainSource for RafdoniaTerrain {
                     hue: 0,
                 })
             })
-            .collect())
+            .collect();
+        if city {
+            let (x, y) = (lx - CORE_MIN, ly - CORE_MIN);
+            let mut ids = self.core.block_zones(x, y).map(|zone| match zone {
+                Zone::District(id) => id,
+                _ => 0,
+            });
+            ids.sort_unstable();
+            let land = self.land();
+            let mut last = 0;
+            for id in ids {
+                if id != last {
+                    statics.extend(self.city.statics(&land, id, (x, y)));
+                    last = id;
+                }
+            }
+            // Tile by tile, as the client's files have them.
+            statics.sort_by_key(|it| (it.y, it.x));
+        }
+        Ok(statics)
     }
 }

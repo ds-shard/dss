@@ -30,10 +30,12 @@ use crate::dungeon::carving::{
 };
 use crate::dungeon::corridors::{BuiltGeometry, OpeningPlan, build_anthill_branch, build_geometry};
 use crate::dungeon::heights::{Tile, TooSteep, level_tunnels};
+use crate::dungeon::interiors::{Interior, Look};
 use crate::dungeon::manifest::{
     DEFAULT_SOUND_TRANSMISSION_PERMILLE, DungeonManifest, Fnv1a64, ManifestError, OpeningKind,
     OpeningSpec, SpaceSpec, TunnelState,
 };
+use crate::dungeon::niches::{self, Niches};
 use crate::dungeon::reach::{bfs_walkable, giants_floor, validate_anchor_los};
 use crate::error::DataError;
 use crate::map::{LAND_BLOCK_SIDE, LAND_CELLS, LandBlock, LandCell};
@@ -46,7 +48,7 @@ use crate::terrain::{BlockPos, TerrainSource, block_out_of_range};
 ///
 /// Bump this whenever synthesizer output changes for an identical
 /// `(manifest_hash, cycle_seed, echo_hash)` tuple (RFC-0040 functional reproducibility).
-pub const SYNTH_SCHEMA_VERSION: u32 = 4;
+pub const SYNTH_SCHEMA_VERSION: u32 = 5;
 /// Canonical hash schema version tag for [`CycleEchoSummary::echo_hash`].
 const ECHO_HASH_SCHEMA_VERSION: u32 = 1;
 /// Hub space preferred as the BFS connectivity root when declared.
@@ -68,6 +70,14 @@ pub(crate) mod palette {
     pub(crate) const STONE_FLOOR: [u16; 4] = [0x0245, 0x0246, 0x0247, 0x0248];
     /// Cobblestone floor marking `FloodedMiasma` openings (walkable).
     pub(crate) const MIASMA_FLOOR: [u16; 4] = [0x03E9, 0x03EA, 0x03EB, 0x03EC];
+    /// Beaten earth in warrens, diggings and dens (walkable).
+    pub(crate) const DIRT_FLOOR: [u16; 4] = [0x0071, 0x0072, 0x0073, 0x0074];
+    /// Moss where something grows (walkable).
+    pub(crate) const MOSS_FLOOR: [u16; 4] = [0x00C4, 0x00C5, 0x00C6, 0x00C7];
+    /// The shores of a lake (walkable).
+    pub(crate) const SAND_FLOOR: [u16; 4] = [0x0016, 0x0017, 0x0018, 0x0019];
+    /// Lakes (`IMPASSABLE | WET`).
+    pub(crate) const WATER: [u16; 4] = [0x00A8, 0x00A9, 0x00AA, 0x00AB];
     /// Solid stone wall statics ringing carved rooms and corridors (`IMPASSABLE | WALL`, h=22).
     pub(crate) const WALL_STATIC: [u16; 3] = [0x0080, 0x0081, 0x0082];
 }
@@ -150,6 +160,8 @@ pub struct Corridor {
 pub struct Fall {
     /// The opening's identifier in the manifest.
     pub opening: String,
+    /// What the opening was before it fell in.
+    pub kind: OpeningKind,
     /// What the opening is made of ([`ResolvedOpening::material`]).
     pub material: String,
     /// The tiles that are blocked, with their floor.
@@ -319,6 +331,10 @@ pub struct SynthesizedDungeon {
     dropped_extras: bool,
     /// Which of `rects` are each tunnel the corridor grammar dug.
     extras: Vec<Range<usize>>,
+    /// The insides of the spaces whose stamp has one drawn.
+    interiors: Vec<Interior>,
+    /// What widens the tunnels here and there.
+    niches: Niches,
 }
 
 impl SynthesizedDungeon {
@@ -357,8 +373,10 @@ impl SynthesizedDungeon {
     /// corridor grammar dug besides.
     pub fn corridors(&self) -> impl Iterator<Item = Corridor> {
         let floor = |rects: &Range<usize>| {
-            let rects = self.rects[rects.clone()].iter();
-            rects.map(CarvedRect::bounds).collect()
+            let niches = self.niches.areas.iter();
+            let niches = niches.filter(|(nth, _)| rects.contains(nth));
+            let own = self.rects[rects.clone()].iter().map(CarvedRect::bounds);
+            own.chain(niches.map(|&(_, area)| area)).collect()
         };
         let declared = self.resolved_openings.iter().map(move |opening| Corridor {
             name: opening.id.clone(),
@@ -403,6 +421,7 @@ impl SynthesizedDungeon {
                 });
             Fall {
                 opening: opening.id.clone(),
+                kind: opening.kind,
                 material: opening.material.clone(),
                 tiles: tiles.collect(),
             }
@@ -444,7 +463,7 @@ impl SynthesizedDungeon {
 
     /// Builds the 10×10 neighborhood scratchpad covering `[ox-1..=ox+8, oy-1..=oy+8]`.
     /// Returns `None` when no carved geometry touches the block or its 1-tile perimeter.
-    fn block_scratch(&self, ox: u16, oy: u16) -> Option<[[Option<CellSample>; 10]; 10]> {
+    fn block_scratch(&self, ox: u16, oy: u16) -> Option<[[Option<TileLook>; 10]; 10]> {
         let min_x = ox.saturating_sub(1);
         let min_y = oy.saturating_sub(1);
         let max_x = ox.saturating_add(8).min(self.width - 1);
@@ -456,7 +475,15 @@ impl SynthesizedDungeon {
                 touching.push(rect);
             }
         }
-        if touching.is_empty() {
+        // A niche never lies without its tunnel in the same block or beside it, but for its far
+        // side; there it still needs floor and walls.
+        let reach = self.niches.floor.range((min_x, 0)..=(max_x, u16::MAX));
+        let has_a_niche = || {
+            reach
+                .into_iter()
+                .any(|(&(_, y), _)| (min_y..=max_y).contains(&y))
+        };
+        if touching.is_empty() && !has_a_niche() {
             return None;
         }
 
@@ -474,11 +501,42 @@ impl SynthesizedDungeon {
                     continue;
                 }
                 let (tx, ty) = (tx as u16, ty as u16);
-                *slot = sample_from_refs(&touching, tx, ty)
-                    .map(|cell| at_levelled_height(cell, &self.levelled, (tx, ty)));
+                *slot = self.tile_look(sample_from_refs(&touching, tx, ty), tx, ty);
             }
         }
         Some(pad)
+    }
+
+    /// What tile `(x, y)` shows, given the winning rect there: a chamber's rock is no floor, and
+    /// a niche is floor where no rect is.
+    fn tile_look(&self, carved: Option<CellSample>, x: u16, y: u16) -> Option<TileLook> {
+        let Some(cell) = carved else {
+            let z = *self.niches.floor.get(&(x, y))?;
+            return Some(TileLook {
+                z,
+                ground: &palette::STONE_FLOOR,
+            });
+        };
+        let cell = at_levelled_height(cell, &self.levelled, (x, y));
+        let ground = match cell.kind {
+            RectKind::AnchorFloor => {
+                let mut inside = self.interiors.iter().filter_map(|it| it.look(x, y));
+                match inside.next() {
+                    Some(Look::Rock) => return None,
+                    Some(Look::Ground(ground)) => ground,
+                    None => &palette::ANCHOR_FLOOR,
+                }
+            }
+            RectKind::CorridorFloor | RectKind::CollapsedRubble => &palette::STONE_FLOOR,
+            RectKind::MiasmaFloor => &palette::MIASMA_FLOOR,
+        };
+        Some(TileLook { z: cell.z, ground })
+    }
+
+    /// What stands on tile `(x, y)` of the floor.
+    fn thing(&self, x: u16, y: u16) -> Option<u16> {
+        let inside = self.interiors.iter().find_map(|it| it.thing(x, y));
+        inside.or_else(|| self.niches.finds.get(&(x, y)).copied())
     }
 
     fn check_block(&self, pos: BlockPos) -> Result<(u16, u16), DataError> {
@@ -489,9 +547,16 @@ impl SynthesizedDungeon {
     }
 }
 
+/// What a tile of floor shows.
+#[derive(Debug, Clone, Copy)]
+struct TileLook {
+    z: i8,
+    ground: &'static [u16; 4],
+}
+
 /// If void cell `(px, py)` in the 10×10 pad has an 8-adjacent carved neighbor, returns that
 /// neighbor's Z so the perimeter wall sits at floor level and edge land corners stay flat.
-fn adjacent_carved_z(pad: &[[Option<CellSample>; 10]; 10], px: usize, py: usize) -> Option<i8> {
+fn adjacent_carved_z(pad: &[[Option<TileLook>; 10]; 10], px: usize, py: usize) -> Option<i8> {
     // Prefer orthogonal neighbors first for flatter edge slopes.
     const OFFSETS: [(isize, isize); 8] = [
         (0, -1),
@@ -547,16 +612,10 @@ impl TerrainSource for SynthesizedDungeon {
             ) & 3) as usize;
 
             *cell = match pad[ly + 1][lx + 1] {
-                Some(sample) => {
-                    let id = match sample.kind {
-                        RectKind::AnchorFloor => palette::ANCHOR_FLOOR[variant],
-                        RectKind::CorridorFloor | RectKind::CollapsedRubble => {
-                            palette::STONE_FLOOR[variant]
-                        }
-                        RectKind::MiasmaFloor => palette::MIASMA_FLOOR[variant],
-                    };
-                    LandCell { id, z: sample.z }
-                }
+                Some(look) => LandCell {
+                    id: look.ground[variant],
+                    z: look.z,
+                },
                 None => LandCell {
                     id: palette::VOID_LAND,
                     z: adjacent_carved_z(&pad, lx + 1, ly + 1).unwrap_or(0),
@@ -580,7 +639,17 @@ impl TerrainSource for SynthesizedDungeon {
             let gy = oy + ly as u16;
 
             match pad[ly + 1][lx + 1] {
-                Some(_) => {}
+                Some(look) => {
+                    if let Some(id) = self.thing(gx, gy) {
+                        tiles.push(StaticTile {
+                            id,
+                            x: lx as u8,
+                            y: ly as u8,
+                            z: look.z,
+                            hue: 0,
+                        });
+                    }
+                }
                 None => {
                     if let Some(wall_z) = adjacent_carved_z(&pad, lx + 1, ly + 1) {
                         let pick = (hash(
@@ -663,6 +732,56 @@ fn dig_out(plans: &mut [OpeningPlan<'_>], wanted: impl Fn(&OpeningPlan<'_>) -> b
     };
     plan.state = plan.fallback_state().unwrap_or(plan.state);
     true
+}
+
+/// The inside of every space whose stamp has one drawn, told of the tunnels that come in and of
+/// the places a portal may stand on. The cycle's seed has no say but in the tunnels.
+fn furnish_spaces(manifest: &DungeonManifest, rects: &[CarvedRect]) -> Vec<Interior> {
+    let tunnels = &rects[manifest.spaces.len()..];
+    let inside = |(name, space): (&String, &SpaceSpec)| {
+        let stamp = space.stamp.as_deref()?;
+        let room = TileRect::new(
+            space.x,
+            space.y,
+            space.x + space.width - 1,
+            space.y + space.height - 1,
+        );
+        let mouths = tunnels
+            .iter()
+            .filter(|tunnel| tunnel.touches_area(room))
+            .flat_map(|tunnel| {
+                // Both ends of the stretch of it that lies in the room, for one that runs through.
+                let (x0, x1) = (tunnel.x0.max(room.min_x), tunnel.x1.min(room.max_x));
+                let (y0, y1) = (tunnel.y0.max(room.min_y), tunnel.y1.min(room.max_y));
+                let (x, y) = (tunnel.x0.midpoint(tunnel.x1), tunnel.y0.midpoint(tunnel.y1));
+                if tunnel.x1 - tunnel.x0 > tunnel.y1 - tunnel.y0 {
+                    [(x0, y), (x1, y)]
+                } else {
+                    [(x, y0), (x, y1)]
+                }
+            })
+            .map(|(x, y)| {
+                (
+                    x.clamp(room.min_x, room.max_x),
+                    y.clamp(room.min_y, room.max_y),
+                )
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let slots = manifest
+            .portal_slots
+            .iter()
+            .filter(|slot| slot.zone == *name);
+        let portals = slots
+            .filter_map(|slot| slot.candidate_points())
+            .flatten()
+            .map(|at| (at.x, at.y))
+            .collect();
+        let size = (space.width, space.height);
+        Interior::new((name, stamp), (space.x, space.y), size, mouths, portals)
+    };
+    manifest.spaces.iter().filter_map(inside).collect()
 }
 
 /// Synthesizes a deterministic BIM-lite dungeon floor and validates connectivity, walk-Z, and LOS.
@@ -886,6 +1005,8 @@ pub fn synthesize(
     validate_anchor_los(&manifest.spaces, &rects)?;
 
     let derivation_hash = compute_derivation_hash(manifest_hash, cycle_seed, echo_hash);
+    let interiors = furnish_spaces(manifest, &rects);
+    let niches = niches::dig(&rects, &levelled, (floor_w, floor_h), render_seed);
 
     Ok(SynthesizedDungeon {
         manifest_hash,
@@ -903,6 +1024,8 @@ pub fn synthesize(
         levelled,
         dropped_extras,
         extras,
+        interiors,
+        niches,
     })
 }
 
@@ -913,3 +1036,7 @@ mod tests;
 #[cfg(test)]
 #[path = "crossing_tests.rs"]
 mod crossing_tests;
+
+#[cfg(test)]
+#[path = "interiors_floor_tests.rs"]
+mod interiors_floor_tests;

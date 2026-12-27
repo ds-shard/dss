@@ -335,7 +335,7 @@ fn the_chambers_and_the_corridors_are_the_whole_floor() -> Result<(), Box<dyn st
     let nameless = open
         .iter()
         .zip(&named)
-        .filter(|(open, named)| open != named);
+        .filter(|(open, named)| **open && !**named);
     assert_eq!(nameless.count(), 0);
     let names: BTreeSet<String> = dungeon.corridors().map(|it| it.name).collect();
     assert_eq!(names.len(), dungeon.corridors().count(), "each its own");
@@ -423,7 +423,7 @@ fn hermetic_reproducibility_and_derivation_hash_invariants()
         .opening_states
         .insert("west_shortcut".into(), TunnelState::FloodedMiasma);
 
-    assert_eq!(SYNTH_SCHEMA_VERSION, 4);
+    assert_eq!(SYNTH_SCHEMA_VERSION, 5);
 
     let d1 = synthesize(&manifest, 42, &empty_echo)?;
     let d2 = synthesize(&manifest, 42, &empty_echo)?;
@@ -481,16 +481,18 @@ fn hermetic_reproducibility_and_derivation_hash_invariants()
     Ok(())
 }
 
-/// Tiles a mobile can stand on: carved floor with no wall on it that did not fall in, row by row.
+/// Tiles a mobile can surely stand on: carved floor with nothing on it that did not fall in, row
+/// by row.
 fn open_tiles(dungeon: &SynthesizedDungeon) -> Result<Vec<bool>, DataError> {
     const VOID_LAND: u16 = 0x0002;
+    const WATER: std::ops::RangeInclusive<u16> = 0x00A8..=0x00AB;
     let side = usize::from(FLOOR_SIDE);
     let mut open = vec![false; side * side];
     for pos in all_blocks(dungeon) {
         let (ox, oy) = pos.origin();
         let at = |x: usize, y: usize| (usize::from(oy) + y) * side + usize::from(ox) + x;
         for (i, cell) in dungeon.land_block(pos)?.cells.iter().enumerate() {
-            open[at(i % 8, i / 8)] = cell.id != VOID_LAND;
+            open[at(i % 8, i / 8)] = cell.id != VOID_LAND && !WATER.contains(&cell.id);
         }
         for tile in dungeon.static_block(pos)? {
             open[at(usize::from(tile.x), usize::from(tile.y))] = false;
@@ -547,12 +549,19 @@ fn crossing_the_cavern_takes_five_to_ten_minutes() -> Result<(), Box<dyn std::er
     let east = &manifest.spaces["east_bladewolves"];
     for seed in 0u64..4 {
         let dungeon = synthesize(&manifest, seed, &CycleEchoSummary::default())?;
-        let steps = steps_between(
-            &open_tiles(&dungeon)?,
-            (west.x, west.y + west.height / 2),
-            (east.x + east.width - 1, east.y + east.height / 2),
-        )
-        .ok_or("no way across")?;
+        let open = open_tiles(&dungeon)?;
+        let is_open =
+            |&(x, y): &(u16, u16)| open[usize::from(y) * usize::from(FLOOR_SIDE) + usize::from(x)];
+        let along = |chamber: &SpaceSpec| {
+            let y = chamber.y + chamber.height / 2;
+            (chamber.x..chamber.x + chamber.width).map(move |x| (x, y))
+        };
+        let from = along(west).find(is_open).ok_or("rock from wall to wall")?;
+        let to = along(east)
+            .rev()
+            .find(is_open)
+            .ok_or("rock from wall to wall")?;
+        let steps = steps_between(&open, from, to).ok_or("no way across")?;
         let took = steps * RUN_MS_PER_TILE;
         assert!(CROSSING_MS.contains(&took), "seed {seed}: {took} ms");
     }

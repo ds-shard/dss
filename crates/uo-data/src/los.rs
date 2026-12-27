@@ -7,8 +7,8 @@ use crate::error::DataError;
 
 /// Height of a mobile's eyes above the Z it stands on.
 pub const EYE_HEIGHT: i32 = 16;
-/// Largest X or Y distance at which line of sight is ever granted.
-pub const MAX_LOS_RANGE: i32 = 20;
+/// Largest X or Y distance at which line of sight is ever granted (provisory 2x vision range).
+pub const MAX_LOS_RANGE: i32 = 40;
 
 /// A sight point: tile X, tile Y and an unclamped Z.
 pub type SightPoint = (u16, u16, i32);

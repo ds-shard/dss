@@ -57,8 +57,7 @@ Each leaf uses the same fields:
 ### 0.2 Events, commands and facts
 
 - **Now:** Network packets and password checks arrive as `ShardEvent`s in a queue and are applied only at tick boundaries. Every change to the world goes through a `GameCommand` (`crates/uo-ecsr/src/command.rs`, executed by `crates/uo-world/src/command.rs`). Each `EcsrWorld` mutator emits `Fact`s (`crates/uo-ecsr/src/fact.rs`).
-- **Command kinds (51):** world entry and exit, `Move`, character create/delete, login/logout, skill locks and gains, stat gains, creature and item spawning, item types, worn items, war mode, `Attack`, `Strike`, `Resurrect`, `Regenerate`, `DecayCorpse`, `SpawnItemIn`, lift/drop/return/equip, mirror spirits and entanglement, stimuli and the chemistry tick, terrain marks, material prefabs, collectives, crises, social relations, minds (`AssignMind`, `SetMindTier`, `MindAct`), chronicles, and documents (issue, seal, forge, break seal, destroy, verify claim).
-- **Fact kinds (10):** `Spawn`, `SpawnSocial`, `Despawn`, `SetComponent`, `RemoveComponent`, `AddRelation`, `RemoveRelation`, `DefineFaction`, `DefinePrefab`, `ReserveSerial`.
+- **Command and fact kinds:** listed, each with what it does, in the generated [vocabulary](reference/code/vocabulary.md).
 - **Kept:** Facts are the source of truth for state, commands for causality (RFC-0008). A fact names the command that caused it.
 - **To decide:** which new mechanics need new command kinds, and which reuse existing ones.
 
@@ -166,7 +165,7 @@ Each leaf uses the same fields:
 ### 4.1 Facets and coordinates
 
 - **Now:** `Facet` (Felucca 7168×4096, Trammel 7168×4096, Ilshenar 2304×1600, Malas 2560×2048, Tokuno 1448×1448, TerMur 1280×4096) and `Point3D { x: u16, y: u16, z: i8 }` in `uo-types`. Distances are Chebyshev (`chebyshev_distance`).
-- **Since the snapshot:** the island is facet 0 (`open_rafdonia`, `crates/uo-world/src/boot.rs`). The Labyrinth's first floor is facet 1, the Crystal Cavern dug from `data/floors/`, with new tunnels each cycle (`crates/uo-world/src/floor1.rs`, RFC-0045), with its first rift's citadel apart on the same facet (`crates/uo-world/src/rift.rs`); its second is facet 2, the open lands grown from `data/floors/` (`crates/uo-world/src/wilds.rs`).
+- **Since the snapshot:** the island is facet 0 (`open_rafdonia`, `crates/uo-world/src/boot.rs`). The Labyrinth's first floor is facet 1, the Crystal Cavern dug from `data/floors/`, with new tunnels each cycle between chambers that stay as they are (`crates/uo-world/src/floor1.rs`, RFC-0045), with its first rift's citadel apart on the same facet (`crates/uo-world/src/rift.rs`); its second is facet 2, the open lands grown from `data/floors/` (`crates/uo-world/src/wilds.rs`).
 - **Gaps:** floors 3 to 10, a new shape of the second each cycle, and more than ghouls in the echo of a cycle's deaths (RFC-0040 §3).
 - **To decide:** the floors' and rifts' sizes, whether any are spherical (RFC-0031 §alternatives).
 
@@ -177,8 +176,9 @@ Each leaf uses the same fields:
 
 ### 4.3 Terrain sources
 
-- **Now:** `TerrainSource` trait (`terrain.rs`): client files, the seeded integer fractal generator (`procgen.rs`, biomes from height), and copy-on-write `TerrainOverlay` edits with dirty blocks (`overlay.rs`). `writer.rs` exports any source back to client files, byte-identically.
+- **Now:** `TerrainSource` trait (`terrain.rs`): client files, the seeded integer fractal generator (`procgen.rs`, biomes from height), and copy-on-write `TerrainOverlay` edits with dirty blocks (`overlay.rs`). `writer.rs` exports any source back to client files, byte-identically, and `atlas.rs` draws any of them as pictures (RFC-0040 §5). Inside Rafdonia's walls, `rafdonia/city` lays out streets, some 2,700 furnished buildings, squares and gardens from `data/rafdonia/city.toml` and the seed (RFC-0040 §4); `townsfolk.rs` keeps its shops and public buildings.
 - **Gaps:** the shard does not edit terrain at runtime yet; there are no simulated terrain cells yet, and they will be 8×8 (RFC-0033 §1, amending RFC-0009 §3).
+- **Gaps in the city:** upper storeys are only seen from outside, doorways have no doors, and nobody lives in or owns the houses.
 - **To decide:** how far procgen replaces authored maps.
 
 ### 4.4 Walk physics
@@ -343,7 +343,7 @@ Each leaf uses the same fields:
 
 - **Now:** `MindProvider` trait (`decide(digest) -> MindDecision`). `RulesProvider` (deterministic, no I/O, always available) and `CalibratedChoiceProvider` (seeded, budgeted, degrades to rules). `MindBudgetConfig`: window length, per-mind, per-tier and per-shard caps.
 - **Gaps:** no external model (Jev, ML, LLM) is called from the shard yet.
-- **Since the snapshot:** `uo-mind` asks models off the tick, under caps for a day of calls and tokens and a wait of 2 s; past either, the shard's rules decide. The only model is a played one. Three of the plaza's townsfolk (`THINKERS`, `plaza.rs`) are the live shard's first minds: they decide what to say to a player who comes within 4 tiles (`minds/thinkers.rs`; `[minds]` in the config). Nobody promotes them.
+- **Since the snapshot:** `uo-mind` asks models off the tick, under caps for a day of calls and tokens and a wait of 2 s; past either, utility AI decides (`minds/utility.rs`). The only model is a played one, off unless the config asks for it: for now only the first two layers of RFC-0018 §1 decide, rules and utility. Three of the plaza's townsfolk (`THINKERS`, `plaza.rs`) are the live shard's first minds: they decide what to say to a player who comes within 4 tiles (`minds/thinkers.rs`; `[minds]` in the config). Nobody promotes them. All ten have a day of their own (`routines.rs`): by the hour they work, eat, sit together at the inn and sleep, and serve wherever they are.
 - **To decide:** which model, its budget and the budget's window (RFC-0018, open questions).
 
 ### 9.5 Actions
@@ -500,4 +500,4 @@ Each leaf uses the same fields:
 
 ## 19. Not built yet
 
-From [`docs/design/basic-uo-parity.md`](design/basic-uo-parity.md), in its order: gold, bank and weight; human NPCs and vendors; targeting and using things; magic; doors, travel, light and weather; notoriety and guards; poison and paralysis; mounts and taming; secure trade and parties; gathering and crafting. Beyond parity: houses and multis, boats, terrain streaming to clients, fine movement (RFC-0031), the shard client (RFC-0017).
+Of the basic Ultima Online fronts, magic and paralysis: [`docs/design/basic-uo-parity.md`](design/basic-uo-parity.md) says where each stands. Beyond parity: houses and multis, boats, terrain streaming to clients, fine movement (RFC-0031).

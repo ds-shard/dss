@@ -2,11 +2,11 @@
 
 * **Status:** Accepted (2026-12-21)
 
-* **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente)
+* **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente; os distritos da cidade também saem de um manifesto)
 
 * **Amended by:** [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §1 (a Caverna de Cristal tem 2048×2048 tiles, não 512×512)
 
-* **Owner:** `uo-data` (manifesto TOML, síntese determinística, validação BFS/walk-Z/LOS), `uo-ecsr` e `uo-world` (resumo de ciclo do op-log, regeneração cíclica e orgânica)
+* **Owner:** `uo-data` (manifesto TOML, síntese determinística, validação BFS/walk-Z/LOS, cidade e atlas), `uo-ecsr` e `uo-world` (resumo de ciclo do op-log, regeneração cíclica e orgânica)
 
 * **Depends on:** RFC-0006 (pilares), RFC-0008 (op-log e replay), RFC-0009 (células/biomas/marcas), RFC-0033 (Rafdonia e Labirinto), RFC-0041 (`BodyScale` e `NarrowPassage`)
 
@@ -83,7 +83,14 @@ synthesize(manifest, cycle_seed, echo_summary) -> TerrainSource
   * Quando o ciclo começa, o shard põe uma peça em cada tile do trecho (`RaiseBarrier`, código 353) e tira as do ciclo anterior. A peça é um item com `Barrier` e `MaterialState`: ninguém passa por ela, enxerga através dela nem a levanta, até que ela quebre. O que se arremessa contra ela para nela e a desgasta. As criaturas dão a volta.
   * A peça segue o `material` da abertura: madeira vira destroços de porta, que queimam; o resto vira pedra, que não queima. Não há regra por item: quem quebra é a química (`chemistry.rs`).
   * Provisório: uma picareta ou um machado golpeia a peça a cada 1,6 s, com intensidade `300 + 4 × Strength`, até quebrá-la ou o jogador se afastar. Com 60 de força, uma pedra leva uns 11 s. Cada golpe é ouvido a 12 tiles (RFC-0041 §2).
+  * O `kind` da abertura também conta: uma grade (`grate`) vira uma porta levadiça caída, de ferro, que leva mais golpes que a pedra; uma parede quebrável (`breakable_wall`) vira uma parede rachada, que cede com poucos.
   * Um mundo salvo no meio de um ciclo por uma versão anterior fica com esses túneis abertos até o próximo.
+* **Cada sala por dentro (`SYNTH_SCHEMA_VERSION = 5`):** o `stamp` diz o que a sala é, e o nome dela sorteia uma das formas que um lugar desses toma (`interiors.rs`). Só o manifesto decide: a sala é o mesmo lugar em todo ciclo, com as mesmas paredes, os mesmos cômodos, a mesma água e as mesmas coisas pelo chão. Decisão da dona do shard em 2026-12-26 ("são iguais em todo ciclo"), para que o jogador aprenda o lugar e o mapa que ele compra continue valendo. O que muda de um ciclo para outro é o caminho cavado da boca de cada túnel até o meio, porque os túneis são outros. Trocar o nome, o tamanho ou o `stamp` de uma sala dá outra sala; mexer nas outras, não.
+  * Formas: gruta larga com colunas, cavernas emendadas, cômodos redondos ligados por passagens (toca), galerias escavadas, criptas (quarteirões repartidos em salas de todo tamanho), cristas de rocha com vielas e salão construído. Cada `stamp` tem de uma a três, com chão e objetos próprios: cristais, estalagmites, cogumelos, ossos, túmulos, caixotes, braseiros. Os lagos têm água no meio, com passagens secas.
+  * O que vale sempre: de cada boca de túnel sai um caminho de 5 tiles até o meio; o meio (12 tiles) e os lugares onde um portal pode abrir ficam livres; o que nenhum caminho alcança vira rocha. Nada do que há pelo chão encosta em parede ou em outra coisa, então nada fecha um caminho. Todo tile de chão de uma sala se alcança a pé de qualquer outro.
+  * Uma sala com menos de 48 tiles de lado, ou com um `stamp` que ninguém desenhou, fica vazia.
+  * Um mundo salvo no meio de um ciclo por uma versão anterior acorda no chão novo: quem ficou dentro da rocha volta para a praça ao entrar, e uma criatura presa espera o próximo ciclo.
+* **Túneis menos retos (`SYNTH_SCHEMA_VERSION = 5`):** um túnel de 90 tiles ou mais dobra de duas a cinco vezes, a até 22 tiles da linha entre as portas. Os largos ganham nichos e, em um de cada cinco, uma gruta que o túnel atravessa (`niches.rs`), longe de qualquer outra sala ou túnel para não abrir atalho. Atravessar o andar continua levando de 5 a 10 minutos (RFC-0045 §1).
 * **Túnel alagado (`flooded_miasma`):** quem anda nele está no cinza do miasma, com o mesmo efeito do perímetro da ilha (RFC-0033 §1): a vista escurece e perde a cor, e o antídoto protege. O miasma não entra nas salas nem nos túneis que cruzam o alagado. Provisório: é só isso, sem dano. Um mundo salvo no meio de um ciclo por uma versão anterior só tem o cinza a partir do próximo.
 * **Validação automática (*clash detection* BIM-lite) antes de abrir o Portal Azul:**
   * Conectividade por BFS sobre o grafo `ConnectedVia` entre ponto de spawn, `monument_hall` e todos os `portal_slots` ativos (nenhum `Space` isolado).
@@ -105,6 +112,28 @@ A linguagem declarativa de dungeons e sua síntese comportam-se como uma **funç
 
 * **Regeneração cíclica (Andares 1–5):** ao expirar o ciclo (`ExpelFloor`, `x+120m`), o servidor extrai do op-log um **resumo compacto** do ciclo $N$ (heatmap de mortes/força vital por quadrante e estado resolvido dos túneis) e o grava via `GameCommand`. No ciclo $N+1$, o par `(cycle_seed, echo_summary)` re-sorteia os corredores ao redor das âncoras, alterna o estado dos túneis e `portal_slots` e aplica o eco de força vital (mais mortos-vivos, flores-cadáver ou chance elevada de variantes abissais/Fendas onde houve mais mortes).
 * **Regeneração orgânica contínua (Ilha de Rafdonia e Andares 6+):** a malha de terreno base é fixa após o boot inicial. A regeneração roda continuamente via `Cell`/`Biome`/`TerrainMark` (RFC-0009) e `chemistry.rs`: clareiras queimadas voltam a virar mata, o perímetro cinza de `WitchMiasma` avança se o círculo da cidade enfraquecer e recua quando alimentado por Pedras Mágicas, e jazidas/fauna se recompõem ecologicamente (ou colapsam sob caça predatória).
+
+### 4. A cidade de Rafdonia (2026-12-26)
+
+Pedido da dona do shard: lojas, casas, prédios públicos, praças, jardins e detalhes, "não apenas grandes caixas e corredores ligando". Os distritos eram só calçamento; agora saem do mesmo processo dos andares: um manifesto que gente edita e uma síntese pura da semente.
+
+* **O manifesto é `data/rafdonia/city.toml`.** Ele diz para que serve cada um dos treze distritos (nome, praça, prédios públicos, ofícios) e do que cada *caráter* de distrito é feito (lado das quadras, frente e fundo das casas, paredes, telhados, calçamento, peso dos usos). Nomes e números são provisórios.
+* **A síntese (`uo_data::rafdonia::city`) traça o distrito inteiro de uma vez** na primeira vez que alguém pede um bloco dele, e corta os blocos `8×8` do resultado:
+  1. A praça fica no coração do distrito. As ruas cortam o resto em quadras, mais estreitas quanto mais tarde são cortadas. Uma faixa de 4 tiles ao longo da água fica livre.
+  2. Os prédios públicos tomam as quadras mais próximas da praça; as lojas, as casas seguintes; o resto vira jardim, feira, pátio, horta, cemitério ou casarão, pelo peso do caráter.
+  3. Cada prédio é uma planta de cômodos. Paredes, portas e janelas saem da fronteira entre um cômodo e outro; telhado e andar de cima, da altura; a mobília, do uso.
+* **O que se atravessa não depende da arte.** A planta trata tudo o que não é piso, flor ou telhado como sólido. Da praça chega-se a pé a cada porta, a cada cômodo, a quem atende e a cada ponte, com qualquer semente (`city/tests.rs`).
+* **Quem atende.** Cada loja e prédio público tem uma pessoa, com o papel e os preços de quem faz o mesmo na Praça Dimensional (`townsfolk.rs`), e uma placa com o nome. A praça e a sua gente ficam como estavam; ela só ganhou fontes, canteiros, bancos e luz a mais de doze tiles do meio. Quem ainda não tem papel (bibliotecário, capitão da guarda, mago da torre, faroleiro, ator, banhista, almoxarife) só está lá.
+* **Limites desta versão.** O andar de cima é fachada: não há escada. As portas são vãos, sem folha. As casas não têm moradores nem dono. A cidade não muda de um ciclo para outro, só com a semente ou com o manifesto.
+* **Um mundo salvo antes** continua valendo: quem ficou dentro de uma parede volta para a praça (`find_ground`).
+
+### 5. O atlas (2026-12-26)
+
+Pedido da dona do shard: "melhor exportação automática como mapa". `uo_data::atlas` desenha qualquer `TerrainSource` como PNG, de cima ou com os telhados tirados, pelas cores do que cada tile é, sem a arte do cliente. `uo-world` faz com isso uma página com a cidade, os interiores, a ilha e os andares, e um alfinete em cada loja, prédio público, praça e câmara.
+
+* `uo-server --export-atlas <dir>` desenha uma vez e não precisa dos dados do cliente.
+* Com `atlas = "<dir>"` na configuração, o shard desenha ao abrir e refaz o 1º andar a cada ciclo, numa thread própria: nenhum tick espera.
+* O atlas mostra tudo, ninhos inclusive. É de quem administra o shard, não dos jogadores.
 
 ## Invariants
 

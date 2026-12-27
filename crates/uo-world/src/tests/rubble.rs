@@ -246,6 +246,38 @@ async fn a_piece_muffles_steps() -> Result<(), String> {
     Ok(())
 }
 
+/// What bars a tunnel tells what it was: a portcullis takes more blows than rock, and a cracked
+/// wall fewer than either.
+#[tokio::test]
+async fn what_bars_a_tunnel_is_what_its_opening_was() -> Result<(), String> {
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let (mut state, _rx, ..) = plaza().await?;
+    let mut looks = std::collections::BTreeSet::new();
+    for seed in 0..12 {
+        raise_falls(&mut state, seed)?;
+        let lying = state.world.items_in_range(floor, FLOOR1_HOME, u16::MAX);
+        for item in lying.into_iter().filter(|&it| state.world.is_barrier(it)) {
+            let item = state.world.item_stack(item).map_err(|e| e.to_string())?;
+            looks.extend(item.item_type);
+        }
+    }
+    let kinds = ["CrackedWall", "FallenRock", "Portcullis", "Wreck"];
+    assert!(looks.iter().map(String::as_str).eq(kinds), "{looks:?}");
+
+    let mut blows = Vec::new();
+    for item_type in ["CrackedWall", "FallenRock", "Portcullis"] {
+        let (mut state, _rx, ann, piece) = before_a_fall(item_type).await?;
+        let mut struck = 1;
+        while state.strike_barrier(ann, piece).await && struck < 40 {
+            struck += 1;
+        }
+        blows.push(struck);
+    }
+    assert!(blows.is_sorted_by(|a, b| a < b), "{blows:?}");
+    assert!(blows[2] < 40, "{blows:?}");
+    Ok(())
+}
+
 /// The wreck of a wooden door burns away; rock does not.
 #[tokio::test]
 async fn a_wreck_burns_and_rock_does_not() -> Result<(), String> {

@@ -11,7 +11,7 @@ use uo_types::{Facet, Point3D, Serial};
 use super::gossip::{heard, murder, named, town_of};
 use super::key_of;
 use super::law::{PLAZA, spawn_player};
-use super::portals::run;
+use super::portals::{progress, run};
 use crate::command::CommandRules;
 use crate::npcs::NpcRole;
 use crate::replay::replay;
@@ -20,7 +20,7 @@ use crate::state::ShardState;
 const ANN: SessionId = SessionId(1);
 const BOB: SessionId = SessionId(2);
 const AWAY: Point3D = Point3D::new(PLAZA.x + 60, PLAZA.y, PLAZA.z);
-const GREETS: &str = "Well met, traveller.";
+const GREETS: &str = "Saudações, viajante.";
 
 /// The broker's ends of the link, held by the test.
 struct Broker {
@@ -192,13 +192,16 @@ async fn what_a_model_picks_is_said_aloud_and_replays_without_it() -> Result<(),
     Ok(())
 }
 
-/// A model that declines, or never answers, leaves it to the rules, and so does a day's budget
+/// A model that declines, or never answers, leaves it to utility, and so does a day's budget
 /// that is spent. It comes back the next day.
 #[tokio::test]
-async fn without_an_answer_the_rules_decide() -> Result<(), String> {
+async fn without_an_answer_utility_decides() -> Result<(), String> {
     let (mut state, mut rx, mut broker, ilda) = town().await?;
+    // A stranger is greeted or told what she does: one is nearly as good as the other.
     let greeted = |rx: &mut mpsc::Receiver<NetCommand>, session| {
-        heard(rx, session) == [(ilda, GREETS.to_string())]
+        let said = heard(rx, session);
+        let lines = [GREETS, crate::guide::offers(NpcRole::Priest)];
+        matches!(said.as_slice(), [(who, line)] if *who == ilda && lines.contains(&line.as_str()))
     };
     comes(&mut state, "Ann", ANN).await?;
     let question = broker.asked()?;
@@ -218,7 +221,7 @@ async fn without_an_answer_the_rules_decide() -> Result<(), String> {
     ticks(&mut state, 1).await;
     assert!(heard(&mut rx, BOB).is_empty());
 
-    // A choice costs the day's one call: the next in line is greeted by the rules at once.
+    // A choice costs the day's one call: the next in line is greeted at once.
     ticks(&mut state, 120).await;
     comes(&mut state, "Cid", SessionId(3)).await?;
     let question = broker.asked()?;
@@ -229,7 +232,7 @@ async fn without_an_answer_the_rules_decide() -> Result<(), String> {
     comes(&mut state, "Dan", SessionId(4)).await?;
     assert!(greeted(&mut rx, SessionId(4)));
     assert!(broker.asked().is_err());
-    let why: Vec<_> = state.metrics.minds.by_rules.keys().cloned().collect();
+    let why: Vec<_> = state.metrics.minds.by_utility.keys().cloned().collect();
     assert_eq!(why, ["late", "silence", "spent"]);
 
     let day = 24 * 60 * 60 * 20;
@@ -291,7 +294,7 @@ async fn a_murderer_is_sent_away() -> Result<(), String> {
     run(&mut state, GameCommand::Reveal { mobile: ann })?;
     go(&mut state, ann, Point3D::new(near.x, near.y + 1, near.z))?;
     ticks(&mut state, 1).await;
-    let line = "I know what blood is on thy hands. Keep away from me.";
+    let line = "Eu sei do sangue nas suas mãos. Fique longe de mim.";
     assert_eq!(heard(&mut rx, ANN), [(ilda, line.to_string())]);
     assert!(broker.asked().is_err(), "there is no broker");
     Ok(())
@@ -326,6 +329,11 @@ async fn a_quiet_plaza_logs_nothing_and_promotes_nobody() -> Result<(), String> 
 async fn the_played_model_serves_the_townsfolk() -> Result<(), String> {
     let (mut state, mut rx, _, ilda) = town().await?;
     let tick = state.config.tick_interval;
+    assert!(
+        state.config.minds.broker(tick).is_none(),
+        "nobody unless asked for"
+    );
+    state.config.minds.model = Some(uo_mind::Simulated::default());
     let broker = state.config.minds.broker(tick).ok_or("a broker")?;
     state.thinkers.connect(Some(uo_mind::spawn(broker)));
     let ann = comes(&mut state, "Ann", ANN).await?;
@@ -340,5 +348,83 @@ async fn the_played_model_serves_the_townsfolk() -> Result<(), String> {
     assert_eq!((provider.as_str(), *to), ("simulated", ann));
     let said: Vec<_> = line.iter().map(|line| (ilda, line.clone())).collect();
     assert_eq!(heard(&mut rx, ANN), said);
+    Ok(())
+}
+
+/// The plaza's own thinkers all keep a post there, and a key nobody has is told apart.
+#[test]
+fn who_thinks_on_the_plaza_keeps_a_post_there() {
+    let mut config = crate::ShardConfig::default();
+    crate::plaza::play_rafdonia_plaza(&mut config, PLAZA);
+    assert_eq!(config.minds.who.as_ref().map(Vec::len), Some(3));
+    assert!(config.minds.nobodys(&config.npcs).is_empty());
+    let who = config.minds.who.get_or_insert_default();
+    who.push("nobody".to_string());
+    assert_eq!(config.minds.nobodys(&config.npcs), ["nobody"]);
+}
+
+/// Without a model, what somebody needs weighs more than a greeting: whoever fell in the
+/// Labyrinth hears from the priest how to mend, and whoever bleeds hears of the wound first.
+#[tokio::test]
+async fn utility_says_what_a_visitor_needs() -> Result<(), String> {
+    let (mut state, mut rx, _, ilda) = town().await?;
+    state.thinkers.connect(None);
+    state.config.explorers = true;
+    let ann = spawn_player(&mut state, 1, "Ann", ANN)?;
+    go(&mut state, ann, AWAY)?;
+    state.enlist_explorer(ann);
+    progress(&mut state, ann, |p| p.knockout_charges -= 1)?;
+    let near = Point3D::new(PLAZA.x, PLAZA.y + 2, PLAZA.z);
+    go(&mut state, ann, near)?;
+    ticks(&mut state, 1).await;
+    let line = crate::guide::offers(NpcRole::Priest).to_string();
+    assert_eq!(heard(&mut rx, ANN), [(ilda, line)]);
+    let summary = last_summary(&state)?;
+    let said = "Tell them what you do here. (they need it 1000, no_model)";
+    assert_eq!(summary, said);
+    Ok(())
+}
+
+/// Why the last mind to act did, as the op-log has it.
+fn last_summary(state: &ShardState) -> Result<String, String> {
+    let db = state.db.as_ref().ok_or("a database")?;
+    let logged = db.commands_after(0).map_err(|e| e.to_string())?;
+    let mut last = logged
+        .into_iter()
+        .rev()
+        .filter_map(|op| match op.record.command {
+            GameCommand::MindAct { cause, .. } => Some(cause.summary),
+            _ => None,
+        });
+    last.next().ok_or_else(|| "nobody acted".to_string())
+}
+
+/// The more of the townsfolk spoke to somebody, the likelier the next holds its tongue: of ten
+/// in a row, nobody is spoken to by all.
+#[tokio::test]
+async fn a_visitor_is_not_talked_to_by_everyone() -> Result<(), String> {
+    let names: Vec<String> = (0..10).map(|n| format!("Townsman {n}")).collect();
+    let posts: Vec<_> = (0_u16..)
+        .zip(&names)
+        .map(|(n, name)| {
+            let at = Point3D::new(PLAZA.x + n % 5, PLAZA.y + n / 5, PLAZA.z);
+            (name.as_str(), None, at)
+        })
+        .collect();
+    let (mut state, mut rx) = town_of(None, &posts)?;
+    let keys = names.iter().map(|name| key_of(name).as_str().to_string());
+    state.config.minds.who = Some(keys.collect());
+    ticks(&mut state, 2).await;
+    let ann = comes(&mut state, "Ann", ANN).await?;
+    // She steps to and fro, and whoever is near looks up at each step.
+    for step in 0..12 {
+        let there = Point3D::new(PLAZA.x + 1 + step % 2, PLAZA.y + 2, PLAZA.z);
+        go(&mut state, ann, there)?;
+        ticks(&mut state, 100).await;
+    }
+    let acts = state.metrics.minds.by_utility.values().sum::<u64>();
+    assert_eq!(acts, 10, "each decides once");
+    let said = heard(&mut rx, ANN).len();
+    assert!((1..=5).contains(&said), "{said} spoke");
     Ok(())
 }

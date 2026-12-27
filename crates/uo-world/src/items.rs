@@ -121,7 +121,12 @@ pub(crate) fn place_commands(
             continue;
         }
         let at = match terrain {
-            Some(data) => match data.top_z(placement.facet, placement.at.x, placement.at.y) {
+            Some(data) => match data.rest_z(
+                placement.facet,
+                placement.at.x,
+                placement.at.y,
+                placement.at.z,
+            ) {
                 Ok(Some(z)) => Point3D::new(placement.at.x, placement.at.y, z),
                 _ => {
                     tracing::warn!(

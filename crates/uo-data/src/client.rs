@@ -649,6 +649,19 @@ impl ClientData {
         Ok(physics::top_z(&objects).map(|z| z as i8))
     }
 
+    /// Where someone or something put on tile `(x, y)` from around `z` comes to rest: on the
+    /// surface within a step of `z`, so that a thing set down indoors stays under the roof, or on
+    /// the highest where there is none. `None` when nothing is standable.
+    ///
+    /// # Errors
+    /// Unknown facet, out-of-bounds coordinate, or malformed data.
+    pub fn rest_z(&self, facet: Facet, x: u16, y: u16, z: i8) -> Result<Option<i8>, DataError> {
+        let data = self.facet(facet)?;
+        let objects = self.walk_objects(data, x, y)?;
+        let near = physics::walk_height(&objects, i32::from(z));
+        Ok(near.or_else(|| physics::top_z(&objects)).map(|z| z as i8))
+    }
+
     /// Surface a mobile at `z` lands on at tile `(x, y)`: the highest within one step of `z`
     /// with headroom, or `None`.
     ///
@@ -1138,8 +1151,8 @@ mod tests {
 
     #[test]
     fn line_of_sight_is_symmetric_and_blocked_by_walls() -> Result<(), DataError> {
-        let map = MapGrid::flat(32, 32, GRASS, 0);
-        let mut statics = StaticsGrid::new(32, 32);
+        let map = MapGrid::flat(64, 64, GRASS, 0);
+        let mut statics = StaticsGrid::new(64, 64);
         statics.add(10, 5, WALL, 0);
         let d = data(&map, &statics);
         let a = Point3D::new(5, 5, 0);
@@ -1151,8 +1164,8 @@ mod tests {
         assert!(d.mobiles_see(Facet::Felucca, c, a)?);
         // Over the wall (height 20) from high enough.
         assert!(d.line_of_sight(Facet::Felucca, (5, 5, 40), (15, 5, 40))?);
-        // Beyond 20 tiles there is never sight.
-        assert!(!d.mobiles_see(Facet::Felucca, a, Point3D::new(26, 5, 0))?);
+        // Beyond 40 tiles there is never sight.
+        assert!(!d.mobiles_see(Facet::Felucca, a, Point3D::new(46, 5, 0))?);
         Ok(())
     }
 

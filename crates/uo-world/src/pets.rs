@@ -105,7 +105,7 @@ pub(crate) enum Spoken {
 }
 
 /// The order phrases as [`words::plain`] writes them: to one pet and to all of them.
-const PHRASES: &[(Spoken, &[&str])] = &[
+pub(crate) const PHRASES: &[(Spoken, &[&str])] = &[
     (
         Spoken::FollowMe,
         &[

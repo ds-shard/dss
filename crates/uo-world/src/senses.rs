@@ -27,10 +27,10 @@ pub(crate) const SHAPE_NAME: &str = "a shape";
 /// How a shape stands with the law, as its viewer is told: gray, for it cannot tell.
 pub(crate) const SHAPE_NOTORIETY: Notoriety = Notoriety::CanBeAttacked;
 
-/// How far, in tiles, somebody who has the global light `light` makes out who is there: 18 by
-/// day, 12 at night and 8 in the grey.
+/// How far, in tiles, somebody who has the global light `light` makes out who is there: 36 by
+/// day, 24 at night and 16 in the grey (provisory 2x vision range).
 pub(crate) const fn sharp_range(light: u8) -> u16 {
-    DEFAULT_AOI_RANGE.saturating_sub(light as u16 / 2)
+    DEFAULT_AOI_RANGE.saturating_sub(light as u16)
 }
 
 /// How far `viewer` makes out who is there at `tick`, standing at `pos` of `facet`.
@@ -249,9 +249,9 @@ mod tests {
     fn one_sees_as_far_as_the_light_lets_it() {
         for (light, range) in [
             (DAY_LIGHT, DEFAULT_AOI_RANGE),
-            (NIGHT_LIGHT, 12),
-            (MIASMA_LIGHT, 8),
-            (MAX_LIGHT, 3),
+            (NIGHT_LIGHT, 24),
+            (MIASMA_LIGHT, 16),
+            (MAX_LIGHT, 5),
         ] {
             assert_eq!(sharp_range(light), range, "{light}");
         }

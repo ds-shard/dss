@@ -2,8 +2,8 @@
 //! Crystal Cavern: the nests of each species, the great nests its guardian picks one of, where
 //! explorers arrive, and the chambers veins lie in.
 //!
-//! Chambers stay where they are whatever the seed and the cycle (RFC-0040 §2), so a shard on a
-//! flat world has the same places. Only an arrival, which may fall in a tunnel, asks for the dug
+//! Chambers stay where they are whatever the seed and the cycle, though not what they are like
+//! inside (RFC-0040 §2), so a shard on a flat world has the same places. Only an arrival, which may fall in a tunnel, asks for the dug
 //! floor ([`landing`]).
 
 use std::sync::LazyLock;
@@ -28,7 +28,8 @@ const LAIR_SALT: u64 = 0x1A12_0000_0000_0001;
 const LANDING_SALT: u64 = 0x1A4D_0000_0000_0001;
 const LODE_CHAMBER_SALT: u64 = 0x10DE_0000_0000_0001;
 
-/// The middle of a chamber, and how far from it, in each direction, its floor surely goes.
+/// The middle of a chamber, and how far from it, in each direction, its walls surely are. What is
+/// rock or water in between only the floor itself tells; the middle itself is always clear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Chamber {
     pub(crate) middle: Point3D,
