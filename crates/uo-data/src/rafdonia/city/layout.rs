@@ -1,8 +1,8 @@
 //! From a district's land to its streets, its blocks and the buildings on them (RFC-0040 §4).
 //!
-//! The land is cut into blocks by streets that run right across it, narrower the later they are
-//! cut; a band along the water stays open all round. A block at the water's edge is the biggest
-//! rectangle that fits there. The district's public buildings take the blocks nearest to its
+//! The streets are the chart's ([`crate::rafdonia::chart`]), narrower ones cut what they leave into
+//! blocks ([`super::parcels`]), and a band along the water stays open all round. The district's
+//! public buildings take the blocks nearest to its
 //! square, houses and shops the next ones, and the rest becomes what the district is given to:
 //! gardens, markets, yards, allotments.
 
@@ -12,19 +12,17 @@ use super::building::{Design, Raised, wall_in};
 use super::canvas::{Area, Canvas, Dice, Ground, Side, Tile, biggest, moved};
 use super::manifest::{Character, CityManifest, DistrictSpec, Paving, Program};
 use super::outdoors::{self, Fence};
+use super::parcels::{PROMENADE, Parcels};
+use crate::rafdonia::chart::Ward;
+use crate::rafdonia::core::Core;
 
-/// Width of the open band along the water.
-const PROMENADE: i32 = 4;
-/// Streets by how late they are cut.
-const STREETS: [i32; 6] = [6, 5, 4, 4, 3, 3];
 /// Width of the street round the square.
 const RING: i32 = 6;
-/// Least side of a block at the water's edge.
-const LEAST_BLOCK: i32 = 11;
+/// Open ground round a fort.
+const ESPLANADE: i32 = 4;
 /// Rows of garden before a house set back from the street.
 const SETBACK: i32 = 3;
 
-const SALT_STREETS: u64 = 0xA54F_F53A_5F1D_36F1;
 const SALT_BLOCK: u64 = 0x5BE0_CD19_137E_2179;
 const SALT_HOUSE: u64 = 0xCBBB_9D5D_C105_9ED8;
 const SALT_OUTDOORS: u64 = 0x629A_292A_367C_D507;
@@ -34,6 +32,7 @@ const SALT_SQUARE: u64 = 0x9159_015A_3070_DD17;
 pub(super) struct Site<'a> {
     pub(super) seed: u64,
     pub(super) canvas: Canvas,
+    pub(super) core: &'a Core,
     /// The heart of the district.
     pub(super) center: Tile,
     /// Half the side of a square that is there already.
@@ -90,10 +89,14 @@ impl Planner<'_> {
     fn plan(mut self) -> Plan {
         self.pave();
         let square = self.square_area();
-        let (streets, leaves) = self.cut(square);
-        let blocks = self.blocks(&leaves);
-        let uses = self.share_out(&blocks);
-        let mut places = Vec::new();
+        let forts = self.forts();
+        let parcels = self.parcel_out(square, &forts);
+        let mut blocks = parcels.blocks(&self.site.canvas, self.site.center);
+        // A fort's yard comes first, so that the garrison is quartered there.
+        blocks.splice(0..0, forts.iter().map(|&(_, yard)| yard));
+        let uses = self.share_out(&blocks, forts.len());
+        let graveyards = self.bury();
+        let mut places = graveyards.clone();
         for (&block, &purpose) in blocks.iter().zip(&uses) {
             match purpose {
                 Use::Public(kind) => self.public(kind, block),
@@ -104,7 +107,15 @@ impl Planner<'_> {
         }
         self.open_shops();
         let mut buildings = self.raise();
-        self.dress(square, &streets, &leaves, &blocks, &uses, &buildings);
+        self.dress(
+            square,
+            &parcels,
+            &blocks,
+            &uses,
+            &buildings,
+            &graveyards,
+            &forts,
+        );
         let canvas = &mut self.site.canvas;
         for building in &mut buildings {
             let at = building.step;
@@ -156,122 +167,81 @@ impl Planner<'_> {
         Area::around(center, half)
     }
 
-    /// The streets, and what they leave.
-    fn cut(&self, square: Area) -> (Vec<Area>, Vec<Area>) {
-        let all = self.site.canvas.area;
-        let ring = square.grown(RING);
-        // Four parts that turn round the square.
-        let parts = [
-            Area::new(square.west, all.north, all.east, square.north - RING - 1),
-            Area::new(square.east + RING + 1, square.north, all.east, all.south),
-            Area::new(all.west, square.south + RING + 1, square.east, all.south),
-            Area::new(all.west, all.north, square.west - RING - 1, square.south),
-        ];
-        let mut streets = vec![
-            Area::new(ring.west, ring.north, ring.east, square.north - 1),
-            Area::new(ring.west, square.south + 1, ring.east, ring.south),
-            Area::new(ring.west, ring.north, square.west - 1, ring.south),
-            Area::new(square.east + 1, ring.north, ring.east, ring.south),
-        ];
-        let mut leaves = Vec::new();
-        for part in parts {
-            self.split(part, 0, &mut streets, &mut leaves);
-        }
-        (streets, leaves)
+    fn ward(&self, (x, y): Tile) -> Ward {
+        self.site.core.ward(x, y)
     }
 
-    fn split(&self, part: Area, cuts: usize, streets: &mut Vec<Area>, leaves: &mut Vec<Area>) {
-        if part.is_empty() {
-            return;
-        }
-        let [least, most] = self.site.character.blocks;
-        let street = STREETS[cuts.min(STREETS.len() - 1)];
-        let across = part.width() >= part.height();
-        let long = part.width().max(part.height());
-        if long <= most || long < 2 * least + street {
-            leaves.push(part);
-            return;
-        }
-        let mut dice = self.dice(
-            SALT_STREETS,
-            (part.west * 3 + part.east, part.north * 3 + part.south),
-        );
-        // Off the middle, but never so far that a side comes out too short.
-        let slack = (long - street) / 2 - least;
-        let at = (long - street) / 2 + dice.range(-slack.min(long / 6), slack.min(long / 6));
-        let (first, between, second) = if across {
-            let x = part.west + at;
-            (
-                Area {
-                    east: x - 1,
-                    ..part
-                },
-                Area {
-                    west: x,
-                    east: x + street - 1,
-                    ..part
-                },
-                Area {
-                    west: x + street,
-                    ..part
-                },
-            )
-        } else {
-            let y = part.north + at;
-            (
-                Area {
-                    south: y - 1,
-                    ..part
-                },
-                Area {
-                    north: y,
-                    south: y + street - 1,
-                    ..part
-                },
-                Area {
-                    north: y + street,
-                    ..part
-                },
-            )
-        };
-        streets.push(between);
-        self.split(first, cuts + 1, streets, leaves);
-        self.split(second, cuts + 1, streets, leaves);
-    }
-
-    /// The blocks one can build on: each leaf, or the rectangles that fit in one that the water
-    /// cuts, clear of the promenade. Nearest to the square first.
-    fn blocks(&self, leaves: &[Area]) -> Vec<Area> {
+    /// The land that is left once the streets, the square and the way along the water are out.
+    fn parcel_out(&self, square: Area, forts: &[(Area, Area)]) -> Parcels {
         let canvas = &self.site.canvas;
-        let mut blocks = Vec::new();
-        for &leaf in leaves {
-            let mut taken: Vec<Area> = Vec::new();
-            for _ in 0..3 {
-                let fits = |tile: Tile| {
-                    canvas.shore(tile) > PROMENADE
-                        && !canvas.is_kept(tile)
-                        && !taken.iter().any(|block| block.grown(3).contains(tile))
-                };
-                match biggest(leaf, fits) {
-                    Some(block) if block.short_side() >= LEAST_BLOCK => taken.push(block),
-                    _ => break,
-                }
+        let ring = square.grown(RING);
+        let free = |tile: Tile| {
+            canvas.shore(tile) > PROMENADE
+                && self.ward(tile) == Ward::Built
+                && !ring.contains(tile)
+                && !forts
+                    .iter()
+                    .any(|(fort, _)| fort.grown(ESPLANADE).contains(tile))
+        };
+        Parcels::new(canvas, self.site.seed, self.site.character.blocks, free)
+    }
+
+    /// The forts of the district: the bounds of each, and the yard inside its ramparts.
+    fn forts(&self) -> Vec<(Area, Area)> {
+        let all = self.site.canvas.area;
+        let holds = |tile: Tile| self.ward(tile) == Ward::Fort && self.site.canvas.is_own(tile);
+        let mut forts: Vec<(Area, Area)> = Vec::new();
+        for start in all.tiles().filter(|&tile| holds(tile)) {
+            if forts.iter().any(|(fort, _)| fort.contains(start)) {
+                continue;
             }
-            blocks.append(&mut taken);
+            let mut fort = Area::around(start, 0);
+            loop {
+                let around = fort.grown(1).tiles().filter(|&tile| holds(tile));
+                let wider = around.fold(fort, |fort, tile| fort.with(tile));
+                if wider == fort {
+                    break;
+                }
+                fort = wider;
+            }
+            if let Some(yard) = biggest(fort, holds) {
+                // The curtain, and a way along it.
+                forts.push((fort, yard.grown(-3)));
+            }
         }
-        let center = self.site.center;
-        blocks.sort_by_key(|block| {
-            let (x, y) = block.middle();
-            let (dx, dy) = (x - center.0, y - center.1);
-            (dx * dx + dy * dy, x, y)
-        });
-        blocks
+        forts
+    }
+
+    /// The parts of the city's graveyard, when this is its district.
+    fn bury(&self) -> Vec<(Program, Area)> {
+        let canvas = &self.site.canvas;
+        let holds = |tile: Tile| canvas.is_own(tile) && self.ward(tile) == Ward::Graves;
+        let Some(all) = biggest(canvas.area, holds).filter(|all| all.short_side() >= 40) else {
+            return Vec::new();
+        };
+        // Two avenues cross in the middle.
+        let (x, y) = all.middle();
+        [
+            Area::new(all.west, all.north, x - 3, y - 3),
+            Area::new(x + 3, all.north, all.east, y - 3),
+            Area::new(all.west, y + 3, x - 3, all.south),
+            Area::new(x + 3, y + 3, all.east, all.south),
+        ]
+        .map(|part| (Program::Graveyard, part))
+        .to_vec()
     }
 
     /// What each block is for.
-    fn share_out(&self, blocks: &[Area]) -> Vec<Use> {
+    /// The first `forts` blocks are the yards of forts, each with a barracks of the district's.
+    fn share_out(&self, blocks: &[Area], forts: usize) -> Vec<Use> {
         let mut uses: Vec<Option<Use>> = vec![None; blocks.len()];
+        uses[..forts].fill(Some(Use::Public(BuildingKind::Barracks)));
+        let mut quartered = forts;
         for &kind in &self.site.spec.public {
+            if kind == BuildingKind::Barracks && quartered > 0 {
+                quartered -= 1;
+                continue;
+            }
             let Some([front, deep]) = self.site.manifest.building(kind).and_then(|it| it.size)
             else {
                 continue;
@@ -739,11 +709,12 @@ impl Planner<'_> {
     fn dress(
         &mut self,
         square: Area,
-        streets: &[Area],
-        leaves: &[Area],
+        parcels: &Parcels,
         blocks: &[Area],
         uses: &[Use],
         buildings: &[Raised],
+        graveyards: &[(Program, Area)],
+        forts: &[(Area, Area)],
     ) {
         let (seed, spec) = (self.site.seed, self.site.character);
         let hedged = spec.street == Paving::Flagstone;
@@ -755,6 +726,11 @@ impl Planner<'_> {
             outdoors::plaza(canvas, square, &mut dice(square.middle()));
         } else {
             outdoors::square(canvas, square, &mut dice(square.middle()));
+        }
+        let core = self.site.core;
+        let set_aside = |ward: Ward| move |(x, y): Tile| core.ward(x, y) == ward;
+        for &(fort, yard) in forts {
+            outdoors::fort(canvas, fort, yard, set_aside(Ward::Fort));
         }
         for (block, purpose) in blocks.iter().zip(uses) {
             let block = *block;
@@ -812,29 +788,45 @@ impl Planner<'_> {
                 Use::Open(Program::Graveyard) => outdoors::graveyard(canvas, block, dice),
             }
         }
-        for street in streets {
-            let at = (street.west, street.north);
-            outdoors::street(canvas, *street, &mut dice(at));
+        let streets = core.chart().streets.iter();
+        for (index, street) in (0..).zip(streets) {
+            let on = |(x, y): Tile| core.ward(x, y) == Ward::Street;
+            outdoors::avenue(canvas, street, on, &mut dice((index, index)));
         }
-        for leaf in leaves {
-            let shore: Vec<bool> = leaf
-                .tiles()
-                .map(|tile| canvas.shore(tile) > PROMENADE)
-                .collect();
+        for street in &parcels.streets {
+            let area = street.area;
+            let on = |tile: Tile| parcels.is_in(street, tile);
+            outdoors::street(canvas, area, on, &mut dice((area.west, area.north)));
+        }
+        for part in &parcels.parts {
+            let area = part.area;
             let near: Vec<Area> = blocks
                 .iter()
-                .filter(|block| !block.meet(leaf).is_empty())
+                .filter(|block| !block.meet(&area).is_empty())
                 .map(|block| block.grown(1))
                 .collect();
-            let leaf = *leaf;
             let open = |tile: Tile| {
-                let index = (tile.1 - leaf.north) * leaf.width() + tile.0 - leaf.west;
-                leaf.contains(tile)
-                    && shore[index as usize]
-                    && !near.iter().any(|block| block.contains(tile))
+                parcels.is_in(part, tile) && !near.iter().any(|block| block.contains(tile))
             };
-            outdoors::green(canvas, leaf, open, &mut dice((leaf.east, leaf.south)));
+            outdoors::green(canvas, area, open, &mut dice((area.east, area.south)));
         }
+        let graves = set_aside(Ward::Graves);
+        for &(_, part) in graveyards {
+            outdoors::graveyard(canvas, part, &mut dice((part.west, part.north)));
+        }
+        let open = |tile: Tile| {
+            graves(tile)
+                && !graveyards
+                    .iter()
+                    .any(|(_, part)| part.grown(3).contains(tile))
+        };
+        let all = canvas.area;
+        outdoors::green(canvas, all, open, &mut dice((all.east, all.north)));
+        outdoors::marsh(
+            canvas,
+            set_aside(Ward::Marsh),
+            &mut dice((all.west, all.south)),
+        );
         outdoors::promenade(canvas, &mut dice(self.site.center));
     }
 }

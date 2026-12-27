@@ -20,6 +20,7 @@
 //! on the tiles where something can stand.
 
 mod bridges;
+mod chart;
 mod city;
 mod core;
 pub(crate) mod palette;
@@ -246,15 +247,14 @@ impl RafdoniaTerrain {
             };
             FractalTerrain::with_config(seed ^ salt, width, height, config)
         };
-        let core_origin = ((origin.0 + CORE_MIN) as u32, (origin.1 + CORE_MIN) as u32);
-        let core = Core::new(seed, core_origin, width, height)?;
+        let core = Core::new()?;
         let mut districts = [District {
             id: 0,
             center: (0, 0),
         }; DISTRICT_COUNT];
         for (index, district) in districts.iter_mut().enumerate() {
             let id = index as u8 + 1;
-            let (x, y) = core.seed_of(id);
+            let (x, y) = core.center_of(id);
             *district = District {
                 id,
                 center: (

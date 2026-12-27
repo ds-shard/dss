@@ -7,6 +7,8 @@
 
 use super::art;
 use super::canvas::{Area, Canvas, Dice, Ground, Side, Tile, moved};
+use crate::rafdonia::chart::Course;
+use crate::rafdonia::palette;
 
 /// Whether something may stand on `tile` with clear ground all round it.
 fn is_apart(canvas: &Canvas, tile: Tile) -> bool {
@@ -657,7 +659,7 @@ pub(super) fn flank(canvas: &mut Canvas, (x, y): Tile, front: Side, apart: i32, 
 }
 
 /// Lamps, trees and benches along a street, where it is wide enough to go round them.
-pub(super) fn street(canvas: &mut Canvas, area: Area, dice: &mut Dice) {
+pub(super) fn street(canvas: &mut Canvas, area: Area, on: impl Fn(Tile) -> bool, dice: &mut Dice) {
     let across = area.width() > area.height();
     let wide = area.short_side();
     if wide < 4 {
@@ -673,10 +675,136 @@ pub(super) fn street(canvas: &mut Canvas, area: Area, dice: &mut Dice) {
         } else {
             (area.west + over, area.north + along)
         };
+        if !on(tile) {
+            continue;
+        }
         if turn % 2 == 0 {
             lamp(canvas, tile, dice);
         } else if wide >= 6 {
             plant(canvas, tile, tree);
+        }
+    }
+}
+
+/// Lamps along a street of the chart, and trees down the middle of a wide one.
+pub(super) fn avenue(
+    canvas: &mut Canvas,
+    course: &Course,
+    on: impl Fn(Tile) -> bool,
+    dice: &mut Dice,
+) {
+    let wide = course.width >= 6;
+    let tree = dice.pick(&art::TREES);
+    let mut turn = 0;
+    // Tiles walked since the last thing that was put down.
+    let mut walked = dice.below(7);
+    for leg in course.line.windows(2) {
+        let ((ax, ay), (bx, by)) = (leg[0], leg[1]);
+        let (dx, dy) = (bx - ax, by - ay);
+        let steps = dx.abs().max(dy.abs()).max(1);
+        // Down the middle of a wide one, to one side of the others.
+        let aside = if wide { 0 } else { course.width / 2 };
+        for step in 0..steps {
+            walked += 1;
+            if walked < 8 {
+                continue;
+            }
+            walked = 0;
+            turn += 1;
+            let tile = (
+                ax + dx * step / steps - dy * aside / steps,
+                ay + dy * step / steps + dx * aside / steps,
+            );
+            if !on(tile) {
+                continue;
+            }
+            if wide && turn % 2 == 0 {
+                plant(canvas, tile, tree);
+            } else {
+                lamp(canvas, tile, dice);
+            }
+        }
+    }
+}
+
+/// The ramparts of a fort along the edge of the tiles that are `on`, with a gate to the north and
+/// one to the south, and a paved way round its yard.
+pub(super) fn fort(canvas: &mut Canvas, bounds: Area, yard: Area, on: impl Fn(Tile) -> bool) {
+    let (x, _) = bounds.middle();
+    for tile in bounds.tiles().filter(|&tile| on(tile)) {
+        canvas.lay(tile, Ground::Flagstone);
+    }
+    path(
+        canvas,
+        Area::new(x - 1, bounds.north, x + 1, yard.north - 1),
+        Ground::Flagstone,
+    );
+    path(
+        canvas,
+        Area::new(x - 1, yard.south + 1, x + 1, bounds.south),
+        Ground::Flagstone,
+    );
+    for tile in yard.grown(2).tiles().filter(|&tile| !yard.contains(tile)) {
+        canvas.keep(tile);
+    }
+    let edge = |tile: Tile| !Area::around(tile, 1).tiles().all(&on);
+    for tile in bounds.tiles().filter(|&tile| on(tile) && edge(tile)) {
+        if canvas.is_free(tile) {
+            canvas.stand(
+                tile,
+                palette::WALL[(tile.0 + tile.1) as usize % palette::WALL.len()],
+            );
+        }
+    }
+}
+
+/// Wet ground: grass and rushes round pools, with a tree here and there.
+pub(super) fn marsh(canvas: &mut Canvas, on: impl Fn(Tile) -> bool, dice: &mut Dice) {
+    let all = canvas.area;
+    for tile in all.tiles().filter(|&tile| on(tile)) {
+        canvas.lay(tile, Ground::Grass);
+    }
+    // One pool to a square at most, so that there always is a way between two.
+    const SQUARE: i32 = 12;
+    for y in (all.north..=all.south).step_by(SQUARE as usize) {
+        for x in (all.west..=all.east).step_by(SQUARE as usize) {
+            let (wide, deep) = (dice.range(2, 4), dice.range(2, 4));
+            let middle = (
+                x + wide + 1 + dice.below(SQUARE - 2 * wide - 2),
+                y + deep + 1 + dice.below(SQUARE - 2 * deep - 2),
+            );
+            let pool = Area::new(
+                middle.0 - wide,
+                middle.1 - deep,
+                middle.0 + wide,
+                middle.1 + deep,
+            );
+            let clear = |tile: Tile| on(tile) && canvas.is_free(tile);
+            if !on(middle) || !dice.chance(700) || !pool.tiles().all(clear) {
+                continue;
+            }
+            for tile in pool.tiles() {
+                let (dx, dy) = (tile.0 - middle.0, tile.1 - middle.1);
+                let far = dx * dx * 100 / (wide * wide) + dy * dy * 100 / (deep * deep);
+                if far < 90 + dice.below(25) {
+                    canvas.lay(tile, Ground::Water);
+                    if dice.chance(60) {
+                        canvas.put(tile, 0, art::LILY);
+                    }
+                }
+            }
+        }
+    }
+    for tile in all.tiles().filter(|&tile| on(tile)) {
+        let by_the_water = Side::ALL
+            .into_iter()
+            .any(|side| canvas.ground(moved(tile, side, 1)) == Ground::Water);
+        if canvas.ground(tile) == Ground::Grass {
+            if dice.chance(if by_the_water { 550 } else { 60 }) {
+                sow(canvas, tile, dice.pick(&art::RUSHES));
+            } else if dice.chance(25) {
+                plant(canvas, tile, dice.pick(&art::TREES));
+            }
         }
     }
 }

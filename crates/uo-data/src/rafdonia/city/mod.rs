@@ -11,6 +11,7 @@ mod canvas;
 mod layout;
 mod manifest;
 mod outdoors;
+mod parcels;
 mod plan;
 #[cfg(test)]
 mod tests;
@@ -214,7 +215,8 @@ impl City {
         let mut plan = layout::plan(Site {
             seed: hash(self.seed, u64::from(id), 0, 0),
             canvas,
-            center: land.core.seed_of(id),
+            core: land.core,
+            center: land.core.center_of(id),
             plaza: (id == super::PLAZA_DISTRICT).then_some(PLAZA_HALF),
             spec,
             character: self.manifest.character_of(spec),

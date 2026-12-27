@@ -162,7 +162,7 @@ fn other_seeds_build_too() -> Result<(), DataError> {
             .iter()
             .filter(|b| b.from.is_some())
             .count();
-        assert_eq!(joined, terrain.core.bridge_pairs().len(), "seed {seed:#x}");
+        assert_eq!(joined, terrain.core.chart().bridges.len(), "seed {seed:#x}");
         assert_gates_cross_their_sides(&terrain);
         // `new` rejects a seed whose plaza is not all district land; check it holds.
         let (w, n, e, s) = terrain.plaza_bounds();

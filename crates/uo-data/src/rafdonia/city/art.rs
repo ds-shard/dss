@@ -278,6 +278,8 @@ pub(super) const CROPS: [&[u16]; 4] = [
     &[0x0C6A, 0x0C6B, 0x0C6C],
 ];
 pub(super) const LILY: u16 = 0x0D09;
+/// Cattails.
+pub(super) const RUSHES: [u16; 2] = [0x0CB7, 0x0CB8];
 /// Trees by the trunk and the leaves drawn over it.
 pub(super) const TREES: [&[u16]; 6] = [
     &[0x0CCA],
@@ -379,5 +381,6 @@ pub(crate) fn is_underfoot(id: u16) -> bool {
         || FLOWERS.contains(&id)
         || FERNS.contains(&id)
         || CROPS.iter().any(|crop| crop.contains(&id))
+        || RUSHES.contains(&id)
         || id == LILY
 }
