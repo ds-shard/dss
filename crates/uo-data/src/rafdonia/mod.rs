@@ -7,8 +7,10 @@
 //!   every island. Water separates every district from every other, a moat runs inside the
 //!   wall, and bridges are the only way from one district to the next (forced crossings). Four
 //!   gate bridges cross the wall and the moat. District 1 holds the Dimensional Plaza ([`RafdoniaTerrain::plaza`]).
-//! - **The wild ring**: rolling meadows (herbs), forests (lumber) and rocky ground
-//!   (boulders to mine), with ruins scattered about.
+//! - **The wild ring** (`wilds.rs`): a plain with rivers, mangroves by the tide and sands along
+//!   the sea, closed by hills, after the land round Recife. Meadows (herbs), forests (lumber) and
+//!   rocky ground (boulders to mine) lie over it, with ruins scattered about, and roads lead out
+//!   of the four gates.
 //! - **The grey perimeter**: where the witch's miasma ([`RafdoniaTerrain::miasma`]) reaches
 //!   [`MIASMA_GREY_THRESHOLD`], the ground turns grey. It runs all round the coast and
 //!   swells inland at Bipron, the exile zone on the south coast.
@@ -26,6 +28,7 @@ mod core;
 pub(crate) mod palette;
 #[cfg(test)]
 mod tests;
+mod wilds;
 
 use uo_types::Point3D;
 
@@ -43,6 +46,7 @@ pub use self::city::{
 };
 use self::city::{City, Land};
 use self::core::Core;
+use self::wilds::{FREE, Lie, Wilds};
 
 /// Side of the island's square, in tiles. A facet must be at least this big on both axes.
 pub const ISLAND_SIDE: u16 = 2400;
@@ -77,8 +81,10 @@ const MIASMA_RAMP: i32 = 64;
 const BIPRON: (i32, i32) = (800, 2240);
 /// Reach of Bipron's miasma from its centre.
 const BIPRON_RADIUS: i32 = 330;
-/// Highest Z of the wild ring's hills.
-const RELIEF_Z: i32 = 18;
+/// Highest Z of the rolls of the open plain.
+const RELIEF_Z: i32 = 8;
+/// Of the height of a hill, the share its rolls add at most: one in this many.
+const RELIEF_SHARE: i32 = 3;
 /// Hills flatten to Z 0 over this many tiles towards the wall and the beach.
 const RELIEF_RAMP: i32 = 64;
 /// Half side of the Dimensional Plaza around the seed of district 1.
@@ -89,15 +95,18 @@ const RUIN_SECTOR: u32 = 64;
 const RUIN_PERCENT: u64 = 22;
 /// Percentage of a ruin's outline still standing.
 const RUIN_STANDING: u64 = 70;
+/// Trees, and rushes besides, per thousand tiles of mangrove.
+const MANGROVE_PERMILLE: [u64; 2] = [110, 100];
+/// Palms per thousand tiles of sand.
+const PALM_PERMILLE: u64 = 14;
+/// Rocks per thousand tiles of reef.
+const REEF_PERMILLE: u64 = 450;
 /// Trees per thousand forest tiles.
 const TREE_PERMILLE: u64 = 100;
 /// Boulders per thousand rocky tiles.
 const BOULDER_PERMILLE: u64 = 60;
 /// Herbs per thousand meadow tiles.
 const HERB_PERMILLE: u64 = 15;
-/// No ground holds more trees, boulders or herbs per thousand tiles than this.
-const MOST_PERMILLE: u64 = TREE_PERMILLE;
-const _: () = assert!(BOULDER_PERMILLE <= MOST_PERMILLE && HERB_PERMILLE <= MOST_PERMILLE);
 
 const SALT_COAST_X: u64 = 0x2F0F_5A8B_0C2D_9E11;
 const SALT_COAST_Y: u64 = 0x7C3A_91E4_55D0_B6A3;
@@ -124,6 +133,8 @@ pub enum Zone {
     Wall,
     /// Water inside the walls: rivers, canals and the moat.
     Canal,
+    /// A river outside the walls.
+    River,
     /// A bridge deck (over water, the wall of a gate, or the land at its ends).
     Bridge,
     /// Land of a district (`1..=DISTRICT_COUNT`).
@@ -182,6 +193,7 @@ pub struct RafdoniaTerrain {
     relief: FractalTerrain,
     cover: FractalTerrain,
     core: Core,
+    wilds: Wilds,
     districts: [District; DISTRICT_COUNT],
     bridges: Vec<Bridge>,
     city: City,
@@ -196,11 +208,13 @@ enum Cover {
 }
 
 impl Cover {
-    /// The ground where the cover noise is `height`.
-    fn of(height: u32) -> Self {
+    /// The ground where the cover noise is `height` and the hills of the map rise `hill`: woods
+    /// and bare rock on the hills, meadows on the plain.
+    fn of(height: u32, hill: i32) -> Self {
+        let (rocky, wooded) = if hill >= 12 { (440, 520) } else { (400, 620) };
         match height {
-            0..430 => Self::Rocky,
-            430..610 => Self::Meadow,
+            _ if height < rocky => Self::Rocky,
+            _ if height < wooded => Self::Meadow,
             _ => Self::Forest,
         }
     }
@@ -273,6 +287,7 @@ impl RafdoniaTerrain {
             relief: noise(SALT_RELIEF, 7, 3)?,
             cover: noise(SALT_COVER, 6, 2)?,
             core,
+            wilds: Wilds::new()?,
             districts,
             bridges: Vec::new(),
             city: City::new(seed, (origin.0 + CORE_MIN, origin.1 + CORE_MIN))?,
@@ -476,6 +491,8 @@ impl RafdoniaTerrain {
             Zone::Sea
         } else if r >= SHORE_RADIUS - BEACH_WIDTH {
             Zone::Shore
+        } else if self.wilds.land(lx, ly) == wilds::Land::River {
+            Zone::River
         } else if self.miasma_at(lx, ly, r) >= MIASMA_GREY_THRESHOLD {
             Zone::Miasma
         } else {
@@ -515,19 +532,31 @@ impl RafdoniaTerrain {
         self.paint(ox, oy, |cell, x, y| {
             let (lx, ly) = self.local(x, y);
             let r = warped_radius((lx, ly), coast_x[cell], coast_y[cell]);
-            match self.ring_zone(lx, ly, r) {
-                Zone::Shore => (&palette::SAND, 0),
-                Zone::Miasma => (&palette::ASH, hill(lx, ly, r, relief[cell])),
-                Zone::Wild => {
-                    let ids = match Cover::of(cover[cell]) {
-                        Cover::Rocky => &palette::DIRT,
-                        Cover::Meadow => &palette::GRASS,
-                        Cover::Forest => &palette::FOREST,
-                    };
-                    (ids, hill(lx, ly, r, relief[cell]))
-                }
-                _ => (&palette::WATER, WATER_Z),
+            let zone = self.ring_zone(lx, ly, r);
+            if zone == Zone::Shore {
+                return (&palette::SAND, 0);
+            } else if !matches!(zone, Zone::Miasma | Zone::Wild) {
+                return (&palette::WATER, WATER_Z);
             }
+            let lie = self.wilds.lie(lx, ly);
+            let z = hill(lx, ly, r, relief[cell], lie);
+            let grey = zone == Zone::Miasma;
+            let ids = match self.wilds.land(lx, ly) {
+                // Sand where a road fords a river, and earth where it does not.
+                wilds::Land::Road if lie.ease == 0 => &palette::SAND,
+                wilds::Land::Road => &palette::DIRT,
+                _ if grey => &palette::ASH,
+                wilds::Land::Mangrove if cover[cell] < 500 => &palette::DIRT,
+                wilds::Land::Mangrove => &palette::GRASS,
+                wilds::Land::Sands if cover[cell] < 600 => &palette::SAND,
+                wilds::Land::Sands => &palette::GRASS,
+                _ => match Cover::of(cover[cell], lie.hill) {
+                    Cover::Rocky => &palette::DIRT,
+                    Cover::Meadow => &palette::GRASS,
+                    Cover::Forest => &palette::FOREST,
+                },
+            };
+            (ids, z)
         })
     }
 
@@ -588,34 +617,56 @@ impl RafdoniaTerrain {
     }
 
     /// Id and Z of what stands on facet tile `(x, y)` outside the core, off the decks: a piece
-    /// of the sector's `ruin`, or a tree, boulder or herb by the ground. Most tiles hold
-    /// nothing, so the cheap questions come first and the zone last.
+    /// of the sector's `ruin`, or what grows or lies on that ground. Most tiles hold nothing, so
+    /// the cheap questions come first and the zone last.
     fn wild_static(&self, x: u16, y: u16, ruin: Option<Ruin>) -> Option<(u16, i8)> {
         let (fx, fy) = (u32::from(x), u32::from(y));
-        let ids = if ruin.is_some_and(|ruin| self.ruin_stands(ruin, fx, fy)) {
-            &palette::RUINS
-        } else {
-            let roll = hash(self.seed, SALT_SCATTER, u64::from(x), u64::from(y)) % 1000;
-            if roll >= MOST_PERMILLE {
-                return None;
-            }
-            let (ids, permille) = match Cover::of(self.cover.height(fx, fy)) {
-                Cover::Rocky => (&palette::BOULDERS, BOULDER_PERMILLE),
-                Cover::Meadow => (&palette::HERBS, HERB_PERMILLE),
-                Cover::Forest => (&palette::TREES, TREE_PERMILLE),
-            };
-            if roll >= permille {
-                return None;
-            }
-            ids
-        };
         let (lx, ly) = self.local(x, y);
+        let land = self.wilds.land(lx, ly);
+        let roll = hash(self.seed, SALT_SCATTER, u64::from(x), u64::from(y)) % 1000;
+        // What stands there, how many to a thousand tiles, and in which zone.
+        let (ids, permille, zone) = match land {
+            wilds::Land::River | wilds::Land::Road => return None,
+            wilds::Land::Reef => (&palette::BOULDERS, REEF_PERMILLE, Zone::Sea),
+            wilds::Land::Mangrove if roll < MANGROVE_PERMILLE[0] => {
+                (&palette::TREES, MANGROVE_PERMILLE[0], Zone::Wild)
+            }
+            wilds::Land::Mangrove => {
+                let both = MANGROVE_PERMILLE[0] + MANGROVE_PERMILLE[1];
+                (&palette::RUSHES, both, Zone::Wild)
+            }
+            _ if ruin.is_some_and(|ruin| self.ruin_stands(ruin, fx, fy)) => {
+                (&palette::RUINS, 1000, Zone::Wild)
+            }
+            wilds::Land::Sands => (&palette::PALMS, PALM_PERMILLE, Zone::Wild),
+            wilds::Land::Open => {
+                if roll >= TREE_PERMILLE.max(BOULDER_PERMILLE).max(HERB_PERMILLE) {
+                    return None;
+                }
+                let hill = self.wilds.lie(lx, ly).hill;
+                let (ids, permille) = match Cover::of(self.cover.height(fx, fy), hill) {
+                    Cover::Rocky => (&palette::BOULDERS, BOULDER_PERMILLE),
+                    Cover::Meadow => (&palette::HERBS, HERB_PERMILLE),
+                    Cover::Forest => (&palette::TREES, TREE_PERMILLE),
+                };
+                (ids, permille, Zone::Wild)
+            }
+        };
+        if roll >= permille {
+            return None;
+        }
         let r = self.radius(lx, ly);
-        if self.ring_zone(lx, ly, r) != Zone::Wild {
+        if self.ring_zone(lx, ly, r) != zone {
             return None;
         }
         let pick = (hash(self.seed, SALT_PICK, u64::from(x), u64::from(y)) & 3) as usize;
-        Some((ids[pick], hill(lx, ly, r, self.relief.height(fx, fy))))
+        let z = if zone == Zone::Sea {
+            WATER_Z
+        } else {
+            let relief = self.relief.height(fx, fy);
+            hill(lx, ly, r, relief, self.wilds.lie(lx, ly))
+        };
+        Some((ids[pick], z))
     }
 
     /// Which of a palette's four ids facet tile `(x, y)` shows.
@@ -644,7 +695,7 @@ impl RafdoniaTerrain {
 /// deck, a building's floor, flowers and crops.
 #[must_use]
 pub fn is_walked_on(id: u16) -> bool {
-    palette::DECK.contains(&id) || is_underfoot(id)
+    palette::DECK.contains(&id) || palette::RUSHES.contains(&id) || is_underfoot(id)
 }
 
 /// Distance of island-local `(lx, ly)` from the island's centre once the coast noises
@@ -669,16 +720,18 @@ fn past_the_coast(lx: i32, ly: i32) -> bool {
     dx * dx + dy * dy >= shore * shore
 }
 
-/// Hill height outside the core at island-local `(lx, ly)`, `r` being its radius and `height`
-/// its relief noise: the noise, flattened towards the wall and the beach.
-fn hill(lx: i32, ly: i32, r: i32, height: u32) -> i8 {
+/// Height of the land outside the core at island-local `(lx, ly)`, `r` being its radius, `height`
+/// its relief noise and `lie` what the map says of it: the hills of the map with the rolls of the
+/// noise over them, flattened towards the wall, the beach and the rivers.
+fn hill(lx: i32, ly: i32, r: i32, height: u32, lie: Lie) -> i8 {
     let from_core = (CORE_MIN - lx)
         .max(lx - (CORE_MIN + core::SIDE - 1))
         .max(CORE_MIN - ly)
         .max(ly - (CORE_MIN + core::SIDE - 1));
     let from_beach = SHORE_RADIUS - BEACH_WIDTH - r;
     let ramp = from_core.min(from_beach).clamp(0, RELIEF_RAMP);
-    let z = height as i32 * RELIEF_Z / 1024;
+    let rolls = height as i32 * (RELIEF_Z + lie.hill / RELIEF_SHARE) / 1024;
+    let z = (lie.hill + rolls) * lie.ease.min(FREE) / FREE;
     (z * ramp / RELIEF_RAMP) as i8
 }
 

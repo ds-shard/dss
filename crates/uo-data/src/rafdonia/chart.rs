@@ -11,7 +11,7 @@ use super::{DISTRICT_COUNT, Zone};
 use crate::error::DataError;
 
 /// A tile of the walled core, from its north-west corner.
-type Tile = (i32, i32);
+pub(super) type Tile = (i32, i32);
 
 /// What a tile of a district is set aside for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -300,7 +300,7 @@ impl Grid {
 }
 
 /// Every tile whose middle lies in the outline.
-fn fill(outline: &[Tile], mut set: impl FnMut(Tile)) {
+pub(super) fn fill(outline: &[Tile], mut set: impl FnMut(Tile)) {
     let rows = outline.iter().map(|&(_, y)| y);
     let (Some(first), Some(last)) = (rows.clone().min(), rows.max()) else {
         return;
@@ -325,7 +325,7 @@ fn fill(outline: &[Tile], mut set: impl FnMut(Tile)) {
 }
 
 /// Every tile within half the width of the line.
-fn stroke(course: &Course, mut set: impl FnMut(Tile)) {
+pub(super) fn stroke(course: &Course, mut set: impl FnMut(Tile)) {
     let width = i64::from(course.width);
     for leg in course.line.windows(2) {
         let ((ax, ay), (bx, by)) = (leg[0], leg[1]);

@@ -25,44 +25,44 @@ const PINS: [Pin; 6] = [
     Pin {
         seed: SEED,
         facet: FELUCCA,
-        sample: 0x7D17_A173_DE75_7D51,
-        whole: 0x15C3_D777_3A54_E6E6,
-        points: 0xCB06_E56A_7FB5_0191,
+        sample: 0x45F2_072E_01A6_EA5B,
+        whole: 0x8968_11E4_9284_AB71,
+        points: 0x11FD_6AC6_9297_EA91,
     },
     Pin {
         seed: 0,
         facet: FELUCCA,
-        sample: 0xECDF_B31E_26C2_CA18,
-        whole: 0x51FE_0491_5CA0_5E31,
-        points: 0x41F6_1E48_80BC_16A7,
+        sample: 0x2B52_E9EE_8732_FD03,
+        whole: 0xD41C_1517_E85A_25FB,
+        points: 0xD5C2_A975_0E2E_CEA7,
     },
     Pin {
         seed: 1,
         facet: FELUCCA,
-        sample: 0xBAEE_D8CB_B3C7_7A8D,
-        whole: 0xB93E_E453_705C_8D76,
-        points: 0xF791_7AA3_5C6B_F240,
+        sample: 0xCDD0_72E9_4DEF_9695,
+        whole: 0xB1CB_EBB6_EE61_572E,
+        points: 0x2281_116D_25AE_EC40,
     },
     Pin {
         seed: 42,
         facet: (ISLAND_SIDE, ISLAND_SIDE),
-        sample: 0xF20B_0384_EE6B_1940,
-        whole: 0x150D_CA65_6FAB_F042,
-        points: 0xA050_6FE3_C4DC_BE3C,
+        sample: 0x5378_D1B1_459C_621B,
+        whole: 0x63B2_0673_BBDE_D71E,
+        points: 0x15A9_6A9B_D096_C33C,
     },
     Pin {
         seed: 0xDEAD_BEEF,
         facet: FELUCCA,
-        sample: 0xF2BE_B637_769A_6344,
-        whole: 0x366D_BD01_AD05_492B,
-        points: 0x118A_FC7D_0E58_E7AE,
+        sample: 0x19BD_0717_95A1_A262,
+        whole: 0x31F9_2233_59DE_B837,
+        points: 0x763B_B3A9_E1B9_D1AE,
     },
     Pin {
         seed: u64::MAX,
         facet: FELUCCA,
-        sample: 0xCB0A_F113_4CFE_B0C0,
-        whole: 0xDBC9_576A_D824_EB20,
-        points: 0x3622_8A5B_15A2_6FEA,
+        sample: 0x1404_E951_AC97_F400,
+        whole: 0xC1C0_CC3E_F8C9_6F12,
+        points: 0x1417_FB97_CACF_E8EA,
     },
 ];
 
@@ -100,6 +100,7 @@ fn point_digest(terrain: &RafdoniaTerrain) -> u64 {
                 Zone::Wall => 4,
                 Zone::Canal => 5,
                 Zone::Bridge => 6,
+                Zone::River => 7,
                 Zone::District(id) => 10 + u64::from(id),
             };
             acc = fnv(acc, zone << 8 | u64::from(terrain.miasma(ox + x, oy + y)));
@@ -163,10 +164,16 @@ pub(super) fn assert_block_matches_its_zones(
         let (lx, ly) = terrain.local(x, y);
         let plaza = (w..=e).contains(&x) && (n..=s).contains(&y);
         let ground: &[&[u16; 4]] = match terrain.base_zone(lx, ly) {
-            Zone::Sea | Zone::Canal => &[&palette::WATER],
+            Zone::Sea | Zone::Canal | Zone::River => &[&palette::WATER],
             Zone::Shore => &[&palette::SAND],
-            Zone::Miasma => &[&palette::ASH],
-            Zone::Wild => &[&palette::DIRT, &palette::GRASS, &palette::FOREST],
+            // Roads go through the grey, and their fords are sand.
+            Zone::Miasma => &[&palette::ASH, &palette::DIRT, &palette::SAND],
+            Zone::Wild => &[
+                &palette::DIRT,
+                &palette::GRASS,
+                &palette::FOREST,
+                &palette::SAND,
+            ],
             Zone::District(_) if plaza => &[&palette::FLAGSTONE, &palette::GRASS],
             Zone::District(_) if terrain.zone(x, y) != Zone::Bridge => &[
                 &palette::COBBLES,
@@ -198,10 +205,14 @@ pub(super) fn assert_block_matches_its_zones(
                     palette::HERBS,
                     palette::TREES,
                     palette::RUINS,
+                    palette::PALMS,
+                    palette::RUSHES,
                 ]
                 .iter()
                 .any(|ids| ids.contains(&id))
             }),
+            // The reefs.
+            Zone::Sea => id.is_none_or(|id| palette::BOULDERS.contains(&id)),
             _ => id.is_none(),
         };
         assert!(fits, "({x}, {y}) {:?}: {item:?}", terrain.zone(x, y));
