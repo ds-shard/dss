@@ -67,7 +67,12 @@ pub(crate) fn tiles(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, 
         entry[..8].copy_from_slice(&flags.to_le_bytes());
         entry[9] = layer.map_or(0, |(_, layer)| layer.to_wire()); // its quality
         let height = if step.is_some() { 5 } else { 0 };
-        entry[20] = if solid { 20 } else { height };
+        entry[20] = match solid {
+            // What lies on a counter is not in the way of who walks overhead.
+            true if uo_data::rafdonia::is_on_a_table(id) => 2,
+            true => 20,
+            false => height,
+        };
         tiledata.extend_from_slice(&entry);
     }
     ClientData::from_memory(&tiledata, Vec::new())

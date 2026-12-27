@@ -153,7 +153,11 @@ Pedido da dona do shard: lojas, casas, prédios públicos, praças, jardins e de
   * O nome, o distrito, as paredes e o telhado também se escolhem. O distrito põe o prédio numa quadra livre e vira o desenho para a rua que ela tiver, então o lugar muda com a semente e o interior não.
   * Só casa e loja se desenham. Um desenho sem sentido não entra: a carga do arquivo diz o que está errado e em que tile, como uma parede que não separa nada, um cômodo sem porta ou um canto a que ninguém chega.
   * O Sobrado da Aurora, no distrito 4, é o primeiro, e serve de exemplo. O alfabeto está no próprio arquivo.
-* **Limites desta versão.** As portas não têm chave. Quem mora em cima ainda não sobe: o dono da loja passa o dia no térreo. As casas não têm moradores nem dono. A cidade não muda de um ciclo para outro, só com a semente ou com o manifesto.
+* **Quem mora na cidade.** Todo prédio tem dono, com nome e família, sorteados com a semente entre os nomes de `city.toml`. O dono de loja ou prédio público é quem atende nele. Das casas, uma parte (`residents`, em milésimos) tem o dono presente, um mobile a mais por casa.
+  * O dia de cada um é uma rotina da RFC-0018 §1. O dono da loja sobe para dormir em cima dela. Quem mora numa casa dorme na própria cama das 22h às 5h, passeia na praça mais perto de manhã e, à noite, vai à taverna ou estalagem do distrito, se houver uma a até 24 tiles. As horas variam em até uma hora e meia de um para outro.
+  * O caminho é a pé, pelas portas e escadas da planta. Um teste percorre o dia de todos. Quem não acha caminho espera onde está, e só é posto no lugar quando ninguém vê.
+  * O atlas mostra o dono de cada prédio.
+* **Limites desta versão.** As portas não têm chave. As paredes da cidade não quebram. Quem mora na cidade não conversa sobre a própria casa. A cidade não muda de um ciclo para outro, só com a semente ou com o manifesto.
 * **Um mundo salvo antes** continua valendo: quem ficou dentro de uma parede volta para a praça (`find_ground`).
 
 ### 5. O atlas (2026-12-26)

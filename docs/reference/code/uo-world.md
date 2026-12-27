@@ -264,9 +264,10 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `WAKE_RANGE` | `crate::DEFAULT_AOI_RANGE + 6` | A creature moves only while a player is within this many tiles of it: a few tiles past the view range, so one that walks into view is already moving, and the rest of the world costs no path searches and no op-log rows. |
 | `SPAWN_PERIOD` | `200` | How often the spawner tops the rules up, in ticks (10 s at 20 Hz). It also runs on the first tick after boot. |
 | `STEP_PERIOD` | `8` | Ticks between two steps of a walking creature: 400 ms a tile, a player's walking pace. |
+| `LONG_WAY` | `12` | From how far, in tiles, an errand is a long one. |
 | `MAX_SEARCHES_PER_TICK` | `4` | Most paths searched in one tick, so a crowd waking up together cannot stall the loop. |
 | `WANDER_PATH_NODES` | `256` | Node budget of one wander path search (about 1 ms on Felucca); a goal further than that is given up and the creature rests instead. |
-| `ERRAND_PATH_NODES` | `1_024` | Node budget of the path of one who goes somewhere on purpose (`routines.rs`), which is a few times a day: across the plaza and round what stands on it. |
+| `ERRAND_PATH_NODES` | `2_048` | Node budget of the path of one who goes somewhere on purpose (`routines.rs`), which is a few times a day: across the plaza and round what stands on it. |
 | `SPAWN_PATH_NODES` | `1_024` | Node budget of the check that a new creature's tile can be walked to from its home. |
 | `SPAWN_TRIES` | `6` | Tiles tried for one of those: most are walked to at once, and a cycle's births must not stall the tick. |
 | `TILE_DRAWS` | `16` | Tiles drawn for one a creature can stand on, where it rises and where it wanders to: rock and water fill half of some chambers. |
@@ -951,6 +952,12 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `KEPT` | `32` | How many of the tooltips a client asked for are looked at again. |
+
+### `townsfolk.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `OUTING` | `24` | How far from its door somebody goes for a walk or for the evening, in tiles: what a path is found to. |
 
 ### `trade.rs`
 

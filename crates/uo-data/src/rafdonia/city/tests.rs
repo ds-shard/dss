@@ -238,12 +238,8 @@ fn whoever_serves_has_a_name_and_a_sign_to_be_found_by() -> Result<(), DataError
     for it in terrain.buildings() {
         let open = !it.kind.is_home();
         assert_eq!(
-            [
-                it.name.is_some() && !it.drawn || open,
-                it.keeper.is_some(),
-                it.post.is_some()
-            ],
-            [open; 3],
+            [it.name.is_some() && !it.drawn || open, it.post.is_some()],
+            [open; 2],
             "{it:?}"
         );
         let (west, north, east, south) = it.bounds;
@@ -478,6 +474,36 @@ fn a_client_reads_every_block_of_the_city_whole() -> Result<(), DataError> {
         }
     }
     assert!(most > 0);
+    Ok(())
+}
+
+/// Every building is somebody's, no two people bear one name, and whoever sleeps in it does so in a
+/// room of it.
+#[test]
+fn everybody_has_a_house_and_a_name_of_their_own() -> Result<(), DataError> {
+    let terrain = rafdonia(24_301)?;
+    let (mut names, mut homes, mut lived_in, mut slept) = (BTreeSet::new(), 0, 0, 0);
+    for it in terrain.buildings() {
+        assert!(names.insert(&it.owner.name), "{it:?}");
+        assert!(it.owner.name.chars().count() <= 30, "{it:?}");
+        let (west, north, east, south) = it.bounds;
+        let within =
+            |&(x, y): &(u16, u16)| (west..=east).contains(&x) && (north..=south).contains(&y);
+        assert!(it.stands.iter().all(within), "{it:?}");
+        homes += u32::from(it.kind.is_home());
+        lived_in += u32::from(it.kind.is_home() && it.lived_in);
+        if let Some((storey, at)) = it.bedside {
+            let plan = it.storeys().nth(usize::from(storey));
+            let room = plan.and_then(|plan| plan.room_at(at.0, at.1));
+            assert!(room.is_some(), "{it:?}");
+            slept += u32::from(it.kind.is_home());
+        }
+    }
+    assert!(
+        (200..300).contains(&(lived_in * 1_000 / homes)),
+        "{lived_in} of {homes}"
+    );
+    assert!(slept * 10 > homes * 9, "a bed in {slept} of {homes}");
     Ok(())
 }
 

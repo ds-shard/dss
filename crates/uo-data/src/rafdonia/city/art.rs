@@ -399,6 +399,20 @@ pub(crate) fn piece(id: u16) -> Option<BuildingPiece> {
     floor.map(BuildingPiece::Floor)
 }
 
+/// Whether `id` lies on a table or a counter.
+pub(crate) fn is_set_down(id: u16) -> bool {
+    let goods: [&[u16]; 5] = [&BREADS, &MUGS, &CLOTHS, &GROCERIES, &BOTTLES];
+    goods.iter().any(|goods| goods.contains(&id))
+}
+
+/// Whether `id` is a piece of a bed.
+pub(super) fn is_bed(id: u16) -> bool {
+    [BED, WIDE_BED].iter().any(|bed| {
+        let mut sets = bed.north.iter().chain(bed.west);
+        sets.any(|set| set.iter().any(|piece| piece.3 == id))
+    })
+}
+
 /// Whether `id` lies under one's feet or grows there: a floor, stairs, flowers, crops. It stops nobody.
 pub(crate) fn is_underfoot(id: u16) -> bool {
     matches!(

@@ -109,6 +109,8 @@ struct Page<'a> {
 #[derive(Serialize)]
 struct Planned<'a> {
     name: Option<&'a str>,
+    /// Whose it is.
+    owner: &'a str,
     kind: &'static str,
     district: &'a str,
     /// West, north, east and south, walls included.
@@ -130,6 +132,7 @@ fn plans(island: &RafdoniaTerrain) -> Vec<Planned<'_>> {
     buildings
         .map(|it| Planned {
             name: it.name.as_deref(),
+            owner: &it.owner.name,
             kind: building_kind(it.kind),
             district: island.district_name(it.district),
             bounds: it.bounds,
@@ -261,7 +264,7 @@ fn city_pins(island: &RafdoniaTerrain) -> Vec<Pin> {
         Some(Pin {
             name: it.name.clone()?,
             kind: building_kind(it.kind),
-            who: it.keeper.as_ref().map(|keeper| keeper.name.clone()),
+            who: Some(it.owner.name.clone()),
             area: area(it.district),
             x: it.door.0,
             y: it.door.1,

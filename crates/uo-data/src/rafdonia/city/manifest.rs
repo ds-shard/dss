@@ -111,6 +111,9 @@ pub(super) struct BuildingSpec {
 pub(super) struct CityManifest {
     pub(super) women: Vec<String>,
     pub(super) men: Vec<String>,
+    pub(super) families: Vec<String>,
+    /// Homes whose people are at home, per mille.
+    pub(super) residents: u64,
     pub(super) districts: Vec<DistrictSpec>,
     characters: BTreeMap<String, Character>,
     buildings: BTreeMap<BuildingKind, BuildingSpec>,
@@ -172,7 +175,7 @@ impl CityManifest {
                 self.districts.len()
             ));
         }
-        if self.women.is_empty() || self.men.is_empty() {
+        if self.women.is_empty() || self.men.is_empty() || self.families.is_empty() {
             return Err("nobody lives here".to_string());
         }
         for (name, it) in &self.characters {

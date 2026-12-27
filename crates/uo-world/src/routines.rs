@@ -25,7 +25,7 @@ use crate::creatures::{WAKE_RANGE, mix, snapped};
 use crate::inn_temple::INN_TEMPLE_RANGE;
 use crate::law::is_person;
 use crate::minds::utility::{FULL, Reason, weigh};
-use crate::npcs::{self, NpcRole};
+use crate::npcs::{self, NpcRole, NpcSpawn};
 use crate::sky::time_at;
 use crate::state::ShardState;
 use crate::words::says_one_of;
@@ -60,10 +60,14 @@ const SNORES: u64 = 6;
 pub enum Activity {
     /// Keeping its post.
     Work,
+    /// At home, for one whose post is where it lives.
+    Home,
     /// Eating at the inn.
     Eat,
     /// Seeing to something at the shops.
     Errand,
+    /// Out for a walk, or on its own doorstep.
+    Stroll,
     /// Sitting with the others at the inn, where tales go round.
     Company,
     /// Asleep: it neither sees nor hears.
@@ -75,8 +79,10 @@ impl Activity {
     const fn farewell(self) -> &'static str {
         match self {
             Self::Work => "De volta ao trabalho!",
+            Self::Home => "Vou para casa.",
             Self::Eat => "Hora de comer. Quem precisar de mim me acha na estalagem.",
             Self::Errand => "Vou ali nas lojas e já volto.",
+            Self::Stroll => "Vou tomar um ar.",
             Self::Company => "Por hoje chega. Quem precisar de mim me acha na estalagem.",
             Self::Sleep => "Boa noite, vou dormir. Se for preciso, me acorde.",
         }
@@ -86,8 +92,10 @@ impl Activity {
     const fn whereabouts(self) -> &'static str {
         match self {
             Self::Work => "está no posto",
+            Self::Home => "está em casa",
             Self::Eat | Self::Company => "está na estalagem",
             Self::Errand => "foi às lojas",
+            Self::Stroll => "saiu para tomar um ar",
             Self::Sleep => "foi dormir",
         }
     }
@@ -125,11 +133,32 @@ impl Shift {
 pub struct Routine {
     /// The key (RFC-0053) of the [`crate::NpcSpawn`] whose day it is.
     pub who: String,
+    /// Its post, when others have the same key.
+    pub home: Option<Point3D>,
+    /// What it does there when it is nowhere else: [`Activity::Work`] or [`Activity::Home`].
+    pub keeps: Activity,
     /// What it is called besides its name when somebody asks for it, in lower case and without
     /// accents.
     pub called: Vec<String>,
     /// What it does away from its post. The rest of the day it keeps it.
     pub shifts: Vec<Shift>,
+}
+
+impl Routine {
+    /// Where the day of each of `npcs` stands in `routines`, if it has one.
+    fn by_post(routines: &[Self], npcs: &[NpcSpawn]) -> Vec<Option<usize>> {
+        let whose =
+            |who: &str, home: Option<Point3D>| (who.to_string(), home.map(|at| (at.x, at.y)));
+        let days: BTreeMap<_, usize> = (routines.iter().enumerate())
+            .map(|(nth, it)| (whose(&it.who, it.home), nth))
+            .collect();
+        let day = |npc: &NpcSpawn| {
+            let own = days.get(&whose(npc.key.as_str(), Some(npc.home)));
+            own.or_else(|| days.get(&whose(npc.key.as_str(), None)))
+                .copied()
+        };
+        npcs.iter().map(day).collect()
+    }
 }
 
 /// What somebody is at.
@@ -232,22 +261,19 @@ impl ShardState {
         self.routines
             .doing
             .retain(|npc, _| townsfolk.iter().any(|(who, _)| who == npc));
+        let days = Routine::by_post(&self.config.routines, &self.config.npcs);
         for (npc, post) in townsfolk {
-            let key = self.config.npcs[post].key.as_str();
-            let mut routines = self.config.routines.iter();
-            let Some(shifts) = routines
-                .find(|routine| routine.who == key)
-                .map(|routine| routine.shifts.clone())
-            else {
-                continue;
-            };
-            self.go_about(npc, post, &shifts, rush).await;
+            if let Some(day) = days[post] {
+                self.go_about(npc, post, day, rush).await;
+            }
         }
     }
 
-    /// `npc`, who keeps the post of rule `post`, does what the hour asks of it, or keeps the post
-    /// in a `rush`.
-    async fn go_about(&mut self, npc: Serial, post: usize, shifts: &[Shift], rush: bool) {
+    /// `npc`, who keeps the post of rule `post`, does what the hour asks of it by the routine `day`,
+    /// or keeps the post in a `rush`.
+    async fn go_about(&mut self, npc: Serial, post: usize, day: usize, rush: bool) {
+        let routine = &self.config.routines[day];
+        let keeps = routine.keeps;
         let rule = &self.config.npcs[post];
         let (facet, home, range) = (rule.facet, rule.home, rule.range);
         let terrain = self.config.terrain.clone();
@@ -258,7 +284,7 @@ impl ShardState {
         let clock = i32::from(hours) * 60 + i32::from(minutes) + late(npc, self.tick);
         let minute = u16::try_from(clock.rem_euclid(i32::from(DAY))).unwrap_or(0);
         let work = Doing {
-            activity: Activity::Work,
+            activity: keeps,
             at: snapped(terrain.as_deref(), facet, home),
             held: None,
         };
@@ -266,7 +292,13 @@ impl ShardState {
         let at_post = me.pos.chebyshev_distance(home) <= u16::from(range);
         let was = self.routines.doing.get(&npc).copied();
         let was = was.or_else(|| at_post.then_some(work));
-        let shift = best(shifts, minute, was.map(|was| was.activity), rush);
+        // At home is to one who only lives there what the post is to one who keeps it.
+        let now = was.map(|was| match was.activity {
+            Activity::Home => Activity::Work,
+            other => other,
+        });
+        let rush = rush && keeps == Activity::Work;
+        let shift = best(&routine.shifts, minute, now, rush);
         let mut doing = shift.map_or(work, |shift| Doing {
             activity: shift.activity,
             at: snapped(terrain.as_deref(), facet, shift.at),
@@ -292,7 +324,7 @@ impl ShardState {
         self.routines.doing.insert(npc, doing);
         if goes {
             let range = match doing.activity {
-                Activity::Work => range,
+                Activity::Work | Activity::Home => range,
                 _ => 0,
             };
             self.wander.keep_to(npc, doing.at, range, self.tick);
@@ -362,27 +394,35 @@ impl ShardState {
         let Ok(me) = self.world.mobile_snapshot(teller) else {
             return;
         };
-        let line = npcs::at_their_posts(&self.world, &self.config.npcs)
+        // Many of the city go by one name: it means those of the plaza, or else whoever is nearest.
+        let mut townsfolk = npcs::at_their_posts(&self.world, &self.config.npcs);
+        let days = Routine::by_post(&self.config.routines, &self.config.npcs);
+        let whose = |post: usize| days[post].map(|day| &self.config.routines[day]);
+        townsfolk.sort_by_key(|&(npc, post)| {
+            let of_the_plaza = whose(post).is_some_and(|day| day.home.is_none());
+            let at = self.world.entity_placement(npc).map(|(_, at)| at);
+            let far = at.map(|at| at.chebyshev_distance(me.pos));
+            (!of_the_plaza, if of_the_plaza { None } else { far }, npc)
+        });
+        let line = townsfolk
             .into_iter()
-            .find_map(|(npc, post)| self.whereabouts(&me, npc, post, text));
+            .find_map(|(npc, post)| self.whereabouts(&me, (npc, post), whose(post), text));
         if let Some(line) = line {
             self.say_aloud(teller, &line).await;
         }
     }
 
     /// What somebody at `from` answers when `text` asks for `npc`, who keeps the post of rule
-    /// `post`; `None` when it asks for somebody else.
+    /// `post` by `routine`; `None` when it asks for somebody else.
     fn whereabouts(
         &self,
         from: &uo_ecsr::MobileSnapshot,
-        npc: Serial,
-        post: usize,
+        (npc, post): (Serial, usize),
+        routine: Option<&Routine>,
         text: &str,
     ) -> Option<String> {
         let rule = &self.config.npcs[post];
         let name = rule.name.split_whitespace().next()?;
-        let mut routines = self.config.routines.iter();
-        let routine = routines.find(|routine| routine.who == rule.key.as_str());
         let called = routine.map_or(&[][..], |routine| &routine.called);
         let plain = crate::words::plain(name);
         let mut forms: Vec<&str> = called.iter().map(String::as_str).collect();
@@ -395,7 +435,8 @@ impl ShardState {
         }
         let at = self.world.mobile_snapshot(npc).ok()?.pos;
         let doing = self.routines.doing.get(&npc);
-        let doing = doing.map_or(Activity::Work, |doing| doing.activity);
+        let keeps = routine.map_or(Activity::Work, |routine| routine.keeps);
+        let doing = doing.map_or(keeps, |doing| doing.activity);
         Some(format!(
             "{name} {}, {}.",
             doing.whereabouts(),

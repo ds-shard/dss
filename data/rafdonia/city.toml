@@ -7,7 +7,8 @@
 # and bridges aside. `character` names an entry of [characters], `public` and `trades` entries of
 # [buildings]. The thirteen districts are in the order of their numbers.
 
-# Who keeps the shops and the public buildings, drawn in the order the seed gives.
+# Whose the shops, the public buildings and the homes are, a name and a family each, in the order
+# the seed gives.
 women = [
     "Adélia", "Amparo", "Aurora", "Belmira", "Cândida", "Celeste", "Clemência", "Dalva",
     "Deolinda", "Efigênia", "Elvira", "Eufrásia", "Felícia", "Florinda", "Graciosa", "Honorina",
@@ -22,6 +23,16 @@ men = [
     "Nazário", "Olegário", "Onofre", "Pascoal", "Plácido", "Romualdo", "Severino", "Tertuliano",
     "Ubaldo", "Valdevino", "Vicente", "Zeferino",
 ]
+families = [
+    "Alencar", "Amorim", "Arcoverde", "Bandeira", "Barreto", "Bezerra", "Borba", "Brandão",
+    "Cabral", "Caldas", "Camboim", "Carneiro", "Cavalcanti", "Coutinho", "Dantas", "Falcão",
+    "Feitosa", "Ferraz", "Florêncio", "Galvão", "Gondim", "Guerra", "Jordão", "Lacerda",
+    "Leitão", "Lins", "Lucena", "Maranhão", "Mariz", "Novaes", "Pessoa", "Pontual", "Queiroga",
+    "Rabelo", "Rego", "Sampaio", "Siqueira", "Tavares", "Uchoa", "Vanderlei", "Vidal", "Xavier",
+    "Zarzar",
+]
+# Homes, per mille, whose people are to be met there. Each is one more mobile in the world.
+residents = 250
 
 # ---------------------------------------------------------------------------
 # Districts

@@ -47,6 +47,7 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 | [`rafdonia/city/mod.rs`](../../../crates/uo-data/src/rafdonia/city/mod.rs) | The city inside the walls ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): streets, houses, shops, public buildings, squares and gardens, grown from the island's seed and `data/rafdonia/city.toml` on the ground plan of `data/rafdonia/chart.toml`. |
 | [`rafdonia/city/outdoors.rs`](../../../crates/uo-data/src/rafdonia/city/outdoors.rs) | What lies between the buildings: squares, gardens, markets, yards, allotments, graveyards and the furniture of the streets. |
 | [`rafdonia/city/parcels.rs`](../../../crates/uo-data/src/rafdonia/city/parcels.rs) | What the streets leave of a district's land: the parcels between them, and the blocks one can build on in each ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4). |
+| [`rafdonia/city/people.rs`](../../../crates/uo-data/src/rafdonia/city/people.rs) | Who lives in the city ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): whose each building is, where they sleep and where one has room to stand. |
 | [`rafdonia/city/plan.rs`](../../../crates/uo-data/src/rafdonia/city/plan.rs) | The plan of a building ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): its rooms, the walls that bound them and what opens each wall. |
 | [`rafdonia/city/upstairs.rs`](../../../crates/uo-data/src/rafdonia/city/upstairs.rs) | The storeys above the ground ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): the stairs that go up to them, how they are divided and what stands there. |
 | [`rafdonia/core.rs`](../../../crates/uo-data/src/rafdonia/core.rs) | The walled core: thirteen districts on islands cut by rivers and canals, after the plan of Recife of 1906 (a flat city of rivers, canals and bridges). |
@@ -336,6 +337,12 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `HALVINGS` | `3` | How many times a part is halved at most, to see whether shorter blocks cover more of it. |
 | `WORTH_HALVING` | `112` | Percentage more that two halves have to cover than the whole does. |
 | `PASSAGE` | `3` | Tiles between two blocks of the same part. |
+
+### `rafdonia/city/people.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `STANDS` | `12` | Most tiles to stand on that a room or a square lists. |
 
 ### `rafdonia/city/upstairs.rs`
 

@@ -40,11 +40,11 @@ use crate::terrain::{BlockPos, TerrainSource, block_out_of_range, validate_dimen
 
 pub(crate) use self::city::city_piece;
 pub use self::city::{
-    Beyond, Building, BuildingKind, BuildingPlan, Filling, Fixture, Keeper, Leaf, Place, PlaceKind,
+    Beyond, Building, BuildingKind, BuildingPlan, Filling, Fixture, Leaf, Person, Place, PlaceKind,
     Room, RoomUse, STOREY, Stairs, Wall, WallOpening, WallSide,
 };
 use self::city::{City, Land};
-use self::city::{is_underfoot, stair_of};
+use self::city::{is_set_down, is_underfoot, stair_of};
 use self::core::Core;
 use self::wilds::{FREE, Lie, Wilds};
 
@@ -457,13 +457,6 @@ impl RafdoniaTerrain {
         (CORE_MIN, CORE_MIN)
     }
 
-    /// Whether the static `id` is one of stairs, 5 high, and if so whether one stands half way up it, as
-    /// on a step, and not on top of it, as on the blocks beneath.
-    #[must_use]
-    pub fn is_step(id: u16) -> Option<bool> {
-        stair_of(id)
-    }
-
     /// Distance of island-local `(lx, ly)` from the island's centre through the coast warp,
     /// so that the coastline (`SHORE_RADIUS`) wanders.
     fn radius(&self, lx: i32, ly: i32) -> i32 {
@@ -714,6 +707,12 @@ impl RafdoniaTerrain {
 #[must_use]
 pub fn is_walked_on(id: u16) -> bool {
     palette::DECK.contains(&id) || palette::RUSHES.contains(&id) || is_underfoot(id)
+}
+
+/// Whether the static `id` is one the city lays on tables and counters, a few high.
+#[must_use]
+pub fn is_on_a_table(id: u16) -> bool {
+    is_set_down(id)
 }
 
 /// Whether the static `id` is one of stairs, 5 high, and if so whether one stands half way up it, as

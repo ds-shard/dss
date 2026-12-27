@@ -14,6 +14,7 @@ mod layout;
 mod manifest;
 mod outdoors;
 mod parcels;
+mod people;
 mod plan;
 #[cfg(test)]
 mod tests;
@@ -25,11 +26,13 @@ use crate::error::DataError;
 use crate::procgen::hash;
 use crate::statics::StaticTile;
 
-pub(crate) use self::art::{is_underfoot, piece as city_piece, stair_of};
+pub(crate) use self::art::{is_set_down, is_underfoot, piece as city_piece, stair_of};
 pub use self::building::{BuildingKind, Fixture};
 use self::canvas::{Area, Canvas, Ground, Piece, Tile};
 use self::layout::{Plan, Site};
 use self::manifest::{CityManifest, Program};
+pub use self::people::Person;
+use self::people::Register;
 pub use self::plan::{
     Beyond, BuildingPlan, Filling, Leaf, Room, RoomUse, Wall, WallOpening, WallSide,
 };
@@ -39,16 +42,7 @@ use super::{DISTRICT_COUNT, PLAZA_HALF, Zone, palette};
 /// Block side of the core.
 const BLOCK: i32 = 8;
 
-const SALT_PEOPLE: u64 = 0x1F1D_36F1_A54F_F53A;
-
-/// Whoever serves in a building.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Keeper {
-    /// Their name.
-    pub name: String,
-    /// Whether the manifest lists them among the women.
-    pub woman: bool,
-}
+const SALT_LIVES: u64 = 0x1F83_D9AB_FB41_BD6B;
 
 /// A building of the city, in facet tiles.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,8 +51,14 @@ pub struct Building {
     pub kind: BuildingKind,
     /// What its sign says; `None` for a home.
     pub name: Option<String>,
-    /// Who serves there; `None` for a home.
-    pub keeper: Option<Keeper>,
+    /// Whose it is: whoever serves there, or lives there.
+    pub owner: Person,
+    /// Whether whoever it belongs to is at home there, or minds it from afar and is not to be met.
+    pub lived_in: bool,
+    /// The storey and the tile they sleep on, where they have a bed.
+    pub bedside: Option<(u8, (u16, u16))>,
+    /// Tiles of its ground floor, in the room one walks into, where one stands in nobody's way.
+    pub stands: Vec<(u16, u16)>,
     /// The district it stands in.
     pub district: u8,
     /// Whether it was drawn by hand in `city.toml`.
@@ -133,6 +133,8 @@ pub struct Place {
     pub district: u8,
     /// West, north, east and south, inclusive.
     pub bounds: (u16, u16, u16, u16),
+    /// Tiles of it where one stands in nobody's way.
+    pub stands: Vec<(u16, u16)>,
 }
 
 /// The city of one seed.
@@ -360,27 +362,18 @@ impl City {
     /// Every building of the city, district by district.
     pub(super) fn buildings(&self, land: &Land<'_>) -> &[Building] {
         self.drawn.buildings.get_or_init(|| {
-            let people = [(true, &self.manifest.women), (false, &self.manifest.men)];
-            let mut people: Vec<Keeper> = people
-                .into_iter()
-                .flat_map(|(woman, names)| {
-                    names.iter().map(move |name| Keeper {
-                        name: name.clone(),
-                        woman,
-                    })
-                })
-                .collect();
-            canvas::Dice::new(self.seed, SALT_PEOPLE, (0, 0)).shuffle(&mut people);
-            let mut keepers = people.into_iter().cycle();
+            let mut register = Register::new(&self.manifest, self.seed);
             let mut served = [0; BuildingKind::ALL.len()];
             let mut buildings = Vec::new();
             for id in 1..=DISTRICT_COUNT as u8 {
+                let laid = &self.district(land, id).plan;
+                let beds = people::beds(laid);
                 let Plan {
                     canvas,
                     above,
                     buildings: raised_here,
                     ..
-                } = &self.district(land, id).plan;
+                } = laid;
                 for raised in raised_here {
                     let design = &raised.design;
                     let public = !design.kind.is_home();
@@ -392,13 +385,20 @@ impl City {
                             self.name(design.kind, *nth - 1, id)
                         })
                     });
+                    let mut dice = canvas::Dice::new(self.seed, SALT_LIVES, raised.step);
+                    let lived_in = public || dice.chance(self.manifest.residents);
+                    let bedside = people::bedside(laid, &beds, raised);
+                    let stands = people::indoors(canvas, raised, &mut dice);
                     let lot = design.lot;
                     // The walls of the north and west sides stand one tile out.
                     let walls = Area::new(lot.west - 1, lot.north - 1, lot.east, lot.south);
                     buildings.push(Building {
                         kind: design.kind,
                         name,
-                        keeper: raised.post.and_then(|_| keepers.next()),
+                        owner: register.next(),
+                        lived_in,
+                        bedside: bedside.map(|(storey, tile)| (storey, self.facet(tile))),
+                        stands: stands.into_iter().map(|tile| self.facet(tile)).collect(),
                         district: id,
                         drawn: design.drawn.is_some(),
                         bounds: self.bounds(walls),
@@ -448,11 +448,17 @@ impl City {
             let mut places = Vec::new();
             for (id, spec) in (1..).zip(&self.manifest.districts) {
                 let plan = &self.district(land, id).plan;
+                let stands = |area: Area| {
+                    let mut dice = canvas::Dice::new(self.seed, SALT_LIVES, area.middle());
+                    let stands = people::outdoors(&plan.canvas, area, &mut dice);
+                    stands.into_iter().map(|tile| self.facet(tile)).collect()
+                };
                 places.push(Place {
                     kind: PlaceKind::Square,
                     name: Some(spec.square.clone()),
                     district: id,
                     bounds: self.bounds(plan.square),
+                    stands: stands(plan.square),
                 });
                 places.extend(plan.places.iter().filter_map(|&(program, area)| {
                     let kind = match program {
@@ -468,6 +474,7 @@ impl City {
                         name: None,
                         district: id,
                         bounds: self.bounds(area),
+                        stands: stands(area),
                     })
                 }));
             }
