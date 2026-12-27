@@ -241,11 +241,11 @@ impl Shard {
         shown.then_some(()).ok_or("not shown".to_string())
     }
 
-    /// The blocks within 24 tiles of `at` that the client has otherwise than the shard.
+    /// The blocks within 48 tiles of `at` that the client has otherwise than the shard.
     fn wrong_around(&self, facet: Facet, at: Point3D) -> Result<Vec<BlockPos>, String> {
         let land = self.terrain.terrain(facet).map_err(|e| e.to_string())?;
         let last = SIDE * 8 - 1;
-        let blocks = |at: u16| at.saturating_sub(24) / 8..=(at + 24).min(last) / 8;
+        let blocks = |at: u16| at.saturating_sub(48) / 8..=(at + 48).min(last) / 8;
         let mut wrong = Vec::new();
         for x in blocks(at.x) {
             for y in blocks(at.y) {
