@@ -304,6 +304,21 @@ fn actor_is_the_mobile_that_acts() {
             facet: Facet::Trammel,
             plan: crate::FloorPlan::default(),
         },
+        GameCommand::RaiseStructure {
+            facet: Facet::Trammel,
+            origin: Point3D::new(1, 1, 0),
+            rotation: 0,
+            plan: crate::StructurePlan::default(),
+        },
+        GameCommand::SetWallPortal {
+            portal: biter,
+            state: crate::WallPortalState::Open,
+        },
+        GameCommand::StrikeWall {
+            wall: biter,
+            damage: 1,
+        },
+        GameCommand::SettleAir,
         GameCommand::ExpelFloor {
             facet: Facet::Trammel,
             to_facet: Facet::Felucca,

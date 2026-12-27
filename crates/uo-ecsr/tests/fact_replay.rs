@@ -9,10 +9,11 @@
 use std::collections::BTreeSet;
 
 use uo_ecsr::{
-    Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, Door, EcsrError,
-    EcsrWorld, EssenceColor, Fact, FloorPlan, Hue, MindTier, Name, NarrowPassage, Opening,
-    PetOrder, RelationKind, RuleKey, Said, SkillValue, Skills, SnapshotComponent, SocialRelation,
-    Space, Stance, Stats, TaleKind, Temper, Weight,
+    Body, BoundarySegment, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement,
+    Door, EcsrError, EcsrWorld, EssenceColor, Fact, FloorPlan, Hue, MindTier, Name, NarrowPassage,
+    Opening, PetOrder, PlannedCell, PlannedPortal, PlannedWall, RelationKind, RuleKey, Said,
+    SkillValue, Skills, SnapshotComponent, SocialRelation, Space, SpaceCell, Stance, Stats,
+    StructurePlan, TaleKind, Temper, WallPortal, WallPortalState, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat, TileRect};
 
@@ -58,6 +59,53 @@ fn tile(rng: &mut Lcg) -> Point3D {
     Point3D { x, y, z: 0 }
 }
 
+/// A room of four tiles by four with a door to outside, and one behind it.
+fn cottage() -> StructurePlan {
+    let room = |key, min_q, max_q| PlannedCell {
+        key,
+        name: format!("room {key}"),
+        cell: SpaceCell {
+            min_q,
+            max_q,
+            volume_dm3: 40_000,
+            ..SpaceCell::default()
+        },
+    };
+    let wall = |key, p0_q, p1_q, cells: &[u16]| PlannedWall {
+        key,
+        wall: BoundarySegment {
+            p0_q,
+            p1_q,
+            height_mm: 2_500,
+            hp: 100,
+            max_hp: 100,
+            ..BoundarySegment::default()
+        },
+        cells: cells.to_vec(),
+    };
+    let door = |key, wall| PlannedPortal {
+        key,
+        name: format!("door {key}"),
+        wall,
+        portal: WallPortal {
+            offset_q: 2,
+            width_q: 4,
+            head_mm: 2_100,
+            ..WallPortal::default()
+        },
+    };
+    StructurePlan {
+        blueprint: "cottage".to_owned(),
+        blueprint_hash: [1; 32],
+        cells: vec![room(1, [0, 0], [16, 16]), room(2, [16, 0], [32, 16])],
+        walls: vec![
+            wall(3, [0, 0], [16, 0], &[0]),
+            wall(4, [16, 0], [16, 16], &[0, 1]),
+        ],
+        portals: vec![door(5, 0), door(6, 1)],
+    }
+}
+
 /// Runs one random mutation. Returns whether it succeeded and must therefore have emitted.
 fn step(
     w: &mut EcsrWorld,
@@ -83,7 +131,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(71) {
+    match rng.below(72) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -766,6 +814,31 @@ fn step(
                     true
                 }
                 Err(_) => false,
+            }
+        }
+        71 => {
+            // A building goes up, or one that stands is worked on (RFC-0065 §4).
+            let buildings = w.structures();
+            if buildings.is_empty() || rng.below(6) == 0 {
+                let facet = rng.pick(&FACETS);
+                let turn = u8::try_from(rng.below(5)).unwrap_or(0);
+                return w
+                    .raise_structure(facet, tile(rng), turn, &cottage())
+                    .is_ok();
+            }
+            let building = &buildings[rng.below(buildings.len())];
+            match rng.below(3) {
+                0 => w.settle_air().is_ok(),
+                1 if !building.walls.is_empty() => {
+                    let wall = building.walls[rng.below(building.walls.len())].serial;
+                    w.strike_wall(wall, rng.pick(&[0, 40, 100])).is_ok()
+                }
+                _ if !building.portals.is_empty() => {
+                    let portal = building.portals[rng.below(building.portals.len())].serial;
+                    let state = rng.pick(WallPortalState::ALL);
+                    w.set_wall_portal(portal, state).is_ok()
+                }
+                _ => false,
             }
         }
         70 => {

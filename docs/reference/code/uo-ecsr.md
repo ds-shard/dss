@@ -15,6 +15,7 @@ Entity-Component-System-Relationship ("Not-a-Tree") RPG world backed by Flecs v4
 | [`command/physical.rs`](../../../crates/uo-ecsr/src/command/physical.rs) | What `GameCommand::PerformAction` does: the physical verbs ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §3). |
 | [`components.rs`](../../../crates/uo-ecsr/src/components.rs) | Flecs v4 components and Entity-Entity relationship markers for `dss`. |
 | [`components/floor_plan.rs`](../../../crates/uo-ecsr/src/components/floor_plan.rs) | The plan of a floor ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1): chambers and the openings between them. Each is a non-wire entity with a `Name` and an `(InFacet, _)` pair, and `(Space, ConnectedVia, Opening)` is the graph. |
+| [`components/structures.rs`](../../../crates/uo-ecsr/src/components/structures.rs) | A building of rooms, alive in the world ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). The building, its cells, its walls and its portals are non-wire entities: `(cell \| wall \| portal, PartOfStructure, building)`, `(cell, BoundedBy, wall)`, `(portal, HostedIn, wall)` and `(portal, Connects, cell)` are the graph that sound, smoke and steps travel. |
 | [`fact.rs`](../../../crates/uo-ecsr/src/fact.rs) | Facts: the semantic state changes an `EcsrWorld` makes, recorded for the op-log ([RFC-0008](../../rfcs/0008-op-log-ledger.md)). |
 | [`lib.rs`](../../../crates/uo-ecsr/src/lib.rs) | Entity-Component-System-Relationship ("Not-a-Tree") RPG world backed by Flecs v4 (`flecs_ecs`). |
 | [`snapshot.rs`](../../../crates/uo-ecsr/src/snapshot.rs) | Lossless, wire-free, serde-free snapshot of an `EcsrWorld`. |
@@ -54,6 +55,7 @@ Entity-Component-System-Relationship ("Not-a-Tree") RPG world backed by Flecs v4
 | [`world/skills.rs`](../../../crates/uo-ecsr/src/world/skills.rs) | Skills and stats ([RFC-0015](../../rfcs/0015-skills.md)): values, locks and gains. |
 | [`world/social.rs`](../../../crates/uo-ecsr/src/world/social.rs) | Social relations ([RFC-0006](../../rfcs/0006-design-pillars.md)): factions, collectives, crises, knowledge, opinions, debts and renown. |
 | [`world/stables.rs`](../../../crates/uo-ecsr/src/world/stables.rs) | Stables and pets' names ([RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md) §5 and §6). |
+| [`world/structures.rs`](../../../crates/uo-ecsr/src/world/structures.rs) | Buildings of rooms in the world ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4): raising one from its compiled plan, working its doors, breaking its walls, and what its graph of rooms and portals lets through. |
 | [`world/systems.rs`](../../../crates/uo-ecsr/src/world/systems.rs) | Flecs systems that plan without mutating ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §4.3, the planner-in-ECS pattern). |
 | [`world/tales.rs`](../../../crates/uo-ecsr/src/world/tales.rs) | Tales in the world ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7): who tells whom, and what each listener makes of it. |
 | [`world/taxes.rs`](../../../crates/uo-ecsr/src/world/taxes.rs) | The annual residence tax ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §9): the Crown assesses each explorer once a residence year, and the debt is a `(Owes, polity)` pair paid down in magic stones. |
@@ -98,6 +100,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `ESSENCE_TAMING_MAX` | `1000` | Most taming progress an absorbed essence reaches ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.1). |
 | `GRADE_HIGHEST` | `1` | Highest grade of a creature, its essence and its stones. |
 | `GRADE_LOWEST` | `10` | Lowest grade of a creature, its essence and its stones. |
+
+### `components/structures.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `TILE_Q` | `4` | Quanta along the side of a tile. |
+| `PASSABLE` | `(4, 1_800)` | The narrowest and the lowest way through that a person fits. |
 
 ### `snapshot.rs`
 
@@ -180,3 +189,12 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `PET_NAME_MAX` | `16` | The most letters a pet's name has (ModernUO `NameVerification.ValidatePetName`). |
+
+### `world/structures.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `REACH_Q` | `1 << 16` | No plan reaches farther from its origin than this, in quanta: past any facet, and far from where whole numbers run out. |
+| `BREACH_Q` | `(4, 6)` | The narrowest and the widest hole a broken wall gets, in quanta. |
+| `BREACH_HEAD_MM` | `2_000` | How high the hole reaches, in millimetres. |
+| `DRAUGHT_DM` | `5` | How far air moves through a clear hole in one step of `Structure::spread_gas`, in decimetres. |

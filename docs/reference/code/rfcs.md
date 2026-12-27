@@ -997,3 +997,32 @@ No file cites it.
 [Rafdonia: Os 14 Distritos, Economia de Pedras Graduadas, Nobreza e Facções (pt-BR)](../../rfcs/0064-raphdonia-districts-economy-and-polities.md)
 
 No file cites it.
+
+## RFC-0065
+
+[Edificações Paramétricas BIM-Lite (`dss-bim`) (pt-BR)](../../rfcs/0065-parametric-bim-lite-buildings.md)
+
+- [`crates/dss-bim-compiler/src/building.rs`](../../../crates/dss-bim-compiler/src/building.rs)
+- [`crates/dss-bim-compiler/src/catalog.rs`](../../../crates/dss-bim-compiler/src/catalog.rs)
+- [`crates/dss-bim-compiler/src/check.rs`](../../../crates/dss-bim-compiler/src/check.rs)
+- [`crates/dss-bim-compiler/src/compile.rs`](../../../crates/dss-bim-compiler/src/compile.rs)
+- [`crates/dss-bim-compiler/src/expr.rs`](../../../crates/dss-bim-compiler/src/expr.rs)
+- [`crates/dss-bim-compiler/src/finding.rs`](../../../crates/dss-bim-compiler/src/finding.rs)
+- [`crates/dss-bim-compiler/src/lib.rs`](../../../crates/dss-bim-compiler/src/lib.rs)
+- [`crates/dss-bim-compiler/src/main.rs`](../../../crates/dss-bim-compiler/src/main.rs)
+- [`crates/dss-bim-compiler/src/plan.rs`](../../../crates/dss-bim-compiler/src/plan.rs)
+- [`crates/dss-bim-compiler/src/resolve.rs`](../../../crates/dss-bim-compiler/src/resolve.rs)
+- [`crates/dss-bim-compiler/src/snapshot.rs`](../../../crates/dss-bim-compiler/src/snapshot.rs)
+- [`crates/dss-bim-compiler/src/source.rs`](../../../crates/dss-bim-compiler/src/source.rs)
+- [`crates/dss-bim-compiler/src/suite.rs`](../../../crates/dss-bim-compiler/src/suite.rs)
+- [`crates/uo-db/src/mapping/structures.rs`](../../../crates/uo-db/src/mapping/structures.rs)
+- [`crates/uo-db/src/oplog/structures.rs`](../../../crates/uo-db/src/oplog/structures.rs)
+- [`crates/uo-ecsr/src/command.rs`](../../../crates/uo-ecsr/src/command.rs)
+- [`crates/uo-ecsr/src/components/structures.rs`](../../../crates/uo-ecsr/src/components/structures.rs)
+- [`crates/uo-ecsr/src/fact.rs`](../../../crates/uo-ecsr/src/fact.rs)
+- [`crates/uo-ecsr/src/snapshot.rs`](../../../crates/uo-ecsr/src/snapshot.rs)
+- [`crates/uo-ecsr/src/world/mod.rs`](../../../crates/uo-ecsr/src/world/mod.rs)
+- [`crates/uo-ecsr/src/world/queries.rs`](../../../crates/uo-ecsr/src/world/queries.rs)
+- [`crates/uo-ecsr/src/world/structures.rs`](../../../crates/uo-ecsr/src/world/structures.rs)
+- [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)
+- [`xtask/src/bim.rs`](../../../xtask/src/bim.rs)

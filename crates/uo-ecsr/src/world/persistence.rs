@@ -2,9 +2,10 @@
 
 use super::*;
 use crate::components::{
-    AbsorbedEssence, CycleEntry, Downed, Epitaph, EssenceDrop, EssenceProps, ExecuteCooldown,
-    ExplorerProgress, FloorRule, FragmentStone, InnRest, LabyrinthCycle, MagicStone,
-    MiasmaProtection, NarrowPassage, Opening, Permadead, PortalGate, Space, SpeciesKills,
+    AbsorbedEssence, AirtightDirty, BlueprintKey, BoundarySegment, CycleEntry, Downed, Epitaph,
+    EssenceDrop, EssenceProps, ExecuteCooldown, ExplorerProgress, FloorRule, FragmentStone,
+    InnRest, LabyrinthCycle, MagicStone, MiasmaProtection, NarrowPassage, Opening, Permadead,
+    PortalGate, Space, SpaceCell, SpeciesKills, StructureRoot, WallPortal,
 };
 use crate::tales::{Holding, Tale};
 
@@ -263,6 +264,14 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(Space);
     owned!(Opening);
     owned!(Tale);
+    owned!(StructureRoot);
+    owned!(BlueprintKey);
+    owned!(SpaceCell);
+    owned!(BoundarySegment);
+    owned!(WallPortal);
+    if view.owns(AirtightDirty::id()) {
+        out.push(SnapshotComponent::AirtightDirty(AirtightDirty));
+    }
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(Clone::clone)
     {
@@ -400,6 +409,24 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
             }
             SnapshotComponent::Tale(c) => {
                 view.set(c);
+            }
+            SnapshotComponent::StructureRoot(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::BlueprintKey(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::SpaceCell(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::BoundarySegment(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::WallPortal(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::AirtightDirty(AirtightDirty) => {
+                view.add(AirtightDirty::id());
             }
             SnapshotComponent::ExecuteCooldown(c) => {
                 view.set(c);

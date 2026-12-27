@@ -1333,6 +1333,37 @@ pub enum GameCommand {
         /// The plan.
         plan: crate::FloorPlan,
     },
+    /// Raises a building of rooms with its origin at the north-west corner of a tile
+    /// (`CommandKind = 380`, RFC-0065 §4). Yields the building.
+    RaiseStructure {
+        /// The facet it goes up on.
+        facet: Facet,
+        /// The tile of its origin.
+        origin: Point3D,
+        /// Quarter turns about that corner, clockwise on the map: `0..=3`.
+        rotation: u8,
+        /// What it consists of.
+        plan: crate::StructurePlan,
+    },
+    /// A door or a window of a building is opened, shut, locked or barred
+    /// (`CommandKind = 381`, RFC-0065 §4).
+    SetWallPortal {
+        /// Which.
+        portal: Serial,
+        /// How it stands from now on.
+        state: crate::WallPortalState,
+    },
+    /// A wall of a building takes `damage`; one with nothing left is broken through
+    /// (`CommandKind = 382`, RFC-0065 §4). Yields the breach, if it made one.
+    StrikeWall {
+        /// Which.
+        wall: Serial,
+        /// How much of it goes.
+        damage: u32,
+    },
+    /// The rooms whose walls were broken through are found to be open to the weather, or not
+    /// (`CommandKind = 383`, RFC-0065 §4).
+    SettleAir,
     /// `teller` says something of somebody to `hearers`, and stands by it as `stance`
     /// (`CommandKind = 360`, RFC-0038 §7). With no hearers it gives its word and has told nobody
     /// yet, as a witness does. Yields the tale.
@@ -1617,6 +1648,10 @@ impl GameCommand {
             | Self::SetDoor { .. }
             | Self::ClearAway { .. }
             | Self::SetFloorPlan { .. }
+            | Self::RaiseStructure { .. }
+            | Self::SetWallPortal { .. }
+            | Self::StrikeWall { .. }
+            | Self::SettleAir
             | Self::SetRuleKey { .. }
             | Self::DefineEssence { .. }
             | Self::DefineMagicStone { .. }

@@ -36,6 +36,7 @@ mod labyrinth;
 mod mirror;
 mod relations;
 mod rule_keys;
+pub(crate) mod structures;
 mod tales;
 
 use body_scale::{BodyScaleJson, NarrowPassageJson, OpeningJson, SpaceJson};
@@ -56,6 +57,10 @@ pub(crate) use relations::{
 };
 use rule_keys::RuleKeyJson;
 pub(crate) use rule_keys::parse as parse_rule_key;
+use structures::{
+    AirtightDirtyJson, BlueprintKeyJson, BoundarySegmentJson, SpaceCellJson, StructureRootJson,
+    WallPortalJson,
+};
 use tales::TaleJson;
 
 /// Defines both directions of a `uo-types` enum's storage names.
@@ -557,7 +562,7 @@ pub(crate) struct ComponentEntryJson {
 }
 
 /// A JSON mirror of one persisted component payload.
-trait ComponentJson: Sized + Serialize + DeserializeOwned {
+pub(crate) trait ComponentJson: Sized + Serialize + DeserializeOwned {
     /// The `uo_ecsr` component mirrored by this document.
     type Domain;
 
@@ -1373,6 +1378,12 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Space(v) => encode::<SpaceJson>(v),
         SnapshotComponent::Opening(v) => encode::<OpeningJson>(v),
         SnapshotComponent::Tale(v) => encode::<TaleJson>(v),
+        SnapshotComponent::StructureRoot(v) => encode::<StructureRootJson>(v),
+        SnapshotComponent::BlueprintKey(v) => encode::<BlueprintKeyJson>(v),
+        SnapshotComponent::SpaceCell(v) => encode::<SpaceCellJson>(v),
+        SnapshotComponent::BoundarySegment(v) => encode::<BoundarySegmentJson>(v),
+        SnapshotComponent::WallPortal(v) => encode::<WallPortalJson>(v),
+        SnapshotComponent::AirtightDirty(v) => encode::<AirtightDirtyJson>(v),
     }
 }
 
@@ -1442,6 +1453,20 @@ pub(crate) fn decode_component(
         "Space" => decode::<SpaceJson>(json, context).map(SnapshotComponent::Space),
         "Opening" => decode::<OpeningJson>(json, context).map(SnapshotComponent::Opening),
         "Tale" => decode::<TaleJson>(json, context).map(SnapshotComponent::Tale),
+        "StructureRoot" => {
+            decode::<StructureRootJson>(json, context).map(SnapshotComponent::StructureRoot)
+        }
+        "BlueprintKey" => {
+            decode::<BlueprintKeyJson>(json, context).map(SnapshotComponent::BlueprintKey)
+        }
+        "SpaceCell" => decode::<SpaceCellJson>(json, context).map(SnapshotComponent::SpaceCell),
+        "BoundarySegment" => {
+            decode::<BoundarySegmentJson>(json, context).map(SnapshotComponent::BoundarySegment)
+        }
+        "WallPortal" => decode::<WallPortalJson>(json, context).map(SnapshotComponent::WallPortal),
+        "AirtightDirty" => {
+            decode::<AirtightDirtyJson>(json, context).map(SnapshotComponent::AirtightDirty)
+        }
         "MiasmaProtection" => {
             decode::<MiasmaProtectionJson>(json, context).map(SnapshotComponent::MiasmaProtection)
         }

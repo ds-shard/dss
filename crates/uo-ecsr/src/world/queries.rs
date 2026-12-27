@@ -15,11 +15,12 @@
 //! still sorts what it collects (RFC-0008 invariant 4).
 
 use crate::components::{
-    AbsorbedEssence, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveMember, ContainedIn,
-    ControlledBy, Creature, Crisis, Door, Downed, Epitaph, EquipSlot, EquippedBy, EssenceDrop,
-    FloorRule, GrappledBy, HeldBy, InnRest, ItemTag, LabyrinthCycle, MaterialState, Mind,
-    MirrorSpirit, MobileTag, NarrowPassage, Opening, PlayerCharacter, Poisoned, PortalGate,
-    Position, SerialComponent, Space, Targeting, TerrainMark, Vitals,
+    AbsorbedEssence, AirtightDirty, Body, BoundarySegment, ChronicleEntry, ClaimRecord, Collective,
+    CollectiveMember, ContainedIn, ControlledBy, Creature, Crisis, Door, Downed, Epitaph,
+    EquipSlot, EquippedBy, EssenceDrop, FloorRule, GrappledBy, HeldBy, InnRest, ItemTag,
+    LabyrinthCycle, MaterialState, Mind, MirrorSpirit, MobileTag, NarrowPassage, Opening,
+    PartOfStructure, PlayerCharacter, Poisoned, PortalGate, Position, SerialComponent, Space,
+    SpaceCell, StructureRoot, Targeting, TerrainMark, Vitals, WallPortal,
 };
 use crate::tales::{Holding, Tale};
 use flecs_ecs::prelude::*;
@@ -89,6 +90,14 @@ pub(crate) struct CachedQueries {
     pub(crate) spaces: Each<Space>,
     /// What joins them (RFC-0040 §1).
     pub(crate) openings: Each<Opening>,
+    /// Buildings of rooms (RFC-0065).
+    pub(crate) structures: Each<StructureRoot>,
+    /// The rooms, the walls and the ways through them `(PartOfStructure, $target)`.
+    pub(crate) cells_of: Related<(&'static SerialComponent, &'static SpaceCell)>,
+    pub(crate) walls_of: Related<(&'static SerialComponent, &'static BoundarySegment)>,
+    pub(crate) portals_of: Related<(&'static SerialComponent, &'static WallPortal)>,
+    /// The rooms whose walls changed (RFC-0065 §4): every tick asks.
+    pub(crate) dirty_cells: Serials,
     /// The leaves of doors (RFC-0040 §1).
     pub(crate) doors: Each<Door>,
     /// Items with their graphic, for corpse decay (RFC-0023 §6): all but the thousands of doors.
@@ -167,6 +176,15 @@ impl CachedQueries {
             narrow_passages: world.query().set_cached().build(),
             spaces: world.query().set_cached().build(),
             openings: world.query().set_cached().build(),
+            structures: world.query().set_cached().build(),
+            cells_of: related::<(&SerialComponent, &SpaceCell)>(world, PartOfStructure::id()),
+            walls_of: related::<(&SerialComponent, &BoundarySegment)>(world, PartOfStructure::id()),
+            portals_of: related::<(&SerialComponent, &WallPortal)>(world, PartOfStructure::id()),
+            dirty_cells: world
+                .query::<&SerialComponent>()
+                .with(AirtightDirty::id())
+                .set_cached()
+                .build(),
             doors: world.query().set_cached().build(),
             item_bodies: world
                 .query()

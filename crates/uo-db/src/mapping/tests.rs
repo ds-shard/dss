@@ -211,6 +211,7 @@ fn samples() -> Vec<(SnapshotComponent, &'static str)> {
     out.extend(essences::samples());
     out.extend(body_scale::samples());
     out.extend(rule_keys::samples());
+    out.extend(structures::samples());
     out.extend(tales::samples());
     out
 }
@@ -257,6 +258,12 @@ fn every_component_variant_keeps_its_pinned_json_shape() {
             "Space",
             "Opening",
             "Tale",
+            "StructureRoot",
+            "BlueprintKey",
+            "SpaceCell",
+            "BoundarySegment",
+            "WallPortal",
+            "AirtightDirty",
             "PetOrder",
             "WildName",
             "RuleKey",

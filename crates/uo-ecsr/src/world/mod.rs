@@ -32,6 +32,7 @@ mod rests;
 mod skills;
 mod social;
 mod stables;
+mod structures;
 mod systems;
 mod tales;
 mod taxes;
@@ -326,6 +327,9 @@ pub enum EcsrError {
     /// Whoever is held takes no step, and nobody is in two holds at once (RFC-0041 §3).
     #[error("{0} is in a hold")]
     Grappled(Serial),
+    /// A building cannot go up or change like that (RFC-0065).
+    #[error("no such change to a building: {0}")]
+    Structure(String),
     /// A Dungeon-and-Stone change the world refuses (RFC-0033).
     #[error(transparent)]
     Dungeon(#[from] DungeonRefusal),
@@ -706,7 +710,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 36] = [
+const INSTANCE_ONLY: [ComponentKind; 42] = [
     ComponentKind::RuleKey,
     ComponentKind::Position,
     ComponentKind::EquipSlot,
@@ -743,6 +747,12 @@ const INSTANCE_ONLY: [ComponentKind; 36] = [
     ComponentKind::Space,
     ComponentKind::Opening,
     ComponentKind::Tale,
+    ComponentKind::StructureRoot,
+    ComponentKind::BlueprintKey,
+    ComponentKind::SpaceCell,
+    ComponentKind::BoundarySegment,
+    ComponentKind::WallPortal,
+    ComponentKind::AirtightDirty,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021), and the grade of a magic
@@ -873,6 +883,7 @@ impl EcsrWorld {
         explorers::register_components(&world);
         essences::register_components(&world);
         tales::register_components(&world);
+        structures::register_components(&world);
 
         // Create facet entities so `(InFacet, facet_entity)` is a real Entity-Entity pair.
         let mut facets = BTreeMap::new();

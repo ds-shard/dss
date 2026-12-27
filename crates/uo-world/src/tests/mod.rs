@@ -70,6 +70,7 @@ mod sky;
 mod speech;
 mod stables;
 mod status;
+mod structures;
 mod taxes;
 mod testimony;
 mod thinkers;

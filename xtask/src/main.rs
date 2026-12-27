@@ -1,7 +1,7 @@
 //! Mechanical governance ratchets and local-CI parity runner for `dss`.
 //!
 //! Commands:
-//! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates, the RFC index, the generated pages of `docs/`)
+//! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates, the RFC index, the generated pages of `docs/`, the building blueprints of `blueprints/`)
 //! - `cargo xtask smoke` — real TCP ClassicUO wire-protocol end-to-end smoke test
 //! - `cargo xtask check [--skip-smoke]` — full local === CI parity gate
 //! - `cargo xtask swarm route|record|calibrate` — confidence-gated worker routing (RFC-0011)
@@ -11,6 +11,7 @@
 //! - `cargo xtask wiki` — the pages of `docs/` as a site with a menu and a search box, in `target/wiki/book/` (RFC-0056)
 //! - `cargo xtask fuzz [target]... [--time <secs>] [--build-only]` — libFuzzer targets for the wire layers (`fuzz/`)
 
+mod bim;
 mod code_docs;
 mod fuzz;
 mod perf;
@@ -167,6 +168,7 @@ fn run_guards(root: &Path) -> Result<(), String> {
     tables::guard_catalog_tables(root)?;
     code_docs::guard_code_reference(root)?;
     wiki::guard_wiki(root)?;
+    bim::guard_blueprints(root)?;
     guard_catalog_sync(root)?;
     guard_crate_boundaries(root)?;
     guard_sim_ordered_collections(root)?;
@@ -695,6 +697,7 @@ fn guard_catalog_sync(root: &Path) -> Result<(), String> {
 fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
     let allowed: BTreeMap<&str, &[&str]> = BTreeMap::from([
         ("uo-types", &[][..]),
+        ("dss-bim-compiler", &[][..]),
         ("uo-crypto", &["uo-types"][..]),
         ("uo-data", &["uo-types"][..]),
         ("uo-db", &["uo-types", "uo-ecsr"][..]),
@@ -712,6 +715,7 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
                 "uo-mind",
                 "uo-data",
                 "uo-db",
+                "dss-bim-compiler",
             ][..],
         ),
         ("uo-server", &["uo-types", "uo-net", "uo-world"][..]),
@@ -727,6 +731,7 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
 
     let forbidden_external: BTreeMap<&str, &[&str]> = BTreeMap::from([
         ("uo-types", &["tokio", "flecs_ecs"][..]),
+        ("dss-bim-compiler", &["tokio", "flecs_ecs"][..]),
         ("uo-crypto", &["tokio", "flecs_ecs"][..]),
         ("uo-data", &["tokio", "flecs_ecs"][..]),
         ("uo-db", &["tokio", "flecs_ecs"][..]),
@@ -746,7 +751,8 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
 
         let deps = parse_dependency_keys(&content);
         for dep in &deps {
-            if dep.starts_with("uo-") && !allowed_internal.contains(&dep.as_str()) {
+            let internal = dep.starts_with("uo-") || dep.starts_with("dss-");
+            if internal && !allowed_internal.contains(&dep.as_str()) {
                 return Err(format!(
                     "boundary-guard: crate '{crate_name}' depends on forbidden internal crate '{dep}'. Allowed: {allowed_internal:?}"
                 ));
