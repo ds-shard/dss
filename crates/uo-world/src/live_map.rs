@@ -15,9 +15,9 @@ use uo_types::{Facet, Point3D};
 
 use crate::state::ShardState;
 
-/// Blocks around its player's that a client is brought up to date with: 24 tiles or more each
-/// way, past what a client is shown of the world.
-const REACH: u16 = 3;
+/// Blocks around its player's that a client is brought up to date with: 48 tiles or more each
+/// way, past what a client is shown of the world (provisory 2x vision range).
+const REACH: u16 = 6;
 /// Blocks across the square one question is about.
 const SQUARE: u16 = 5;
 /// Tiles across a block.

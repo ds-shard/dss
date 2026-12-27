@@ -4,6 +4,7 @@
 
 use super::portals::{ANN, BOB, plaza, run, sent};
 use super::*;
+use crate::DEFAULT_AOI_RANGE;
 use crate::filling::ITEMS_PER_TICK;
 use crate::metrics::ShardMetrics;
 use crate::tick::{LoopControl, run_shard_loop};
@@ -358,7 +359,11 @@ async fn another_map_starts_with_a_blank_screen() -> Result<(), String> {
 async fn a_step_beside_a_crowd() -> Result<(), String> {
     let mut crowded = Crowded::new().await?;
     for n in 0..CROWD {
-        let at = Point3D::new(ELSEWHERE.x + 19, ELSEWHERE.y + n % 37 - 18, 0);
+        let at = Point3D::new(
+            ELSEWHERE.x + DEFAULT_AOI_RANGE + 1,
+            ELSEWHERE.y + n % (2 * DEFAULT_AOI_RANGE + 1) - DEFAULT_AOI_RANGE,
+            0,
+        );
         crowded.lay(Facet::Felucca, at)?;
     }
     let mut sequence = 0;
