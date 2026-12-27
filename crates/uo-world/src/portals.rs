@@ -238,7 +238,7 @@ impl ShardState {
     /// The height somebody put near `at` stands at on its tile: `None` where the land has no
     /// ground, or a barrier stands (RFC-0040 §1).
     fn free_ground(&self, floor: Facet, at: Point3D) -> Option<i8> {
-        if self.world.barrier_at(floor, at.x, at.y).is_some() {
+        if self.world.barrier_at(floor, at).is_some() {
             return None;
         }
         match self.config.terrain.as_deref() {

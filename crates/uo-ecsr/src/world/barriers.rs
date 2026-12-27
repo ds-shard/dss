@@ -49,6 +49,15 @@ impl EcsrWorld {
         Ok(raised)
     }
 
+    /// Takes away `item`, which lies in the open.
+    ///
+    /// # Errors
+    /// `item` is no item, or somebody has it, or it lies in something: nothing changes.
+    pub fn clear_away(&mut self, item: Serial) -> Result<(), EcsrError> {
+        self.ground_item(item)?;
+        self.despawn(item)
+    }
+
     /// Whether `item` is a piece of a barrier.
     #[must_use]
     pub fn is_barrier(&self, item: Serial) -> bool {
@@ -56,10 +65,10 @@ impl EcsrWorld {
         id.is_some_and(|&id| self.world.entity_from_id(id).owns(Barrier::id()))
     }
 
-    /// Where the piece of a barrier on the tile `(x, y)` of `facet` lies, if one does.
+    /// Where the piece of a barrier lies that keeps a body from standing at `at`, if one does.
     #[must_use]
-    pub fn barrier_at(&self, facet: Facet, x: u16, y: u16) -> Option<Point3D> {
-        let piece = self.grid.bar_at(facet, x, y)?;
+    pub fn barrier_at(&self, facet: Facet, at: Point3D) -> Option<Point3D> {
+        let piece = self.grid.bar_at(facet, at)?;
         self.entity_tile(piece).ok().map(|(_, at)| at)
     }
 
@@ -75,7 +84,9 @@ impl EcsrWorld {
         let ends = [(from.x, from.y), (to.x, to.y)];
         let line = from.line_to(to).into_iter();
         let mut between = line.filter(|tile| !ends.contains(tile));
-        between.any(|(x, y)| self.grid.bar_at(facet, x, y).is_some())
+        self.grid.with_bars(facet, |bars| {
+            between.any(|(x, y)| bars.between(Point3D::new(x, y, from.z), to.z).is_some())
+        })
     }
 }
 

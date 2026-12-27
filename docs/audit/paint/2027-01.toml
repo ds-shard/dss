@@ -1,0 +1,31 @@
+month = "2027-01"
+prepared_by = "claude/auditor"
+prepared_on = 2026-12-27
+
+# Recommendations that start this month, or should have started before it.
+recommendations = [
+]
+
+# One table per audit the team will do this month, a week apart so that each one's
+# recommendations are registered before the next begins.
+
+# What broke: on 2026-12-27 main's CI failed on three pushes (#480, #470, #484) whose PRs were
+# green, and 17 of the last 40 merges were made outside land.yml, those three among them.
+[[audits]]
+object = "O caminho de um PR até o main: land, gate e CI"
+scope = "Entra: como cada PR de dezembro chegou ao main (land.yml ou merge direto), se o head tinha a ponta do main, por que o CI do main falhou em 2026-12-27, testes que passam no PR e falham no main, waivers e revisões registradas. Fica de fora: refazer a revisão do código desses PRs, dss-client, e o que o dono já adiou nas issues #84 e #85."
+starts_on = 2027-01-05
+
+# What costs most if it fails: death is permanent and the world lives in SQLite. uo-db changed in
+# 99 of December's 347 commits, and nothing in the repository shows an audit of it.
+[[audits]]
+object = "Persistência do mundo: op-log, checkpoints, migrações e recuperação (uo-db)"
+scope = "Entra: ida e volta do snapshot para os componentes e relações novos de dezembro, replay do op-log contra o checkpoint, migração de um banco antigo até a versão atual, compactação e retenção, falha no meio de uma gravação, e se há cópia de segurança do banco. Fica de fora: implementar a simulação de quedas (RFC-0049, issue #464), que a auditoria só considera como lacuna conhecida, e desempenho."
+starts_on = 2027-01-12
+
+# What changed most: uo-world changed in 234 of the 347 commits and uo-ecsr in 133. Issues there keep
+# finding a verb that skips a check another one makes (#260, #300, #303, #313, and #452, still open).
+[[audits]]
+object = "Regras que todo verbo do jogador deve cumprir (uo-world e uo-ecsr)"
+scope = "Entra: cada comando que um jogador pode causar por pacote, fala, menu ou janela, conferido contra as mesmas regras (morto, desmaiado, agarrado, distância, linha de visão, crime, dono do item, preço dito antes), e se um teste cobre cada par. Fica de fora: os serviços da cidade que já passam por ask (RFC-0052, R21 da auditoria de 2026-12-25), equilíbrio do jogo, e a geometria de Rafdonia, ainda em obra nos PRs #494 e #495."
+starts_on = 2027-01-19

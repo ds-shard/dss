@@ -5,17 +5,23 @@
 //! Each does what the plaza's townsfolk of the same trade do, at the same prices, so the city
 //! gives an explorer more doors to knock on and nothing the plaza does not. The plaza stays as it
 //! is: this adds to it.
+//!
+//! And who lives there: every home has an owner, and some of them (`residents` in `city.toml`) are
+//! to be met. They sleep in their own beds, take the air near their doors in the morning and sit
+//! at the nearest tavern in the evening (`routines.rs`). Whoever keeps a shop sleeps over it.
 
 use uo_data::RafdoniaTerrain;
-use uo_data::rafdonia::{Building, BuildingKind, Fixture};
+use uo_data::rafdonia::{Building, BuildingKind, Fixture, RoomUse, STOREY};
 use uo_ecsr::{FIXED_WEIGHT, RuleKey};
 use uo_types::{Facet, Point3D};
 
 use crate::config::ShardConfig;
+use crate::creatures::mix;
 use crate::doors;
 use crate::items::{ItemPlacement, ItemType};
 use crate::npcs::{NpcRole, NpcSpawn, default_outfit};
 use crate::plaza::{ARMOR, STOCK, SUPPLIES, SUPPLY_STOCK, WEAPONS, wares};
+use crate::routines::{Activity, Routine, Shift};
 use crate::vendors::Ware;
 
 /// Item types and prices.
@@ -133,7 +139,11 @@ pub(crate) fn served_in(kind: BuildingKind) -> Option<(Option<NpcRole>, Vec<Ware
 pub(crate) fn open_the_city(config: &mut ShardConfig, island: &RafdoniaTerrain) {
     config.doors.extend(doors::of_the_city(island));
     for (nth, building) in island.buildings().iter().enumerate() {
-        if let Some(npc) = keeper_of(building) {
+        let whose = keeper_of(building).or_else(|| resident_of(building));
+        if let Some(npc) = whose {
+            if !config.keep_posts {
+                config.routines.extend(day_of(island, building, &npc, nth));
+            }
             config.npcs.push(npc);
         }
         if let (Some(name), Some((tile, graphic))) = (&building.name, building.sign) {
@@ -159,10 +169,12 @@ pub(crate) fn open_the_city(config: &mut ShardConfig, island: &RafdoniaTerrain) 
 
 fn keeper_of(building: &Building) -> Option<NpcSpawn> {
     let post = Post::in_a(building.kind)?;
-    let (keeper, tile) = (building.keeper.as_ref()?, building.post?);
+    let (keeper, tile) = (&building.owner, building.post?);
     let body = if keeper.woman { 0x0191 } else { 0x0190 };
+    // By the first name: a family and a title do not fit over one's head.
+    let name = keeper.name.split_whitespace().next()?;
     Some(NpcSpawn {
-        name: format!("{} {}", keeper.name, post.title),
+        name: format!("{name} {}", post.title),
         key: RuleKey::of(post.key),
         role: post.role,
         body,
@@ -173,6 +185,125 @@ fn keeper_of(building: &Building) -> Option<NpcSpawn> {
         outfit: default_outfit(body),
         sells: wares(post.sells, post.stock),
         buys: Vec::new(),
+    })
+}
+
+/// The key of everybody who only lives in the city.
+const RESIDENT: &str = "city_resident";
+
+/// Whoever is to be met in a home, in the room one walks into.
+fn resident_of(building: &Building) -> Option<NpcSpawn> {
+    let &(x, y) = building.stands.first()?;
+    if !building.lived_in || !building.kind.is_home() {
+        return None;
+    }
+    let body = if building.owner.woman { 0x0191 } else { 0x0190 };
+    Some(NpcSpawn {
+        name: building.owner.name.clone(),
+        key: RuleKey::of(RESIDENT),
+        role: None,
+        body,
+        hue: 0x83EA,
+        facet: Facet::Felucca,
+        home: Point3D::new(x, y, 0),
+        range: 0,
+        outfit: default_outfit(body),
+        sells: Vec::new(),
+        buys: Vec::new(),
+    })
+}
+
+/// How far from its door somebody goes for a walk or for the evening, in tiles: what a path is
+/// found to.
+const OUTING: u16 = 24;
+
+/// The day of `npc`, who keeps `building` or lives there, the `nth` of the city: `None` for one who
+/// has nowhere to go.
+fn day_of(
+    island: &RafdoniaTerrain,
+    building: &Building,
+    npc: &NpcSpawn,
+    nth: usize,
+) -> Option<Routine> {
+    let luck = mix(nth as u64);
+    // Not all at one hour: up to an hour and a half later, by the half hour.
+    let later = |by: u32| u16::try_from((luck >> by) % 4).unwrap_or(0) * 30;
+    let shift = |activity, (from, until): (u16, u16), by, (x, y), z| {
+        let day = |minute: u16| (minute + later(by)) % (24 * 60);
+        Shift {
+            activity,
+            from: day(from * 60),
+            until: day(until * 60),
+            at: Point3D::new(x, y, z),
+        }
+    };
+    let resident = building.kind.is_home();
+    let mut shifts = Vec::new();
+    if let Some((storey, at)) = building.bedside {
+        let z = i8::try_from(storey).unwrap_or(0) * STOREY;
+        shifts.push(shift(Activity::Sleep, (22, 5), 0, at, z));
+    }
+    if resident {
+        let nook = |usage| {
+            building
+                .nooks
+                .iter()
+                .find(|it| it.0 == usage)
+                .map(|it| it.1)
+        };
+        if let Some(at) = nook(RoomUse::Kitchen) {
+            shifts.push(shift(Activity::Cook, (11, 13), 12, at, 0));
+        }
+        if let Some(at) = nook(RoomUse::Study) {
+            shifts.push(shift(Activity::Read, (15, 17), 14, at, 0));
+        }
+        let near = |bounds: (u16, u16, u16, u16)| {
+            let (x, y) = building.door;
+            let (west, north, east, south) = bounds;
+            x.abs_diff(x.clamp(west, east))
+                .max(y.abs_diff(y.clamp(north, south)))
+        };
+        // Its own tile there, as far as there are enough.
+        let seat = |stands: &[(u16, u16)]| {
+            let index = usize::try_from(luck >> 16).unwrap_or(0);
+            (!stands.is_empty()).then(|| stands[index % stands.len()])
+        };
+        let places = island
+            .places()
+            .iter()
+            .filter(|it| it.district == building.district);
+        let place = places
+            .filter(|it| !it.stands.is_empty())
+            .min_by_key(|it| near(it.bounds));
+        let place = place.filter(|it| near(it.bounds) <= OUTING);
+        let air = place.and_then(|it| seat(&it.stands));
+        shifts.push(shift(
+            Activity::Stroll,
+            (7, 9),
+            4,
+            air.unwrap_or(building.door),
+            0,
+        ));
+
+        let inns = island.buildings().iter();
+        let inns = inns.filter(|it| matches!(it.kind, BuildingKind::Tavern | BuildingKind::Inn));
+        let inns = inns.filter(|it| it.district == building.district && !it.stands.is_empty());
+        let inn = inns.min_by_key(|it| near(it.bounds));
+        let inn = inn.filter(|it| near(it.bounds) <= OUTING);
+        if let Some(seat) = inn.and_then(|it| seat(&it.stands)) {
+            shifts.push(shift(Activity::Company, (18, 20), 8, seat, 0));
+        }
+    }
+    (!shifts.is_empty()).then(|| Routine {
+        who: npc.key.as_str().to_string(),
+        home: Some(npc.home),
+        keeps: if resident {
+            Activity::Home
+        } else {
+            Activity::Work
+        },
+        called: Vec::new(),
+        shifts,
     })
 }
 

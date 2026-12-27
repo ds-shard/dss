@@ -1,10 +1,10 @@
 //! Pictures of the land: a facet, or part of one, drawn from above as a PNG (RFC-0040 §5).
 //!
 //! Every tile is a square of a few pixels, coloured by what its ground and the highest thing on it
-//! are, not by the client's art, so a picture needs no client files. It is drawn twice over:
-//! [`Cut::Roofs`] is the land from the sky, and [`Cut::Rooms`] the ground floor with everything
-//! over a person's head taken off, which is where the shape of a building, a chamber or a maze
-//! shows.
+//! are, not by the client's art, so a picture needs no client files. [`Cut::Roofs`] is the land
+//! from the sky, and [`Cut::Rooms`] the ground floor with everything over a person's head taken
+//! off, which is where the shape of a building, a chamber or a maze shows. [`Cut::Upstairs`] is
+//! the same of the storey above.
 
 use std::io::Write as _;
 
@@ -23,6 +23,20 @@ pub enum Cut {
     Roofs,
     /// Nothing that starts more than a person's height over the ground.
     Rooms,
+    /// Nothing that starts more than a person's height over the first storey above the ground. A
+    /// building that has none shows its roof.
+    Upstairs,
+}
+
+impl Cut {
+    /// Whether what starts `over` the ground is drawn.
+    fn draws(self, over: i32) -> bool {
+        match self {
+            Self::Roofs => true,
+            Self::Rooms => over < HEAD,
+            Self::Upstairs => over < i32::from(crate::rafdonia::STOREY) + HEAD,
+        }
+    }
 }
 
 /// A rectangle of a facet, in tiles.
@@ -151,7 +165,7 @@ impl Picture {
         );
         for it in statics {
             let over = i32::from(it.z) - i32::from(ground.z);
-            if cut == Cut::Roofs || over < HEAD {
+            if cut.draws(over) {
                 stacked.push(it);
             }
         }
@@ -327,6 +341,8 @@ pub(crate) enum BuildingPiece {
     Roof { set: usize, light: i16 },
     /// A floor: which of the floors.
     Floor(usize),
+    /// Stairs: whether a step, or a block one stands on.
+    Stair(bool),
 }
 
 fn piece_look(piece: BuildingPiece) -> (Colour, Shape) {
@@ -375,6 +391,7 @@ fn piece_look(piece: BuildingPiece) -> (Colour, Shape) {
             ];
             (FLOORS[set % FLOORS.len()], Shape::Whole)
         }
+        BuildingPiece::Stair(_) => ([112, 76, 48], Shape::Whole),
     }
 }
 

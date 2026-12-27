@@ -73,8 +73,33 @@ pub struct GridEntry {
     pub pos: Point3D,
 }
 
-/// What bars each barred tile of a facet, by its column and row.
-pub type Bars = BTreeMap<(u16, u16), BTreeSet<Serial>>;
+/// What bars each barred tile of a facet, by its column and row, and the Z each lies at.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Bars(BTreeMap<(u16, u16), BTreeMap<Serial, i8>>);
+
+/// How high a body stands. Two things that far apart on a tile are on two storeys: a door bars
+/// nobody on the one above it.
+pub(crate) const BODY_HEIGHT: u8 = 16;
+
+impl Bars {
+    /// What keeps a body from standing at `at`, if anything does: the lowest serial.
+    #[must_use]
+    pub fn at(&self, at: Point3D) -> Option<Serial> {
+        self.between(at, at.z)
+    }
+
+    /// What bars the tile of `at` anywhere from its Z to `z`: the lowest serial.
+    #[must_use]
+    pub fn between(&self, at: Point3D, z: i8) -> Option<Serial> {
+        let (low, high) = (at.z.min(z), at.z.max(z));
+        let bars = |bar: i8| {
+            let near = bar.clamp(low, high);
+            bar.abs_diff(near) < BODY_HEIGHT
+        };
+        let mut here = self.0.get(&(at.x, at.y))?.iter();
+        here.find(|&(_, &bar)| bars(bar)).map(|(&bar, _)| bar)
+    }
+}
 
 /// Entities of one cell, sorted by serial.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -93,7 +118,7 @@ pub struct SpatialGrid {
     /// What bars each barred tile, by its column and row, facet by facet: a floor of the Labyrinth
     /// is searched for ways by the thousand, and does not pay for the doors of the city.
     bars: BTreeMap<u8, Bars>,
-    bar_of: BTreeMap<Serial, (u8, (u16, u16))>,
+    bar_of: BTreeMap<Serial, (u8, Point3D)>,
 }
 
 impl SpatialGrid {
@@ -159,42 +184,42 @@ impl SpatialGrid {
 
     /// `serial` bars the tile at `place`, or none.
     pub fn bar(&mut self, serial: Serial, place: Option<(Facet, Point3D)>) {
-        let tile = place.map(|(facet, at)| (facet.id(), (at.x, at.y)));
-        let was = match tile {
-            Some(tile) => self.bar_of.insert(serial, tile),
+        let place = place.map(|(facet, at)| (facet.id(), at));
+        let was = match place {
+            Some(place) => self.bar_of.insert(serial, place),
             None => self.bar_of.remove(&serial),
         };
-        if was == tile {
+        if was == place {
             return;
         }
-        if let Some((facet, tile)) = was
-            && let Some(bars) = self.bars.get_mut(&facet)
-            && let Some(here) = bars.get_mut(&tile)
+        if let Some((facet, at)) = was
+            && let Some(Bars(bars)) = self.bars.get_mut(&facet)
+            && let Some(here) = bars.get_mut(&(at.x, at.y))
         {
             here.remove(&serial);
             if here.is_empty() {
-                bars.remove(&tile);
+                bars.remove(&(at.x, at.y));
             }
             if bars.is_empty() {
                 self.bars.remove(&facet);
             }
         }
-        if let Some((facet, tile)) = tile {
-            let bars = self.bars.entry(facet).or_default();
-            bars.entry(tile).or_default().insert(serial);
+        if let Some((facet, at)) = place {
+            let Bars(bars) = self.bars.entry(facet).or_default();
+            bars.entry((at.x, at.y)).or_default().insert(serial, at.z);
         }
     }
 
-    /// What bars the tile `(x, y)` of `facet`, if anything does: the lowest serial.
+    /// See [`Bars::at`].
     #[must_use]
-    pub fn bar_at(&self, facet: Facet, x: u16, y: u16) -> Option<Serial> {
-        self.bars.get(&facet.id())?.get(&(x, y))?.first().copied()
+    pub fn bar_at(&self, facet: Facet, at: Point3D) -> Option<Serial> {
+        self.bars.get(&facet.id())?.at(at)
     }
 
     /// The barred tiles of `facet`, by column, then by row.
     pub fn bars(&self, facet: Facet) -> impl Iterator<Item = (u16, u16)> + '_ {
         let here = self.bars.get(&facet.id()).into_iter();
-        here.flat_map(|bars| bars.keys().copied())
+        here.flat_map(|bars| bars.0.keys().copied())
     }
 
     /// Returns `true` if `serial` is indexed.
@@ -348,14 +373,14 @@ impl SharedGrid {
 
     /// See [`SpatialGrid::bar_at`].
     #[must_use]
-    pub fn bar_at(&self, facet: Facet, x: u16, y: u16) -> Option<Serial> {
-        self.0.borrow().bar_at(facet, x, y)
+    pub fn bar_at(&self, facet: Facet, at: Point3D) -> Option<Serial> {
+        self.0.borrow().bar_at(facet, at)
     }
 
     /// What `look` makes of the bars of `facet`, for whoever asks about many tiles at once.
     pub fn with_bars<R>(&self, facet: Facet, look: impl FnOnce(&Bars) -> R) -> R {
         let grid = self.0.borrow();
-        let none = Bars::new();
+        let none = Bars::default();
         look(grid.bars.get(&facet.id()).unwrap_or(&none))
     }
 

@@ -2,7 +2,7 @@
 
 * **Status:** Accepted (2026-12-21)
 
-* **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente; os distritos da cidade também saem de um manifesto)
+* **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente; os distritos da cidade também saem de um manifesto), [RFC-0027](0027-notoriety-and-guards.md) §3 (quebrar a parede de um prédio é crime)
 
 * **Amended by:** [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §1 (a Caverna de Cristal tem 2048×2048 tiles, não 512×512)
 
@@ -135,20 +135,45 @@ Pedido da dona do shard: lojas, casas, prédios públicos, praças, jardins e de
   1. As ruas são as do traçado, tortas como lá. A praça fica no coração do distrito, e uma faixa de 4 tiles ao longo da água fica livre. Ruas menores, da semente, cortam o que sobra até o tamanho das quadras (`parcels.rs`). O que se constrói é reto e a rua não: onde quadras mais curtas cobrem melhor o terreno, elas recuam em degraus ao longo da rua.
   2. Os prédios públicos tomam as quadras mais próximas da praça; as lojas, as casas seguintes; o resto vira jardim, feira, pátio, horta, cemitério ou casarão, pelo peso do caráter.
   3. Cada prédio é uma planta de cômodos. Paredes, portas e janelas saem da fronteira entre um cômodo e outro; telhado e andar de cima, da altura; a mobília, do uso.
-* **A planta de cada prédio é um dado, não só um desenho (`plan.rs`).** `Building::plan` traz os cômodos, com o uso de cada um, as paredes de cada cômodo, com o que há do outro lado (outro cômodo, o vizinho, a rua) e o material, e os vãos de cada parede, com o que os preenche (nada, uma janela ou uma porta). São as partes e as relações do IFC (§1); os vãos por onde se passa dão o grafo do IndoorGML (`BuildingPlan::doorways`). Os testes comparam a planta com o que está de pé, tile por tile, e chegam da rua a cada cômodo pelos vãos que ela lista. Só o térreo tem planta: ninguém sobe.
+* **A planta de cada prédio é um dado, não só um desenho (`plan.rs`).** `Building::plan` traz os cômodos, com o uso de cada um, as paredes de cada cômodo, com o que há do outro lado (outro cômodo, o vizinho, a rua) e o material, e os vãos de cada parede, com o que os preenche (nada, uma janela ou uma porta). São as partes e as relações do IFC (§1); os vãos por onde se passa dão o grafo do IndoorGML (`BuildingPlan::doorways`). Os testes comparam a planta com o que está de pé, tile por tile, e chegam da rua a cada cômodo pelos vãos que ela lista. Cada andar a que se sobe tem a sua planta (`Building::above`), e um teste sobe da rua a cada cômodo e desce de volta pelas regras de passo do jogo.
 * **O que se atravessa não depende da arte.** A planta trata tudo o que não é piso, flor ou telhado como sólido. Da praça chega-se a pé a cada porta, a cada cômodo, a quem atende e a cada ponte, com qualquer semente (`city/tests.rs`).
-* **As portas têm folha (`doors.rs`).** Cada casa, loja e prédio público tem porta para a rua, e porta no quarto, na oficina e em todo cômodo que não seja o salão, a loja ou a cozinha. São umas 4.400 folhas. Estábulo e ferraria ficam abertos. A planta diz onde fica cada folha (`BuildingPlan::leaves`), e o shard as põe quando sobe (`HangDoors`, código 355), que também tira as que a planta não tem mais.
+* **As portas têm folha (`doors.rs`).** Cada casa, loja e prédio público tem porta para a rua, e porta no quarto, na oficina e em todo cômodo que não seja o salão, a loja ou a cozinha. São umas 5.500 folhas, umas 1.100 delas nos andares de cima. Estábulo e ferraria ficam abertos. A planta diz onde fica cada folha (`BuildingPlan::leaves`), e o shard as põe quando sobe (`HangDoors`, código 355), que também tira as que a planta não tem mais.
   * Fechada, a folha é uma barreira como as do §1: ninguém passa nem enxerga através dela, e o que quebra matéria quebra a porta. Aberta, ela encosta na parede ao lado. Uma porta quebrada volta quando o shard reinicia.
   * Um jogador a abre e a fecha com dois cliques, a até 2 tiles, ou com o comando de porta do próprio cliente (`0x12`, tipo `0x58`). Uma pessoa da cidade abre a que estiver no caminho dela (`SetDoor`, código 356). Bicho e monstro sem mãos não abrem, e procuram outro caminho. Um fantasma atravessa.
   * A porta se fecha sozinha 20 segundos depois, se ninguém estiver no vão. Ainda não há fechadura nem chave.
   * Cada folha é um item do mundo, para poder quebrar e, depois, ter dono. As cópias do mundo que o histórico guarda (RFC-0008) listam as fechadas em poucos bytes cada uma (`uo-db/src/shut_doors.rs`), e a busca de caminho no Labirinto não paga pelas portas da cidade (`SpatialGrid::bars`).
 * **Quem atende.** Cada loja e prédio público tem uma pessoa, com o papel e os preços de quem faz o mesmo na Praça Dimensional (`townsfolk.rs`), e uma placa com o nome. A praça e a sua gente ficam como estavam; ela só ganhou fontes, canteiros, bancos e luz a mais de doze tiles do meio. Quem ainda não tem papel (bibliotecário, capitão da guarda, mago da torre, faroleiro, ator, banhista, almoxarife) só está lá.
-* **Limites desta versão.** O andar de cima é fachada: não há escada. As portas não têm chave. As casas não têm moradores nem dono. A cidade não muda de um ciclo para outro, só com a semente ou com o manifesto.
+* **Sobe-se ao andar de cima (`upstairs.rs`).** Todo prédio de dois andares ou mais tem uma escada de madeira para cada um deles (`Building::stairs`): quatro degraus em linha reta, de preferência encostados numa parede. Sobre os três últimos não há piso, porque é por ali que passa a cabeça de quem sobe.
+  * O andar repete as paredes do térreo, para parede ficar sobre parede. Numa casa pequena em que a escada não cabe assim, o andar de cima é um cômodo só.
+  * O dono da loja mora em cima dela, a estalagem tem mais quartos, o quartel tem mais camas, e guilda, paço, banco e biblioteca têm escritórios. A torre de magos tem quatro andares e o farol, cinco.
+  * O templo e o teatro não têm andar de cima: o salão deles tem a altura do prédio.
+  * Uma porta só barra o próprio andar. O que barra um tile vale para quem está a menos de 16 de altura dele (`Bars::at`), então quem está em cima não esbarra na porta de baixo, nem uma impede a outra de fechar.
+  * As peças da escada (`0x0738` a `0x073C`) ainda não foram vistas no cliente de verdade.
+* **Um prédio pode ser desenhado à mão (`[[drawn]]` em `city.toml`, `drawn.rs`).** Cada andar é um texto, uma letra por tile: `#` é parede, `+` é porta, um número diz de que cômodo é aquele piso, quatro setas são a escada, e cada móvel tem a sua letra. `rooms` diz para que serve cada cômodo.
+  * O nome, o distrito, as paredes e o telhado também se escolhem. O distrito põe o prédio numa quadra livre e vira o desenho para a rua que ela tiver, então o lugar muda com a semente e o interior não.
+  * Só casa e loja se desenham. Um desenho sem sentido não entra: a carga do arquivo diz o que está errado e em que tile, como uma parede que não separa nada, um cômodo sem porta ou um canto a que ninguém chega.
+  * O Sobrado da Aurora, no distrito 4, é o primeiro, e serve de exemplo. O alfabeto está no próprio arquivo.
+* **Quem mora na cidade.** Todo prédio tem dono, com nome e família, sorteados com a semente entre os nomes de `city.toml`. O dono de loja ou prédio público é quem atende nele. Das casas, uma parte (`residents`, em milésimos) tem o dono presente, um mobile a mais por casa.
+  * O dia de cada um é uma rotina da RFC-0018 §1. O dono da loja sobe para dormir em cima dela. Quem mora numa casa dorme na própria cama das 22h às 5h, passeia na praça mais perto de manhã e, à noite, vai à taverna ou estalagem do distrito, se houver uma a até 24 tiles. As horas variam em até uma hora e meia de um para outro.
+  * O caminho é a pé, pelas portas e escadas da planta. Um teste percorre o dia de todos. Quem não acha caminho espera onde está, e só é posto no lugar quando ninguém vê.
+  * O atlas mostra o dono de cada prédio.
+* **As paredes dos prédios quebram (`breaches.rs`).** A planta diz como o prédio deve ser, e aqui se guarda onde o que está de pé difere dela.
+  * Uma picareta ou um machado apontado para uma parede a transforma, tile a tile, em algo que se gasta a cada golpe, como o que tampa um túnel (§1). Madeira e estuque cedem antes de pedra. Quebrada, a parede deixa entulho, e por ali se passa, se vê e se acha caminho.
+  * Um dia do mundo depois do primeiro golpe os pedreiros a refazem como a planta manda, assim que ninguém estiver no buraco.
+  * Numa área guardada isso é crime (RFC-0027 §3): quem vê fica sabendo, e pode chamar os guardas.
+  * O que se guarda é a peça gasta ou o entulho, que são itens. Quem religa o shard, ou relê o registro, tira da terra as paredes onde eles estão.
+  * Só vale com `live_map`, porque sem ele o cliente seguiria vendo a parede inteira. Fogo só pega numa parede de madeira que já levou um golpe. A muralha, os fortes e os telhados não quebram.
+* **Quem mora na cidade conhece a planta (`bearings.rs`).** São regras sobre a planta, a camada 1 da RFC-0018, e nenhum modelo é consultado.
+  * "Onde está Fulano?" responde com o cômodo: "está em casa, na sala, ao norte daqui".
+  * "Onde fica a padaria?" responde com a mais perto: o nome, o lado e a distância em passos. Também vale o nome do prédio, ou o nome completo de quem mora numa casa.
+  * Quem mora numa casa com cozinha cozinha nela por volta do meio-dia, e com escritório lê nele à tarde.
+  * Quem entra num cômodo particular (quarto, escritório, depósito, oficina) com o dono em casa, acordado e a até 10 tiles ouve que ali só entra quem é de casa, e de novo 15 segundos depois. Não é crime. Estalagem e casa de banhos não têm cômodo particular.
+* **Limites desta versão.** As portas não têm chave. Quem mora na cidade não reage a um buraco na parede. A cidade não muda de um ciclo para outro, só com a semente ou com o manifesto.
 * **Um mundo salvo antes** continua valendo: quem ficou dentro de uma parede volta para a praça (`find_ground`).
 
 ### 5. O atlas (2026-12-26)
 
-Pedido da dona do shard: "melhor exportação automática como mapa". `uo_data::atlas` desenha qualquer `TerrainSource` como PNG, de cima ou com os telhados tirados, pelas cores do que cada tile é, sem a arte do cliente. `uo-world` faz com isso uma página com a cidade, os interiores, a ilha e os andares, e um alfinete em cada loja, prédio público, praça e câmara.
+Pedido da dona do shard: "melhor exportação automática como mapa". `uo_data::atlas` desenha qualquer `TerrainSource` como PNG, de cima, com os telhados tirados ou no andar de cima, pelas cores do que cada tile é, sem a arte do cliente. `uo-world` faz com isso uma página com a cidade, os interiores, o andar de cima, a ilha e os andares, e um alfinete em cada loja, prédio público, praça e câmara.
 
 * `uo-server --export-atlas <dir>` desenha uma vez e não precisa dos dados do cliente.
 * Com `atlas = "<dir>"` na configuração, o shard desenha ao abrir e refaz o 1º andar a cada ciclo, numa thread própria: nenhum tick espera.

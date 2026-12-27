@@ -282,6 +282,8 @@ fn routines(at: impl Fn((i16, i16)) -> Point3D) -> Vec<Routine> {
         .map(
             |(&(who, names, [eats, sits, sleeps], home), seat)| Routine {
                 who: who.to_string(),
+                home: None,
+                keeps: Activity::Work,
                 called: called(names),
                 shifts: vec![
                     shift(Activity::Eat, eats, seat),
@@ -293,6 +295,8 @@ fn routines(at: impl Fn((i16, i16)) -> Point3D) -> Vec<Routine> {
         .collect();
     routines.push(Routine {
         who: "innkeeper".to_string(),
+        home: None,
+        keeps: Activity::Work,
         called: called(&["estalajadeiro", "estalagem", "taverna", "innkeeper", "inn"]),
         shifts: vec![
             shift(Activity::Errand, (17, 18), (3, 8)),

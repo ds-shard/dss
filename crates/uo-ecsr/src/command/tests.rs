@@ -299,6 +299,7 @@ fn actor_is_the_mobile_that_acts() {
             door: biter,
             open: true,
         },
+        GameCommand::ClearAway { item: biter },
         GameCommand::SetFloorPlan {
             facet: Facet::Trammel,
             plan: crate::FloorPlan::default(),

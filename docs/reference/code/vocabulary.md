@@ -148,6 +148,7 @@ What may change the world, each logged with its outcome. In [`crates/uo-ecsr/src
 | `RaiseBarrier` | Lays pieces of an item type on tiles, and nobody passes over them or sees past them until they break (`CommandKind = 353`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1). |
 | `HangDoors` | The doors of `facet` are `doors` from now on, and no others (`CommandKind = 355`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1). One that hangs already stays as it is, open or shut and however worn; a new one is shut. |
 | `SetDoor` | A door opens or shuts (`CommandKind = 356`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1). |
+| `ClearAway` | An item that lies in the open is gone (`CommandKind = 357`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): the shard put it there and takes it away. |
 | `SetFloorPlan` | `facet` is planned like this from now on, in place of the plan it had (`CommandKind = 354`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1): which chambers it has, and what joins them. |
 | `RaiseStructure` | Raises a building of rooms with its origin at the north-west corner of a tile (`CommandKind = 380`, [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). Yields the building. |
 | `SetWallPortal` | A door or a window of a building is opened, shut, locked or barred (`CommandKind = 381`, [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |

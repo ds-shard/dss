@@ -74,6 +74,8 @@ pub(crate) const WAKE_RANGE: u16 = crate::DEFAULT_AOI_RANGE + 6;
 pub(crate) const SPAWN_PERIOD: u64 = 200;
 /// Ticks between two steps of a walking creature: 400 ms a tile, a player's walking pace.
 pub(crate) const STEP_PERIOD: u64 = 8;
+/// From how far, in tiles, an errand is a long one.
+const LONG_WAY: u16 = 12;
 /// Most paths searched in one tick, so a crowd waking up together cannot stall the loop.
 pub(crate) const MAX_SEARCHES_PER_TICK: usize = 4;
 /// Node budget of one wander path search (about 1 ms on Felucca); a goal further than that
@@ -81,7 +83,7 @@ pub(crate) const MAX_SEARCHES_PER_TICK: usize = 4;
 pub(crate) const WANDER_PATH_NODES: usize = 256;
 /// Node budget of the path of one who goes somewhere on purpose (`routines.rs`), which is a few
 /// times a day: across the plaza and round what stands on it.
-const ERRAND_PATH_NODES: usize = 1_024;
+pub(crate) const ERRAND_PATH_NODES: usize = 2_048;
 /// Node budget of the check that a new creature's tile can be walked to from its home.
 const SPAWN_PATH_NODES: usize = 1_024;
 /// Tiles tried for one of those: most are walked to at once, and a cycle's births must not stall
@@ -234,11 +236,14 @@ impl Wander {
                 until: tick + rest(serial, tick),
             });
             if let Plan::Resting { until } = *plan {
-                if tick < until || searches == MAX_SEARCHES_PER_TICK {
+                if tick < until || searches >= MAX_SEARCHES_PER_TICK {
                     continue;
                 }
-                searches += 1;
                 let kept = self.kept.get(&serial).copied();
+                // A long errand is all the searching of its tick.
+                let far =
+                    kept.is_some_and(|(to, _)| to.chebyshev_distance(snapshot.pos) > LONG_WAY);
+                searches += if far { MAX_SEARCHES_PER_TICK } else { 1 };
                 let around = kept.unwrap_or((creature.home, creature.range));
                 let goal = wander_goal(
                     serial,

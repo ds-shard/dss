@@ -17,11 +17,13 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`armor.rs`](../../../crates/uo-world/src/armor.rs) | Armor ([RFC-0023](../../rfcs/0023-combat-and-death.md) §7): how much of a blow the pieces a mobile wears take away. |
 | [`atlas.rs`](../../../crates/uo-world/src/atlas.rs) | The atlas: the shard's land as pictures and one page that shows them, with every shop, public building, square and chamber on it ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §5). |
 | [`bank.rs`](../../../crates/uo-world/src/bank.rs) | Bank boxes ([RFC-0025](../../rfcs/0025-gold-stacks-weight-bank.md) §3): a container a player wears on the bank layer, which it can reach only while a banker it spoke to is near. |
+| [`bearings.rs`](../../../crates/uo-world/src/bearings.rs) | What the people of the city know of its plan ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): which room somebody stands in, where the nearest bakery is, and whose bedroom a stranger just walked into. |
 | [`bestiary.rs`](../../../crates/uo-world/src/bestiary.rs) | What a player asks the shard about its explorer ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.1, §6.3), by typing a word after a `[`: `[progresso`, `[bestiario`, `[epitafios`, `[boatos` (`hearsay.rs`) and `[labirinto` (`guide.rs`). Only the one who asks sees the question and the answer: a window on a client that draws them (`windows.rs`, `sheets.rs`), system messages on any other, or when there is nothing to show. |
 | [`blacksmithy.rs`](../../../crates/uo-world/src/blacksmithy.rs) | Blacksmithy (basic parity front 15, [RFC-0028](../../rfcs/0028-gathering-and-crafting.md) §5): the smith's tools, the anvil and the forge it must stand by, and what it makes of iron ingots. |
 | [`bodies.rs`](../../../crates/uo-world/src/bodies.rs) | What a body looks and sounds like in a fight ([RFC-0023](../../rfcs/0023-combat-and-death.md) §5): which animation group it uses, which action plays a swing or a blow taken, and its sounds. |
 | [`body_scale.rs`](../../../crates/uo-world/src/body_scale.rs) | How big a body is, who is told, and how far it reaches ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §1). |
 | [`boot.rs`](../../../crates/uo-world/src/boot.rs) | Booting a shard: client data, the database, the world it loads, and the handle that stops it. |
+| [`breaches.rs`](../../../crates/uo-world/src/breaches.rs) | Holes in the walls of the city's buildings ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): a tool brings a wall down tile by tile, and masons put it up again. |
 | [`catalog.rs`](../../../crates/uo-world/src/catalog.rs) | The Labyrinth's catalog of its first two floors ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.3, §7 front 5): essences, creatures, monster parts and artifacts, written in `data/labyrinth/floors_1_2.toml` and embedded when the crate is built. That file owns these numbers; the code only says where the creatures live and when they rise (`crate::floor1`, `crate::floor2`, `crate::rift`). |
 | [`cavern.rs`](../../../crates/uo-world/src/cavern.rs) | Where things stand on the Labyrinth's first floor ([RFC-0045](../../rfcs/0045-labyrinth-floor-size-nests-and-exits.md) §3), read from the plan of the Crystal Cavern: the nests of each species, the great nests its guardian picks one of, where explorers arrive, and the chambers veins lie in. |
 | [`chemistry.rs`](../../../crates/uo-world/src/chemistry.rs) | What chemistry does to the screens ([RFC-0006](../../rfcs/0006-design-pillars.md) B1). |
@@ -186,6 +188,14 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `ODDS` | `10_000` | Rolls are counted out of this many. |
 
+### `bearings.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `LOOK_TICKS` | `20` | Ticks between two looks at who stands where it should not: a second. |
+| `NOTICES` | `10` | How near somebody notices who comes into a private room of theirs, in tiles. |
+| `PATIENCE` | `300` | Ticks a stranger is given to leave before it is told again. |
+
 ### `blacksmithy.rs`
 
 | Number | Value | What it is |
@@ -194,6 +204,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `HAMMER_GRAPHIC` | `0x13E3` | Graphic of the smith's hammer. |
 | `ANVIL_REACH` | `2` | How far, in tiles, the anvil and the forge may be (ModernUO's range of 2). |
 | `NOT_NEAR_CLILOC` | `1_044_267` | Cliloc "You must be near an anvil and a forge to smith items." |
+
+### `breaches.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `MENDED_AFTER` | `24 * 6_000` | Ticks from the first blow until masons have put a wall up again: a day of the world. |
+| `LOOK_TICKS` | `5` | Ticks between two looks at the holes. |
 
 ### `catalog.rs`
 
@@ -265,9 +282,10 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `WAKE_RANGE` | `crate::DEFAULT_AOI_RANGE + 6` | A creature moves only while a player is within this many tiles of it: a few tiles past the view range, so one that walks into view is already moving, and the rest of the world costs no path searches and no op-log rows. |
 | `SPAWN_PERIOD` | `200` | How often the spawner tops the rules up, in ticks (10 s at 20 Hz). It also runs on the first tick after boot. |
 | `STEP_PERIOD` | `8` | Ticks between two steps of a walking creature: 400 ms a tile, a player's walking pace. |
+| `LONG_WAY` | `12` | From how far, in tiles, an errand is a long one. |
 | `MAX_SEARCHES_PER_TICK` | `4` | Most paths searched in one tick, so a crowd waking up together cannot stall the loop. |
 | `WANDER_PATH_NODES` | `256` | Node budget of one wander path search (about 1 ms on Felucca); a goal further than that is given up and the creature rests instead. |
-| `ERRAND_PATH_NODES` | `1_024` | Node budget of the path of one who goes somewhere on purpose (`routines.rs`), which is a few times a day: across the plaza and round what stands on it. |
+| `ERRAND_PATH_NODES` | `2_048` | Node budget of the path of one who goes somewhere on purpose (`routines.rs`), which is a few times a day: across the plaza and round what stands on it. |
 | `SPAWN_PATH_NODES` | `1_024` | Node budget of the check that a new creature's tile can be walked to from its home. |
 | `SPAWN_TRIES` | `6` | Tiles tried for one of those: most are walked to at once, and a cycle's births must not stall the tick. |
 | `TILE_DRAWS` | `16` | Tiles drawn for one a creature can stand on, where it rises and where it wanders to: rock and water fill half of some chambers. |
@@ -952,6 +970,12 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `KEPT` | `32` | How many of the tooltips a client asked for are looked at again. |
+
+### `townsfolk.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `OUTING` | `24` | How far from its door somebody goes for a walk or for the evening, in tiles: what a path is found to. |
 
 ### `trade.rs`
 

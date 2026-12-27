@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::Serialize;
 use tracing::{info, warn};
 use uo_data::atlas::{Cut, Frame, Picture};
-use uo_data::rafdonia::{BuildingKind, BuildingPlan, CORE_SIDE, ISLAND_SIDE, PlaceKind};
+use uo_data::rafdonia::{BuildingKind, BuildingPlan, CORE_SIDE, ISLAND_SIDE, PlaceKind, Stairs};
 use uo_data::{ClientData, RafdoniaTerrain};
 use uo_types::Facet;
 
@@ -109,6 +109,8 @@ struct Page<'a> {
 #[derive(Serialize)]
 struct Planned<'a> {
     name: Option<&'a str>,
+    /// Whose it is.
+    owner: &'a str,
     kind: &'static str,
     district: &'a str,
     /// West, north, east and south, walls included.
@@ -118,6 +120,10 @@ struct Planned<'a> {
     door: (u16, u16),
     #[serde(flatten)]
     plan: &'a BuildingPlan,
+    /// The plan of each storey above the ground that one gets to.
+    above: &'a [BuildingPlan],
+    /// The stairs up from each storey, the ground floor's first.
+    stairs: &'a [Stairs],
 }
 
 /// The plan of every building of the city.
@@ -126,12 +132,15 @@ fn plans(island: &RafdoniaTerrain) -> Vec<Planned<'_>> {
     buildings
         .map(|it| Planned {
             name: it.name.as_deref(),
+            owner: &it.owner.name,
             kind: building_kind(it.kind),
             district: island.district_name(it.district),
             bounds: it.bounds,
             storeys: it.storeys,
             door: it.door,
             plan: &it.plan,
+            above: &it.above,
+            stairs: &it.stairs,
         })
         .collect()
 }
@@ -166,6 +175,12 @@ fn sheets(island: &RafdoniaTerrain) -> Vec<Sheet> {
         title: "Interiores",
         file: "interiores.png",
         cut: Cut::Rooms,
+        ..roofs.clone()
+    };
+    let upstairs = Sheet {
+        title: "Andar de cima",
+        file: "andar-de-cima.png",
+        cut: Cut::Upstairs,
         ..roofs.clone()
     };
     let mut coast = Sheet::new("Ilha", "ilha.png", Facet::Felucca, all, 1);
@@ -206,7 +221,7 @@ fn sheets(island: &RafdoniaTerrain) -> Vec<Sheet> {
         .into_iter()
         .map(|(name, owner, middle)| chamber_pin(&name, owner.as_deref(), middle))
         .collect();
-    vec![roofs, rooms, coast, first, second]
+    vec![roofs, rooms, upstairs, coast, first, second]
 }
 
 fn chamber_pin(name: &str, owner: Option<&str>, (x, y): (u16, u16)) -> Pin {
@@ -249,7 +264,7 @@ fn city_pins(island: &RafdoniaTerrain) -> Vec<Pin> {
         Some(Pin {
             name: it.name.clone()?,
             kind: building_kind(it.kind),
-            who: it.keeper.as_ref().map(|keeper| keeper.name.clone()),
+            who: Some(it.owner.name.clone()),
             area: area(it.district),
             x: it.door.0,
             y: it.door.1,
@@ -402,13 +417,15 @@ mod tests {
         let plans = plans.as_array().ok_or("the plans")?;
         assert_eq!(plans.len(), island.buildings().len());
         let inn = plans.iter().find(|it| it["kind"] == "estalagem");
-        let rooms = inn.ok_or("an inn")?["rooms"]
-            .as_array()
-            .ok_or("its rooms")?;
-        assert!(
-            rooms.iter().any(|room| room["use"] == "bedroom"),
-            "{rooms:?}"
-        );
+        let inn = inn.ok_or("an inn")?;
+        for rooms in [&inn["rooms"], &inn["above"][0]["rooms"]] {
+            let rooms = rooms.as_array().ok_or("its rooms")?;
+            assert!(
+                rooms.iter().any(|room| room["use"] == "bedroom"),
+                "{rooms:?}"
+            );
+        }
+        assert!(inn["stairs"][0]["foot"].is_array(), "{inn}");
         for (map, file) in maps.iter().zip(&files) {
             assert_eq!(
                 map["file"].as_str(),

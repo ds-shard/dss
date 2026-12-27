@@ -264,7 +264,8 @@ fn clamp_throw_dest(
         return Ok(dest);
     };
     let facet = actor_snap.facet;
-    let struck = |x, y| world.barrier_at(facet, x, y);
+    let height = actor_snap.pos.z;
+    let struck = |x, y| world.barrier_at(facet, Point3D::new(x, y, height));
     let max_range = world.max_throw_range(actor);
     if actor_snap.pos.chebyshev_distance(dest) > max_range {
         return Err(CommandRejection::Failed);

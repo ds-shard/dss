@@ -1,0 +1,11 @@
+id = "2026-12-15-R5"
+audit = "2026-12-15"
+title = "Revisão no gate do land"
+action = "Fazer o land.yml exigir uma revisão concluída sem achados P0 ou P1, ou o label review-waived que a RFC-0003 prevê."
+acceptance = "Um PR com land e checks verdes, mas sem revisão nem review-waived, não é mesclado, e o log do land.yml diz por quê; com um dos dois, é."
+repo = "dss"
+area = "agents-ci"
+priority = "P2"
+recommended_by = "claude/auditor"
+expected_start = 2027-01-18
+latest_start = 2027-02-01

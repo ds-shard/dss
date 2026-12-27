@@ -37,6 +37,7 @@ pub(crate) fn tiles(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, 
     const SURFACE: u64 = 0x200;
     const STACKABLE: u64 = 0x800;
     const WEARABLE: u64 = 0x40_0000;
+    const BRIDGE: u64 = 0x400;
     let mut tiledata = Vec::new();
     for id in 0..0x4000_u16 {
         if id % 32 == 0 {
@@ -53,17 +54,25 @@ pub(crate) fn tiles(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, 
         }
         let layer = worn.iter().find(|&&(graphic, _)| graphic == id);
         let floor = uo_data::rafdonia::is_walked_on(id);
+        let step = uo_data::rafdonia::is_step(id);
         let solid = id < 0x1400 && !floor && layer.is_none() && !piles.contains(&id);
         let flags = match layer {
             Some(_) => WEARABLE,
             None if solid => IMPASSABLE,
+            None if step == Some(true) => SURFACE | BRIDGE,
             None if floor => SURFACE,
             None => STACKABLE,
         };
         let mut entry = [0; 41];
         entry[..8].copy_from_slice(&flags.to_le_bytes());
         entry[9] = layer.map_or(0, |(_, layer)| layer.to_wire()); // its quality
-        entry[20] = if solid { 20 } else { 0 }; // its height
+        let height = if step.is_some() { 5 } else { 0 };
+        entry[20] = match solid {
+            // What lies on a counter is not in the way of who walks overhead.
+            true if uo_data::rafdonia::is_on_a_table(id) => 2,
+            true => 20,
+            false => height,
+        };
         tiledata.extend_from_slice(&entry);
     }
     ClientData::from_memory(&tiledata, Vec::new())

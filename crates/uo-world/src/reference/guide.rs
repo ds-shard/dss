@@ -296,9 +296,12 @@ fn bearing(at: Point3D) -> String {
 /// What `activity` is, as the head of its column. `None` for work, which is the rest of the day.
 const fn activity_name(activity: Activity) -> Option<&'static str> {
     match activity {
-        Activity::Work => None,
+        Activity::Work | Activity::Home => None,
         Activity::Eat => Some("Come na estalagem"),
         Activity::Errand => Some("Vai às lojas"),
+        Activity::Cook => Some("Cozinha"),
+        Activity::Read => Some("Lê"),
+        Activity::Stroll => Some("Toma um ar"),
         Activity::Company => Some("Descansa na estalagem"),
         Activity::Sleep => Some("Dorme"),
     }

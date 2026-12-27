@@ -1,9 +1,13 @@
 //! Buildings: what each kind is for, how its rooms are laid out and what stands in them.
 
+use std::sync::Arc;
+
 use serde::Deserialize;
 
 use super::art::{self, Furniture, RoofSet, WallSet};
-use super::canvas::{Area, Canvas, Dice, Ground, OUTDOORS, Side, Tile, moved};
+use super::canvas::{Area, Canvas, Dice, Ground, OUTDOORS, STOREY, Side, Tile, moved};
+use super::drawn::{Storey, Turned};
+use super::upstairs::Flight;
 
 /// What a building of the city is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -217,6 +221,8 @@ pub(super) struct Design {
     pub(super) floor: [u16; 4],
     /// Whether it may have a door at its back.
     pub(super) back_door: bool,
+    /// How it is inside, when somebody drew it.
+    pub(super) drawn: Option<Arc<Turned>>,
 }
 
 /// What a craftsman works at, that the shard has to put there itself.
@@ -241,16 +247,43 @@ pub(super) struct Raised {
     /// Where its sign hangs, and the sign.
     pub(super) sign: Option<(Tile, u16)>,
     pub(super) fixtures: Vec<(Fixture, Tile)>,
+    /// The stairs up from each storey, from the ground.
+    pub(super) stairs: Vec<Flight>,
 }
 
 /// The room one walks into.
-const HALL: u32 = 1;
+pub(super) const HALL: u32 = 1;
 /// The room in the wing; those at the back come after [`HALL`] and before it.
-const WING: u32 = 15;
+pub(super) const WING: u32 = 15;
 
 impl Design {
+    /// The storey `storey` of its drawing, if it was drawn.
+    pub(super) fn storey_drawn(&self, storey: i32) -> Option<&Storey> {
+        self.drawn.as_ref()?.storeys.get(storey as usize)
+    }
+
+    /// The tile a tile of its drawing is.
+    pub(super) const fn drawn_tile(&self, (x, y): Tile) -> Tile {
+        (self.lot.west - 1 + x, self.lot.north - 1 + y)
+    }
+
+    /// Lays the rooms and the doorways it was drawn with on the storey `canvas` is of. Whether it
+    /// was drawn.
+    pub(super) fn copy_drawing(&self, canvas: &mut Canvas, number: u32) -> bool {
+        let Some(storey) = self.storey_drawn(canvas.storey) else {
+            return false;
+        };
+        for &(tile, room) in &storey.rooms {
+            canvas.enclose(self.drawn_tile(tile), Canvas::room_of(number, room));
+        }
+        for &(tile, side) in &storey.doors {
+            canvas.open(self.drawn_tile(tile), side);
+        }
+        true
+    }
+
     /// Tiles along its front, and from its front to its back.
-    fn size(&self) -> (i32, i32) {
+    pub(super) fn size(&self) -> (i32, i32) {
         let (w, h) = (self.lot.width(), self.lot.height());
         if self.front.is_across() {
             (w, h)
@@ -260,7 +293,7 @@ impl Design {
     }
 
     /// The tile `along` its front from the north or the west, and `deep` behind it.
-    fn at(&self, along: i32, deep: i32) -> Tile {
+    pub(super) fn at(&self, along: i32, deep: i32) -> Tile {
         let lot = &self.lot;
         match self.front {
             Side::North => (lot.west + along, lot.north + deep),
@@ -280,7 +313,7 @@ impl Design {
     }
 
     /// The first tile behind its front that no wall stands on.
-    const fn inside(&self) -> i32 {
+    pub(super) const fn inside(&self) -> i32 {
         matches!(self.front, Side::South | Side::East) as i32
     }
 
@@ -320,9 +353,6 @@ fn slope(roof: &RoofSet, wing: Area, east_to_west: bool, (x, y): Tile) -> (i32, 
     (from_low.min(from_high) * art::ROOF_STEP, piece)
 }
 
-/// Z a storey rises by.
-const STOREY: i32 = 20;
-
 impl Raised {
     /// Lays the rooms of `design` on the canvas and opens its doors.
     pub(super) fn lay_out(
@@ -331,6 +361,11 @@ impl Raised {
         number: u32,
         dice: &mut Dice,
     ) -> Self {
+        if design.copy_drawing(canvas, number) {
+            let step = design.drawn.as_ref().map(|it| design.drawn_tile(it.step));
+            let step = step.unwrap_or_else(|| design.lot.middle());
+            return Self::standing(canvas, design, number, step);
+        }
         let (wide, deep) = design.size();
         let of = |room: u32| Canvas::room_of(number, room);
         for tile in design.lot.tiles() {
@@ -377,26 +412,17 @@ impl Raised {
                 canvas.open(beside, design.front);
             }
         }
-        for &room in &rooms[1..] {
-            let hall = of(HALL);
-            if !connect(canvas, &design, of(room), |next| next == hall, dice) {
-                repaint(canvas, &design, of(room), hall);
-            }
-        }
-        if design.wing.is_some() {
-            let own = |next: u32| rooms.iter().any(|&room| next == of(room));
-            if !connect(canvas, &design, of(WING), own, dice) {
-                // No wall to open: the wing is part of the room it touches.
-                let edge = design.wing.into_iter().flat_map(|wing| wing.grown(1).rim());
-                let beside = edge.map(|tile| canvas.room(tile)).find(|&room| own(room));
-                repaint(canvas, &design, of(WING), beside.unwrap_or(of(HALL)));
-            }
-        }
+        join(canvas, &design, number, &rooms, dice);
         if design.back_door {
             let last = rooms.last().map_or(HALL, |&room| room);
             back_door(canvas, &design, of(last), dice);
         }
         let step = moved(entrance, design.front, 1);
+        Self::standing(canvas, design, number, step)
+    }
+
+    /// The building `design` is of, with its door before `step`.
+    fn standing(canvas: &Canvas, design: Design, number: u32, step: Tile) -> Self {
         let mut raised = Self {
             design,
             number,
@@ -404,6 +430,7 @@ impl Raised {
             post: None,
             sign: None,
             fixtures: Vec::new(),
+            stairs: Vec::new(),
         };
         raised.hang_sign(canvas);
         raised
@@ -425,7 +452,7 @@ impl Raised {
     }
 
     /// Whether `tile` is one of its own.
-    fn owns(&self, canvas: &Canvas, tile: Tile) -> bool {
+    pub(super) fn owns(&self, canvas: &Canvas, tile: Tile) -> bool {
         canvas.building(tile) == self.number
     }
 
@@ -443,7 +470,10 @@ impl Raised {
                 canvas.put(tile, 0, dice.pick(&design.floor));
             }
             for storey in 1..design.storeys {
-                canvas.put(tile, storey * STOREY, art::FLOOR_ABOVE);
+                if self.has_floor(storey, tile) {
+                    let floor = dice.pick(&self.floor_above());
+                    canvas.put(tile, storey * STOREY, floor);
+                }
             }
             let Some(roof) = design.roof else {
                 canvas.put(tile, top, art::FLOOR_ABOVE);
@@ -548,7 +578,9 @@ impl Raised {
             for tile in gable_end(wing, ridge) {
                 let (up, _) = slope(roof, wing, ridge, tile);
                 let next = moved(tile, if ridge { Side::East } else { Side::South }, 1);
-                if up == 0 || self.owns(canvas, next) {
+                // Over a door somebody drew under the gable of a low house there is none.
+                let door = self.design.storeys == 1 && canvas.is_opened(tile);
+                if up == 0 || door || self.owns(canvas, next) {
                     continue;
                 }
                 let attic = up >= 3 * art::ROOF_STEP && {
@@ -604,6 +636,32 @@ impl Design {
                     canvas.mark_gable(tile);
                 }
             }
+        }
+    }
+}
+
+/// Opens a doorway from every room of a building at the back to the hall, and from the one of its
+/// wing to any of `rooms`. A room that has no wall to open is part of the one it touches.
+pub(super) fn join(
+    canvas: &mut Canvas,
+    design: &Design,
+    number: u32,
+    rooms: &[u32],
+    dice: &mut Dice,
+) {
+    let of = |room: u32| Canvas::room_of(number, room);
+    let hall = of(HALL);
+    for &room in &rooms[1..] {
+        if !connect(canvas, design, of(room), |next| next == hall, dice) {
+            repaint(canvas, design, of(room), hall);
+        }
+    }
+    if design.wing.is_some() {
+        let own = |next: u32| rooms.iter().any(|&room| next == of(room));
+        if !connect(canvas, design, of(WING), own, dice) {
+            let edge = design.wing.into_iter().flat_map(|wing| wing.grown(1).rim());
+            let beside = edge.map(|tile| canvas.room(tile)).find(|&room| own(room));
+            repaint(canvas, design, of(WING), beside.unwrap_or(hall));
         }
     }
 }
@@ -683,80 +741,62 @@ fn repaint(canvas: &mut Canvas, design: &Design, room: u32, with: u32) {
     }
 }
 
-/// Stands the walls of every building of the canvas, storey by storey.
+/// Stands the walls of every building of the canvas, on its storey.
 pub(super) fn wall_in(canvas: &mut Canvas, buildings: &[Raised]) {
-    let of = |tile: Tile, canvas: &Canvas| {
-        let number = canvas.building(tile);
-        (number > 0).then(|| &buildings[number as usize - 1])
-    };
-    let tallest = buildings.iter().map(|it| it.design.storeys).max();
-    for storey in 0..tallest.unwrap_or(0) {
-        let mut stands = Vec::new();
-        for tile in canvas.area.grown(-1).tiles() {
-            let (x, y) = tile;
-            let around = [tile, (x + 1, y), (x, y + 1), (x + 1, y + 1)];
-            let tall = |tile: Tile| of(tile, canvas).filter(|it| it.design.storeys > storey);
-            let Some(owner) = around.into_iter().find_map(tall) else {
-                continue;
-            };
-            // The rooms upstairs are nobody's to see: one a house.
-            let room = |tile: Tile| match storey {
-                0 => canvas.room(tile),
-                _ => tall(tile).map_or(OUTDOORS, |it| Canvas::room_of(it.number, 0)),
-            };
-            let wall = owner.design.wall;
-            let id = match canvas.walls(tile, room) {
-                _ if storey == 0 && canvas.is_opened(tile) => continue,
-                (true, true) => wall.corner,
-                (south, east) if south || east => {
-                    let next = if south { (x, y + 1) } else { (x + 1, y) };
-                    let outside = room(tile) == OUTDOORS || room(next) == OUTDOORS;
-                    let window = outside && has_window(canvas, tile, south, storey, &room);
-                    match (south, window) {
-                        (true, false) => wall.south,
-                        (true, true) => wall.window_south,
-                        (false, false) => wall.east,
-                        (false, true) => wall.window_east,
-                    }
+    let mut stands = Vec::new();
+    for tile in canvas.area.grown(-1).tiles() {
+        let (x, y) = tile;
+        let around = [tile, (x + 1, y), (x, y + 1), (x + 1, y + 1)];
+        let number = around.into_iter().map(|tile| canvas.building(tile));
+        let Some(number) = number.into_iter().find(|&number| number > 0) else {
+            continue;
+        };
+        let room = |tile: Tile| canvas.room(tile);
+        let wall = buildings[number as usize - 1].design.wall;
+        let id = match canvas.walls(tile, room) {
+            _ if canvas.is_opened(tile) => continue,
+            (true, true) => wall.corner,
+            (south, east) if south || east => {
+                let next = if south { (x, y + 1) } else { (x + 1, y) };
+                let outside = room(tile) == OUTDOORS || room(next) == OUTDOORS;
+                let window = outside && has_window(canvas, tile, south);
+                match (south, window) {
+                    (true, false) => wall.south,
+                    (true, true) => wall.window_south,
+                    (false, false) => wall.east,
+                    (false, true) => wall.window_east,
                 }
-                _ if room(tile) != room((x + 1, y + 1)) => wall.post,
-                _ => continue,
-            };
-            stands.push((tile, id));
-        }
-        for (tile, id) in stands {
-            canvas.put(tile, storey * STOREY, id);
-            if storey == 0 {
-                canvas.make_solid(tile);
             }
-        }
+            _ if room(tile) != room((x + 1, y + 1)) => wall.post,
+            _ => continue,
+        };
+        stands.push((tile, id));
+    }
+    for (tile, id) in stands {
+        canvas.put(tile, 0, id);
+        canvas.make_solid(tile);
     }
 }
 
 /// Whether the wall on `tile` has a window: every third one along a straight run, clear of the
 /// doors and the corners.
-pub(super) fn has_window(
-    canvas: &Canvas,
-    (x, y): Tile,
-    south: bool,
-    storey: i32,
-    room: &impl Fn(Tile) -> u32,
-) -> bool {
+pub(super) fn has_window(canvas: &Canvas, (x, y): Tile, south: bool) -> bool {
     let (along, beside) = if south {
         (x, [(x - 1, y), (x + 1, y)])
     } else {
         (y, [(x, y - 1), (x, y + 1)])
     };
+    let room = |tile: Tile| canvas.room(tile);
     let here = canvas.walls((x, y), room);
     along.rem_euclid(3) == 1
-        && beside.iter().all(|&tile| {
-            canvas.walls(tile, room) == here && (storey > 0 || !canvas.is_opened(tile))
-        })
+        && beside
+            .iter()
+            .all(|&tile| canvas.walls(tile, room) == here && !canvas.is_opened(tile))
 }
 
 /// Which side of the counter something goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Where {
+pub(super) enum Where {
     Anywhere,
     /// With whoever serves.
     Behind,
@@ -770,6 +810,11 @@ impl Raised {
     /// Puts in the counter, whoever serves and the furniture.
     pub(super) fn furnish(&mut self, canvas: &mut Canvas, dice: &mut Dice) {
         use BuildingKind as Kind;
+        if self.copy_furniture(canvas) {
+            let post = self.design.storey_drawn(0).and_then(|it| it.post);
+            self.post = post.map(|tile| self.design.drawn_tile(tile));
+            return;
+        }
         let (wide, deep) = self.design.size();
         let inside = self.design.inside();
         let kind = self.design.kind;
@@ -1102,6 +1147,19 @@ impl Raised {
         }
     }
 
+    /// Puts in what the storey `canvas` is of was drawn with. Whether it was drawn.
+    pub(super) fn copy_furniture(&self, canvas: &mut Canvas) -> bool {
+        let Some(storey) = self.design.storey_drawn(canvas.storey) else {
+            return false;
+        };
+        for &(tile, z, id) in &storey.things {
+            let tile = self.design.drawn_tile(tile);
+            canvas.put(tile, z, id);
+            canvas.make_solid(tile);
+        }
+        true
+    }
+
     /// Lays the pool of the baths, before its floor goes down.
     pub(super) fn dig_pool(&self, canvas: &mut Canvas) {
         if self.design.kind != BuildingKind::Baths {
@@ -1116,20 +1174,28 @@ impl Raised {
         }
     }
 
-    /// Whether every tile of the building one could stand on can be walked to from its door,
-    /// with `also` taken.
-    fn is_all_reached(&self, canvas: &Canvas, also: &[Tile]) -> bool {
+    /// Whether every tile of the storey `canvas` is of, in this building, that one could stand on
+    /// can be walked to from where one gets to it, with `also` taken: from the door, or from the
+    /// head of the stairs.
+    pub(super) fn is_all_reached(&self, canvas: &Canvas, also: &[Tile]) -> bool {
+        let back = self.design.back();
+        let door = [moved(self.step, back, 1), moved(self.step, back, 2)];
+        let below = usize::try_from(canvas.storey - 1).ok();
+        match below.and_then(|below| self.stairs.get(below)) {
+            Some(stairs) => self.is_reached_from(&[stairs.head()], canvas, also),
+            None => self.is_reached_from(&door, canvas, also),
+        }
+    }
+
+    /// [`Self::is_all_reached`], for whoever gets to the storey at `from`.
+    pub(super) fn is_reached_from(&self, from: &[Tile], canvas: &Canvas, also: &[Tile]) -> bool {
         let within = self.design.all().grown(1);
         let stands = |tile: Tile| canvas.is_walkable(tile) && !also.contains(&tile);
         let inside = |tile: Tile| {
             stands(tile)
                 && (self.owns(canvas, tile) || (canvas.is_opened(tile) && canvas.is_kept(tile)))
         };
-        let from = [
-            moved(self.step, self.design.back(), 1),
-            moved(self.step, self.design.back(), 2),
-        ];
-        let reached = canvas.reach(&from, within, inside);
+        let reached = canvas.reach(from, within, inside);
         within
             .tiles()
             .zip(reached)
@@ -1154,7 +1220,7 @@ impl Raised {
 
     /// Stands furniture against the north and the west walls of `room`, each as many times as it
     /// says while there is somewhere to put it.
-    fn fill(
+    pub(super) fn fill(
         &self,
         canvas: &mut Canvas,
         dice: &mut Dice,
@@ -1275,7 +1341,7 @@ impl Raised {
     }
 
     /// Small tables with stools on two sides.
-    fn set_tables(&self, canvas: &mut Canvas, dice: &mut Dice, count: i32) {
+    pub(super) fn set_tables(&self, canvas: &mut Canvas, dice: &mut Dice, count: i32) {
         let hall = Canvas::room_of(self.number, HALL);
         let mut spots: Vec<Tile> = self.design.lot.tiles().collect();
         dice.shuffle(&mut spots);
@@ -1304,7 +1370,7 @@ impl Raised {
     }
 
     /// A long table down the middle of the hall, with a bench on each side.
-    fn set_long_table(&self, canvas: &mut Canvas, wide: i32, deep: i32) {
+    pub(super) fn set_long_table(&self, canvas: &mut Canvas, wide: i32, deep: i32) {
         let hall = Canvas::room_of(self.number, HALL);
         let bench = pew(self.design.front);
         for along in 3..wide / 2 - 2 {
@@ -1319,7 +1385,7 @@ impl Raised {
 
     /// Rows of `id` across the hall from `first` to `last`, `every` so many tiles, with an aisle
     /// down the middle and one along each wall.
-    fn set_rows(&self, canvas: &mut Canvas, first: i32, last: i32, every: i32, id: u16) {
+    pub(super) fn set_rows(&self, canvas: &mut Canvas, first: i32, last: i32, every: i32, id: u16) {
         let hall = Canvas::room_of(self.number, HALL);
         let (wide, _) = self.design.size();
         let middle = wide / 2;
@@ -1396,7 +1462,7 @@ const fn pew(front: Side) -> u16 {
 }
 
 /// A bookcase one walks round, its back to the north or to the west.
-const fn case(front: Side) -> u16 {
+pub(super) const fn case(front: Side) -> u16 {
     if front.is_across() { 0x0A97 } else { 0x0A99 }
 }
 

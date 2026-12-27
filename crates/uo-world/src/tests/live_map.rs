@@ -432,3 +432,23 @@ async fn hashes_nobody_asked_for_are_ignored() -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Land that changes under a player's eyes changes on its screen, one block and no more; what
+/// changes where nobody was yet is asked about in time.
+#[tokio::test]
+async fn a_change_reaches_whoever_is_there() -> Result<(), String> {
+    let mut shard = Shard::new(true).await?;
+    shard.settle().await?;
+    let facet = Facet::Felucca;
+    for (x, y, sent) in [(HOME.x + 3, HOME.y, 1), (HOME.x + 200, HOME.y, 0)] {
+        let wall = shard.terrain.add_static(facet, x, y, 0x001C, 0, 0);
+        wall.map_err(|e| e.to_string())?;
+        shard.state.live_land.change(facet, BlockPos::of_tile(x, y));
+        assert_eq!(shard.settle().await?, sent, "{x}");
+    }
+    let there = Point3D::new(HOME.x + 200, HOME.y, 0);
+    shard.go(facet, there).await?;
+    shard.settle().await?;
+    assert_eq!(shard.wrong_around(facet, there)?, Vec::new());
+    Ok(())
+}

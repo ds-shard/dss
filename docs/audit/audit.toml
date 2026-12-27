@@ -7,6 +7,11 @@ max_parallel = 3         # recommendations in progress at once; the swarm keeps 
 retry_hours = 12         # `tick` asks a team for the same work again only after this long
 
 [[audits]]
+id = "2026-12-15"
+object = "auditoria interna, três linhas de defesa"
+imported = true          # R1, R3 and R4 were done before this register; R8 is the register itself (RFC-0054)
+
+[[audits]]
 id = "2026-12-25"
 object = "auditoria operacional do MVP"
 imported = false         # its report is not in this repository; R21 was done by RFC-0052

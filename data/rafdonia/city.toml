@@ -7,7 +7,8 @@
 # and bridges aside. `character` names an entry of [characters], `public` and `trades` entries of
 # [buildings]. The thirteen districts are in the order of their numbers.
 
-# Who keeps the shops and the public buildings, drawn in the order the seed gives.
+# Whose the shops, the public buildings and the homes are, a name and a family each, in the order
+# the seed gives.
 women = [
     "Adélia", "Amparo", "Aurora", "Belmira", "Cândida", "Celeste", "Clemência", "Dalva",
     "Deolinda", "Efigênia", "Elvira", "Eufrásia", "Felícia", "Florinda", "Graciosa", "Honorina",
@@ -22,6 +23,16 @@ men = [
     "Nazário", "Olegário", "Onofre", "Pascoal", "Plácido", "Romualdo", "Severino", "Tertuliano",
     "Ubaldo", "Valdevino", "Vicente", "Zeferino",
 ]
+families = [
+    "Alencar", "Amorim", "Arcoverde", "Bandeira", "Barreto", "Bezerra", "Borba", "Brandão",
+    "Cabral", "Caldas", "Camboim", "Carneiro", "Cavalcanti", "Coutinho", "Dantas", "Falcão",
+    "Feitosa", "Ferraz", "Florêncio", "Galvão", "Gondim", "Guerra", "Jordão", "Lacerda",
+    "Leitão", "Lins", "Lucena", "Maranhão", "Mariz", "Novaes", "Pessoa", "Pontual", "Queiroga",
+    "Rabelo", "Rego", "Sampaio", "Siqueira", "Tavares", "Uchoa", "Vanderlei", "Vidal", "Xavier",
+    "Zarzar",
+]
+# Homes, per mille, whose people are to be met there. Each is one more mobile in the world.
+residents = 250
 
 # ---------------------------------------------------------------------------
 # Districts
@@ -324,3 +335,73 @@ names = ["Linha e Agulha", "Tesoura de Prata", "Panos de Kardon", "O Bom Corte",
 [buildings.carpenter]
 title = "Marcenaria"
 names = ["Serra e Formão", "Marcenaria do Porto", "O Bom Encaixe", "Tábua Corrida", "Marcenaria do Arrabalde"]
+
+# ---------------------------------------------------------------------------
+# Buildings drawn by hand, a letter a tile
+#
+# A home or a shop of its own, in the `district` of that number, on a block near the square. The
+# door to the street is at the bottom of the drawing; the city turns the drawing to the street it
+# gets. `walls` and `roof` are names as in [characters], and the district's when left out. The
+# storeys come from the ground up, all as big, from 7 to 25 letters each way. A drawing that makes
+# no sense is refused with what is wrong and where, so try it with `cargo test -p uo-data city`.
+#
+#   #  a wall: one stands wherever two rooms meet, and round the building
+#   +  a doorway. Between two rooms it has a door unless both are a hall, a shop or a kitchen
+#   1  floor, and the number of the room: once in each at least, and 1 is the one off the street
+#   .  floor
+#   >  the four steps of the stairs, by the way they go up: ^ > v <
+#   :  no floor, over the last three steps of the stairs from below
+#   @  where whoever serves stands, in a shop
+#
+#   a armoire     d drawers     k bookcase    p plant         s shelf    x crate
+#   b bed         f fireplace   l loom        q stool         t table    y spinning wheel
+#   B wide bed    g barrel      m dress form  r counter       u vase     z sack
+#   c candelabra  n bench       o oven        w writing table
+#
+# What takes more than one tile (B, b, f, l, o) is drawn where it begins and needs floor beside it.
+# `rooms` says what each number is: hall, shop, bedroom, kitchen, study, store, workroom or
+# changing_room.
+# ---------------------------------------------------------------------------
+
+[[drawn]]
+name = "Sobrado da Aurora"
+kind = "house"
+district = 4
+walls = "plaster"
+roof = "tile"
+
+[[drawn.storeys]]
+rooms = { 1 = "hall", 2 = "study", 3 = "kitchen" }
+plan = """
+###############
+#k.k.k#o..s.gx#
+#.....#.......#
+#..2..#...3...#
+#w....#....t..#
+#c....#....q..#
+###+######+####
+#f...........n#
+#......q......#
+#..1...t......#
+#......q.....p#
+#n...>>>>....u#
+##+############
+"""
+
+[[drawn.storeys]]
+rooms = { 1 = "hall", 2 = "bedroom", 3 = "bedroom" }
+plan = """
+###############
+#B...a#b..b..d#
+#.....#.......#
+#..2..#...3...#
+#d....#......c#
+#u....#......a#
+###+######+####
+#k...........y#
+#.............#
+#..1.......t.l#
+#.........q...#
+#n....:::.....#
+###############
+"""

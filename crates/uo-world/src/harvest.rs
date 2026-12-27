@@ -479,6 +479,7 @@ pub(crate) fn any_builtin_type(item_type: &str) -> Option<ItemType> {
         .or_else(|| crate::fragment::builtin_type(item_type))
         .or_else(|| crate::rift::builtin_type(item_type))
         .or_else(|| crate::lodes::builtin_type(item_type))
+        .or_else(|| crate::breaches::builtin_type(item_type))
         .or_else(|| crate::catalog::builtin_type(item_type))
 }
 
@@ -502,6 +503,7 @@ impl ShardState {
         }
         if let Some((t, props)) = crate::metal_tiers::material_builtin_type(item_type)
             .or_else(|| crate::rubble::builtin_type(item_type))
+            .or_else(|| crate::breaches::builtin_wall(item_type))
         {
             return self
                 .apply_command(GameCommand::DefineMaterialPrefab {
@@ -653,7 +655,7 @@ impl ShardState {
 
     /// The player picked where to gather with `tool`: the tile must give `resource`, or be a
     /// laid vein's, lie within reach and hold enough; or it is a piece of a barrier within reach,
-    /// which any of the tools breaks. Then the swing starts and the work is timed.
+    /// which any of the tools breaks, as it does a wall of the city. Then the swing starts and the work is timed.
     pub(crate) async fn harvest_target(
         &mut self,
         session: SessionId,
@@ -671,6 +673,7 @@ impl ShardState {
         let Ok(me) = self.world.mobile_snapshot(own) else {
             return;
         };
+        let mut wall = None;
         let (spot, struck) = match picked {
             Picked::Ground { pos, graphic } => {
                 let tile = self.picked_tile(me.facet, pos, graphic);
@@ -679,7 +682,10 @@ impl ShardState {
                         && crate::veins::island_rock(&self.config, me.facet, tile)
                 };
                 let given = tile.is_some_and(|tile| gives(resource, tile) || island_rock(tile));
-                (given.then_some(pos), None)
+                if !given {
+                    wall = self.wall_of_the_city(me.facet, pos, graphic);
+                }
+                (given.then_some(pos).or(wall), None)
             }
             Picked::Object(item) => {
                 let barrier = self.barrier(item).filter(|&(facet, _)| facet == me.facet);
@@ -695,7 +701,7 @@ impl ShardState {
             self.tell(session, "Isso está longe demais.").await;
             return;
         }
-        let gathers = !struck.is_some_and(|item| self.world.is_barrier(item));
+        let gathers = wall.is_none() && !struck.is_some_and(|item| self.world.is_barrier(item));
         if gathers && self.units_left(resource, me.facet, pos, struck) < def.per_harvest {
             self.tell(session, def.none_here).await;
             return;
@@ -704,6 +710,13 @@ impl ShardState {
             self.tell(session, def.busy).await;
             return;
         }
+        let struck = match wall {
+            Some(floor) => match self.loosen_wall(own, floor).await {
+                Some(piece) => Some(piece),
+                None => return,
+            },
+            None => struck,
+        };
         let done_at = self.harvesting.begin(
             own,
             Work {

@@ -229,11 +229,13 @@ impl ShardState {
         self.run_parties().await;
         self.run_items().await;
         self.run_doors().await;
+        self.run_breaches().await;
         self.run_tester_box().await;
         self.metrics.lap("items", &mut lap);
         self.run_fading_essences().await;
         self.metrics.lap("essences", &mut lap);
         self.run_routines().await;
+        self.run_intrusions().await;
         self.run_creatures().await;
         self.metrics.lap("creatures", &mut lap);
         self.run_law().await;
@@ -371,6 +373,7 @@ pub(crate) async fn run_shard_loop(
     state.log_out_characters();
     state.give_rule_keys();
     state.hang_doors();
+    state.know_breaches();
     state.seed_characters(seeds);
     let mut deadline = Instant::now() + tick_interval;
 
