@@ -10,6 +10,7 @@ Mechanical governance ratchets and local-CI parity runner for `dss`.
 
 | File | What it is |
 | --- | --- |
+| [`bim.rs`](../../../xtask/src/bim.rs) | The guards of building blueprints (RFC-0065 §6): the eight of `dss-bim-compiler`, over every blueprint of `blueprints/`. |
 | [`code_docs.rs`](../../../xtask/src/code_docs.rs) | `docs/reference/code/`: the code described by itself, written by `cargo xtask docs`, and `code-reference-guard`, which fails when a page no longer says what the code says ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md)). |
 | [`fuzz.rs`](../../../xtask/src/fuzz.rs) | `cargo xtask fuzz` — runs the libFuzzer targets in `fuzz/` (issue #153). |
 | [`main.rs`](../../../xtask/src/main.rs) | Mechanical governance ratchets and local-CI parity runner for `dss`. |

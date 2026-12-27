@@ -1,0 +1,13 @@
+# What the client can draw of a building (RFC-0065 §6, `bim::projection_parity`).
+#
+# The server sends an assembly by its number, never by its name, so a number here is never reused
+# or changed. dss-client has no table of its own yet: it is to be made from this file.
+schema_version = 1
+
+# How walls may meet at a corner: straight on, in an L, in a T, in an X.
+junctions = ["I", "L", "T", "X"]
+
+[assemblies]
+ext_stone_wall = 1
+int_timber_partition = 2
+timber_roof = 3

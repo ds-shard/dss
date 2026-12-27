@@ -1,0 +1,22 @@
+# The leaves (doors, shutters) that blueprints with this `base_material_profile` may hang
+# (RFC-0065 §3). What a leaf lets through is what counts while it is shut.
+schema_version = 1
+id = "medieval_stone_timber"
+
+[leaves.oak_heavy]
+opacity = 1.0
+sound_attenuation_db = 26
+thermal_r = 0.4
+gas_leak = 0.02
+
+[leaves.pine_light]
+opacity = 1.0
+sound_attenuation_db = 14
+thermal_r = 0.2
+gas_leak = 0.05
+
+[leaves.shutter_wood]
+opacity = 0.9
+sound_attenuation_db = 10
+thermal_r = 0.1
+gas_leak = 0.15
