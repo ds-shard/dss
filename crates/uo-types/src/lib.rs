@@ -1,6 +1,17 @@
 //! Zero-dependency Ultima Online domain primitives and single-owner packet length table.
 
+pub mod body_size;
+pub mod capabilities;
 pub mod packet_table;
+pub mod skill_ids;
+pub mod tile_rect;
+
+pub use body_size::{
+    BODY_SCALE_DEFAULT, BODY_SCALE_GIANT_THRESHOLD, BODY_SCALE_MAX, BODY_SCALE_MIN,
+    BODY_SCALE_TINY_THRESHOLD, SizeCategory,
+};
+pub use capabilities::Capabilities;
+pub use tile_rect::TileRect;
 
 use std::fmt;
 use std::str::FromStr;
@@ -25,6 +36,10 @@ impl Serial {
     pub const ITEM_MIN: u32 = 0x4000_0000;
     /// Last legal item serial.
     pub const ITEM_MAX: u32 = 0x7FFF_FFFF;
+    /// First legal social/collective/crisis entity serial (non-wire).
+    pub const SOCIAL_MIN: u32 = 0x8000_0000;
+    /// Last legal social/collective/crisis entity serial (leaving `0xFFFF_FFFF` as `MINUS_ONE`).
+    pub const SOCIAL_MAX: u32 = 0xFFFF_FFFE;
 
     /// Creates a new `Serial` from a raw `u32`.
     #[must_use]
@@ -50,10 +65,24 @@ impl Serial {
         self.0 >= Self::ITEM_MIN && self.0 <= Self::ITEM_MAX
     }
 
-    /// Returns `true` if this serial refers to a mobile or item.
+    /// Returns `true` if this serial lies in the non-wire social/collective/crisis entity range
+    /// (`0x8000_0000..=0xFFFF_FFFE`).
+    #[must_use]
+    pub const fn is_social(self) -> bool {
+        self.0 >= Self::SOCIAL_MIN && self.0 <= Self::SOCIAL_MAX
+    }
+
+    /// Returns `true` if this serial refers to a UO wire mobile or item.
     #[must_use]
     pub const fn is_valid(self) -> bool {
         self.is_mobile() || self.is_item()
+    }
+
+    /// Returns `true` if this serial refers to any persistent world entity (mobile, item, or
+    /// social entity).
+    #[must_use]
+    pub const fn is_world_entity(self) -> bool {
+        self.is_mobile() || self.is_item() || self.is_social()
     }
 }
 
@@ -87,6 +116,52 @@ impl Point3D {
         let dx = self.x.abs_diff(other.x);
         let dy = self.y.abs_diff(other.y);
         if dx > dy { dx } else { dy }
+    }
+
+    /// The tiles of the straight line from here to `other` (integer Bresenham), both ends
+    /// included.
+    #[must_use]
+    pub fn line_to(self, other: Self) -> Vec<(u16, u16)> {
+        let (mut x, mut y) = (i32::from(self.x), i32::from(self.y));
+        let (tx, ty) = (i32::from(other.x), i32::from(other.y));
+        let dx = (tx - x).abs();
+        let dy = -(ty - y).abs();
+        let sx = if x < tx { 1 } else { -1 };
+        let sy = if y < ty { 1 } else { -1 };
+        let mut err = dx + dy;
+        let mut out = Vec::new();
+        loop {
+            // Between two tiles, so within their range.
+            out.push((x as u16, y as u16));
+            if x == tx && y == ty {
+                break;
+            }
+            let e2 = err * 2;
+            if e2 >= dy {
+                err += dy;
+                x += sx;
+            }
+            if e2 <= dx {
+                err += dx;
+                y += sy;
+            }
+        }
+        out
+    }
+
+    /// Every tile a body touches on its straight way from here to `other`: the line's, without
+    /// the first, and both corners wherever it goes diagonally.
+    #[must_use]
+    pub fn way_to(self, other: Self) -> Vec<(u16, u16)> {
+        let mut out = Vec::new();
+        for step in self.line_to(other).windows(2) {
+            let (here, next) = (step[0], step[1]);
+            if here.0 != next.0 && here.1 != next.1 {
+                out.extend([(here.0, next.1), (next.0, here.1)]);
+            }
+            out.push(next);
+        }
+        out
     }
 
     /// Applies one tile step in `dir`, saturating at facet bounds.
@@ -129,6 +204,17 @@ pub enum Direction {
 }
 
 impl Direction {
+    /// Every direction, in wire order: `ALL[d as usize]` is `d`.
+    pub const ALL: [Self; 8] = [
+        Self::North,
+        Self::Right,
+        Self::East,
+        Self::Down,
+        Self::South,
+        Self::Left,
+        Self::West,
+        Self::Up,
+    ];
     /// Bitmask selecting the 3-bit cardinal/ordinal facing.
     pub const FACING_MASK: u8 = 0x07;
     /// Bitflag indicating running movement on the wire (`0x80`).
@@ -695,8 +781,223 @@ pub enum Layer {
     OuterLegs = 0x17,
     /// Mount (`0x19`).
     Mount = 0x19,
+    /// A vendor's container of the wares it sells (`0x1A`, ClassicUO `ShopBuyRestock`).
+    ShopBuy = 0x1A,
+    /// A vendor's container of wares players sold it (`0x1B`, ClassicUO `ShopBuy`).
+    ShopResale = 0x1B,
+    /// A vendor's container of what it buys (`0x1C`).
+    ShopSell = 0x1C,
     /// Bank box container (`0x1D`).
     Bank = 0x1D,
+}
+
+impl Layer {
+    /// Every layer, in wire order.
+    pub const ALL: [Self; 27] = [
+        Self::OneHanded,
+        Self::TwoHanded,
+        Self::Shoes,
+        Self::Pants,
+        Self::Shirt,
+        Self::Helm,
+        Self::Gloves,
+        Self::Ring,
+        Self::Talisman,
+        Self::Neck,
+        Self::Hair,
+        Self::Waist,
+        Self::InnerTorso,
+        Self::Bracelet,
+        Self::FacialHair,
+        Self::MiddleTorso,
+        Self::Earrings,
+        Self::Arms,
+        Self::Cloak,
+        Self::Backpack,
+        Self::OuterTorso,
+        Self::OuterLegs,
+        Self::Mount,
+        Self::ShopBuy,
+        Self::ShopResale,
+        Self::ShopSell,
+        Self::Bank,
+    ];
+
+    /// The layer byte on the wire.
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        self as u8
+    }
+
+    /// The layer for a wire byte, or `None` for a byte this enum does not name.
+    #[must_use]
+    pub fn from_wire(raw: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|layer| layer.to_wire() == raw)
+    }
+}
+
+/// Number of legacy skills exposed over the classic `0x3A` wire packet: `0` (Alchemy) to `57`
+/// (Throwing), the skill list of clients from Stygian Abyss on. Internal skill storage is a
+/// sparse `u16` map governed by `data/skills.toml` (RFC-0046).
+pub const SKILL_COUNT: usize = 58;
+
+/// Highest base value a skill reaches without a power scroll, in tenths (`100.0`).
+pub const SKILL_CAP: u16 = 1000;
+
+/// Provisional mastery floor (in tenths, `70.0`) above which unused skills gently decay (RFC-0046).
+pub const SKILL_DECAY_FLOOR: u16 = 700;
+
+/// The skills' names by zero-based id, as the client's skill window shows them.
+pub const SKILL_NAMES: [&str; SKILL_COUNT] = [
+    "Alchemy",
+    "Anatomy",
+    "Animal Lore",
+    "Item Identification",
+    "Arms Lore",
+    "Parrying",
+    "Begging",
+    "Blacksmithy",
+    "Bowcraft/Fletching",
+    "Peacemaking",
+    "Camping",
+    "Carpentry",
+    "Cartography",
+    "Cooking",
+    "Detecting Hidden",
+    "Discordance",
+    "Evaluating Intelligence",
+    "Healing",
+    "Fishing",
+    "Forensic Evaluation",
+    "Herding",
+    "Hiding",
+    "Provocation",
+    "Inscription",
+    "Lockpicking",
+    "Magery",
+    "Resisting Spells",
+    "Tactics",
+    "Snooping",
+    "Musicianship",
+    "Poisoning",
+    "Archery",
+    "Spirit Speak",
+    "Stealing",
+    "Tailoring",
+    "Animal Taming",
+    "Taste Identification",
+    "Tinkering",
+    "Tracking",
+    "Veterinary",
+    "Swordsmanship",
+    "Mace Fighting",
+    "Fencing",
+    "Wrestling",
+    "Lumberjacking",
+    "Mining",
+    "Meditation",
+    "Stealth",
+    "Remove Trap",
+    "Necromancy",
+    "Focus",
+    "Chivalry",
+    "Bushido",
+    "Ninjitsu",
+    "Spellweaving",
+    "Mysticism",
+    "Imbuing",
+    "Throwing",
+];
+
+/// The zero-based id of the skill called `name`, ignoring case and taking `_` for a space
+/// (`"wrestling"`, `"Animal_Lore"`, `"resisting spells"`); `"bowcraft"` and `"fletching"`
+/// both name Bowcraft/Fletching.
+#[must_use]
+pub fn skill_id(name: &str) -> Option<u8> {
+    let wanted = name.trim().replace('_', " ");
+    SKILL_NAMES
+        .iter()
+        .position(|skill| {
+            skill.eq_ignore_ascii_case(&wanted)
+                || skill
+                    .split('/')
+                    .any(|part| part.eq_ignore_ascii_case(&wanted))
+        })
+        .and_then(|id| u8::try_from(id).ok())
+}
+
+/// Legacy RFC-0015 sum cap of a character's base skills, in tenths (`700.0`).
+/// Abolished for new gains by RFC-0046; retained for legacy compatibility and tests.
+pub const SKILL_TOTAL_CAP: u32 = 7000;
+
+/// Which way a skill may move, as the client's skill window sets it (the arrow beside each
+/// skill).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum SkillLock {
+    /// The skill may rise (`0x00`).
+    #[default]
+    Up = 0x00,
+    /// The skill may fall, to make room for others under the total cap (`0x01`).
+    Down = 0x01,
+    /// The skill stays where it is (`0x02`).
+    Locked = 0x02,
+}
+
+impl SkillLock {
+    /// Every lock, in wire order.
+    pub const ALL: [Self; 3] = [Self::Up, Self::Down, Self::Locked];
+
+    /// The lock byte on the wire.
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        self as u8
+    }
+
+    /// The lock for a wire byte, or `None` for a byte no client sends.
+    #[must_use]
+    pub fn from_wire(raw: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|lock| lock.to_wire() == raw)
+    }
+}
+
+/// Highest sum of a character's three stats (`225`, the classic cap). A stat stops rising once
+/// the sum reaches it, unless another stat set to fall makes room (RFC-0015 phase 2).
+pub const STAT_CAP: u16 = 225;
+
+/// Highest value one stat reaches by use (`100`, before Lord Blackthorn's Revenge).
+pub const STAT_MAX: u16 = 100;
+
+/// A stat never falls to or below this value to make room for another.
+pub const STAT_FLOOR: u16 = 10;
+
+/// One of a character's three stats, numbered as the client's status gump numbers them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum Stat {
+    /// Strength (`0x00`).
+    Str = 0x00,
+    /// Dexterity (`0x01`).
+    Dex = 0x01,
+    /// Intelligence (`0x02`).
+    Int = 0x02,
+}
+
+impl Stat {
+    /// Every stat, in wire order.
+    pub const ALL: [Self; 3] = [Self::Str, Self::Dex, Self::Int];
+
+    /// The stat byte on the wire.
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        self as u8
+    }
+
+    /// The stat for a wire byte, or `None` for a byte that names none.
+    #[must_use]
+    pub fn from_wire(raw: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|stat| stat.to_wire() == raw)
+    }
 }
 
 /// Strongly-typed UO movement sequence byte enforcing UO's infamous `255 -> 1` wrap quirk.
@@ -739,6 +1040,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_way_touches_both_corners_of_a_diagonal() {
+        let at = |x, y| Point3D::new(x, y, 0);
+        assert_eq!(at(5, 5).line_to(at(7, 5)), [(5, 5), (6, 5), (7, 5)]);
+        assert_eq!(at(5, 5).line_to(at(5, 5)), [(5, 5)]);
+        assert_eq!(at(5, 5).way_to(at(5, 3)), [(5, 4), (5, 3)]);
+        assert_eq!(at(5, 5).way_to(at(4, 6)), [(5, 6), (4, 5), (4, 6)]);
+        assert_eq!(at(0, 0).way_to(at(0, 0)), []);
+        let there = at(3, 9).line_to(at(6, 7));
+        assert_eq!((there[0], there[there.len() - 1]), ((3, 9), (6, 7)));
+        assert_eq!(there.len(), 4, "one tile a step");
+    }
+
+    #[test]
+    fn skills_are_found_by_name() {
+        assert_eq!(skill_id("Alchemy"), Some(0));
+        assert_eq!(skill_id("wrestling"), Some(43));
+        assert_eq!(skill_id("TACTICS"), Some(27));
+        assert_eq!(skill_id("resisting_spells"), Some(26));
+        assert_eq!(skill_id("Animal Lore"), Some(2));
+        assert_eq!(skill_id("fletching"), Some(8));
+        assert_eq!(skill_id("meditation"), Some(46));
+        assert_eq!(skill_id("Throwing"), Some(57));
+        assert_eq!(skill_id("juggling"), None);
+    }
+
+    #[test]
     fn serial_ranges_match_uo_spec() {
         assert!(!Serial::ZERO.is_valid());
         assert!(Serial::new(0x0000_0001).is_mobile());
@@ -746,7 +1073,31 @@ mod tests {
         assert!(!Serial::new(0x4000_0000).is_mobile());
         assert!(Serial::new(0x4000_0000).is_item());
         assert!(Serial::new(0x7FFF_FFFF).is_item());
+        assert!(!Serial::new(0x8000_0000).is_valid());
+        assert!(Serial::new(0x8000_0000).is_social());
+        assert!(Serial::new(0xFFFF_FFFE).is_social());
+        assert!(Serial::new(0x8000_0000).is_world_entity());
+        assert!(!Serial::MINUS_ONE.is_social());
         assert!(!Serial::MINUS_ONE.is_valid());
+        assert!(!Serial::MINUS_ONE.is_world_entity());
+    }
+
+    #[test]
+    fn layer_wire_roundtrip() {
+        for layer in Layer::ALL {
+            assert_eq!(Layer::from_wire(layer.to_wire()), Some(layer));
+        }
+        assert_eq!(Layer::from_wire(0x0F), None);
+        assert_eq!(Layer::from_wire(0x00), None);
+    }
+
+    #[test]
+    fn skill_lock_wire_roundtrip() {
+        for lock in SkillLock::ALL {
+            assert_eq!(SkillLock::from_wire(lock.to_wire()), Some(lock));
+        }
+        assert_eq!(SkillLock::from_wire(0x03), None);
+        assert_eq!(SkillLock::default(), SkillLock::Up);
     }
 
     #[test]

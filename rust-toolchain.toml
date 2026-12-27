@@ -1,0 +1,6 @@
+# The Rust that CI's rustup installs: the one flake.lock gives everyone else. `cargo xtask guards`
+# fails where the two differ, so a `nix flake update` that moves Rust changes this line too.
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

@@ -3,6 +3,7 @@ name = "uo-ecsr"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 
 [dependencies]
 flecs_ecs.workspace = true

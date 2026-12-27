@@ -12,6 +12,7 @@ permissions:
   pull-requests: write
   checks: read
   actions: write
+  issues: write
 
 jobs:
   land:
@@ -19,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check PR gates and land if eligible
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           script: |
             const { owner, repo } = context.repo;
@@ -46,6 +47,14 @@ jobs:
                 core.info(`PR #${pr.number} is draft; skipping.`);
                 continue;
               }
+              // A stacked PR lands only once it targets the default branch. Its
+              // base is merged by squash, so merging into the base afterwards puts
+              // the change on a dead branch: #115 and #122 were lost that way.
+              const defaultBranch = context.payload.repository?.default_branch || 'main';
+              if (pr.base.ref !== defaultBranch) {
+                core.info(`PR #${pr.number} targets ${pr.base.ref}, not ${defaultBranch}; retarget it once its base lands.`);
+                continue;
+              }
               const blocking = ['incomplete', 'hold'].filter(l => labels.has(l));
               if (blocking.length) {
                 core.info(`PR #${pr.number} blocked by label(s): ${blocking.join(', ')}.`);
@@ -53,6 +62,16 @@ jobs:
               }
 
               const sha = pr.head.sha;
+              // Checks count only when they ran on a head that already holds the tip of
+              // main. Otherwise a PR whose conflict disappeared when main moved lands on
+              // stale checks: #136 broke main that way (two `GumpResponse`s after #135).
+              const { data: cmp } = await github.rest.repos.compareCommits({
+                owner, repo, base: sha, head: defaultBranch,
+              });
+              if (cmp.ahead_by > 0) {
+                core.info(`PR #${pr.number} is ${cmp.ahead_by} commit(s) behind ${defaultBranch}; merge origin/${defaultBranch} into it so its checks run on what would land.`);
+                continue;
+              }
               const checks = await github.rest.checks.listForRef({ owner, repo, ref: sha });
               const runs = checks.data.check_runs;
 
@@ -85,6 +104,43 @@ jobs:
                 landed.push(pr.number);
               } catch (err) {
                 core.warning(`Could not merge PR #${pr.number}: ${err.message}`);
+                continue;
+              }
+
+              // A merge made with GITHUB_TOKEN does not apply the PR's closing
+              // keywords (`Closes #N`): the linked issues stayed open after #20,
+              // #21 and #23. Close them here, from GitHub's own link list.
+              try {
+                const linked = await github.graphql(
+                  `query($owner: String!, $repo: String!, $number: Int!) {
+                    repository(owner: $owner, name: $repo) {
+                      pullRequest(number: $number) {
+                        closingIssuesReferences(first: 20) {
+                          nodes { number state repository { nameWithOwner } }
+                        }
+                      }
+                    }
+                  }`,
+                  { owner, repo, number: pr.number },
+                );
+                // A closing reference may point at another repository (`Closes other/repo#N`).
+                // Only this repository's issues are closed here: closing by bare number would
+                // hit an unrelated local issue with the same number.
+                const here = `${owner}/${repo}`.toLowerCase();
+                const issues = linked.repository.pullRequest.closingIssuesReferences.nodes
+                  .filter((i) => i.state === 'OPEN' && i.repository.nameWithOwner.toLowerCase() === here);
+                for (const { number: issue_number } of issues) {
+                  await github.rest.issues.createComment({
+                    owner, repo, issue_number,
+                    body: `Closed by #${pr.number} (landed by \`land.yml\`).`,
+                  });
+                  await github.rest.issues.update({
+                    owner, repo, issue_number, state: 'closed', state_reason: 'completed',
+                  });
+                  core.info(`Closed issue #${issue_number} linked from PR #${pr.number}.`);
+                }
+              } catch (err) {
+                core.warning(`PR #${pr.number} landed, but its linked issues were not closed: ${err.message}`);
               }
             }
 
@@ -108,5 +164,15 @@ jobs:
                 core.setFailed(
                   `Landed PR ${landed.join(', ')} but could not re-gate ${ref}: ${notDispatched.join(', ')}`,
                 );
+              }
+              // Non-fatal: keep ds-shard Project #1 in sync and the wiki up to date (RFC-0056)
+              // after a GITHUB_TOKEN merge.
+              for (const workflow_id of ['project-sync.yml', 'wiki.yml']) {
+                try {
+                  await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref });
+                  core.info(`Dispatched ${workflow_id} on ${ref} after landing PR ${landed.join(', ')}.`);
+                } catch (err) {
+                  core.warning(`Could not dispatch ${workflow_id} on ${ref} (non-fatal): ${err.message}`);
+                }
               }
             }

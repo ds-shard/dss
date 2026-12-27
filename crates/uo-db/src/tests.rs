@@ -7,6 +7,10 @@
 #![allow(clippy::expect_used)]
 
 mod accounts;
+mod branch;
+mod history;
+mod oplog;
+mod retention;
 mod schema;
 mod world;
 
@@ -16,11 +20,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, params};
 use uo_ecsr::{
-    Body, EquipSlot, Facing, Hue, LiftOrigin, Name, Position, PrefabSnapshot, RelationKind,
-    RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors, SnapshotComponent, SnapshotEntity,
-    SnapshotRelation, Stats, Vitals, WarMode, Weight, WorldSnapshot,
+    Amount, Body, Creature, DamageRange, Dead, EquipSlot, Facing, Hue, LiftOrigin, Name,
+    PlayerCharacter, Position, PrefabSnapshot, RelationKind, RelationTarget,
+    SNAPSHOT_FORMAT_VERSION, SerialCursors, SkillValue, Skills, SnapshotComponent, SnapshotEntity,
+    SnapshotRelation, Stats, Temper, Vitals, WarMode, Weight, WorldSnapshot,
 };
-use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
 use crate::WorldDb;
 use crate::error::DbError;
@@ -150,6 +155,7 @@ fn empty_snapshot() -> WorldSnapshot {
         cursors: SerialCursors {
             next_mobile: 0x0000_0001,
             next_item: 0x4000_0000,
+            next_social: 0x8000_0000,
         },
     }
 }
@@ -184,6 +190,19 @@ fn rich_snapshot() -> WorldSnapshot {
                 "KitchenSink",
                 vec![
                     body(0x0E75),
+                    SnapshotComponent::Creature(Creature {
+                        home: Point3D::new(u16::MAX, 0, -128),
+                        range: u8::MAX,
+                        temper: Temper::Timid,
+                        damage: Some(DamageRange {
+                            min: 0,
+                            max: u16::MAX,
+                        }),
+                    }),
+                    SnapshotComponent::Dead(Dead {
+                        body: 0x0191,
+                        hue: u16::MAX,
+                    }),
                     equip_slot(Layer::Backpack),
                     facing(Direction::Down, false),
                     hue(0x0001),
@@ -192,7 +211,13 @@ fn rich_snapshot() -> WorldSnapshot {
                         layer: Layer::Cloak,
                     }),
                     name("Kitchen Sink"),
+                    SnapshotComponent::PlayerCharacter(PlayerCharacter {
+                        account: u64::MAX,
+                        slot: 255,
+                        online: true,
+                    }),
                     position(1, 2, -3),
+                    skills(&[(57, u16::MAX, SkillLock::Locked)]),
                     stats(1, 2, 3),
                     vitals(1, 2, 3, 4, 5, 6),
                     war_mode(false, Notoriety::Invulnerable),
@@ -216,6 +241,16 @@ fn rich_snapshot() -> WorldSnapshot {
                     stats(60, 50, 40),
                     vitals(90, 100, 80, 100, 50, 100),
                     war_mode(true, Notoriety::Murderer),
+                    SnapshotComponent::PlayerCharacter(PlayerCharacter {
+                        account: 1,
+                        slot: 0,
+                        online: false,
+                    }),
+                    skills(&[
+                        (1, 500, SkillLock::Up),
+                        (25, 300, SkillLock::Locked),
+                        (40, 0, SkillLock::Down),
+                    ]),
                 ],
             ),
             entity(
@@ -232,6 +267,12 @@ fn rich_snapshot() -> WorldSnapshot {
                     stats(90, 70, 20),
                     vitals(120, 120, 100, 100, 30, 60),
                     war_mode(false, Notoriety::Innocent),
+                    SnapshotComponent::Creature(Creature {
+                        home: Point3D::new(1498, 1627, 10),
+                        range: 6,
+                        temper: Temper::Calm,
+                        damage: None,
+                    }),
                 ],
             ),
             entity(
@@ -261,7 +302,17 @@ fn rich_snapshot() -> WorldSnapshot {
                 None,
                 vec![body(0x0E79), name("Pouch"), weight(1)],
             ),
-            entity(GOLD, false, true, None, vec![body(0x0EED), name("Gold")]),
+            entity(
+                GOLD,
+                false,
+                true,
+                None,
+                vec![
+                    SnapshotComponent::Amount(Amount(50)),
+                    body(0x0EED),
+                    name("Gold"),
+                ],
+            ),
             entity(
                 LONGSWORD,
                 false,
@@ -362,6 +413,7 @@ fn rich_snapshot() -> WorldSnapshot {
         cursors: SerialCursors {
             next_mobile: 7,
             next_item: 0x4000_0021,
+            next_social: 0x8000_0000,
         },
     }
 }
@@ -426,6 +478,7 @@ fn relation(subject: u32, kind: RelationKind, target: RelationTarget) -> Snapsho
         subject: Serial::new(subject),
         kind,
         target,
+        data: None,
     }
 }
 
@@ -467,6 +520,15 @@ fn lift(origin: LiftOrigin) -> SnapshotComponent {
 
 fn weight(value: u16) -> SnapshotComponent {
     SnapshotComponent::Weight(Weight(value))
+}
+
+/// Skills with the given `(catalog id, base, lock)` entries; every other skill at `0.0`, `Up`.
+fn skills(entries: &[(u16, u16, SkillLock)]) -> SnapshotComponent {
+    let mut skills = Skills::default();
+    for &(skill, base, lock) in entries {
+        skills.set(skill, SkillValue::new(base, lock));
+    }
+    SnapshotComponent::Skills(Box::new(skills))
 }
 
 fn stats(str_val: u16, dex_val: u16, int_val: u16) -> SnapshotComponent {
@@ -523,4 +585,21 @@ fn plant_relation(db: &WorldDb, column: &str, value: &str) {
         .expect("planting a relation row succeeds");
     let changed = db.conn.changes();
     assert_eq!(changed, 1, "no relation row matched");
+}
+
+#[test]
+fn every_temper_is_stored_by_name_and_read_back() {
+    for temper in [
+        Temper::Calm,
+        Temper::Timid,
+        Temper::Aggressive,
+        Temper::Guard,
+    ] {
+        let stored = crate::mapping::temper_json(temper);
+        assert_eq!(stored.is_none(), temper == Temper::Calm, "calm is left out");
+        assert_eq!(
+            crate::mapping::temper_from_json(stored.as_deref(), "test").ok(),
+            Some(temper)
+        );
+    }
 }

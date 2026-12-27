@@ -1,0 +1,160 @@
+//! A step visits only the matter it can change (#283).
+
+use uo_types::{Facet, Layer, Point3D, Serial};
+
+use super::*;
+
+/// A small repeatable generator of numbers.
+struct Dice(u64);
+
+impl Dice {
+    /// A number from 0 to `sides - 1`.
+    fn roll(&mut self, sides: u16) -> u16 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) % u64::from(sides)) as u16
+    }
+}
+
+/// A crowded corner of a world, the same for the same `seed`: matter on the ground, nested in
+/// chests, in a bag that is made of nothing, worn, and in the pack of somebody who is logged out,
+/// some of it burning, wet, cold or broken, over marks of every kind.
+fn corner(seed: u64) -> Result<EcsrWorld, EcsrError> {
+    const FACET: Facet = Facet::Felucca;
+    let mut dice = Dice(seed);
+    let mut w = EcsrWorld::new();
+    let spot = |dice: &mut Dice| Point3D::new(50 + dice.roll(7), 50 + dice.roll(7), 0);
+
+    let mut holders: Vec<Serial> = Vec::new();
+    for n in 0..4u16 {
+        let at = spot(&mut dice);
+        let who = match n {
+            0 | 1 => w.spawn_mobile(format!("m{n}"), None, FACET, at, None)?,
+            _ => w.spawn_character(u64::from(n), 0, format!("m{n}"), FACET, at)?,
+        };
+        let pack = w.spawn_item("bag", None, None)?;
+        w.equip_item(pack, who, Layer::Backpack)?;
+        let cloak = w.spawn_item("cloak", Some("cloth_cloak"), None)?;
+        w.equip_item(cloak, who, Layer::Cloak)?;
+        holders.push(pack);
+        if n == 2 {
+            w.set_character_online(who, true)?;
+        }
+    }
+    let mut matter = Vec::new();
+    for _ in 0..40 {
+        let kind = SEEDED_MATERIALS[usize::from(dice.roll(6))].name;
+        let at = spot(&mut dice);
+        let item = w.spawn_ground_item(kind, FACET, at, 1, None)?;
+        if dice.roll(2) == 0 {
+            let holder = holders[usize::from(dice.roll(holders.len() as u16))];
+            w.put_in_container(item, holder)?;
+        }
+        if kind == "oak_chest" || kind == "iron_lockbox" {
+            holders.push(item);
+        }
+        matter.push(item);
+    }
+    for item in matter {
+        let mut state = w.material_state(item)?.unwrap_or_default();
+        match dice.roll(8) {
+            0 => {
+                state.ignited = true;
+                state.temperature = 200 + dice.roll(600) as i16;
+            }
+            1 => state.wetness = 1 + dice.roll(1000),
+            2 => state.temperature = dice.roll(600) as i16 - 100,
+            3 => state.integrity = dice.roll(4),
+            4 => state.contamination = dice.roll(1001),
+            _ => {}
+        }
+        w.set_material_state(item, state)?;
+    }
+    for _ in 0..12 {
+        let kind = [
+            MarkKind::Puddle,
+            MarkKind::OilSlick,
+            MarkKind::SaltLine,
+            MarkKind::MiasmaResidue,
+            MarkKind::MiasmaResidue,
+        ][usize::from(dice.roll(5))];
+        let (at, strength) = (spot(&mut dice), 1 + dice.roll(1000));
+        w.place_terrain_mark(FACET, at, kind, strength, 0, u64::from(dice.roll(30)))?;
+    }
+    Ok(w)
+}
+
+/// Everything with a material state, sorted by serial: what a step used to visit.
+fn all_matter(w: &EcsrWorld) -> Vec<Serial> {
+    let mut all = Vec::new();
+    w.queries.active_chemistry.each(|(s, _)| all.push(s.0));
+    all.sort_unstable();
+    all
+}
+
+/// Visiting only what can change leaves the world, and the facts of how it came to be, as visiting
+/// everything does, and whatever a step destroys was listed before it.
+#[test]
+fn a_step_changes_what_a_step_over_everything_does() -> Result<(), EcsrError> {
+    let (mut visited, mut existing, mut destroyed) = (0, 0, 0);
+    for seed in 1..=16 {
+        let (mut some, mut every) = (corner(seed)?, corner(seed)?);
+        assert_eq!(some.snapshot(), every.snapshot(), "seed {seed}");
+        some.set_fact_recording(true);
+        every.set_fact_recording(true);
+        for tick in 1..=15 {
+            let all = all_matter(&every);
+            let listed = some.perishables();
+            let before = all_matter(&some);
+            let report = some.step_chemistry(tick)?;
+            let mut expected = every.step_matter(&all, tick)?;
+            existing += expected.entities_stepped;
+            visited += report.entities_stepped;
+            expected.entities_stepped = report.entities_stepped;
+            assert_eq!(report, expected, "seed {seed}, tick {tick}");
+            assert_eq!(
+                some.snapshot(),
+                every.snapshot(),
+                "seed {seed}, tick {tick}"
+            );
+            assert_eq!(some.drain_facts(), every.drain_facts(), "seed {seed}");
+            for item in before.into_iter().filter(|&item| !some.contains(item)) {
+                destroyed += 1;
+                assert!(listed.contains(&item), "seed {seed}, tick {tick}: {item}");
+            }
+        }
+    }
+    assert!(destroyed > 100, "{destroyed} destroyed");
+    assert!(visited < existing, "{visited} of {existing}");
+    Ok(())
+}
+
+/// What nothing acts on is not visited, wherever it lies, and one fading puddle does not change
+/// that.
+#[test]
+fn matter_at_rest_is_not_visited() -> Result<(), EcsrError> {
+    let mut w = EcsrWorld::new();
+    let at = Point3D::new(50, 50, 0);
+    let chest = w.spawn_ground_item("oak_chest", Facet::Felucca, at, 1, None)?;
+    for _ in 0..10 {
+        let page = w.spawn_ground_item("parchment", Facet::Felucca, at, 1, None)?;
+        w.put_in_container(page, chest)?;
+    }
+    let puddle = w.place_terrain_mark(Facet::Felucca, at, MarkKind::Puddle, 900, 0, 40)?;
+    assert!(w.has_active_chemistry());
+    assert_eq!(w.perishables(), [puddle]);
+    assert_eq!(w.step_chemistry(1)?.entities_stepped, 0);
+
+    // Someone who logged out there still has a cloak on, which the miasma eats too.
+    let away = w.spawn_character(1, 0, "Away", Facet::Felucca, at)?;
+    let cloak = w.spawn_item("cloak", Some("cloth_cloak"), None)?;
+    w.equip_item(cloak, away, Layer::Cloak)?;
+    w.place_terrain_mark(Facet::Felucca, at, MarkKind::MiasmaResidue, 300, 1, 40)?;
+    assert!(w.perishables().contains(&cloak));
+    assert_eq!(w.step_chemistry(2)?.entities_stepped, 12);
+    let soiled = w.material_state(cloak)?.map(|state| state.contamination);
+    assert!(soiled > Some(0), "{soiled:?}");
+    Ok(())
+}

@@ -3,7 +3,8 @@ name = "uo-db"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "ECSR-native relational graph persistence (SQLite WAL) for notatree-uo"
+publish.workspace = true
+description = "ECSR-native relational graph persistence (SQLite WAL) for dss"
 
 [dependencies]
 rusqlite.workspace = true

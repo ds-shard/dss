@@ -13,6 +13,8 @@ use crate::tiledata::TileFlags;
 pub const MAX_STEP_HEIGHT: i32 = 2;
 /// Vertical room a mobile needs above the surface it stands on.
 pub const MOBILE_HEIGHT: i32 = 16;
+/// How high above its feet a leaping mobile draws them up: what ends below that is leapt over.
+pub const LEAP_CLEARANCE: i32 = 10;
 
 /// The object occupies space a mobile cannot share.
 const WALK_BLOCK: u8 = 1;
@@ -91,6 +93,18 @@ impl WalkObject {
         }
     }
 
+    /// The land of a tile that has none ([`crate::LandCell::is_void`]): nothing to stand on, and
+    /// nothing in the way.
+    pub(crate) const fn void() -> Self {
+        Self {
+            flags: 0,
+            base_z: 0,
+            walk_z: 0,
+            height: 0,
+            corners: [0; 4],
+        }
+    }
+
     /// A static resting at `base_z` with the given tile flags and height.
     pub(crate) fn static_tile(base_z: i32, height: i32, flags: TileFlags) -> Self {
         let mut object_flags = 0;
@@ -162,6 +176,17 @@ fn headroom_blocked(objects: &[WalkObject], floor_z: i32, skip: usize) -> bool {
             && other.flags & WALK_BLOCK != 0
             && other.base_z < floor_z + MOBILE_HEIGHT
             && other.base_z + other.height > floor_z
+    })
+}
+
+/// Whether a mobile that leaps from `feet_z` passes over the tile `objects` describe: nothing
+/// solid stands between its drawn-up feet and its head. The land, which comes first, is solid all
+/// the way down; where there is none ([`WalkObject::void`]) nothing is.
+pub(crate) fn leap_clears(objects: &[WalkObject], feet_z: i32) -> bool {
+    !objects.iter().enumerate().any(|(index, object)| {
+        object.flags & WALK_BLOCK != 0
+            && (index == 0 || object.base_z < feet_z + MOBILE_HEIGHT)
+            && object.base_z + object.height > feet_z + LEAP_CLEARANCE
     })
 }
 
@@ -247,11 +272,15 @@ pub(crate) fn top_z(objects: &[WalkObject]) -> Option<i32> {
 /// Surface a mobile falling onto a tile from `current_z` would land on: the highest walkable
 /// surface within one step of `current_z` that has headroom, or `None` when there is none.
 pub(crate) fn walk_height(objects: &[WalkObject], current_z: i32) -> Option<i32> {
-    let floor = objects.iter().position(|candidate| {
-        candidate.is_walkable()
-            && (i8::MIN as i32..=i8::MAX as i32).contains(&candidate.walk_z)
-            && (candidate.walk_z - current_z).abs() <= MAX_STEP_HEIGHT
-    })?;
-    let floor_z = objects[floor].walk_z;
-    (!headroom_blocked(objects, floor_z, floor)).then_some(floor_z)
+    objects
+        .iter()
+        .enumerate()
+        .filter(|(_, candidate)| {
+            candidate.is_walkable()
+                && (i8::MIN as i32..=i8::MAX as i32).contains(&candidate.walk_z)
+                && (candidate.walk_z - current_z).abs() <= MAX_STEP_HEIGHT
+        })
+        .filter(|&(index, candidate)| !headroom_blocked(objects, candidate.walk_z, index))
+        .map(|(_, candidate)| candidate.walk_z)
+        .max()
 }

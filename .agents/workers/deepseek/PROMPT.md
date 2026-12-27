@@ -1,4 +1,4 @@
-# Standing instructions for a DeepSeek worker in notatree-uo
+# Standing instructions for a DeepSeek worker in dss
 
 You are an external worker. A lead agent gave you one task in one git worktree; your current directory is that worktree. Other agents work in sibling worktrees at the same time.
 

@@ -7,8 +7,8 @@ use crate::error::DataError;
 
 /// Height of a mobile's eyes above the Z it stands on.
 pub const EYE_HEIGHT: i32 = 16;
-/// Largest X or Y distance at which line of sight is ever granted.
-pub const MAX_LOS_RANGE: i32 = 20;
+/// Largest X or Y distance at which line of sight is ever granted (provisory 2x vision range).
+pub const MAX_LOS_RANGE: i32 = 40;
 
 /// A sight point: tile X, tile Y and an unclamped Z.
 pub type SightPoint = (u16, u16, i32);
@@ -64,7 +64,7 @@ impl ClientData {
 }
 
 /// Every point of the 3D Bresenham line from `start` to `end`, both included.
-fn bresenham_3d(start: (i32, i32, i32), end: (i32, i32, i32)) -> Vec<(i32, i32, i32)> {
+pub(crate) fn bresenham_3d(start: (i32, i32, i32), end: (i32, i32, i32)) -> Vec<(i32, i32, i32)> {
     let (mut x, mut y, mut z) = start;
     let (dx, dy, dz) = (end.0 - x, end.1 - y, end.2 - z);
     let (ax, ay, az) = (dx.abs() * 2, dy.abs() * 2, dz.abs() * 2);

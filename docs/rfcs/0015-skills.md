@@ -1,0 +1,66 @@
+# RFC-0015: Skills — Starting Skills, the Skill Window, Locks and Gains of Skills and Stats
+
+- **Status:** Accepted (2026-12-12); phase 2, skill gains from use (§5), 2026-12-16; stat gains and stat locks (§5), 2026-12-17
+- **Amends:** [RFC-0013](0013-character-creation.md) §2 (the starting skills chosen on the screen are kept)
+- **Amended by:** [RFC-0016](0016-names-paperdolls-status.md) §4 (`0x34` type `4` is answered with a status bar), [RFC-0046](0046-original-skills-catalog.md) §1–§5 (catálogo próprio de 262 skills em 2 camadas no lugar das 58 do UO; fim do `SKILL_TOTAL_CAP`; projeção dirigida pelo servidor)
+- **Owner:** `uo-ecsr` (`Skills`), `uo-world` (starting skills, `0x34` / `0x3A`), `uo-protocol` (`0x34`, `0x3A`), `uo-db` (storage)
+- **Depends on:** RFC-0013 (character creation), RFC-0008 (op-log)
+
+## Context
+
+The creation screen sends three or four starting skills, and the shard dropped them. ClassicUO asks for the player's skills with `0x34` type `5` right after `0x55` (Login Complete) and the skill window stays empty until a `0x3A` answers. Locks changed in that window (`0x3A` from the client) were ignored.
+
+## Decision
+
+### 1. The `Skills` component
+
+- `Skills` holds one `SkillValue { base, lock }` per skill, `SKILL_COUNT` (58) of them, indexed by the zero-based skill id. Values are in tenths (`500` is `50.0`).
+- A mobile without its own `Skills` inherits its prefab's, or all zero and `Up` (guests, NPCs).
+- Storage writes only the skills that differ from zero and `Up`, by id; the lock is stored by name. An unknown id, a repeated id or an unknown lock name fails to load.
+
+### 2. Starting skills
+
+`appearance::settle_look` keeps the screen's skills only when the screen could have sent them, as ModernUO checks: ids below `SKILL_COUNT`, values from 1 to 50, no id twice, and a total of 100 (three skills) or 120 (four). Zero-value entries are dropped first. Anything else creates the character with no skills, not a refusal: the character still gets made. `CharacterLook::skills` carries them into `CreateCharacter`; a look logged before this RFC replays with none.
+
+### 3. Wire
+
+- **C→S `0x34`** (10 bytes): `0xEDEDEDED`, type, serial. Type `5` for the player's own serial is answered with the full list. ~~Type `4` (status bar) and other serials are ignored for now.~~ Type `4` (status bar) is answered for the player and for mobiles it can see since [RFC-0016](0016-names-paperdolls-status.md) §4; type `5` for another serial is still ignored.
+- **S→C `0x3A` type `0x02`**: every skill, each as id **plus one**, value, base, lock, cap, ended by a `0` id.
+- **S→C `0x3A` type `0xDF`**: one skill, id **zero-based**, then the same fields.
+- **C→S `0x3A`** (6 bytes): zero-based skill id and lock. An unknown lock byte is a decode error; an id beyond `SKILL_COUNT` is ignored.
+
+Value equals base until there are modifiers. The cap is `SKILL_CAP` (100.0) for every skill.
+
+### 4. Op-log
+
+A lock change is the command `SetSkillLock { mobile, skill, lock }` (`CommandKind` 108). The shard answers it with `0x3A` type `0xDF`.
+
+### 5. Gains from use (phase 2)
+
+Skills rise as they are used, with ModernUO's pre-AOS `SkillCheck` odds, so the shard plays like the classic game.
+
+- **A use** is either *direct*, with a chance the use already rolled (a blow's chance to hit), or a *range* `min..max` in tenths, where the chance grows from nothing at `min` to a sure success at `max` and the outcome is rolled with the gain. A use that was no challenge (a chance of 100 % or more, or a base at or above `max`) and a use below `min` never gain.
+- **Who gains**: a living mobile with hits left that is not a creature: players and guests. A creature keeps the skills its spawn rule gives it (RFC-0019).
+- **The chance to gain**: always below `10.0`. Above, `((room in the total cap + room under the skill's cap) / 2 + (1 − chance) × (0.5 on success, 0.2 on failure)) / 2`, each room as a share, at least 1 %.
+- **The gain**: 1 to 4 tenths below `10.0` (inclusive), else 1, never past `SKILL_CAP`, and only for a skill whose lock is `Up`. With a chance equal to the share of the total cap in use, the first other skill set to `Down` that holds at least the gain gives it up first. The skill then rises only while the total is below `SKILL_TOTAL_CAP` (700.0), so at the total cap a skill rises only as far as another falls.
+- **The first uses**: every swing checks Wrestling (direct, with its chance to hit); every blow that lands checks Tactics and Anatomy (range `0..SKILL_CAP`), ModernUO's passive checks. Other skills gain as their fronts land (`docs/design/basic-uo-parity.md`).
+- **Op-log**: a gain is the command `GainSkill { mobile, skill, amount, lower }` (`CommandKind` 170). The shard rolls (hashing the serial, the tick and the skill, never a clock); the command carries the outcome and the world applies `Skills::gain`, so a replay never rolls. The shard only issues a gain that changes a skill, so a capped or locked skill never fills the log.
+- **Wire**: the player gets `0x3A` type `0xDF` for each skill that moved: the one that rose and one that gave way.
+- **Stats**: a use that succeeds may also raise Str, Dex or Int, ModernUO's legacy (pre-ML) stat gain. Each skill feeds each stat by its `StrGain`, `DexGain` and `IntGain` (Wrestling 0.9 Str and 0.1 Dex, Tactics nothing, Anatomy 0.15/0.15/0.7), and a stat it feeds rolls `gain / 33.3`. A stat that rolled waits 10 minutes (`STAT_GAIN_DELAY`, 12 000 ticks) before it rolls again; that wait is shard state, never saved, and starts over when the shard does, as on ModernUO. The stat then gains a point by `Stats::gain`: with a chance equal to the share of `STAT_CAP` (225) in use, or always at the cap, one other stat locked `Down` above `STAT_FLOOR` (10) falls a point first, the lower of the two when both can; the stat rises if it is locked `Up`, below `STAT_MAX` (100) and the sum is below the cap.
+- **Stat locks**: the arrows beside Str, Dex and Int in the status gump. The client sends `0xBF` sub `0x1A` (a stat byte, a lock byte, both as `0x3A` numbers them); the shard logs `SetStatLock { mobile, stat, lock }` (`CommandKind` 172), keeps them in the `StatLocks` component (missing means every stat `Up`) and answers with `0xBF` sub `0x19` type `2` (serial, a zero byte, then `Str << 4 | Dex << 2 | Int`), which it also sends after the `0x11` of the player's own status request. A stat rolls to gain only while `Up`; one set to `Down` is what falls to make room.
+- **Op-log and wire for stats**: `GainStat { mobile, stat, atrophy }` (`CommandKind` 171), with the same rules as `GainSkill`; the player gets a fresh `0x11` status.
+
+## Invariants
+
+1. Each skill id in `Skills` is below `SKILL_COUNT`; `set_skill_lock` refuses others with `UnknownSkill`.
+2. `0x3A` full lists count ids from one; single updates count from zero.
+3. The skill window shows exactly what `skills_of` returns.
+4. A gain moves only a skill set to `Up` (rising) and one set to `Down` (falling); a skill rises only while the total is below `SKILL_TOTAL_CAP`, and only through a logged `GainSkill`.
+5. A stat's lock changes only through a logged `SetStatLock`; a stat rises only through a logged `GainStat`, never past `STAT_MAX` nor the sum past `STAT_CAP`, and each stat rolls to gain at most once per `STAT_GAIN_DELAY` while the shard runs.
+
+## Follow-ups
+
+- Max hits, stamina and mana that follow Str, Dex and Int.
+- Gains from the uses of later fronts (Healing, Magery, Hiding, crafting…), the anti-macro check and power scrolls (per-skill caps above 100.0).
+- Professions (creation profession other than 0) and race limits on starting skills.
+- ~~`0x34` type `4` status bars~~ ([RFC-0016](0016-names-paperdolls-status.md) §4); modifiers that make value differ from base.

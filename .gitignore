@@ -8,7 +8,10 @@ result-*
 *.db
 *.db-shm
 *.db-wal
+*.db.lock
 packets.log
+.agents/worktrees/
+.agents/swarm-ledger.tsv
 .claude/worktrees/
 .claude/settings.local.json
 .claude/swarm-ledger.tsv
@@ -17,3 +20,4 @@ packets.log
 
 # Local uo-server config (see uo-server.example.toml)
 /uo-server.toml
+__pycache__/

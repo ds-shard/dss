@@ -90,7 +90,7 @@ Movement is the tightest gameplay↔wire coupling in Ultima Online:
 2. **Client-side prediction window (`MAX_STEP_COUNT = 5`) & sequence wrap (`255 -> 1`):**
    - ClassicUO predicts up to **5 unacknowledged moves** ahead (`Constants.cs:16`, `WalkerManager.cs:15-18`, `MovementThrottle.cs:47-51`).
    - Client starts at `WalkSequence = 0` on login or after any `0x21` (`DenyWalk`) or `0x20` (`DrawGamePlayer`). On overflow, sequence wraps **`255 -> 1` (skipping `0`)** so `0` unambiguously means reset/initial state (`MovementThrottle.cs:273-278`).
-   - If `0x22` (`ConfirmWalk`) arrives with a sequence not matching ClassicUO's pending `StepInfos` queue, ClassicUO enters `isBadStep`, sets `WalkingFailed = true`, and automatically transmits `0x22` (`Send_Resync`) (`WalkerManager.cs:144-186`).
+   - If `0x22` (`ConfirmWalk`) arrives with a sequence not matching ClassicUO's pending `StepInfos` queue, ClassicUO enters `isBadStep`, sets `WalkingFailed = true`, and automatically transmits `0x22` (`Send_Resync`) (`WalkerManager.cs:144-186`). It does not walk again until `0x20` or `0x21` arrives, so the shard answers that `0x22` with `0x20` and restarts the session's expected sequence at `0` (`uo-world` `handle_resync_request`).
    - **Silent-drop-until-seq-0 anti-hop guard (POL `pol/movement.cpp:133-146`):** After sending `0x21` (`MoveReject`) and resetting expected sequence to `0`, in-flight `0x02` packets that were already queued by the client's 5-step prediction window will still arrive with `seq != 0`. Silently dropping them until `seq == 0` arrives (rather than spamming repeated `0x21` rejects for every stale packet) prevents client rubberband/hopping loops!
    - `0x22` (`ConfirmWalk`) also carries the player's **Notoriety byte** (ClassicUO strips bit `0x40` and updates `world.Player.NotorietyFlag`; `PacketHandlers.cs:1206-1213`).
    - **Update Range (`0xC8`) ordering (POL `pol/network/client.cpp:756-776`):** Whenever the server expands a client's view range, send `0xC8` **before** spawning newly in-range entities, or the client drops out-of-old-range spawns.
@@ -171,13 +171,13 @@ Packet **`0x3A` (`UpdateSkills`)** has an infamous **off-by-one indexing asymmet
    - **`0x8C` `auth_id` sentinel exclusions (POL `pol/login.cpp:296`, `clientthread.cpp:503-520`):** Besides forbidding `0x0000_0000` (null seed) and `0xEFxx_xxxx` (collides with 21-byte `0xEF` on a shared login+game port), `auth_id` MUST also never be `0xFFFF_FFFF` (collides with UO:KR 4-byte seed triggering `0xE3`).
 3. **Hidden UI side effects inside text packets:**
    - **`0xC1`/`0xCC` party gump close (`PacketHandlers.cs:4757-4766`):** Receiving cliloc `1008092` or `1005445` automatically disposes any open `PartyInviteGump` on ClassicUO!
-   - **`0xAE` Assist handshake (`PacketHandlers.cs:3589-3605`):** Sending `0xAE` with `serial=0, graphic=0, type=0, font=0xFFFF, hue=0xFFFF, name="system"` triggers an automatic Razor/Assist handshake reply from ClassicUO — never use those sentinel fields for normal system messages (always use `Serial::MINUS_ONE` `0xFFFF_FFFF` and `graphic = 0xFFFF`, as `notatree-uo` already does).
+   - **`0xAE` Assist handshake (`PacketHandlers.cs:3589-3605`):** Sending `0xAE` with `serial=0, graphic=0, type=0, font=0xFFFF, hue=0xFFFF, name="system"` triggers an automatic Razor/Assist handshake reply from ClassicUO — never use those sentinel fields for normal system messages (always use `Serial::MINUS_ONE` `0xFFFF_FFFF` and `graphic = 0xFFFF`, as `dss` already does).
 
 ---
 
 ## 2. The ECSR Projection Boundary
 
-To preserve our "Not-a-Tree" architecture ([RFC-0001](0001-ecsr-not-a-tree-architecture.md)) without breaking ClassicUO or legacy clients, **`notatree-uo` enforces a strict Projection Boundary between Domain Simulation (`uo-ecsr`) and Client Wire Projection (`uo-world` + `uo-protocol`)**:
+To preserve our "Not-a-Tree" architecture ([RFC-0001](0001-ecsr-not-a-tree-architecture.md)) without breaking ClassicUO or legacy clients, **`dss` enforces a strict Projection Boundary between Domain Simulation (`uo-ecsr`) and Client Wire Projection (`uo-world` + `uo-protocol`)**:
 
 ```text
   ┌──────────────────────────────────────────────────────────────────────┐
@@ -237,7 +237,12 @@ To preserve our "Not-a-Tree" architecture ([RFC-0001](0001-ecsr-not-a-tree-archi
 
 ---
 
-## 3. Verification Audit of Current `notatree-uo` Architecture
+## 3. Verification Audit of Current `dss` Architecture
+
+> A dated snapshot of the code when this RFC was written; the file and line references below no longer point where those things live, and the [systems map](../systems-map.md) holds the current state. As of 2026-12-19:
+> - Findings 1, 3 and 4 are resolved. The move sequence lives in `uo-world`'s session state (`expected_move_seq`). `mobile_flags` takes the viewer's client version, and a war-mode change reaches the mobiles in view as `0x77`. The `ClientVersion` helpers listed in finding 4 exist.
+> - Finding 2 was settled another way. Login sends `0x1B` and then `0xBF(0x08)`, ModernUO's order; `0x20` resets the move sequence as it is sent; and a player's own items reach its client as `0x2E`, with no `0x78` for itself (RFC-0013, RFC-0014).
+> - Of the packets finding 5 lists as future, all exist except `0xE2`, `0xC1` and `0xCC`. The RFCs that added them own their quirks.
 
 An audit of `crates/uo-types`, `crates/uo-protocol`, `crates/uo-ecsr`, and `crates/uo-world` confirms that the crate dependency DAG (`boundary-guard`) is **100% clean** (`uo-ecsr` depends strictly on `uo-types`), while identifying **5 concrete boundary/projection findings** to address as gameplay features expand:
 

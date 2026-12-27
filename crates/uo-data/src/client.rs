@@ -1,6 +1,7 @@
 //! [`ClientData`]: the facade that ties tiledata, land and statics together and answers the
 //! terrain questions the shard asks (tile contents, walk Z, line of sight).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -8,6 +9,7 @@ use uo_types::{Direction, Facet, Point3D};
 
 use crate::blob::Blob;
 use crate::cache::{CacheStats, LruCache};
+use crate::edits::MapEdits;
 use crate::error::DataError;
 use crate::map::{LAND_BLOCK_SIDE, LandBlock, LandCell, LandStore};
 use crate::overlay::{TerrainOverlay, retain_on_tile};
@@ -18,6 +20,7 @@ use crate::terrain::{
 };
 use crate::tiledata::TileData;
 use crate::uop::{UopArchive, UopFile};
+use crate::writer::{ExportedFacet, MapFormat, export_facet};
 
 /// Decoded land blocks kept per facet (a block is 8×8 tiles; 4096 blocks ≈ 0.8 MiB).
 pub const DEFAULT_BLOCK_CACHE_SIZE: usize = 4096;
@@ -193,10 +196,14 @@ fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, DataError> {
 ///
 /// Readers are lazy: land and static blocks are decoded on first use and kept in a bounded
 /// per-facet LRU cache, so opening the full 7.0.116.0 data set is cheap.
-#[derive(Debug)]
+///
+/// A clone shares every facet with the original, runtime edits included.
+#[derive(Debug, Clone)]
 pub struct ClientData {
-    tiledata: TileData,
-    facets: [Option<FacetData>; FACET_SLOTS],
+    tiledata: Arc<TileData>,
+    facets: [Option<Arc<FacetData>>; FACET_SLOTS],
+    /// The world project laid over the facets ([`Self::mount_edits`]).
+    edits: Arc<MapEdits>,
 }
 
 impl ClientData {
@@ -209,13 +216,14 @@ impl ClientData {
     /// A required file is missing, unreadable or malformed.
     pub fn open(dir: &Path, facets: &[Facet]) -> Result<Self, DataError> {
         let tiledata = TileData::parse(&Blob::open(&require(dir, "tiledata.mul")?)?.read_all()?)?;
-        let mut slots: [Option<FacetData>; FACET_SLOTS] = Default::default();
+        let mut slots: [Option<Arc<FacetData>>; FACET_SLOTS] = Default::default();
         for &facet in facets {
-            slots[usize::from(facet.id())] = Some(open_facet(dir, facet)?);
+            slots[usize::from(facet.id())] = Some(Arc::new(open_facet(dir, facet)?));
         }
         Ok(Self {
-            tiledata,
+            tiledata: Arc::new(tiledata),
             facets: slots,
+            edits: Arc::default(),
         })
     }
 
@@ -225,7 +233,7 @@ impl ClientData {
     /// An image is malformed or too short for its declared size.
     pub fn from_memory(tiledata: &[u8], facets: Vec<FacetImages>) -> Result<Self, DataError> {
         let tiledata = TileData::parse(tiledata)?;
-        let mut slots: [Option<FacetData>; FACET_SLOTS] = Default::default();
+        let mut slots: [Option<Arc<FacetData>>; FACET_SLOTS] = Default::default();
         for images in facets {
             let blocks = block_count(images.width, images.height);
             let land = LandStore::mul(Blob::memory(images.map), blocks)?;
@@ -235,12 +243,13 @@ impl ClientData {
                 blocks,
             )?;
             let base = FileTerrain::new(images.width, images.height, land, statics);
-            slots[usize::from(images.facet.id())] =
-                Some(FacetData::new(images.facet, Arc::new(base))?);
+            let facet = FacetData::new(images.facet, Arc::new(base))?;
+            slots[usize::from(images.facet.id())] = Some(Arc::new(facet));
         }
         Ok(Self {
-            tiledata,
+            tiledata: Arc::new(tiledata),
             facets: slots,
+            edits: Arc::default(),
         })
     }
 
@@ -268,7 +277,7 @@ impl ClientData {
 
     fn facet(&self, facet: Facet) -> Result<&FacetData, DataError> {
         self.facets[usize::from(facet.id())]
-            .as_ref()
+            .as_deref()
             .ok_or(DataError::UnsupportedFacet { facet })
     }
 
@@ -296,7 +305,45 @@ impl ClientData {
     /// # Errors
     /// The source reports dimensions that are zero or not multiples of 8.
     pub fn mount(&mut self, facet: Facet, source: Arc<dyn TerrainSource>) -> Result<(), DataError> {
-        self.facets[usize::from(facet.id())] = Some(FacetData::new(facet, source)?);
+        self.facets[usize::from(facet.id())] = Some(Arc::new(FacetData::new(facet, source)?));
+        Ok(())
+    }
+
+    /// The same data with `source` as the land of `facet`, under the world project laid over it
+    /// before ([`Self::mount_edits`]). The other facets are shared, and `self` keeps its own
+    /// land: whoever holds it sees no change.
+    ///
+    /// # Errors
+    /// As [`Self::mount`] and [`Self::mount_edits`].
+    pub fn with_land(
+        &self,
+        facet: Facet,
+        source: Arc<dyn TerrainSource>,
+    ) -> Result<Self, DataError> {
+        let mut new = self.clone();
+        let edited = Arc::new(self.edits.over(facet, source)?);
+        new.mount(facet, edited)?;
+        Ok(new)
+    }
+
+    /// Lays a world project over the facets it edits: from here on its blocks are the base that
+    /// runtime edits patch and [`Self::revert_block`] goes back to. Call it before the first
+    /// runtime edit: those of an edited facet are dropped.
+    ///
+    /// # Errors
+    /// It edits a facet that is not loaded, or a block outside its facet. Nothing changes then.
+    pub fn mount_edits(&mut self, edits: &MapEdits) -> Result<(), DataError> {
+        let edited: Vec<_> = edits
+            .facets()
+            .map(|(facet, _)| {
+                let base = Arc::clone(&self.facet(facet)?.base);
+                Ok((facet, edits.over(facet, base)?))
+            })
+            .collect::<Result<_, DataError>>()?;
+        for (facet, terrain) in edited {
+            self.mount(facet, Arc::new(terrain))?;
+        }
+        self.edits = Arc::new(edits.clone());
         Ok(())
     }
 
@@ -309,6 +356,19 @@ impl ClientData {
         Ok(FacetTerrain {
             data: self.facet(facet)?,
         })
+    }
+
+    /// Writes `facet` as the shard sees it, edits included, into `dir` as the files the client
+    /// takes in place of its own: [`crate::export_facet`] in [`MapFormat::Mul`].
+    ///
+    /// # Errors
+    /// The facet is not loaded, or a file cannot be created or written.
+    pub fn export_client_files(
+        &self,
+        facet: Facet,
+        dir: &Path,
+    ) -> Result<ExportedFacet, DataError> {
+        export_facet(&self.terrain(facet)?, dir, facet.id(), MapFormat::Mul)
     }
 
     /// Sets the land cell of tile `(x, y)` in the facet's overlay (the base is never mutated).
@@ -446,7 +506,12 @@ impl ClientData {
                 .flags
                 .intersects(crate::TileFlags::IMPASSABLE | crate::TileFlags::WET)
         });
-        let mut objects = vec![WalkObject::land(corners, land_walkable)];
+        let ground = if land.is_void() {
+            WalkObject::void()
+        } else {
+            WalkObject::land(corners, land_walkable)
+        };
+        let mut objects = vec![ground];
         for tile in data.statics(x, y)? {
             let (height, flags) = self
                 .tiledata
@@ -519,6 +584,61 @@ impl ClientData {
         })
     }
 
+    /// Where a mobile at `from` lands when it leaps to tile `(x, y)`: the surface that
+    /// [`Self::walk_height`] finds there, or `None` when there is none or something on the way
+    /// stands too high to leap over ([`crate::LEAP_CLEARANCE`]). Water and holes on the way stop
+    /// nobody. A leap cuts no corner: where the way goes diagonally, the tiles on both sides must
+    /// be as low.
+    ///
+    /// # Errors
+    /// Unknown facet or malformed data. A tile off the map is no landing.
+    pub fn resolve_leap(
+        &self,
+        facet: Facet,
+        from: Point3D,
+        x: u16,
+        y: u16,
+    ) -> Result<Option<Point3D>, DataError> {
+        let data = self.facet(facet)?;
+        let on_map = |x: u16, y: u16| data.contains(i32::from(x), i32::from(y));
+        if !on_map(from.x, from.y) || !on_map(x, y) {
+            return Ok(None);
+        }
+        for (tx, ty) in from.way_to(Point3D::new(x, y, from.z)) {
+            let objects = self.walk_objects(data, tx, ty)?;
+            if (tx, ty) != (x, y) && !physics::leap_clears(&objects, i32::from(from.z)) {
+                return Ok(None);
+            }
+        }
+        let landing = self.walk_height(facet, x, y, from.z)?;
+        Ok(landing.map(|z| Point3D::new(x, y, z)))
+    }
+
+    /// Where each of the eight steps from `from` lands, in the order of [`Direction::ALL`], or
+    /// `None` when [`Self::resolve_step`] would block it or slide it along a wall.
+    ///
+    /// # Errors
+    /// `facet` is not loaded, or malformed data.
+    pub fn steps_from(
+        &self,
+        facet: Facet,
+        from: Point3D,
+    ) -> Result<[Option<Point3D>; 8], DataError> {
+        self.walker(facet)?.steps(from)
+    }
+
+    /// A [`Walker`] for `facet`: the single-step rules, keeping every tile it reads.
+    ///
+    /// # Errors
+    /// Unknown facet.
+    pub(crate) fn walker(&self, facet: Facet) -> Result<Walker<'_>, DataError> {
+        Ok(Walker {
+            client: self,
+            data: self.facet(facet)?,
+            tiles: BTreeMap::new(),
+        })
+    }
+
     /// Highest surface with headroom on tile `(x, y)`, or `None` when nothing is standable.
     ///
     /// # Errors
@@ -529,8 +649,21 @@ impl ClientData {
         Ok(physics::top_z(&objects).map(|z| z as i8))
     }
 
-    /// Surface a mobile at `z` lands on at tile `(x, y)` (within one step of `z`, with
-    /// headroom), or `None`.
+    /// Where someone or something put on tile `(x, y)` from around `z` comes to rest: on the
+    /// surface within a step of `z`, so that a thing set down indoors stays under the roof, or on
+    /// the highest where there is none. `None` when nothing is standable.
+    ///
+    /// # Errors
+    /// Unknown facet, out-of-bounds coordinate, or malformed data.
+    pub fn rest_z(&self, facet: Facet, x: u16, y: u16, z: i8) -> Result<Option<i8>, DataError> {
+        let data = self.facet(facet)?;
+        let objects = self.walk_objects(data, x, y)?;
+        let near = physics::walk_height(&objects, i32::from(z));
+        Ok(near.or_else(|| physics::top_z(&objects)).map(|z| z as i8))
+    }
+
+    /// Surface a mobile at `z` lands on at tile `(x, y)`: the highest within one step of `z`
+    /// with headroom, or `None`.
     ///
     /// # Errors
     /// Unknown facet, out-of-bounds coordinate, or malformed data.
@@ -676,6 +809,77 @@ fn pick_width(
     }
 }
 
+/// The walk rules of one facet with the tiles already read kept, for searches that ask
+/// about the same tiles many times ([`ClientData::find_path`]). Gives the same answers as
+/// [`ClientData::resolve_step`] for steps that land as asked.
+pub(crate) struct Walker<'a> {
+    client: &'a ClientData,
+    data: &'a FacetData,
+    tiles: BTreeMap<(u16, u16), Vec<WalkObject>>,
+}
+
+impl Walker<'_> {
+    /// Whether `(x, y)` is on the facet.
+    pub(crate) fn contains(&self, x: u16, y: u16) -> bool {
+        self.data.contains(i32::from(x), i32::from(y))
+    }
+
+    /// Where each of the eight steps from `from` lands, in wire order of `Direction`, or
+    /// `None` when that step is blocked or would slide along a wall instead (a diagonal
+    /// lands as asked only when both cardinal steps beside it land too).
+    ///
+    /// # Errors
+    /// Malformed data.
+    pub(crate) fn steps(&mut self, from: Point3D) -> Result<[Option<Point3D>; 8], DataError> {
+        let mut landed = [None; 8];
+        if !self.data.contains(i32::from(from.x), i32::from(from.y)) {
+            return Ok(landed);
+        }
+        for i in (0..8).step_by(2) {
+            landed[i] = self.try_direction(from, Direction::from_wire(i as u8).0)?;
+        }
+        for i in (1..8).step_by(2) {
+            if landed[i - 1].is_some() && landed[(i + 1) & 7].is_some() {
+                landed[i] = self.try_direction(from, Direction::from_wire(i as u8).0)?;
+            }
+        }
+        Ok(landed)
+    }
+
+    fn try_direction(
+        &mut self,
+        from: Point3D,
+        direction: Direction,
+    ) -> Result<Option<Point3D>, DataError> {
+        let (dx, dy) = direction.delta();
+        let tx = i32::from(from.x) + i32::from(dx);
+        let ty = i32::from(from.y) + i32::from(dy);
+        if !self.data.contains(tx, ty) {
+            return Ok(None);
+        }
+        let (tx, ty) = (tx as u16, ty as u16);
+        self.load(from.x, from.y)?;
+        self.load(tx, ty)?;
+        let (Some(current), Some(target)) =
+            (self.tiles.get(&(from.x, from.y)), self.tiles.get(&(tx, ty)))
+        else {
+            return Ok(None);
+        };
+        Ok(
+            physics::calculate_new_z(current, target, i32::from(from.z), direction)
+                .map(|z| Point3D::new(tx, ty, z as i8)),
+        )
+    }
+
+    fn load(&mut self, x: u16, y: u16) -> Result<(), DataError> {
+        if !self.tiles.contains_key(&(x, y)) {
+            let objects = self.client.walk_objects(self.data, x, y)?;
+            self.tiles.insert((x, y), objects);
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -695,6 +899,8 @@ mod tests {
             |id| {
                 if id == WATER {
                     (TileFlags::WET.bits(), 0, "water")
+                } else if id == 0xE4 {
+                    (TileFlags::IMPASSABLE.bits(), 0, "rock")
                 } else {
                     (0, 0, "grass")
                 }
@@ -708,6 +914,7 @@ mod tests {
                     TileFlags::ROOF.bits() | TileFlags::IMPASSABLE.bits(),
                     0,
                 ),
+                StaticDef::simple(5, TileFlags::IMPASSABLE.bits(), 8), // a fence
             ],
             32,
         );
@@ -731,6 +938,28 @@ mod tests {
             Ok(outcome) => outcome,
             Err(err) => panic!("step must resolve: {err}"),
         }
+    }
+
+    /// Its flags say nothing, as in a real `tiledata.mul`.
+    #[test]
+    fn void_is_no_ground_and_stops_nobody() -> Result<(), DataError> {
+        for void in [0x0002, 0x01AE, 0x01B5, 0x01DB] {
+            let mut map = MapGrid::flat(16, 16, GRASS, 0);
+            for x in 5..=7 {
+                map.set(x, 5, void, 0);
+            }
+            let mut statics = StaticsGrid::new(16, 16);
+            statics.add(6, 5, FLOOR, -1); // a plank just under the void's height
+            let d = data(&map, &statics);
+            let (facet, from) = (Facet::Felucca, Point3D::new(4, 5, 0));
+            assert_eq!(d.top_z(facet, 5, 5)?, None, "{void:#x}");
+            assert_eq!(d.walk_height(facet, 5, 5, 0)?, None, "{void:#x}");
+            assert!(step(&d, from, Direction::East).is_blocked(), "{void:#x}");
+            assert_eq!(d.top_z(facet, 6, 5)?, Some(-1), "the plank holds");
+            let onto = step(&d, Point3D::new(6, 4, 0), Direction::South);
+            assert_eq!(onto.position(), Some(Point3D::new(6, 5, -1)));
+        }
+        Ok(())
     }
 
     #[test]
@@ -826,6 +1055,70 @@ mod tests {
         Ok(())
     }
 
+    /// Of the surfaces within one step, the highest with headroom counts: a platform leaves none
+    /// to the ground under it (Ilshenar's moongates stand on such ones).
+    #[test]
+    fn a_platform_one_step_above_the_ground_is_what_holds_a_mobile() -> Result<(), DataError> {
+        let map = MapGrid::flat(16, 16, GRASS, 0);
+        let mut statics = StaticsGrid::new(16, 16);
+        statics.add(5, 4, FLOOR, 2);
+        statics.add(6, 4, FLOOR, 2);
+        statics.add(6, 4, ROOF, 12); // no headroom on the platform either
+        let d = data(&map, &statics);
+        for z in [0, 2, 4] {
+            assert_eq!(d.walk_height(Facet::Felucca, 5, 4, z)?, Some(2), "from {z}");
+        }
+        assert_eq!(d.walk_height(Facet::Felucca, 5, 4, 5)?, None, "too high");
+        assert_eq!(d.walk_height(Facet::Felucca, 6, 4, 2)?, None, "a roof");
+        Ok(())
+    }
+
+    #[test]
+    fn a_leap_crosses_water_and_low_walls_but_no_high_ones() -> Result<(), DataError> {
+        const FENCE: u16 = 5;
+        const ROCK: u16 = 0xE4;
+        let mut map = MapGrid::flat(16, 16, GRASS, 0);
+        map.set(5, 4, WATER, 0);
+        map.set(7, 4, WATER, 0);
+        for (x, y) in [(9, 10), (10, 10), (9, 11), (10, 11)] {
+            map.set(x, y, ROCK, 30);
+        }
+        let mut statics = StaticsGrid::new(16, 16);
+        statics.add(4, 5, FENCE, 0); // 8 high: over it
+        statics.add(3, 4, WALL, 0); // 20 high: into it
+        statics.add(4, 2, FLOOR, 2); // a platform one step up
+        statics.add(4, 6, FLOOR, 3); // and one too high to land on, with no room under it
+        statics.add(6, 5, WALL, 0);
+        let d = data(&map, &statics);
+        let from = Point3D::new(4, 4, 0);
+        let lands = |x, y| d.resolve_leap(Facet::Felucca, from, x, y);
+        assert_eq!(lands(6, 4)?, Some(Point3D::new(6, 4, 0)), "over water");
+        assert_eq!(lands(4, 2)?, Some(Point3D::new(4, 2, 2)), "onto a step");
+        assert_eq!(lands(4, 7)?, Some(Point3D::new(4, 7, 0)), "over a fence");
+        assert_eq!(lands(4, 6)?, None, "too high");
+        assert_eq!(lands(2, 4)?, None, "through a wall");
+        assert_eq!(lands(7, 4)?, None, "into the water");
+        assert_eq!(lands(16, 4)?, None, "off the map");
+        // Rock: four tiles of high land, whose top is out of sight, then a floor to land on.
+        assert_eq!(
+            d.resolve_leap(Facet::Felucca, Point3D::new(9, 9, 0), 9, 12)?,
+            None,
+            "through high land"
+        );
+        // (5, 5) is open, but (6, 5) is walled: round its corner, no.
+        let past = Point3D::new(5, 5, 0);
+        assert_eq!(
+            d.resolve_leap(Facet::Felucca, past, 7, 7)?,
+            None,
+            "a corner"
+        );
+        assert_eq!(
+            d.resolve_leap(Facet::Felucca, past, 5, 7)?,
+            Some(Point3D::new(5, 7, 0))
+        );
+        Ok(())
+    }
+
     #[test]
     fn diagonals_never_cut_corners_and_slide_along_the_open_side() {
         let map = MapGrid::flat(16, 16, GRASS, 0);
@@ -858,8 +1151,8 @@ mod tests {
 
     #[test]
     fn line_of_sight_is_symmetric_and_blocked_by_walls() -> Result<(), DataError> {
-        let map = MapGrid::flat(32, 32, GRASS, 0);
-        let mut statics = StaticsGrid::new(32, 32);
+        let map = MapGrid::flat(64, 64, GRASS, 0);
+        let mut statics = StaticsGrid::new(64, 64);
         statics.add(10, 5, WALL, 0);
         let d = data(&map, &statics);
         let a = Point3D::new(5, 5, 0);
@@ -871,8 +1164,8 @@ mod tests {
         assert!(d.mobiles_see(Facet::Felucca, c, a)?);
         // Over the wall (height 20) from high enough.
         assert!(d.line_of_sight(Facet::Felucca, (5, 5, 40), (15, 5, 40))?);
-        // Beyond 20 tiles there is never sight.
-        assert!(!d.mobiles_see(Facet::Felucca, a, Point3D::new(26, 5, 0))?);
+        // Beyond 40 tiles there is never sight.
+        assert!(!d.mobiles_see(Facet::Felucca, a, Point3D::new(46, 5, 0))?);
         Ok(())
     }
 

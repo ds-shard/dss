@@ -22,6 +22,12 @@ const RECORD_LOGIN_SQL: &str = "
     RETURNING id, username, password_hash, created_at, last_login_at
 ";
 
+/// Replaces the password hash of an existing account.
+const SET_PASSWORD_SQL: &str = "
+    UPDATE accounts SET password_hash = ?2 WHERE username = ?1
+    RETURNING id, username, password_hash, created_at, last_login_at
+";
+
 const FIND_ACCOUNT_SQL: &str = "
     SELECT id, username, password_hash, created_at, last_login_at
     FROM accounts WHERE username = ?1
@@ -133,6 +139,66 @@ impl WorldDb {
         self.conn
             .prepare_cached(RECORD_LOGIN_SQL)?
             .query_row(params![username, now_unix], account_from_row)
+            .optional()?
+            .ok_or_else(|| DbError::NotFound(username.to_string()))
+    }
+
+    /// Creates `username` with `password_hash`, or returns `None` if the name is taken. Unlike
+    /// [`WorldDb::upsert_account`], an existing account is never touched, so a login can never
+    /// replace someone else's password.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `username` is empty or SQLite cannot run the statements.
+    pub fn create_account(
+        &self,
+        username: &str,
+        password_hash: &str,
+    ) -> Result<Option<Account>, DbError> {
+        self.create_account_at(username, password_hash, crate::now_unix())
+    }
+
+    /// [`WorldDb::create_account`] with an explicit `now_unix`.
+    ///
+    /// # Errors
+    ///
+    /// Same conditions as [`WorldDb::create_account`].
+    pub fn create_account_at(
+        &self,
+        username: &str,
+        password_hash: &str,
+        now_unix: i64,
+    ) -> Result<Option<Account>, DbError> {
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let taken = tx
+            .query_row(FIND_ACCOUNT_SQL, [username], account_from_row)
+            .optional()?
+            .is_some();
+        if taken {
+            return Ok(None);
+        }
+        tx.execute(
+            INSERT_ACCOUNT_SQL,
+            params![username, password_hash, now_unix],
+        )?;
+        let account = tx.query_row(FIND_ACCOUNT_SQL, [username], account_from_row)?;
+        tx.commit()?;
+        Ok(Some(account))
+    }
+
+    /// Replaces the password hash of `username`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::NotFound`] if no account has that exact username.
+    pub fn set_password_hash(
+        &self,
+        username: &str,
+        password_hash: &str,
+    ) -> Result<Account, DbError> {
+        self.conn
+            .prepare_cached(SET_PASSWORD_SQL)?
+            .query_row(params![username, password_hash], account_from_row)
             .optional()?
             .ok_or_else(|| DbError::NotFound(username.to_string()))
     }

@@ -5,6 +5,9 @@
 #   DEEPSEEK_MODEL=deepseek/deepseek-flash scripts/agent/deepseek ...
 #   DEEPSEEK_TIMEOUT=90m scripts/agent/deepseek ...
 #
+# DEEPSEEK_MODEL takes DeepSeek's flash and pro models, the two tiers `swarm record` knows; any
+# other runs all the same, and the script says not to record it.
+#
 # The worker edits and commits locally. It never pushes: the lead reruns the gate, reviews,
 # pushes and opens the PR. Its permissions live in .agents/workers/deepseek/opencode.jsonc.
 # One OpenCode session per branch (`ses_deepseek_<branch>`), so a second call with review
@@ -26,8 +29,8 @@ toplevel=$(git -C "$dir" rev-parse --show-toplevel)
 
 # Only agent worktrees: never the shared root checkout, never a subdirectory.
 case "$dir" in
-  "$root"/.claude/worktrees/*) ;;
-  *) echo "deepseek: refusing $dir: workers run only in $root/.claude/worktrees/<name> (scripts/agent/wt)" >&2; exit 65 ;;
+  "$root"/.agents/worktrees/*|"$root"/.claude/worktrees/*) ;;
+  *) echo "deepseek: refusing $dir: workers run only in $root/.agents/worktrees/<name> or $root/.claude/worktrees/<name> (scripts/agent/wt)" >&2; exit 65 ;;
 esac
 [ "$dir" = "$toplevel" ] || { echo "deepseek: pass the worktree root ($toplevel), not a subdirectory" >&2; exit 65; }
 
@@ -42,7 +45,7 @@ cfg=${DEEPSEEK_WORKER_DIR:-$root/.agents/workers/deepseek}
 
 model=${DEEPSEEK_MODEL:-deepseek/deepseek-flash}
 session="ses_deepseek_${branch//[^A-Za-z0-9]/_}"
-log="$root/.claude/worktrees/${branch//\//-}.deepseek.log"
+log="$(dirname "$dir")/${branch//\//-}.deepseek.log"
 prompt="$(cat "$cfg/PROMPT.md")
 
 # Task (branch: $branch)
@@ -61,6 +64,12 @@ status=$?
 set -e
 echo "deepseek: exit $status; commits on $branch since origin/main:" >&2
 git -C "$dir" log --oneline origin/main..HEAD >&2 || true
-case "$model" in *flash*) tier=flash ;; *) tier=pro ;; esac
+# The ledger's tiers (RFC-0011) are DeepSeek's two models; another one is neither, and recording
+# it as one would teach the router something false.
+case "$model" in
+  */deepseek-flash|*/deepseek-*-flash) tier=flash ;;
+  */deepseek-pro|*/deepseek-*-pro) tier=pro ;;
+  *) echo "deepseek: $model is no tier of the ledger: do not record this attempt (RFC-0011)" >&2; exit "$status" ;;
+esac
 echo "deepseek: once judged, record it (RFC-0011): scripts/agent/run cargo xtask swarm record $branch $tier pass|fail [note]" >&2
 exit "$status"

@@ -46,6 +46,9 @@
     { "action": "edit", "resource": ".git/*", "effect": "deny" },
     { "action": "edit", "resource": ".github/*", "effect": "deny" },
     { "action": "edit", "resource": ".claude/*", "effect": "deny" },
+    { "action": "edit", "resource": ".agents/hooks/*", "effect": "deny" },
+    { "action": "edit", "resource": ".agents/hooks.json", "effect": "deny" },
+    { "action": "edit", "resource": ".agents/agents/*", "effect": "deny" },
     { "action": "edit", "resource": ".agents/workers/*", "effect": "deny" },
     { "action": "edit", "resource": "scripts/agent/*", "effect": "deny" },
     { "action": "edit", "resource": "xtask/*", "effect": "deny" }

@@ -2,13 +2,17 @@
 //!
 //! [`SpatialGrid`] is a pure index. It records *where* every positioned entity is, keyed by
 //! facet and cell, so a range query visits only the cells overlapping the search square
-//! instead of scanning every entity. [`EcsrWorld`](crate::world::EcsrWorld) owns one grid and
-//! keeps it in sync with the `Position` / `(InFacet, _)` components through a single
-//! choke-point; nothing else writes to it. Entities inside containers or held on a cursor
-//! carry no position and are therefore never indexed.
+//! instead of scanning every entity. [`EcsrWorld`](crate::world::EcsrWorld) owns one grid as a
+//! [`SharedGrid`] and Flecs observers keep it in sync with the components that place an
+//! entity (`Position`, `(InFacet, _)`, the parent relations, an offline character); nothing
+//! else writes to it but a despawn (RFC-0033 §4.2). Entities inside containers or held on a
+//! cursor carry no position and are therefore never indexed.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::rc::Rc;
 
 use uo_types::{Facet, Point3D, Serial};
 
@@ -69,6 +73,9 @@ pub struct GridEntry {
     pub pos: Point3D,
 }
 
+/// What bars each barred tile of a facet, by its column and row.
+pub type Bars = BTreeMap<(u16, u16), BTreeSet<Serial>>;
+
 /// Entities of one cell, sorted by serial.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Cell {
@@ -83,6 +90,10 @@ struct Cell {
 pub struct SpatialGrid {
     cells: BTreeMap<GridCell, Cell>,
     cell_of: BTreeMap<Serial, GridCell>,
+    /// What bars each barred tile, by its column and row, facet by facet: a floor of the Labyrinth
+    /// is searched for ways by the thousand, and does not pay for the doors of the city.
+    bars: BTreeMap<u8, Bars>,
+    bar_of: BTreeMap<Serial, (u8, (u16, u16))>,
 }
 
 impl SpatialGrid {
@@ -92,6 +103,8 @@ impl SpatialGrid {
         Self {
             cells: BTreeMap::new(),
             cell_of: BTreeMap::new(),
+            bars: BTreeMap::new(),
+            bar_of: BTreeMap::new(),
         }
     }
 
@@ -142,6 +155,46 @@ impl SpatialGrid {
             self.cells.remove(&cell);
         }
         true
+    }
+
+    /// `serial` bars the tile at `place`, or none.
+    pub fn bar(&mut self, serial: Serial, place: Option<(Facet, Point3D)>) {
+        let tile = place.map(|(facet, at)| (facet.id(), (at.x, at.y)));
+        let was = match tile {
+            Some(tile) => self.bar_of.insert(serial, tile),
+            None => self.bar_of.remove(&serial),
+        };
+        if was == tile {
+            return;
+        }
+        if let Some((facet, tile)) = was
+            && let Some(bars) = self.bars.get_mut(&facet)
+            && let Some(here) = bars.get_mut(&tile)
+        {
+            here.remove(&serial);
+            if here.is_empty() {
+                bars.remove(&tile);
+            }
+            if bars.is_empty() {
+                self.bars.remove(&facet);
+            }
+        }
+        if let Some((facet, tile)) = tile {
+            let bars = self.bars.entry(facet).or_default();
+            bars.entry(tile).or_default().insert(serial);
+        }
+    }
+
+    /// What bars the tile `(x, y)` of `facet`, if anything does: the lowest serial.
+    #[must_use]
+    pub fn bar_at(&self, facet: Facet, x: u16, y: u16) -> Option<Serial> {
+        self.bars.get(&facet.id())?.get(&(x, y))?.first().copied()
+    }
+
+    /// The barred tiles of `facet`, by column, then by row.
+    pub fn bars(&self, facet: Facet) -> impl Iterator<Item = (u16, u16)> + '_ {
+        let here = self.bars.get(&facet.id()).into_iter();
+        here.flat_map(|bars| bars.keys().copied())
     }
 
     /// Returns `true` if `serial` is indexed.
@@ -234,6 +287,126 @@ impl SpatialGrid {
         }
         out.sort_unstable();
         out
+    }
+}
+
+/// The world's [`SpatialGrid`], shared with the Flecs observers that keep it current.
+///
+/// Readers get the same answers as from a [`SpatialGrid`]; each call borrows the grid only for
+/// its own duration, so a caller can mutate the world while it walks a result. Writes happen
+/// only inside observer callbacks and a despawn, never while a read is in progress (the world
+/// is single-threaded and no read calls back into Flecs).
+#[derive(Default)]
+pub struct SharedGrid(Rc<RefCell<SpatialGrid>>);
+
+impl SharedGrid {
+    /// Creates an empty grid.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Another handle on the same grid, for an observer closure.
+    pub(crate) fn share(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+
+    /// Runs `f` on the grid for writing.
+    pub(crate) fn update<R>(&self, f: impl FnOnce(&mut SpatialGrid) -> R) -> R {
+        f(&mut self.0.borrow_mut())
+    }
+
+    /// A copy of the whole grid as it is now.
+    #[must_use]
+    pub fn to_grid(&self) -> SpatialGrid {
+        self.0.borrow().clone()
+    }
+
+    /// See [`SpatialGrid::len`].
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.borrow().len()
+    }
+
+    /// See [`SpatialGrid::is_empty`].
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.borrow().is_empty()
+    }
+
+    /// See [`SpatialGrid::cell_count`].
+    #[must_use]
+    pub fn cell_count(&self) -> usize {
+        self.0.borrow().cell_count()
+    }
+
+    /// See [`SpatialGrid::contains`].
+    #[must_use]
+    pub fn contains(&self, serial: Serial) -> bool {
+        self.0.borrow().contains(serial)
+    }
+
+    /// See [`SpatialGrid::bar_at`].
+    #[must_use]
+    pub fn bar_at(&self, facet: Facet, x: u16, y: u16) -> Option<Serial> {
+        self.0.borrow().bar_at(facet, x, y)
+    }
+
+    /// What `look` makes of the bars of `facet`, for whoever asks about many tiles at once.
+    pub fn with_bars<R>(&self, facet: Facet, look: impl FnOnce(&Bars) -> R) -> R {
+        let grid = self.0.borrow();
+        let none = Bars::new();
+        look(grid.bars.get(&facet.id()).unwrap_or(&none))
+    }
+
+    /// See [`SpatialGrid::bars`].
+    #[must_use]
+    pub fn bars(&self, facet: Facet) -> BTreeSet<(u16, u16)> {
+        self.0.borrow().bars(facet).collect()
+    }
+
+    /// See [`SpatialGrid::cell_of`].
+    #[must_use]
+    pub fn cell_of(&self, serial: Serial) -> Option<GridCell> {
+        self.0.borrow().cell_of(serial)
+    }
+
+    /// See [`SpatialGrid::entry_of`].
+    #[must_use]
+    pub fn entry_of(&self, serial: Serial) -> Option<GridEntry> {
+        self.0.borrow().entry_of(serial)
+    }
+
+    /// See [`SpatialGrid::mobiles_in_range`].
+    #[must_use]
+    pub fn mobiles_in_range(&self, facet: Facet, center: Point3D, range: u16) -> Vec<Serial> {
+        self.0.borrow().mobiles_in_range(facet, center, range)
+    }
+
+    /// See [`SpatialGrid::items_in_range`].
+    #[must_use]
+    pub fn items_in_range(&self, facet: Facet, center: Point3D, range: u16) -> Vec<Serial> {
+        self.0.borrow().items_in_range(facet, center, range)
+    }
+
+    /// See [`SpatialGrid::entities_in_range`].
+    #[must_use]
+    pub fn entities_in_range(&self, facet: Facet, center: Point3D, range: u16) -> Vec<Serial> {
+        self.0.borrow().entities_in_range(facet, center, range)
+    }
+}
+
+impl PartialEq for SharedGrid {
+    fn eq(&self, other: &Self) -> bool {
+        *self.0.borrow() == *other.0.borrow()
+    }
+}
+
+impl Eq for SharedGrid {}
+
+impl fmt::Debug for SharedGrid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.borrow().fmt(f)
     }
 }
 

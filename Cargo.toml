@@ -8,29 +8,37 @@ members = [
     "crates/uo-protocol",
     "crates/uo-net",
     "crates/uo-ecsr",
+    "crates/uo-mind",
     "crates/uo-world",
     "crates/uo-server",
     "crates/uo-smoke",
+    "crates/uo-bench",
     "xtask",
 ]
+# Fuzz targets are their own workspace (unstable compiler flags); run them with `cargo xtask fuzz`.
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
+publish = false
 
 [workspace.dependencies]
+argon2 = { version = "0.5", features = ["std"] }
+blake2 = "0.10"
 bytes = "1.10"
 flate2 = "1.1"
 md-5 = "0.10"
-flecs_ecs = "0.2"
+# Flecs 4.2 fork (native stage model); see FORK.md there. Pinned by commit.
+flecs_ecs = { git = "https://github.com/wramalho/Flecs-Rust", rev = "ab2aef7d52987e65ef9ea2c4f6f13ffd81464ff5" }
 thiserror = "2.0"
 tokio = { version = "1.45", features = ["full"] }
 tracing = "0.1"
 twofish = "0.7"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 proptest = "1.6"
-rusqlite = { version = "0.35", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
@@ -42,7 +50,9 @@ uo-db = { path = "crates/uo-db" }
 uo-protocol = { path = "crates/uo-protocol" }
 uo-net = { path = "crates/uo-net" }
 uo-ecsr = { path = "crates/uo-ecsr" }
+uo-mind = { path = "crates/uo-mind" }
 uo-world = { path = "crates/uo-world" }
+uo-smoke = { path = "crates/uo-smoke" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -57,6 +67,15 @@ todo = "warn"
 dbg_macro = "deny"
 large_futures = "warn"
 
-# Fix flecs_ecs 0.2.2 hardcoded `*const i8` cast that fails on aarch64 where c_char is u8.
-[patch.crates-io]
-flecs_ecs = { path = "patches/flecs_ecs" }
+
+# Password hashing is slow on purpose; unoptimised it makes every debug login and test crawl.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+# The land is worked out tile by tile: unoptimised, growing the city takes eight seconds of every
+# test that stands on it.
+[profile.dev.package.uo-data]
+opt-level = 2

@@ -1,0 +1,11 @@
+# A short, small run: checks that the pipeline works, not how fast the shard is.
+description = "5 bots walking on an empty flat world"
+
+[run]
+warmup_s = 2
+measure_s = 8
+
+[load]
+bots = 5
+wander = 6
+speech_interval_ms = 3000

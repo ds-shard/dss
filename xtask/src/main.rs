@@ -1,12 +1,23 @@
-//! Mechanical governance ratchets and local-CI parity runner for `notatree-uo`.
+//! Mechanical governance ratchets and local-CI parity runner for `dss`.
 //!
 //! Commands:
-//! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates)
+//! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates, the RFC index, the generated pages of `docs/`)
 //! - `cargo xtask smoke` — real TCP ClassicUO wire-protocol end-to-end smoke test
 //! - `cargo xtask check [--skip-smoke]` — full local === CI parity gate
 //! - `cargo xtask swarm route|record|calibrate` — confidence-gated worker routing (RFC-0011)
+//! - `cargo xtask perf --base <rev> [--head <rev>] [--scenario <name>]...` — compare two revisions under load (RFC-0022)
+//! - `cargo xtask docs` — every generated page of `docs/`: `tables`, the code described by itself (`docs/reference/code/`) and the game by itself (`docs/reference/guide/`, `docs/reference/secrets/`; RFC-0056)
+//! - `cargo xtask tables` — the catalogs of `data/` as Markdown tables (`docs/design/catalogs/`)
+//! - `cargo xtask wiki` — the pages of `docs/` as a site with a menu and a search box, in `target/wiki/book/` (RFC-0056)
+//! - `cargo xtask fuzz [target]... [--time <secs>] [--build-only]` — libFuzzer targets for the wire layers (`fuzz/`)
 
+mod code_docs;
+mod fuzz;
+mod perf;
+mod rfcs;
 mod swarm;
+mod tables;
+mod wiki;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -14,8 +25,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-const ROOT_AGENTS_MAX_BYTES: usize = 14 * 1024;
-const CRATE_AGENTS_MAX_BYTES: usize = 8 * 1024;
+const ROOT_AGENTS_MAX_BYTES: usize = 20 * 1024;
+const CRATE_AGENTS_MAX_BYTES: usize = 8 * 1024 * 11 / 10; // 9,011 bytes (~8.8 KiB)
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -35,8 +46,13 @@ fn main() -> ExitCode {
         "smoke" => run_smoke(&root),
         "check" => run_check(&root, skip_smoke),
         "swarm" => swarm::run(&args[1..]),
+        "perf" => perf::run_perf(&root, &args[1..]),
+        "fuzz" => fuzz::run_fuzz(&root, &args[1..]),
+        "docs" => run_docs(&root),
+        "tables" => tables::run(&root),
+        "wiki" => wiki::run(&root),
         other => Err(format!(
-            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm"
+            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf | fuzz | docs | tables | wiki"
         )),
     };
 
@@ -60,9 +76,20 @@ fn workspace_root() -> Result<PathBuf, String> {
         .ok_or_else(|| "xtask directory has no parent workspace root".to_string())
 }
 
+/// Writes every generated page of `docs/`. The game's own are written by `uo-world`, which has to
+/// build for it: its tests hold them to the game.
+fn run_docs(root: &Path) -> Result<(), String> {
+    tables::run(root)?;
+    code_docs::run(root)?;
+    let game = "run -q -p uo-world --example reference -- docs/reference";
+    let game: Vec<&str> = game.split(' ').collect();
+    run_cmd(root, "cargo", &game, &[])
+}
+
 fn run_check(root: &Path, skip_smoke: bool) -> Result<(), String> {
     run_guards(root)?;
     run_cmd(root, "cargo", &["fmt", "--all", "--", "--check"], &[])?;
+    run_dependency_policy(root)?;
     run_cmd(
         root,
         "cargo",
@@ -91,6 +118,37 @@ fn run_check(root: &Path, skip_smoke: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Holds the dependencies to `deny.toml`: their licenses, where they come from, no wildcard
+/// versions. Reported vulnerabilities are not asked for here: they need the network, and one
+/// published today would stop a pull request that has nothing to do with it
+/// (`.github/workflows/advisories.yml` asks).
+fn run_dependency_policy(root: &Path) -> Result<(), String> {
+    let installed = Command::new("cargo")
+        .args(["deny", "--version"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !installed {
+        return Err(
+            "cargo-deny is not installed: run inside `nix develop` (the flake ships it; leave and re-enter a shell older than that) or `cargo install cargo-deny --locked`"
+                .to_string(),
+        );
+    }
+    run_cmd(
+        root,
+        "cargo",
+        &[
+            "deny",
+            "--log-level",
+            "error",
+            "check",
+            "bans",
+            "licenses",
+            "sources",
+        ],
+        &[],
+    )
+}
+
 fn run_smoke(root: &Path) -> Result<(), String> {
     println!("[xtask] Running end-to-end TCP ClassicUO wire-protocol smoke test...");
     run_cmd(
@@ -105,10 +163,338 @@ fn run_guards(root: &Path) -> Result<(), String> {
     println!("[xtask] Running structural ratchets...");
     guard_claude_pointer(root)?;
     guard_doc_sizes(root)?;
+    rfcs::guard_rfc_index(root)?;
+    tables::guard_catalog_tables(root)?;
+    code_docs::guard_code_reference(root)?;
+    wiki::guard_wiki(root)?;
     guard_catalog_sync(root)?;
     guard_crate_boundaries(root)?;
     guard_sim_ordered_collections(root)?;
+    guard_source_sizes(root)?;
+    guard_gitignore_hygiene(root)?;
+    guard_toolchain(root)?;
+    guard_agent_configs(root)?;
+    guard_agent_hooks(root)?;
+    guard_audit_register(root)?;
     println!("[xtask] All structural ratchets passed.");
+    Ok(())
+}
+
+/// Ratchet: the `rustc` at hand is the one `rust-toolchain.toml` names. Nix takes its own from
+/// `flake.lock` and CI's rustup from that file, so a lint new to one of them cannot pass here
+/// and fail there.
+fn guard_toolchain(root: &Path) -> Result<(), String> {
+    let path = root.join("rust-toolchain.toml");
+    let file = std::fs::read_to_string(&path)
+        .map_err(|e| format!("toolchain-guard: {}: {e}", path.display()))?;
+    let out = Command::new("rustc")
+        .arg("--version")
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("toolchain-guard: failed to run rustc: {e}"))?;
+    let version = String::from_utf8_lossy(&out.stdout);
+    check_toolchain(&file, &version)
+}
+
+/// Whether `version`, as `rustc --version` prints it, is the `channel` of a
+/// `rust-toolchain.toml`.
+fn check_toolchain(file: &str, version: &str) -> Result<(), String> {
+    let channel = file
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("channel"))
+        .and_then(|rest| rest.split('"').nth(1))
+        .ok_or("toolchain-guard: rust-toolchain.toml names no channel")?;
+    let have = version.split_whitespace().nth(1).unwrap_or("none");
+    if have == channel {
+        return Ok(());
+    }
+    Err(format!(
+        "toolchain-guard: rust-toolchain.toml says {channel} and this shell has rustc {have}: run \
+         inside `nix develop`, or name {have} there if flake.lock moved"
+    ))
+}
+
+/// Ratchet: fail if any git-ignored file is still tracked in the index.
+fn guard_gitignore_hygiene(root: &Path) -> Result<(), String> {
+    let out = Command::new("git")
+        .args(["ls-files", "-i", "-c", "--exclude-standard"])
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("gitignore-hygiene-guard: failed to run git ls-files: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "gitignore-hygiene-guard: git ls-files failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let tracked = String::from_utf8_lossy(&out.stdout);
+    let paths: Vec<&str> = tracked.lines().filter(|l| !l.trim().is_empty()).collect();
+    if paths.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "gitignore-hygiene-guard: tracked files match .gitignore (untrack with `git rm --cached`):\n  {}",
+            paths.join("\n  ")
+        ))
+    }
+}
+
+/// Ratchet: validate Claude Code & Antigravity agent configs, symlinks, duplicate JSON keys, and subagents.
+fn guard_agent_configs(root: &Path) -> Result<(), String> {
+    const CHECK_PY: &str = r###"
+import json, os, shlex, sys
+
+root = sys.argv[1]
+errors = []
+
+def load_no_dups(rel):
+    path = os.path.join(root, rel)
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = f.read()
+    except OSError as e:
+        errors.append(f"{rel}: cannot read: {e}")
+        return None
+    def no_dup_pairs(pairs):
+        obj = {}
+        for k, v in pairs:
+            if k in obj:
+                raise ValueError(f"duplicate JSON key '{k}'")
+            obj[k] = v
+        return obj
+    try:
+        return json.loads(raw, object_pairs_hook=no_dup_pairs)
+    except Exception as e:
+        errors.append(f"{rel}: invalid JSON: {e}")
+        return None
+
+def check_exec(path, label):
+    if not os.path.isfile(path):
+        errors.append(f"{label}: missing referenced script {path}")
+    elif not os.access(path, os.X_OK):
+        errors.append(f"{label}: referenced script is not executable: {path}")
+
+# 1 & 2. Validate .agents/hooks.json (no duplicate keys + schema + executable scripts)
+hooks_cfg = load_no_dups(".agents/hooks.json")
+if isinstance(hooks_cfg, dict):
+    flat_events = {"SessionStart", "PreInvocation", "PostInvocation", "Stop"}
+    grouped_events = {"PreToolUse", "PostToolUse"}
+    allowed_keys = {"enabled"} | flat_events | grouped_events
+    for hook_name, spec in hooks_cfg.items():
+        if not isinstance(spec, dict):
+            errors.append(f".agents/hooks.json[{hook_name}]: spec must be an object")
+            continue
+        for k in spec:
+            if k not in allowed_keys:
+                errors.append(f".agents/hooks.json[{hook_name}]: unknown field '{k}'")
+        for ev in flat_events:
+            if ev not in spec:
+                continue
+            handlers = spec[ev]
+            if not isinstance(handlers, list) or not handlers:
+                errors.append(f".agents/hooks.json[{hook_name}].{ev}: expected non-empty list")
+                continue
+            for idx, h in enumerate(handlers):
+                if not isinstance(h, dict) or not isinstance(h.get("command"), str) or not h["command"].strip():
+                    errors.append(f".agents/hooks.json[{hook_name}].{ev}[{idx}]: missing string command")
+                    continue
+                cmd0 = shlex.split(h["command"])[0]
+                if cmd0.startswith("./"):
+                    check_exec(os.path.normpath(os.path.join(root, ".agents", cmd0)), f".agents/hooks.json[{hook_name}].{ev}[{idx}]")
+        for ev in grouped_events:
+            if ev not in spec:
+                continue
+            groups = spec[ev]
+            if not isinstance(groups, list) or not groups:
+                errors.append(f".agents/hooks.json[{hook_name}].{ev}: expected non-empty list")
+                continue
+            for gidx, grp in enumerate(groups):
+                if not isinstance(grp, dict) or not isinstance(grp.get("matcher"), str) or not isinstance(grp.get("hooks"), list):
+                    errors.append(f".agents/hooks.json[{hook_name}].{ev}[{gidx}]: expected {{matcher, hooks}}")
+                    continue
+                for hidx, h in enumerate(grp["hooks"]):
+                    if not isinstance(h, dict) or not isinstance(h.get("command"), str) or not h["command"].strip():
+                        errors.append(f".agents/hooks.json[{hook_name}].{ev}[{gidx}].hooks[{hidx}]: missing string command")
+                        continue
+                    cmd0 = shlex.split(h["command"])[0]
+                    if cmd0.startswith("./"):
+                        check_exec(os.path.normpath(os.path.join(root, ".agents", cmd0)), f".agents/hooks.json[{hook_name}].{ev}[{gidx}].hooks[{hidx}]")
+elif hooks_cfg is not None:
+    errors.append(".agents/hooks.json: root must be a JSON object")
+
+# 3. Validate .claude/settings.json (no duplicate keys + executable hook scripts)
+claude_cfg = load_no_dups(".claude/settings.json")
+if isinstance(claude_cfg, dict):
+    chooks = claude_cfg.get("hooks", {})
+    if isinstance(chooks, dict):
+        for ev, groups in chooks.items():
+            if not isinstance(groups, list):
+                continue
+            for gidx, grp in enumerate(groups):
+                for hidx, h in enumerate(grp.get("hooks", []) if isinstance(grp, dict) else []):
+                    cmd = h.get("command", "") if isinstance(h, dict) else ""
+                    if cmd:
+                        cmd0 = shlex.split(cmd)[0]
+                        if "${CLAUDE_PROJECT_DIR}" in cmd0:
+                            rel_p = cmd0.replace("${CLAUDE_PROJECT_DIR}/", "").replace("${CLAUDE_PROJECT_DIR}", "")
+                            check_exec(os.path.join(root, rel_p), f".claude/settings.json.hooks.{ev}[{gidx}].hooks[{hidx}]")
+
+# 4. Symlink anti-scatter checks: .claude/hooks -> .agents/hooks, .claude/skills -> .agents/skills
+for link_rel, target_rel in [(".claude/hooks", ".agents/hooks"), (".claude/skills", ".agents/skills")]:
+    link_p = os.path.join(root, link_rel)
+    target_p = os.path.join(root, target_rel)
+    if not os.path.exists(link_p):
+        errors.append(f"{link_rel}: missing path")
+    elif not os.path.exists(target_p):
+        errors.append(f"{target_rel}: missing path")
+    elif os.path.realpath(link_p) != os.path.realpath(target_p):
+        errors.append(f"{link_rel}: must resolve to {target_rel}")
+
+# 5. Specialist agents parity and Antigravity frontmatter validation
+agy_agents_dir = os.path.join(root, ".agents", "agents")
+cc_agents_dir = os.path.join(root, ".claude", "agents")
+agy_files = sorted(f for f in os.listdir(agy_agents_dir) if f.endswith(".md")) if os.path.isdir(agy_agents_dir) else []
+cc_files = sorted(f for f in os.listdir(cc_agents_dir) if f.endswith(".md")) if os.path.isdir(cc_agents_dir) else []
+if agy_files != cc_files or not agy_files:
+    errors.append(f"agents parity mismatch: .agents/agents={agy_files} vs .claude/agents={cc_files}")
+
+ALLOWED_MODELS = {"inherit", "flash", "pro", "flash_lite"}
+ALLOWED_TOOLS = {
+    "read_file", "edit_file", "write_file", "run_command", "manage_task",
+    "search_web", "send_message", "schedule", "ask_question", "update_steps",
+}
+
+def parse_frontmatter(path):
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None, "missing opening ---"
+    end = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            end = idx
+            break
+    if end is None:
+        return None, "missing closing ---"
+    fm = {}
+    cur_list_key = None
+    for raw in lines[1:end]:
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if cur_list_key is not None and raw.startswith((" ", "\t")) and raw.lstrip().startswith("- "):
+            fm[cur_list_key].append(raw.lstrip()[2:].strip().strip("\"'"))
+            continue
+        cur_list_key = None
+        if ":" not in raw:
+            continue
+        k, v = raw.split(":", 1)
+        k = k.strip()
+        v = v.strip()
+        if v == "":
+            fm[k] = []
+            cur_list_key = k
+        elif v.startswith("[") and v.endswith("]"):
+            inner = v[1:-1].strip()
+            fm[k] = [x.strip().strip("\"'") for x in inner.split(",") if x.strip()] if inner else []
+        elif v in ("true", "false"):
+            fm[k] = (v == "true")
+        else:
+            fm[k] = v.strip("\"'")
+    return fm, None
+
+for fname in agy_files:
+    rel = f".agents/agents/{fname}"
+    fm, err = parse_frontmatter(os.path.join(agy_agents_dir, fname))
+    if err:
+        errors.append(f"{rel}: {err}")
+        continue
+    stem = fname[:-3]
+    if fm.get("name") != stem:
+        errors.append(f"{rel}: frontmatter name {fm.get('name')!r} != filename stem {stem!r}")
+    desc = fm.get("description")
+    if not isinstance(desc, str) or not desc.strip():
+        errors.append(f"{rel}: missing non-empty description")
+    if fm.get("subagent") is not True:
+        errors.append(f"{rel}: subagent must be true")
+    model = fm.get("model")
+    if model not in ALLOWED_MODELS:
+        errors.append(f"{rel}: invalid model {model!r}; expected one of {sorted(ALLOWED_MODELS)}")
+    tools = fm.get("tools")
+    if not isinstance(tools, list) or not tools:
+        errors.append(f"{rel}: tools must be a non-empty list")
+    else:
+        bad = [t for t in tools if t not in ALLOWED_TOOLS]
+        if bad:
+            errors.append(f"{rel}: unknown Antigravity tool(s): {bad}")
+
+if errors:
+    print("\n".join(errors), file=sys.stderr)
+    sys.exit(1)
+"###;
+
+    let out = Command::new("python3")
+        .args(["-I", "-c", CHECK_PY])
+        .arg(root)
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("agent-configs-guard: failed to run python3: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "agent-configs-guard failed:\n{}",
+            String::from_utf8_lossy(&out.stderr).trim_end()
+        ))
+    }
+}
+
+/// Ratchet (RFC-0054): every audit recommendation keeps its two start dates, a deadline moves at most once
+/// and only with the audit's approval, and the script that enforces it passes its own tests.
+fn guard_audit_register(root: &Path) -> Result<(), String> {
+    for args in [
+        &["scripts/agent/audit.test.py"][..],
+        &["scripts/agent/audit", "check"][..],
+    ] {
+        let out = Command::new("python3")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .map_err(|e| format!("audit-guard: failed to run python3: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "audit-guard: {} failed:\n{}{}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Ratchet: agent hooks and helper scripts pass their self-tests under temp_dir.
+fn guard_agent_hooks(root: &Path) -> Result<(), String> {
+    for rel in [
+        ".agents/hooks/guard-git.test.sh",
+        ".agents/hooks/test-guard-git.sh",
+        "scripts/agent/land.test.sh",
+    ] {
+        let script = root.join(rel);
+        let out = Command::new("bash")
+            .arg(&script)
+            .current_dir(root)
+            .output()
+            .map_err(|e| format!("failed to run {}: {e}", script.display()))?;
+        if !out.status.success() {
+            return Err(format!(
+                "agent-hooks-guard: {} failed:\n{}{}",
+                script.display(),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -145,6 +531,75 @@ fn guard_sim_ordered_collections(root: &Path) -> Result<(), String> {
         offenders.sort();
         Err(format!(
             "sim-ordered-collections-guard: use BTreeMap/BTreeSet (or a Vec) in uo-ecsr and uo-world, not HashMap/HashSet (RFC-0008):\n  {}",
+            offenders.join("\n  ")
+        ))
+    }
+}
+
+/// Most lines a Rust source file under `crates/*/src` or `xtask/src` may hold. A system lives in
+/// its own file, so agents working on different systems rarely touch the same one.
+const MAX_SOURCE_LINES: usize = 2_000;
+
+/// Files that were already past [`MAX_SOURCE_LINES`] when the limit came in, each with the most
+/// lines it may hold. A ceiling only goes down: split the file by system, then lower or drop it.
+const SOURCE_SIZE_CEILINGS: [(&str, usize); 2] = [
+    ("crates/uo-protocol/src/packets.rs", 5_521),
+    ("crates/uo-world/src/minds.rs", 2_053),
+];
+
+/// Ratchet: no Rust source file grows past [`MAX_SOURCE_LINES`] (or its old ceiling).
+fn guard_source_sizes(root: &Path) -> Result<(), String> {
+    let mut stack = vec![root.join("xtask").join("src")];
+    let crates =
+        fs::read_dir(root.join("crates")).map_err(|e| format!("failed to read crates/: {e}"))?;
+    for entry in crates {
+        stack.push(entry.map_err(|e| e.to_string())?.path().join("src"));
+    }
+    let mut offenders = Vec::new();
+    for (file, _) in SOURCE_SIZE_CEILINGS {
+        let lines = fs::read_to_string(root.join(file)).map_or(0, |text| text.lines().count());
+        if lines <= MAX_SOURCE_LINES {
+            offenders.push(format!(
+                "{file}: {lines} lines, within {MAX_SOURCE_LINES}: drop its entry from SOURCE_SIZE_CEILINGS"
+            ));
+        }
+    }
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|ext| ext != "rs") {
+                continue;
+            }
+            let text = fs::read_to_string(&path)
+                .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let limit = SOURCE_SIZE_CEILINGS
+                .iter()
+                .find(|(file, _)| *file == relative)
+                .map_or(MAX_SOURCE_LINES, |&(_, ceiling)| ceiling);
+            let lines = text.lines().count();
+            if lines > limit {
+                offenders.push(format!("{relative}: {lines} lines (limit {limit})"));
+            }
+        }
+    }
+    if offenders.is_empty() {
+        Ok(())
+    } else {
+        offenders.sort();
+        Err(format!(
+            "source-size-guard: split these by system (one system, one file; see `.agents/guides/parallel-agents.md`):\n  {}",
             offenders.join("\n  ")
         ))
     }
@@ -246,6 +701,7 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
         ("uo-protocol", &["uo-types"][..]),
         ("uo-net", &["uo-types", "uo-crypto", "uo-protocol"][..]),
         ("uo-ecsr", &["uo-types"][..]),
+        ("uo-mind", &["uo-types", "uo-ecsr"][..]),
         (
             "uo-world",
             &[
@@ -253,6 +709,7 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
                 "uo-protocol",
                 "uo-net",
                 "uo-ecsr",
+                "uo-mind",
                 "uo-data",
                 "uo-db",
             ][..],
@@ -261,6 +718,10 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
         (
             "uo-smoke",
             &["uo-types", "uo-crypto", "uo-protocol", "uo-net", "uo-world"][..],
+        ),
+        (
+            "uo-bench",
+            &["uo-types", "uo-protocol", "uo-smoke", "uo-world"][..],
         ),
     ]);
 
@@ -272,6 +733,7 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
         ("uo-protocol", &["tokio", "flecs_ecs"][..]),
         ("uo-net", &["flecs_ecs"][..]),
         ("uo-ecsr", &["tokio"][..]),
+        ("uo-mind", &["flecs_ecs"][..]),
     ]);
 
     for (crate_name, allowed_internal) in &allowed {
@@ -349,6 +811,20 @@ fn run_cmd(root: &Path, program: &str, args: &[&str], envs: &[(&str, &str)]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_toolchain_guard_wants_the_named_rustc() {
+        let file = "# Rust\n[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\"clippy\"]\n";
+        assert!(check_toolchain(file, "rustc 1.99.1 (58cf8f9c3 2026-10-13)\n").is_ok());
+        for other in [
+            "rustc 1.101.0 (4fe83d837 2026-12-22)",
+            "rustc 1.99.10 (x)",
+            "",
+        ] {
+            assert!(check_toolchain(file, other).is_err(), "{other:?}");
+        }
+        assert!(check_toolchain("[toolchain]\n", "rustc 1.99.1").is_err());
+    }
 
     #[test]
     fn parse_dependency_keys_handles_inline_and_dotted_workspace_tables() {

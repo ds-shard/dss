@@ -1,0 +1,448 @@
+name: Project Sync
+
+on:
+  issues:
+    types: [opened, edited, closed, reopened, labeled, unlabeled, assigned, unassigned]
+  pull_request:
+    types: [opened, edited, ready_for_review, converted_to_draft, closed, reopened, labeled, unlabeled]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Sync mode (reconcile)"
+        required: false
+        default: "reconcile"
+        type: string
+      issue_number:
+        description: "Optional single issue number to sync"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: project-sync-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+env:
+  PROJECT_OWNER: ds-shard
+  PROJECT_NUMBER: "1"
+  DEFAULT_AREA: ""
+  HAS_PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN != '' }}
+
+jobs:
+  sync:
+    name: Sync to ds-shard Project #1
+    runs-on: ubuntu-latest
+    steps:
+      - name: Skip when PROJECT_TOKEN is unavailable (e.g. fork PRs)
+        if: ${{ env.HAS_PROJECT_TOKEN != 'true' }}
+        run: |
+          echo "::notice::PROJECT_TOKEN secret is not available in this context (e.g. fork PR); skipping Project sync."
+
+      - name: Sync item(s) to Project v2
+        if: ${{ env.HAS_PROJECT_TOKEN == 'true' }}
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          github-token: ${{ secrets.PROJECT_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const projectOwner = process.env.PROJECT_OWNER;
+            const projectNumber = parseInt(process.env.PROJECT_NUMBER, 10);
+            const defaultArea = process.env.DEFAULT_AREA || '';
+
+            // 1. Load project metadata (id + fields + options) once.
+            const meta = await github.graphql(
+              `query($org: String!, $number: Int!) {
+                organization(login: $org) {
+                  projectV2(number: $number) {
+                    id
+                    fields(first: 40) {
+                      nodes {
+                        ... on ProjectV2Field {
+                          id
+                          name
+                          dataType
+                        }
+                        ... on ProjectV2SingleSelectField {
+                          id
+                          name
+                          dataType
+                          options { id name }
+                        }
+                        ... on ProjectV2IterationField {
+                          id
+                          name
+                          dataType
+                        }
+                      }
+                    }
+                  }
+                }
+              }`,
+              { org: projectOwner, number: projectNumber },
+            );
+
+            const project = meta.organization?.projectV2;
+            if (!project) {
+              throw new Error(`Project ${projectOwner}#${projectNumber} not found or inaccessible with PROJECT_TOKEN.`);
+            }
+            const projectId = project.id;
+            const fields = {};
+            for (const f of project.fields.nodes) {
+              if (!f || !f.name) continue;
+              const opts = {};
+              if (f.options) {
+                for (const o of f.options) opts[o.name] = o.id;
+              }
+              fields[f.name] = { id: f.id, dataType: f.dataType, options: opts };
+            }
+
+            const PRIO_LABEL_MAP = {
+              P0: 'P0 Urgent',
+              P1: 'P1 High',
+              P2: 'P2 Medium',
+              P3: 'P3 Low',
+            };
+            const AREA_LABELS = ['server-core', 'ecsr-sim', 'client-guo', 'agents-ci', 'docs-rfc'];
+
+            function inferArea(title, labels) {
+              for (const a of AREA_LABELS) {
+                if (labels.has(`area:${a}`)) return { value: a, explicit: true };
+              }
+              if (defaultArea) return { value: defaultArea, explicit: false };
+              const t = (title || '').toLowerCase();
+              if (/\b(uo-types|uo-crypto|uo-protocol|uo-net|uo-smoke)\b/.test(t) || /\((net|protocol|types|crypto|smoke)/.test(t)) {
+                return { value: 'server-core', explicit: false };
+              }
+              if (/\b(uo-ecsr|uo-world|uo-data|uo-db|uo-server|uo-bench|rafdonia|labyrinth)\b/.test(t) || /\((world|ecsr|data|db|server|bench)/.test(t)) {
+                return { value: 'ecsr-sim', explicit: false };
+              }
+              if (/\b(xtask|guard-git|cargo-deny|greptile|license|governance|supply-chain|agents|workflow|project-sync|land\.yml)\b/.test(t) || /^(ci|agents)\b/.test(t)) {
+                return { value: 'agents-ci', explicit: false };
+              }
+              if (/^(docs|rfc)\b/.test(t) || /\brfc-\d{4}\b/.test(t)) {
+                return { value: 'docs-rfc', explicit: false };
+              }
+              return { value: null, explicit: false };
+            }
+
+            function inferPriority(labels) {
+              for (const k of ['P0', 'P1', 'P2', 'P3']) {
+                if (labels.has(k)) return PRIO_LABEL_MAP[k];
+              }
+              return null;
+            }
+
+            function inferKind(title, labels) {
+              if (labels.has('bug')) return { value: 'Bug', explicit: true };
+              if (labels.has('perf')) return { value: 'Perf', explicit: true };
+              if (labels.has('slice')) return { value: 'Slice', explicit: true };
+              if (labels.has('enhancement')) return { value: 'Feature', explicit: false };
+              const t = (title || '').toLowerCase();
+              if (/^fix(\(|:|\b)/.test(t)) return { value: 'Bug', explicit: false };
+              if (/^perf(\(|:|\b)/.test(t)) return { value: 'Perf', explicit: false };
+              if (/^test(\(|:|\b)/.test(t)) return { value: 'Test', explicit: false };
+              if (/^feat(\(|:|\b)/.test(t)) return { value: 'Feature', explicit: false };
+              if (/^(chore|ci|agents|infra|guard-git)(\(|:|\b)/.test(t)) return { value: 'Chore', explicit: false };
+              if (/^rfc-\d{4}\b/.test(t)) return { value: 'RFC', explicit: false };
+              if (/^slice\b/.test(t)) return { value: 'Slice', explicit: false };
+              return { value: null, explicit: false };
+            }
+
+            function inferRfc(title, body) {
+              const hay = `${title || ''}\n${body || ''}`;
+              const m = hay.match(/\bRFC-(\d{4})\b/i);
+              return m ? `RFC-${m[1]}` : null;
+            }
+
+            async function ensureItemAndValues(contentNodeId) {
+              const added = await github.graphql(
+                `mutation($projectId: ID!, $contentId: ID!) {
+                  addProjectV2ItemById(input: { projectId: $projectId, contentId: $contentId }) {
+                    item { id }
+                  }
+                }`,
+                { projectId, contentId: contentNodeId },
+              );
+              const itemId = added.addProjectV2ItemById.item.id;
+              const vals = await github.graphql(
+                `query($id: ID!) {
+                  node(id: $id) {
+                    ... on ProjectV2Item {
+                      fieldValues(first: 30) {
+                        nodes {
+                          ... on ProjectV2ItemFieldSingleSelectValue {
+                            name
+                            field { ... on ProjectV2FieldCommon { name } }
+                          }
+                          ... on ProjectV2ItemFieldTextValue {
+                            text
+                            field { ... on ProjectV2FieldCommon { name } }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }`,
+                { id: itemId },
+              );
+              const current = {};
+              for (const v of vals.node?.fieldValues?.nodes || []) {
+                const fname = v?.field?.name;
+                if (!fname) continue;
+                current[fname] = v.name ?? v.text ?? null;
+              }
+              return { itemId, current };
+            }
+
+            async function setSingleSelect(itemId, current, fieldName, optionName) {
+              if (!optionName || !fields[fieldName]) return;
+              if (current[fieldName] === optionName) return;
+              const optionId = fields[fieldName].options[optionName];
+              if (!optionId) {
+                core.warning(`Unknown option '${optionName}' for field '${fieldName}'`);
+                return;
+              }
+              await github.graphql(
+                `mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $optionId: String!) {
+                  updateProjectV2ItemFieldValue(input: {
+                    projectId: $projectId, itemId: $itemId, fieldId: $fieldId,
+                    value: { singleSelectOptionId: $optionId }
+                  }) { projectV2Item { id } }
+                }`,
+                { projectId, itemId, fieldId: fields[fieldName].id, optionId },
+              );
+              core.info(`  ${fieldName}: ${current[fieldName] || '(empty)'} -> ${optionName}`);
+            }
+
+            async function setText(itemId, current, fieldName, text) {
+              if (!text || !fields[fieldName]) return;
+              if (current[fieldName] === text) return;
+              await github.graphql(
+                `mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $text: String!) {
+                  updateProjectV2ItemFieldValue(input: {
+                    projectId: $projectId, itemId: $itemId, fieldId: $fieldId,
+                    value: { text: $text }
+                  }) { projectV2Item { id } }
+                }`,
+                { projectId, itemId, fieldId: fields[fieldName].id, text },
+              );
+              core.info(`  ${fieldName}: ${current[fieldName] || '(empty)'} -> ${text}`);
+            }
+
+            function computeIssueStatus({ state, labels, hasAssignees, openPrs, currentStatus }) {
+              if (state === 'CLOSED') return 'Done';
+              if (labels.has('blocked') || labels.has('hold')) return 'Blocked';
+              const readyPr = (openPrs || []).some(p => !p.isDraft || (p.labels || []).includes('land'));
+              if (readyPr) return 'In Review';
+              const draftPr = (openPrs || []).some(p => p.isDraft);
+              if (draftPr) return 'In Progress';
+              if (hasAssignees) return 'In Progress';
+              if (labels.has('agent-ready')) return 'Ready';
+              if (!currentStatus) return 'Triage';
+              if (currentStatus === 'Done') return 'Triage';
+              if (currentStatus === 'Blocked') return 'Backlog';
+              return currentStatus;
+            }
+
+            function computePrStatus({ state, merged, isDraft, labels }) {
+              if (merged || state === 'CLOSED') return 'Done';
+              if (labels.has('blocked') || labels.has('hold')) return 'Blocked';
+              if (isDraft) return 'In Progress';
+              return 'In Review';
+            }
+
+            async function fetchIssueDetails(number) {
+              const res = await github.graphql(
+                `query($owner: String!, $repo: String!, $number: Int!) {
+                  repository(owner: $owner, name: $repo) {
+                    issue(number: $number) {
+                      id
+                      number
+                      title
+                      body
+                      state
+                      assignees(first: 10) { totalCount }
+                      labels(first: 30) { nodes { name } }
+                      closedByPullRequestsReferences(first: 10) {
+                        nodes {
+                          state
+                          isDraft
+                          labels(first: 20) { nodes { name } }
+                        }
+                      }
+                    }
+                  }
+                }`,
+                { owner, repo, number },
+              );
+              return res.repository?.issue;
+            }
+
+            async function syncIssue(issue) {
+              if (!issue) return;
+              const labels = new Set((issue.labels?.nodes || []).map(l => l.name));
+              const openPrs = (issue.closedByPullRequestsReferences?.nodes || [])
+                .filter(p => p.state === 'OPEN')
+                .map(p => ({ isDraft: p.isDraft, labels: (p.labels?.nodes || []).map(l => l.name) }));
+              const hasAssignees = (issue.assignees?.totalCount || 0) > 0;
+              core.info(`Syncing issue #${issue.number}: ${issue.title}`);
+              const { itemId, current } = await ensureItemAndValues(issue.id);
+              const nextStatus = computeIssueStatus({
+                state: issue.state,
+                labels,
+                hasAssignees,
+                openPrs,
+                currentStatus: current.Status,
+              });
+              await setSingleSelect(itemId, current, 'Status', nextStatus);
+
+              const prio = inferPriority(labels);
+              if (prio) await setSingleSelect(itemId, current, 'Priority', prio);
+
+              const area = inferArea(issue.title, labels);
+              if (area.value && (area.explicit || !current.Area)) {
+                await setSingleSelect(itemId, current, 'Area', area.value);
+              }
+
+              const kind = inferKind(issue.title, labels);
+              if (kind.value && (kind.explicit || !current.Kind)) {
+                await setSingleSelect(itemId, current, 'Kind', kind.value);
+              }
+
+              if (!current.RFC) {
+                const rfc = inferRfc(issue.title, issue.body);
+                if (rfc) await setText(itemId, current, 'RFC', rfc);
+              }
+            }
+
+            async function syncPullRequest(prNumber) {
+              const res = await github.graphql(
+                `query($owner: String!, $repo: String!, $number: Int!) {
+                  repository(owner: $owner, name: $repo) {
+                    pullRequest(number: $number) {
+                      id
+                      number
+                      title
+                      body
+                      state
+                      merged
+                      isDraft
+                      labels(first: 30) { nodes { name } }
+                      closingIssuesReferences(first: 20) {
+                        nodes {
+                          number
+                          repository { nameWithOwner }
+                        }
+                      }
+                    }
+                  }
+                }`,
+                { owner, repo, number: prNumber },
+              );
+              const pr = res.repository?.pullRequest;
+              if (!pr) return;
+              const here = `${owner}/${repo}`.toLowerCase();
+              const linkedLocal = (pr.closingIssuesReferences?.nodes || [])
+                .filter(i => i.repository.nameWithOwner.toLowerCase() === here);
+
+              if (linkedLocal.length > 0) {
+                core.info(`PR #${pr.number} links to issue(s): ${linkedLocal.map(i => '#' + i.number).join(', ')}`);
+                for (const i of linkedLocal) {
+                  const issue = await fetchIssueDetails(i.number);
+                  await syncIssue(issue);
+                }
+                return;
+              }
+
+              // Standalone PR with no closing issue: track PR directly on the board.
+              const labels = new Set((pr.labels?.nodes || []).map(l => l.name));
+              core.info(`Syncing standalone PR #${pr.number}: ${pr.title}`);
+              const { itemId, current } = await ensureItemAndValues(pr.id);
+              const nextStatus = computePrStatus({
+                state: pr.state,
+                merged: pr.merged,
+                isDraft: pr.isDraft,
+                labels,
+              });
+              await setSingleSelect(itemId, current, 'Status', nextStatus);
+
+              const prio = inferPriority(labels);
+              if (prio) await setSingleSelect(itemId, current, 'Priority', prio);
+
+              const area = inferArea(pr.title, labels);
+              if (area.value && (area.explicit || !current.Area)) {
+                await setSingleSelect(itemId, current, 'Area', area.value);
+              }
+
+              const kind = inferKind(pr.title, labels);
+              if (kind.value && (kind.explicit || !current.Kind)) {
+                await setSingleSelect(itemId, current, 'Kind', kind.value);
+              }
+
+              if (!current.RFC) {
+                const rfc = inferRfc(pr.title, pr.body);
+                if (rfc) await setText(itemId, current, 'RFC', rfc);
+              }
+            }
+
+            if (context.eventName === 'issues') {
+              const issue = await fetchIssueDetails(context.payload.issue.number);
+              await syncIssue(issue);
+            } else if (context.eventName === 'pull_request') {
+              await syncPullRequest(context.payload.pull_request.number);
+            } else if (context.eventName === 'workflow_dispatch') {
+              const single = (context.payload.inputs?.issue_number || '').trim();
+              if (single) {
+                const issue = await fetchIssueDetails(parseInt(single, 10));
+                await syncIssue(issue);
+              } else {
+                const data = await github.graphql(
+                  `query($owner: String!, $repo: String!) {
+                    repository(owner: $owner, name: $repo) {
+                      openIssues: issues(states: OPEN, first: 100) {
+                        nodes {
+                          id number title body state
+                          assignees(first: 10) { totalCount }
+                          labels(first: 30) { nodes { name } }
+                          closedByPullRequestsReferences(first: 10) {
+                            nodes { state isDraft labels(first: 20) { nodes { name } } }
+                          }
+                        }
+                      }
+                      closedIssues: issues(states: CLOSED, first: 20, orderBy: { field: UPDATED_AT, direction: DESC }) {
+                        nodes {
+                          id number title body state
+                          assignees(first: 10) { totalCount }
+                          labels(first: 30) { nodes { name } }
+                          closedByPullRequestsReferences(first: 10) {
+                            nodes { state isDraft labels(first: 20) { nodes { name } } }
+                          }
+                        }
+                      }
+                      openPrs: pullRequests(states: OPEN, first: 50) {
+                        nodes { number }
+                      }
+                    }
+                  }`,
+                  { owner, repo },
+                );
+                for (const issue of data.repository.openIssues.nodes) {
+                  await syncIssue(issue);
+                }
+                for (const issue of data.repository.closedIssues.nodes) {
+                  // Only update closed issues if already on the board or avoid flooding board with old closed issues.
+                  // Using ensureItemAndValues is skipped for untracked closed issues; check via REST? We sync open PRs & open issues cleanly.
+                  if (issue.state === 'CLOSED') {
+                    core.info(`Skipping historic closed issue #${issue.number} during bulk reconcile (event-driven sync marks closed items Done).`);
+                  }
+                }
+                for (const pr of data.repository.openPrs.nodes) {
+                  await syncPullRequest(pr.number);
+                }
+              }
+            }

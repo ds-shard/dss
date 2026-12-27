@@ -1,0 +1,627 @@
+# Labyrinth Floor 2: the open lands (RFC-0045 §2, RFC-0040)
+#
+# Four regions side by side from west to east, from the forest to the desert, on open ground:
+# whoever reads this file (`uo_data::dungeon::OpenManifest`) grows the wild between the places
+# below, and clears a trail from one to the next. 2176 tiles is 7 min 15 s of running on foot
+# (200 ms a tile) from edge to edge.
+#
+# Regions and creatures follow the second floor of *Dungeon and Stone* (Clara, 2026-12-24). The
+# sizes, the places and the trails are provisional.
+#
+# Places stand where they are whatever the seed; how the trails wind, the cliffs and what grows
+# are the seed's (RFC-0040 §2). All of the floor lies at one height, cliffs aside.
+
+floor_id = "open_lands"
+dimensions = [2176, 1600]
+
+# ---------------------------------------------------------------------------
+# Regions, west to east. `ground` is what the wild there is made of. Their borders wander by some
+# 40 tiles.
+# ---------------------------------------------------------------------------
+
+# Floresta dos Goblins
+[[regions]]
+name = "forest"
+ground = "forest"
+x = 0
+width = 544
+
+# Covil das Feras
+[[regions]]
+name = "beasts"
+ground = "canyon"
+x = 544
+width = 544
+
+# Terra dos Mortos
+[[regions]]
+name = "dead"
+ground = "graveyard"
+x = 1088
+width = 544
+
+# Deserto Rochoso
+[[regions]]
+name = "desert"
+ground = "desert"
+x = 1632
+width = 544
+
+# ---------------------------------------------------------------------------
+# Places, a grid of two columns by four rows in each region:
+#
+#   landing  first        first and second are the nests of its two species
+#   second   first
+#   first    second
+#   second   landing
+#
+# A space whose `owner_tag` names a species is one of its nests, as on the first floor. Landings
+# have no owner: nothing lives there, and explorers arrive on their portal slots.
+# ---------------------------------------------------------------------------
+
+[spaces.forest_north_landing]
+x = 56
+y = 124
+z = 0
+width = 128
+height = 128
+
+[spaces.swordsman_nest_1]
+x = 344
+y = 152
+z = 0
+width = 144
+height = 128
+owner_tag = "goblin_swordsmen"
+
+[spaces.hobgoblin_nest_1]
+x = 36
+y = 504
+z = 0
+width = 160
+height = 152
+owner_tag = "hobgoblins"
+
+[spaces.swordsman_nest_2]
+x = 364
+y = 488
+z = 0
+width = 112
+height = 144
+owner_tag = "goblin_swordsmen"
+
+[spaces.swordsman_nest_3]
+x = 60
+y = 884
+z = 0
+width = 112
+height = 160
+owner_tag = "goblin_swordsmen"
+
+[spaces.hobgoblin_nest_2]
+x = 324
+y = 968
+z = 0
+width = 152
+height = 128
+owner_tag = "hobgoblins"
+
+[spaces.hobgoblin_nest_3]
+x = 72
+y = 1324
+z = 0
+width = 120
+height = 160
+owner_tag = "hobgoblins"
+
+[spaces.forest_south_landing]
+x = 364
+y = 1352
+z = 0
+width = 128
+height = 128
+
+[spaces.beasts_north_landing]
+x = 628
+y = 104
+z = 0
+width = 128
+height = 128
+
+[spaces.dire_wolf_nest_1]
+x = 876
+y = 132
+z = 0
+width = 128
+height = 120
+owner_tag = "dire_bladewolves"
+
+[spaces.sabertooth_nest_1]
+x = 596
+y = 524
+z = 0
+width = 144
+height = 144
+owner_tag = "sabertooths"
+
+[spaces.dire_wolf_nest_2]
+x = 908
+y = 480
+z = 0
+width = 120
+height = 128
+owner_tag = "dire_bladewolves"
+
+[spaces.dire_wolf_nest_3]
+x = 632
+y = 884
+z = 0
+width = 120
+height = 120
+owner_tag = "dire_bladewolves"
+
+[spaces.sabertooth_nest_2]
+x = 900
+y = 924
+z = 0
+width = 136
+height = 112
+owner_tag = "sabertooths"
+
+[spaces.sabertooth_nest_3]
+x = 592
+y = 1292
+z = 0
+width = 160
+height = 120
+owner_tag = "sabertooths"
+
+[spaces.beasts_south_landing]
+x = 872
+y = 1328
+z = 0
+width = 128
+height = 128
+
+[spaces.dead_north_landing]
+x = 1140
+y = 164
+z = 0
+width = 128
+height = 128
+
+[spaces.skeleton_nest_1]
+x = 1408
+y = 128
+z = 0
+width = 152
+height = 152
+owner_tag = "skeleton_warriors"
+
+[spaces.elder_ghoul_nest_1]
+x = 1176
+y = 560
+z = 0
+width = 128
+height = 136
+owner_tag = "elder_ghouls"
+
+[spaces.skeleton_nest_2]
+x = 1436
+y = 536
+z = 0
+width = 152
+height = 112
+owner_tag = "skeleton_warriors"
+
+[spaces.skeleton_nest_3]
+x = 1148
+y = 968
+z = 0
+width = 128
+height = 120
+owner_tag = "skeleton_warriors"
+
+[spaces.elder_ghoul_nest_2]
+x = 1444
+y = 964
+z = 0
+width = 120
+height = 136
+owner_tag = "elder_ghouls"
+
+[spaces.elder_ghoul_nest_3]
+x = 1168
+y = 1276
+z = 0
+width = 112
+height = 160
+owner_tag = "elder_ghouls"
+
+[spaces.dead_south_landing]
+x = 1436
+y = 1352
+z = 0
+width = 128
+height = 128
+
+# The ruin the Dullahan keeps
+[spaces.dullahan_keep]
+x = 1324
+y = 764
+z = 0
+width = 72
+height = 72
+owner_tag = "dullahan"
+
+[spaces.desert_north_landing]
+x = 1716
+y = 108
+z = 0
+width = 128
+height = 128
+
+[spaces.kobold_nest_1]
+x = 1944
+y = 100
+z = 0
+width = 160
+height = 160
+owner_tag = "kobolds"
+
+[spaces.golem_nest_1]
+x = 1712
+y = 536
+z = 0
+width = 128
+height = 128
+owner_tag = "stone_golems"
+
+[spaces.kobold_nest_2]
+x = 1956
+y = 496
+z = 0
+width = 160
+height = 152
+owner_tag = "kobolds"
+
+[spaces.kobold_nest_3]
+x = 1712
+y = 880
+z = 0
+width = 112
+height = 152
+owner_tag = "kobolds"
+
+[spaces.golem_nest_2]
+x = 1960
+y = 948
+z = 0
+width = 152
+height = 112
+owner_tag = "stone_golems"
+
+[spaces.golem_nest_3]
+x = 1700
+y = 1360
+z = 0
+width = 160
+height = 128
+owner_tag = "stone_golems"
+
+[spaces.desert_south_landing]
+x = 1968
+y = 1300
+z = 0
+width = 128
+height = 128
+
+# ---------------------------------------------------------------------------
+# Trails: ground nothing grows on, from the middle of one place to the middle of another.
+# ---------------------------------------------------------------------------
+
+[[trails]]
+from = "forest_north_landing"
+to = "hobgoblin_nest_1"
+width = 7
+
+[[trails]]
+from = "hobgoblin_nest_1"
+to = "swordsman_nest_3"
+width = 7
+
+[[trails]]
+from = "swordsman_nest_3"
+to = "hobgoblin_nest_3"
+width = 7
+
+[[trails]]
+from = "swordsman_nest_1"
+to = "swordsman_nest_2"
+width = 7
+
+[[trails]]
+from = "swordsman_nest_2"
+to = "hobgoblin_nest_2"
+width = 7
+
+[[trails]]
+from = "hobgoblin_nest_2"
+to = "forest_south_landing"
+width = 7
+
+[[trails]]
+from = "forest_north_landing"
+to = "swordsman_nest_1"
+width = 7
+
+[[trails]]
+from = "hobgoblin_nest_1"
+to = "swordsman_nest_2"
+width = 7
+
+[[trails]]
+from = "swordsman_nest_3"
+to = "hobgoblin_nest_2"
+width = 7
+
+[[trails]]
+from = "hobgoblin_nest_3"
+to = "forest_south_landing"
+width = 7
+
+[[trails]]
+from = "swordsman_nest_1"
+to = "beasts_north_landing"
+width = 9
+
+[[trails]]
+from = "swordsman_nest_2"
+to = "sabertooth_nest_1"
+width = 7
+
+[[trails]]
+from = "hobgoblin_nest_2"
+to = "dire_wolf_nest_3"
+width = 7
+
+[[trails]]
+from = "forest_south_landing"
+to = "sabertooth_nest_3"
+width = 9
+
+[[trails]]
+from = "beasts_north_landing"
+to = "sabertooth_nest_1"
+width = 7
+
+[[trails]]
+from = "sabertooth_nest_1"
+to = "dire_wolf_nest_3"
+width = 7
+
+[[trails]]
+from = "dire_wolf_nest_3"
+to = "sabertooth_nest_3"
+width = 7
+
+[[trails]]
+from = "dire_wolf_nest_1"
+to = "dire_wolf_nest_2"
+width = 7
+
+[[trails]]
+from = "dire_wolf_nest_2"
+to = "sabertooth_nest_2"
+width = 7
+
+[[trails]]
+from = "sabertooth_nest_2"
+to = "beasts_south_landing"
+width = 7
+
+[[trails]]
+from = "beasts_north_landing"
+to = "dire_wolf_nest_1"
+width = 7
+
+[[trails]]
+from = "sabertooth_nest_1"
+to = "dire_wolf_nest_2"
+width = 7
+
+[[trails]]
+from = "dire_wolf_nest_3"
+to = "sabertooth_nest_2"
+width = 7
+
+[[trails]]
+from = "sabertooth_nest_3"
+to = "beasts_south_landing"
+width = 7
+
+[[trails]]
+from = "dire_wolf_nest_1"
+to = "dead_north_landing"
+width = 9
+
+[[trails]]
+from = "dire_wolf_nest_2"
+to = "elder_ghoul_nest_1"
+width = 7
+
+[[trails]]
+from = "sabertooth_nest_2"
+to = "skeleton_nest_3"
+width = 7
+
+[[trails]]
+from = "beasts_south_landing"
+to = "elder_ghoul_nest_3"
+width = 9
+
+[[trails]]
+from = "dead_north_landing"
+to = "elder_ghoul_nest_1"
+width = 7
+
+[[trails]]
+from = "elder_ghoul_nest_1"
+to = "skeleton_nest_3"
+width = 7
+
+[[trails]]
+from = "skeleton_nest_3"
+to = "elder_ghoul_nest_3"
+width = 7
+
+[[trails]]
+from = "skeleton_nest_1"
+to = "skeleton_nest_2"
+width = 7
+
+[[trails]]
+from = "skeleton_nest_2"
+to = "elder_ghoul_nest_2"
+width = 7
+
+[[trails]]
+from = "elder_ghoul_nest_2"
+to = "dead_south_landing"
+width = 7
+
+[[trails]]
+from = "dead_north_landing"
+to = "skeleton_nest_1"
+width = 7
+
+[[trails]]
+from = "elder_ghoul_nest_1"
+to = "skeleton_nest_2"
+width = 7
+
+[[trails]]
+from = "skeleton_nest_3"
+to = "elder_ghoul_nest_2"
+width = 7
+
+[[trails]]
+from = "elder_ghoul_nest_3"
+to = "dead_south_landing"
+width = 7
+
+[[trails]]
+from = "elder_ghoul_nest_1"
+to = "dullahan_keep"
+width = 5
+
+[[trails]]
+from = "dullahan_keep"
+to = "elder_ghoul_nest_2"
+width = 5
+
+[[trails]]
+from = "skeleton_nest_1"
+to = "desert_north_landing"
+width = 9
+
+[[trails]]
+from = "skeleton_nest_2"
+to = "golem_nest_1"
+width = 7
+
+[[trails]]
+from = "elder_ghoul_nest_2"
+to = "kobold_nest_3"
+width = 7
+
+[[trails]]
+from = "dead_south_landing"
+to = "golem_nest_3"
+width = 9
+
+[[trails]]
+from = "desert_north_landing"
+to = "golem_nest_1"
+width = 7
+
+[[trails]]
+from = "golem_nest_1"
+to = "kobold_nest_3"
+width = 7
+
+[[trails]]
+from = "kobold_nest_3"
+to = "golem_nest_3"
+width = 7
+
+[[trails]]
+from = "kobold_nest_1"
+to = "kobold_nest_2"
+width = 7
+
+[[trails]]
+from = "kobold_nest_2"
+to = "golem_nest_2"
+width = 7
+
+[[trails]]
+from = "golem_nest_2"
+to = "desert_south_landing"
+width = 7
+
+[[trails]]
+from = "desert_north_landing"
+to = "kobold_nest_1"
+width = 7
+
+[[trails]]
+from = "golem_nest_1"
+to = "kobold_nest_2"
+width = 7
+
+[[trails]]
+from = "kobold_nest_3"
+to = "golem_nest_2"
+width = 7
+
+[[trails]]
+from = "golem_nest_3"
+to = "desert_south_landing"
+width = 7
+
+# ---------------------------------------------------------------------------
+# Portal slots: where explorers arrive, away from every nest
+# ---------------------------------------------------------------------------
+
+[[portal_slots]]
+zone = "forest_north_landing"
+candidates = [[88, 156, 0], [152, 156, 0], [88, 220, 0], [152, 220, 0]]
+
+[[portal_slots]]
+zone = "forest_south_landing"
+candidates = [[396, 1384, 0], [460, 1384, 0], [396, 1448, 0], [460, 1448, 0]]
+
+[[portal_slots]]
+zone = "beasts_north_landing"
+candidates = [[660, 136, 0], [724, 136, 0], [660, 200, 0], [724, 200, 0]]
+
+[[portal_slots]]
+zone = "beasts_south_landing"
+candidates = [[904, 1360, 0], [968, 1360, 0], [904, 1424, 0], [968, 1424, 0]]
+
+[[portal_slots]]
+zone = "dead_north_landing"
+candidates = [[1172, 196, 0], [1236, 196, 0], [1172, 260, 0], [1236, 260, 0]]
+
+[[portal_slots]]
+zone = "dead_south_landing"
+candidates = [[1468, 1384, 0], [1532, 1384, 0], [1468, 1448, 0], [1532, 1448, 0]]
+
+[[portal_slots]]
+zone = "desert_north_landing"
+candidates = [[1748, 140, 0], [1812, 140, 0], [1748, 204, 0], [1812, 204, 0]]
+
+[[portal_slots]]
+zone = "desert_south_landing"
+candidates = [[2000, 1332, 0], [2064, 1332, 0], [2000, 1396, 0], [2064, 1396, 0]]

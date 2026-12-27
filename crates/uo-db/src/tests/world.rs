@@ -1,7 +1,10 @@
 //! Tests for saving and loading the world snapshot.
 
-use uo_ecsr::{LiftOrigin, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, WorldSnapshot};
-use uo_types::{Layer, Point3D, Serial};
+use uo_ecsr::{
+    LiftOrigin, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SkillValue, Skills,
+    SnapshotComponent, WorldSnapshot,
+};
+use uo_types::{Layer, Point3D, Serial, SkillLock};
 
 use super::{
     ALDRIC, BACKPACK, DAGGER, GOLD, GRISHNAK, LONGSWORD, LOOT, POUCH, TempDir, body, canonicalize,
@@ -64,6 +67,7 @@ fn rich_snapshot_round_trips_exactly() -> Result<(), DbError> {
         uo_ecsr::SerialCursors {
             next_mobile: 7,
             next_item: 0x4000_0021,
+            next_social: 0x8000_0000,
         }
     );
     assert_eq!(loaded.entities.iter().filter(|e| e.mobile).count(), 3);
@@ -190,6 +194,27 @@ fn saved_rows_follow_the_relational_layout() -> Result<(), DbError> {
         )
     );
 
+    let skills: String = db.conn.query_row(
+        "SELECT data_json FROM components WHERE serial = ?1 AND component_type = 'Skills'",
+        [ALDRIC],
+        |row| row.get(0),
+    )?;
+    assert_eq!(
+        skills,
+        concat!(
+            r#"{"skills":[{"id":1,"base":500,"lock":"Up"},"#,
+            r#"{"id":25,"base":300,"lock":"Locked"},{"id":40,"base":0,"lock":"Down"}]}"#
+        ),
+        "only skills that differ from 0.0 and Up are stored"
+    );
+
+    let creature: String = db.conn.query_row(
+        "SELECT data_json FROM components WHERE serial = ?1 AND component_type = 'Creature'",
+        [GRISHNAK],
+        |row| row.get(0),
+    )?;
+    assert_eq!(creature, r#"{"home":{"x":1498,"y":1627,"z":10},"range":6}"#);
+
     let stored_relation: (i64, String, String, Option<String>) = db.conn.query_row(
         "SELECT subject_serial, relation, object_key, payload_json FROM relations \
          WHERE subject_serial = ?1 AND relation = 'ContainedIn'",
@@ -220,12 +245,29 @@ fn saved_rows_follow_the_relational_layout() -> Result<(), DbError> {
         )
     );
 
-    let meta: (i64, i64, i64, i64) = db.conn.query_row(
-        "SELECT id, format_version, next_mobile, next_item FROM world_meta",
+    let meta: (i64, i64, i64, i64, i64) = db.conn.query_row(
+        "SELECT id, format_version, next_mobile, next_item, next_social FROM world_meta",
         [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        },
     )?;
-    assert_eq!(meta, (1, 1, 7, i64::from(0x4000_0021)));
+    assert_eq!(
+        meta,
+        (
+            1,
+            i64::from(SNAPSHOT_FORMAT_VERSION),
+            7,
+            i64::from(0x4000_0021),
+            i64::from(0x8000_0000u32),
+        )
+    );
     Ok(())
 }
 
@@ -400,7 +442,7 @@ fn rejected_save_leaves_the_previous_world_untouched() -> Result<(), DbError> {
 
 #[test]
 fn save_rejects_every_other_snapshot_format_version() -> Result<(), DbError> {
-    for found in [0, 2, u32::MAX] {
+    for found in [0, 1, 3, u32::MAX] {
         let mut db = WorldDb::open_in_memory()?;
         let mut snapshot = rich_snapshot();
         snapshot.format_version = found;
@@ -582,6 +624,30 @@ fn unknown_uo_types_enum_names_are_rejected() -> Result<(), DbError> {
             r#"{"Equipped": {"mobile": "0x00000002", "layer": "Hat"}}"#,
             "unknown layer \"Hat\"",
         ),
+        (
+            "Skills",
+            ALDRIC,
+            r#"{"skills": [{"skill": 1, "base": 500, "lock": "Sideways"}]}"#,
+            "unknown skill lock \"Sideways\"",
+        ),
+        (
+            "Skills",
+            ALDRIC,
+            r#"{"skills": [{"id": 1, "base": 5, "lock": "Up"}, {"id": 1, "base": 6, "lock": "Up"}]}"#,
+            "skill 1 listed twice",
+        ),
+        (
+            "Skills",
+            ALDRIC,
+            r#"{"skills": [{"id": 262, "base": 500, "lock": "Up"}]}"#,
+            "unknown skill 262",
+        ),
+        (
+            "Skills",
+            ALDRIC,
+            r#"{"skills": [{"id": 1, "skill": 1, "base": 500, "lock": "Up"}]}"#,
+            "and by only one",
+        ),
     ];
     for (type_name, serial, json, fragment) in cases {
         let db = saved()?;
@@ -594,6 +660,64 @@ fn unknown_uo_types_enum_names_are_rejected() -> Result<(), DbError> {
         };
         assert!(message.contains(fragment), "{json:?}: {message}");
     }
+    Ok(())
+}
+
+#[test]
+fn sparse_u16_skills_and_decay_metadata_round_trip() -> Result<(), DbError> {
+    let mut world = rich_snapshot();
+    let mut extended = Skills::default();
+    extended.set(
+        250,
+        SkillValue {
+            base: 800,
+            lock: SkillLock::Up,
+            peak_base: 850,
+            last_used_tick: 12_345,
+        },
+    );
+    extended.set(1, SkillValue::new(500, SkillLock::Locked));
+    let aldric = world
+        .entities
+        .iter_mut()
+        .find(|e| e.serial == Serial(ALDRIC))
+        .expect("aldric");
+    aldric
+        .components
+        .retain(|c| !matches!(c, SnapshotComponent::Skills(_)));
+    aldric
+        .components
+        .push(SnapshotComponent::Skills(Box::new(extended)));
+    aldric.components.sort_by_key(SnapshotComponent::type_name);
+    let expected = canonicalize(world.clone());
+
+    let mut db = WorldDb::open_in_memory()?;
+    db.save_world(&world)?;
+    assert_eq!(db.load_world()?.map(canonicalize), Some(expected));
+
+    // Classic-id JSON (RFC-0015, without peak_base/last_used_tick) still decodes, as no skills:
+    // saved skills were zeroed (RFC-0046).
+    plant_component_json(
+        &db,
+        ALDRIC,
+        "Skills",
+        r#"{"skills":[{"skill":43,"base":650,"lock":"Up"}]}"#,
+    );
+    let legacy = db.load_world()?.expect("world");
+    let aldric = legacy
+        .entities
+        .iter()
+        .find(|e| e.serial == Serial(ALDRIC))
+        .expect("aldric");
+    let loaded_skills = aldric
+        .components
+        .iter()
+        .find_map(|c| match c {
+            SnapshotComponent::Skills(s) => Some(s.as_ref()),
+            _ => None,
+        })
+        .expect("skills");
+    assert_eq!(*loaded_skills, Skills::default());
     Ok(())
 }
 
@@ -742,7 +866,7 @@ fn unknown_relation_rows_are_rejected() -> Result<(), DbError> {
 fn malformed_world_metadata_is_rejected() -> Result<(), DbError> {
     for (sql, found) in [
         ("UPDATE world_meta SET format_version = 0", 0),
-        ("UPDATE world_meta SET format_version = 2", 2),
+        ("UPDATE world_meta SET format_version = 1", 1),
         ("UPDATE world_meta SET format_version = 99", 99),
     ] {
         let db = saved()?;
@@ -778,6 +902,10 @@ fn malformed_world_metadata_is_rejected() -> Result<(), DbError> {
         (
             "UPDATE world_meta SET next_item = 4294967296",
             "world_meta.next_item",
+        ),
+        (
+            "UPDATE world_meta SET next_social = -1",
+            "world_meta.next_social",
         ),
     ] {
         let db = saved()?;
@@ -911,5 +1039,36 @@ fn dangling_references_are_preserved_not_judged() -> Result<(), DbError> {
     ];
     db.save_world(&snapshot)?;
     assert_eq!(db.load_world()?, Some(canonicalize(snapshot)));
+    Ok(())
+}
+
+/// RFC-0046: a snapshot saved before catalog ids names its skills by their classic `"skill"`
+/// ids, in the 58-skill era's shape or with #358's decay fields, and they load as none: the
+/// owner chose to start every character's skills at zero (2026-12-24).
+#[test]
+fn skills_saved_in_the_58_skill_era_load_as_zero() -> Result<(), DbError> {
+    let db = saved()?;
+    plant_component_json(
+        &db,
+        ALDRIC,
+        "Skills",
+        concat!(
+            r#"{"skills":[{"skill":43,"base":800,"lock":"Up"},{"skill":17,"base":500,"lock":"Down"},"#,
+            r#"{"skill":40,"base":900,"lock":"Up","peak_base":900,"last_used_tick":12}]}"#
+        ),
+    );
+    let loaded = db.load_world()?.expect("a saved world loads back");
+    let aldric = loaded
+        .entities
+        .iter()
+        .find(|entity| entity.serial == Serial(ALDRIC))
+        .expect("Aldric is saved");
+    assert!(
+        aldric.components.iter().any(|component| matches!(
+            component,
+            uo_ecsr::SnapshotComponent::Skills(skills) if **skills == uo_ecsr::Skills::default()
+        )),
+        "old skills load as none"
+    );
     Ok(())
 }

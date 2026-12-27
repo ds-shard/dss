@@ -4,11 +4,11 @@ Rules for running many agents on one machine at once. Rationale: [RFC-0007](../.
 
 ## Isolation
 
-- **One issue → one branch → one worktree → one PR.** Create it with `scripts/agent/wt <type>/<crate>-<topic>` (or let a `crate-worker` subagent's `isolation: worktree` do it). Worktrees live under `.claude/worktrees/` (git-ignored).
-- **The shared root checkout is read-only while a swarm runs.** `.claude/hooks/guard-git.sh` blocks `checkout`, `switch`, `restore`, `reset --hard`, `clean -f`, `rebase` and `pull --rebase` there whenever any worktree under `.claude/worktrees/` exists. Undo your own edits by editing.
+- **One issue → one branch → one worktree → one PR.** Create it with `scripts/agent/wt <type>/<crate>-<topic>` (or use Antigravity `invoke_subagent(..., Workspace="share")` / Claude Code `crate-worker` `isolation: worktree`). Worktrees live under `.agents/worktrees/` (legacy `.claude/worktrees/` and `.gemini/` are also recognized; all git-ignored).
+- **The shared root checkout is read-only while a swarm runs.** `.agents/hooks/guard-git.sh` (wired in `.agents/hooks.json` for `agy` and `.claude/settings.json` for Claude Code) blocks `checkout`, `switch`, `restore`, `reset --hard`, `clean -f`, `rebase` and `pull --rebase` there whenever any linked worktree exists under `.agents/worktrees/`, `.claude/worktrees/`, or `.gemini/` (one whose directory is gone does not count). It judges the repository the command runs in (following `cd`, `git -C` and variables set once in the command, failing closed when unsure), so other repositories are not affected. Undo your own edits by editing.
 - **Each worktree builds into its own `./target`** through `scripts/agent/run` (it wraps `nix develop`). Never point two agents at one `CARGO_TARGET_DIR`, because they would serialize on its lock.
 - **Record and kill only your own PIDs.** Pattern kills (`pkill -f`, `killall`) are blocked.
-- **Bound every wait.** Background long jobs with `run_in_background`. Never write `until …; do sleep; done` without a deadline.
+- **Bound every wait.** Background long jobs (`run_command` with `WaitMsBeforeAsync=500` in `agy`, or `run_in_background` in Claude Code). Never write `until …; do sleep; done` without a deadline.
 
 ## Git
 
@@ -20,23 +20,34 @@ Rules for running many agents on one machine at once. Rationale: [RFC-0007](../.
 
 ## Claiming work
 
-- **Issues first.** Every PR closes an issue (`Closes #N`). Before starting, check the assignee and linked PRs, then claim the issue with `gh issue edit <n> --add-assignee @me`.
+- **Issues first.** Every PR closes an issue (`Closes #N`). Pick from `scripts/agent/board ready` (Project #1, [RFC-0039](../../docs/rfcs/0039-github-projects-issue-workflow.md)), check the assignee and linked PRs, then claim with `scripts/agent/board claim <n>` (assigns `@me` and moves the card to `In Progress`). Cloud agents without the `project` scope use `gh issue list --label agent-ready` and `gh issue edit <n> --add-assignee @me`; `project-sync.yml` mirrors labels (`agent-ready`, `blocked`, `P0`–`P3`, `area:*`) and PR state onto the board.
+- **Audit recommendations are not picked, they are started.** The execution team opens, claims and hands out each one by its dates (`audit` skill, [RFC-0054](../../docs/rfcs/0054-audit-control-system.md)). A cycle never takes an issue labelled `audit` on its own.
 - **Split along the crate catalog.** The dependency DAG in `AGENTS.md` §2 is the seam. A change to a shared contract (`uo-types`, `packet_table.rs`, a `uo-protocol` type) lands first, in its own PR. Dependants stack on it (`scripts/agent/wt feat/b --base feat/a`) or wait for it.
 - **Never edit another agent's worktree or branch.** The SessionStart hook lists the active worktrees and open PRs.
+
+## One system, one file
+
+Two agents working on two systems should not touch the same lines, so their PRs land in any order without a merge.
+
+- **A system owns its file.** In `uo-world` that file holds the system's rules and its shard side in an `impl ShardState` block (`party.rs`, `combat.rs`, `session.rs`). The system's state lives in one field of its own type on `ShardState` (`parties: party::Parties`), never in loose fields. Its tests go in `src/tests/<system>.rs`; helpers every system uses go in `src/tests/mod.rs`.
+- **Shared lists are the only shared lines.** A new system adds one `mod` line in `lib.rs`, one field in `state.rs`, one arm in `packets_in.rs` and one `run_*` call in `tick.rs`'s `run_tick`. Across crates it also adds a `GameCommand` variant (`uo-ecsr`) and its op-log code (`uo-db`), with its pinned cases in `uo-db`'s `src/tests/oplog/commands/<domain>.rs`.
+- **Insert, never append.** Put a new line in a shared list where it sorts (by name, or by packet id in a `match` on packets), not at the end. Two PRs that both append at the end conflict even when they share nothing else.
+- **Never merge a generated page by hand.** `docs/reference/` and `docs/design/catalogs/` are written by `cargo xtask docs` (RFC-0056): on a conflict take either side, run it again and commit.
+- **Size guard.** `cargo xtask guards` refuses any Rust file past 2,000 lines. Files that were already bigger have a ceiling that only goes down (`SOURCE_SIZE_CEILINGS` in `xtask/src/main.rs`). Split one by system and lower its ceiling in the same PR.
 
 ## Landing
 
 1. Get `scripts/agent/run cargo xtask check` green in your worktree (the local gate matches `ci.yml`).
-2. Push, open the PR, and run a `boundary-reviewer` round. Add a `wire-verifier` round when packets changed.
+2. Push, open the PR, and run a `boundary-reviewer` round (`.agents/agents/` in `agy`, `.claude/agents/` in Claude Code). Add a `wire-verifier` round when packets changed.
 3. Run `scripts/agent/land <pr>` only when it is truly done: green, threads resolved, no owner decision pending. `land.yml` squash-merges it once guards, check and smoke pass.
-4. Run `scripts/agent/land --watch <pr>` with `run_in_background` (exit 0 merged, 3 needs you, 4 closed, 124 deadline). Never poll the API in a tight loop: every agent shares the owner's 5,000 calls an hour.
+4. Run `scripts/agent/land --watch <pr>` in the background (`run_command` with `WaitMsBeforeAsync=500` in `agy`, or `run_in_background` in Claude Code; exit 0 merged, 3 needs you, 4 closed, 124 deadline). Never poll the API in a tight loop: every agent shares the owner's 5,000 calls an hour.
 - Labels: `land` opts in; `incomplete` and `hold` block; `smoke-waived` needs a one-line reason in the PR body.
 
 ## External workers (DeepSeek)
 
 A cheap worker for well-specified, gate-checkable tasks: it costs far less than a Claude builder, so the limit is orchestration, not budget. The code it reads is sent to DeepSeek's API; the owner approved this for this repository.
 
-- **Dispatch:** create the worktree (`scripts/agent/wt <branch>`), write the task to a file (issue text, files to touch, acceptance criteria), then run `scripts/agent/deepseek <worktree> <task-file>` with `run_in_background`. The log goes to `.claude/worktrees/<branch>.deepseek.log`.
+- **Dispatch:** create the worktree (`scripts/agent/wt <branch>`), write the task to a file (issue text, files to touch, acceptance criteria), then run `scripts/agent/deepseek <worktree> <task-file>` in the background. The log goes to `.agents/worktrees/<branch>.deepseek.log` (alongside the worktree).
 - **Follow-ups** (review findings, a red gate) are a second call on the same worktree: it continues the same OpenCode session (`ses_deepseek_<branch>`).
 - **The worker cannot leave its worktree.** Its rules (`.agents/workers/deepseek/opencode.jsonc`, read from the root checkout, so a worker cannot loosen them) deny every shell command except `scripts/agent/run cargo …` and local git (`status`, `diff`, `log`, `show`, `add <paths>`, `commit`), deny reads outside the worktree, web access, subagents and every MCP server, and deny edits to `.git`, `.github`, `.claude`, `scripts/agent`, `xtask` and the worker config.
 - **The lead owns the result.** The worker commits locally and never pushes. The lead re-runs `scripts/agent/run cargo xtask check` itself (never trusts the report), runs `boundary-reviewer` (plus `wire-verifier` for packets), then pushes, opens the PR and lands it.
@@ -49,8 +60,8 @@ A cheap worker for well-specified, gate-checkable tasks: it costs far less than 
 - **Parallel attempts** run on `<branch>`, `<branch>-try2` … `<branch>-tryN`, one worktree each. Keep the smallest green diff that stays inside the task's files, open the PR from it, and remove the rest with `scripts/agent/wt --rm`.
 - **After every attempt:** `scripts/agent/run cargo xtask swarm record <attempt-branch> flash|pro|claude pass|fail [note]`. Use *pass* only when its commits land without code you wrote (follow-ups through the same worker are fine). Red gate, discarded, rewritten or escalated counts as *fail*. Don't record green attempts you didn't keep.
 - **A failed route is re-routed, not retried:** run `swarm route` again. The task's own failures raise the next rung.
-- **External decision models** contribute through `--source <name> --evidence <model>=<successes>:<failures>` or `--tiers flash=p,pro=p,claude=p,none=p`. They are capped at 2 pseudo-observations until `swarm calibrate` shows them beating the ledger alone over 30 outcomes.
-- **Jev:** `swarm route <branch> --record $(scripts/agent/jev <task-file>)` asks Jev for the tier distribution (needs `TYPESAFE_API_KEY`; the task file is sent to TypeSafe, so keep secrets out). It pins `jev-1.14.0` (`JEV_MODEL` overrides it); upgrading is a deliberate change, and each release earns calibration on its own.
+- **External decision models** contribute through `--source <name> --evidence <model>=<successes>:<failures>` or `--tiers flash=p,pro=p,claude=p,none=p`. They count for little until `swarm calibrate` shows them beating the ledger alone ([RFC-0011](../../docs/rfcs/0011-confidence-gated-swarm-routing.md) §4).
+- **Jev:** `swarm route <branch> --record $(scripts/agent/jev <task-file>)` asks Jev for the tier distribution (needs `TYPESAFE_API_KEY`; the task file is sent to TypeSafe, so keep secrets out). The script pins one release and says how to try another.
 - **Confidence never removes a step.** The gate, your re-run of it, the review rounds and push-by-lead apply to every route.
 
 ## Review loop

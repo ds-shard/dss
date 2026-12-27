@@ -1,0 +1,17 @@
+# The long-term target (RFC-0022 §3): about 100 players spread over the map and 1000 creatures,
+# of which the ones near a player (a few hundred) are awake.
+description = "100 bots spread over a 400-tile square, 1000 creatures in 10 herds"
+
+[run]
+warmup_s = 10
+measure_s = 60
+login_timeout_s = 180
+
+[load]
+bots = 100
+spread = 40
+wander = 12
+speech_interval_ms = 15000
+
+[server]
+config = "shard.server.toml"

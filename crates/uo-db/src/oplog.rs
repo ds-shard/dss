@@ -1,0 +1,1631 @@
+//! The op-log (RFC-0008): tick-stamped commands and facts, and the checkpoints behind them.
+//!
+//! Each tick is appended to the `ops` table in one transaction ([`WorldDb::append_tick`]): every
+//! [`GameCommand`] the shard applied, with its outcome, followed by the [`Fact`]s it caused, and
+//! then the facts no command caused. A checkpoint is the saved world (the relational tables) plus
+//! the id of the newest op it already reflects, so recovery is "load the newest checkpoint, then
+//! apply every fact after it" ([`WorldDb::load_recovery`]). Recovery never re-runs commands:
+//! facts are the source of truth for state, commands for causality. Re-running the commands on
+//! the same build, to check that they cause the same facts again (invariant 2), starts from
+//! [`WorldDb::load_replay`]: the newest checkpoint with every command and fact after it.
+//! Every checkpoint also keeps a copy of its world (`crate::history`), so the world at an
+//! older tick can be rebuilt from the copy before it ([`WorldDb::load_at_tick`]).
+//!
+//! # Storage format
+//!
+//! * `ops.kind` says what a row holds: a [`Fact`] variant ([`OpKind`], codes 1 to 99) or a
+//!   [`GameCommand`] variant ([`CommandKind`], codes from 100). `ops.payload` is the row's JSON
+//!   document as UTF-8 bytes. Component values reuse the snapshot's component encoding
+//!   (`crate::mapping`), so the world has one encoder.
+//! * A fact's `ops.cause` is the id of the command row that caused it, or `NULL`. A command's
+//!   `ops.cause` is always `NULL`.
+//! * Each op belongs to the branch that was active when it was written (see `branch.rs`).
+//! * `ops` is append-only: triggers reject every `UPDATE`, and every `DELETE` past the
+//!   branch's history horizon (see `retention.rs`).
+
+use std::fmt;
+
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use uo_ecsr::{
+    CausalRecord, CharacterLook, CommandRejection, CreatureStats, DamageRange, DropTarget, Fact,
+    GameCommand, ItemMade, MATERIAL_SCALE_MAX, MindAction, NewStack, PetOrder, RelationKind,
+    SocialRelation, Stats, StimulusKind, TradeSide, UnitsTaken, WorldSnapshot, WornLook,
+};
+use uo_types::{Direction, Facet, Layer, SkillLock, Stat, skill_ids};
+
+use crate::WorldDb;
+use crate::branch::active_branch;
+use crate::error::DbError;
+use crate::history::write_checkpoint_world;
+use crate::mapping::{
+    ComponentEntryJson, MaterialPropsJson, PointJson, collective_role_from_storage,
+    collective_role_storage_name, crisis_stage_from_storage, crisis_stage_storage_name,
+    mark_kind_from_name, mark_kind_name, mind_tier_from_storage, mind_tier_storage_name,
+    parse_serial, temper_from_json, temper_json,
+};
+use crate::world::{check_format_version, read_world, write_world};
+
+mod body_scale;
+mod consumption;
+mod decode;
+mod documents;
+mod encode;
+mod essences;
+mod explorers;
+mod facts;
+mod kind;
+mod labyrinth;
+mod mirror;
+mod physical_verbs;
+mod poison;
+mod read;
+mod rule_keys;
+mod sql;
+mod stables;
+mod tales;
+
+use decode::decode_command;
+use encode::Row;
+pub(crate) use facts::RelationJson;
+use facts::encode_fact;
+pub(crate) use kind::CommandKind;
+use read::{OpFilter, read_facts_after, read_ops};
+pub(crate) use read::{read_all_ops, read_facts_through, visit_all_ops};
+pub(crate) use sql::{from_sql_int, to_sql_int};
+
+/// `ops.kind` codes below this hold facts; codes from it hold commands.
+const FIRST_COMMAND_KIND: i64 = 100;
+
+/// A command the shard applied, with its outcome.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandRecord {
+    /// What was asked.
+    pub command: GameCommand,
+    /// `Ok` if the world applied it, or why it refused.
+    pub result: Result<(), CommandRejection>,
+}
+
+/// One part of a tick batch for [`WorldDb::append_tick`]: a command and the facts it caused, or
+/// (with no command) facts that no command caused.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LogEntry {
+    /// The command applied, if any.
+    pub command: Option<CommandRecord>,
+    /// The facts it caused, in the order they happened.
+    pub facts: Vec<Fact>,
+}
+
+/// One command read back from the op-log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoggedCommand {
+    /// Position in the log, shared with facts. Ids only grow and are never reused.
+    pub id: u64,
+    /// Simulation tick the command was applied in.
+    pub tick: u64,
+    /// Order of the row within its tick, from `0`.
+    pub seq: u32,
+    /// The command and its outcome.
+    pub record: CommandRecord,
+}
+
+/// One fact read back from the op-log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoggedFact {
+    /// Position in the log. Ids only grow and are never reused.
+    pub id: u64,
+    /// Simulation tick the fact happened in.
+    pub tick: u64,
+    /// Order of the row within its tick, from `0`. Commands and facts share the numbering.
+    pub seq: u32,
+    /// Id of the command that caused the fact, or `None` when no command did.
+    pub cause: Option<u64>,
+    /// The state change itself.
+    pub fact: Fact,
+}
+
+/// A saved world and the point of the op-log it reflects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Checkpoint {
+    /// Position in the checkpoint history. Ids only grow.
+    pub id: u64,
+    /// Simulation tick the world was saved at.
+    pub tick: u64,
+    /// Newest fact already contained in the saved world; `0` when it contains none.
+    pub last_op_id: u64,
+}
+
+/// Everything needed to rebuild the world as it was when the last tick batch was logged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recovery {
+    /// The newest checkpoint.
+    pub checkpoint: Checkpoint,
+    /// The world saved by that checkpoint.
+    pub snapshot: WorldSnapshot,
+    /// Every fact logged after the checkpoint, in log order. Applying them to a world restored
+    /// from `snapshot` rebuilds the newest logged state (RFC-0008 invariant 1).
+    pub facts: Vec<LoggedFact>,
+    /// The tick the recovered world is at: the newest tick of any logged command, fact or
+    /// checkpoint. A tick whose batch held only commands that changed nothing still counts, so
+    /// the shard resumes at or after every tick already recorded.
+    pub tick: u64,
+}
+
+/// One row of the op-log read back in log order: a command or a fact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoggedOp {
+    /// A command the shard applied, with its outcome.
+    Command(LoggedCommand),
+    /// A state change; its `cause` names the command before it that caused it, if any.
+    Fact(LoggedFact),
+}
+
+impl LoggedOp {
+    /// Position of the op in the log.
+    #[must_use]
+    pub const fn id(&self) -> u64 {
+        match self {
+            Self::Command(command) => command.id,
+            Self::Fact(fact) => fact.id,
+        }
+    }
+
+    /// Simulation tick of the op.
+    #[must_use]
+    pub const fn tick(&self) -> u64 {
+        match self {
+            Self::Command(command) => command.tick,
+            Self::Fact(fact) => fact.tick,
+        }
+    }
+}
+
+/// Everything needed to re-run the commands logged since the newest checkpoint (RFC-0008
+/// invariant 2): the checkpoint, its world, and every op after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplaySource {
+    /// The newest checkpoint.
+    pub checkpoint: Checkpoint,
+    /// The world saved by that checkpoint.
+    pub snapshot: WorldSnapshot,
+    /// Every command and fact logged after the checkpoint, in log order.
+    pub ops: Vec<LoggedOp>,
+}
+
+/// What [`WorldDb::load_recovery`] and [`WorldDb::load_replay`] both read: the newest
+/// checkpoint, its world, the ops after it and the newest tick recorded.
+struct FromCheckpoint<T> {
+    checkpoint: Checkpoint,
+    snapshot: WorldSnapshot,
+    after: Vec<T>,
+    tick: u64,
+}
+
+/// How far the log has got: the newest fact id and the newest tick of a fact or checkpoint.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct LogHead {
+    pub(crate) last_op_id: u64,
+    pub(crate) tick: u64,
+}
+
+/// The stored code of each [`Fact`] variant in `ops.kind`.
+///
+/// Codes are part of the on-disk format: never renumber one. Fact codes stay below
+/// [`FIRST_COMMAND_KIND`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpKind {
+    Spawn = 1,
+    Despawn = 2,
+    SetComponent = 3,
+    RemoveComponent = 4,
+    AddRelation = 5,
+    RemoveRelation = 6,
+    DefineFaction = 7,
+    ReserveSerial = 8,
+    DefinePrefab = 9,
+    SpawnSocial = 10,
+}
+
+impl OpKind {
+    const fn of(fact: &Fact) -> Self {
+        match fact {
+            Fact::Spawn { .. } => Self::Spawn,
+            Fact::SpawnSocial { .. } => Self::SpawnSocial,
+            Fact::Despawn { .. } => Self::Despawn,
+            Fact::SetComponent { .. } => Self::SetComponent,
+            Fact::RemoveComponent { .. } => Self::RemoveComponent,
+            Fact::AddRelation(_) => Self::AddRelation,
+            Fact::RemoveRelation(_) => Self::RemoveRelation,
+            Fact::DefineFaction { .. } => Self::DefineFaction,
+            Fact::ReserveSerial { .. } => Self::ReserveSerial,
+            Fact::DefinePrefab { .. } => Self::DefinePrefab,
+        }
+    }
+
+    const fn code(self) -> i64 {
+        self as i64
+    }
+
+    const fn from_code(code: i64) -> Option<Self> {
+        Some(match code {
+            1 => Self::Spawn,
+            2 => Self::Despawn,
+            3 => Self::SetComponent,
+            4 => Self::RemoveComponent,
+            5 => Self::AddRelation,
+            6 => Self::RemoveRelation,
+            7 => Self::DefineFaction,
+            8 => Self::ReserveSerial,
+            9 => Self::DefinePrefab,
+            10 => Self::SpawnSocial,
+            _ => return None,
+        })
+    }
+}
+
+/// `ok` for an applied command, otherwise the [`CommandRejection`] code.
+const RESULT_OK: &str = "ok";
+
+/// `{"name": "Ann", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnterWorldJson {
+    name: String,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LeaveWorldJson {
+    mobile: String,
+    result: String,
+}
+
+/// `{"account": 7, "slot": 0, "name": "Ann", "look": {...}, "result": "ok"}`; `look` is left
+/// out for a character with the prefab's defaults (and in records older than it).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateCharacterJson {
+    account: u64,
+    slot: u8,
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    look: Option<CharacterLookJson>,
+    result: String,
+}
+
+/// `{"body": 400, "hue": 33770, "str": 60, "dex": 10, "int": 20, "worn": [...], "skills": [...]}`;
+/// `skills` is left out when the character starts with none (and in records older than it).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CharacterLookJson {
+    body: u16,
+    hue: u16,
+    #[serde(rename = "str")]
+    strength: u16,
+    #[serde(rename = "dex")]
+    dexterity: u16,
+    #[serde(rename = "int")]
+    intelligence: u16,
+    worn: Vec<WornLookJson>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skills: Vec<StartingSkillJson>,
+}
+
+/// How a record names a skill: `"id"`, a catalog id (RFC-0046), or `"skill"`, the classic
+/// zero-based id of a record written before catalog ids (RFC-0015, and the sparse map of #358,
+/// which kept the classic ids). An old id reads back as
+/// [`skill_ids::legacy`], which names no catalog skill: the owner chose to start every
+/// character's skills at zero (2026-12-24), so old records replay without raising any.
+pub(crate) fn skill_keys(skill: u16) -> (Option<u16>, Option<u16>) {
+    if skill_ids::is_legacy(skill) {
+        (None, Some(skill - skill_ids::LEGACY_BASE))
+    } else {
+        (Some(skill), None)
+    }
+}
+
+/// The skill a record's `"id"` or `"skill"` names, refusing a record with neither or both.
+pub(crate) fn skill_from_keys(id: Option<u16>, old: Option<u16>) -> Result<u16, String> {
+    match (id, old) {
+        (Some(id), None) => Ok(id),
+        (None, Some(old)) => u8::try_from(old)
+            .map(skill_ids::legacy)
+            .map_err(|_| format!("unknown skill {old}")),
+        _ => Err("a skill is named by \"id\" or by \"skill\", and by only one".into()),
+    }
+}
+
+/// `{"id": 15, "base": 500}`: a catalog skill and its base value in tenths; a record of the
+/// 58-skill era names it `{"skill": 43, "base": 500}` ([`skill_keys`]).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartingSkillJson {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skill: Option<u16>,
+    base: u16,
+}
+
+impl StartingSkillJson {
+    fn of(&(skill, base): &(u16, u16)) -> Self {
+        let (id, skill) = skill_keys(skill);
+        Self { id, skill, base }
+    }
+
+    /// The skill and its base, refusing an id past the catalog or past the old 58.
+    fn entry(&self) -> Result<(u16, u16), String> {
+        let skill = skill_from_keys(self.id, self.skill)?;
+        if skill_ids::is_known(skill) {
+            Ok((skill, self.base))
+        } else {
+            Err(format!(
+                "unknown skill {}",
+                self.id.or(self.skill).unwrap_or_default()
+            ))
+        }
+    }
+}
+
+/// `{"mobile": "0x00000001", "id": 15, "lock": 2, "result": "ok"}`; `lock` is the wire code,
+/// and an old record names its skill `"skill"` ([`skill_keys`]).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetSkillLockJson {
+    mobile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skill: Option<u16>,
+    lock: u8,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "id": 15, "amount": 1, "lower": false, "result": "ok"}`; an old
+/// record names its skill `"skill"` ([`skill_keys`]).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GainSkillJson {
+    mobile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skill: Option<u16>,
+    amount: u16,
+    lower: bool,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "id": 250, "amount": 1, "floor": 700, "result": "ok"}`; an old
+/// record names its skill `"skill"` ([`skill_keys`]).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecaySkillJson {
+    mobile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skill: Option<u16>,
+    amount: u16,
+    floor: u16,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "stat": 0, "atrophy": false, "result": "ok"}`; `stat` is the wire
+/// code (0 Str, 1 Dex, 2 Int).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GainStatJson {
+    mobile: String,
+    stat: u8,
+    atrophy: bool,
+    result: String,
+}
+
+/// `{"actor": "0x00000001", "patient": "0x00000002", "hits": 12, "stam": 0, "mana": 0,
+/// "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreJson {
+    actor: String,
+    patient: String,
+    hits: u16,
+    stam: u16,
+    mana: u16,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrowHungryJson {
+    mobile: String,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "stat": 2, "lock": 1, "result": "ok"}`; both are wire codes.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetStatLockJson {
+    mobile: String,
+    stat: u8,
+    lock: u8,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "stealth_steps": 0, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HideJson {
+    mobile: String,
+    stealth_steps: u16,
+    result: String,
+}
+
+/// `{"name": "a rabbit", "body": 205, "hue": 0, "facet": 0, "at": {...}, "home": {...},
+/// "range": 8, "temper": "timid", "result": "ok"}`; `facet` is the map id, and `temper` is
+/// left out for a calm creature (rows from before RFC-0020 read as calm).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnCreatureJson {
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    body: u16,
+    hue: u16,
+    facet: u8,
+    at: PointJson,
+    home: PointJson,
+    range: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    temper: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stats: Option<CreatureStatsJson>,
+    result: String,
+}
+
+/// `{"name": "Ada the banker", "body": 401, "hue": 33770, "facet": 0, "at": {...}, "home":
+/// {...}, "range": 2, "outfit": [{"layer": 22, "graphic": 7939, "hue": 0}], "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnNpcJson {
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    body: u16,
+    hue: u16,
+    facet: u8,
+    at: PointJson,
+    home: PointJson,
+    range: u8,
+    outfit: Vec<WornLookJson>,
+    result: String,
+}
+
+/// `{"hits": 6, "str": 9, "dex": 35, "int": 5, "damage": [1, 1], "skills": [...]}`: what a
+/// creature is made of (RFC-0023 §11); `skills` is left out when it has none.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreatureStatsJson {
+    hits: u16,
+    #[serde(rename = "str")]
+    strength: u16,
+    #[serde(rename = "dex")]
+    dexterity: u16,
+    #[serde(rename = "int")]
+    intelligence: u16,
+    damage: [u16; 2],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skills: Vec<StartingSkillJson>,
+}
+
+impl From<&CreatureStats> for CreatureStatsJson {
+    fn from(stats: &CreatureStats) -> Self {
+        Self {
+            hits: stats.hits,
+            strength: stats.stats.str_val,
+            dexterity: stats.stats.dex_val,
+            intelligence: stats.stats.int_val,
+            damage: [stats.damage.min, stats.damage.max],
+            skills: stats.skills.iter().map(StartingSkillJson::of).collect(),
+        }
+    }
+}
+
+impl CreatureStatsJson {
+    fn into_stats(self) -> Result<CreatureStats, String> {
+        let skills = self
+            .skills
+            .into_iter()
+            .map(|entry| entry.entry())
+            .collect::<Result<_, _>>()?;
+        Ok(CreatureStats {
+            hits: self.hits,
+            stats: Stats {
+                str_val: self.strength,
+                dex_val: self.dexterity,
+                int_val: self.intelligence,
+            },
+            damage: DamageRange {
+                min: self.damage[0],
+                max: self.damage[1],
+            },
+            skills,
+        })
+    }
+}
+
+/// `{"item_type": "GoldCoin", "name": "gold coin", "graphic": 3821, "hue": 0, "weight": 0,
+/// "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DefineItemTypeJson {
+    item_type: String,
+    name: String,
+    graphic: u16,
+    hue: u16,
+    weight: u16,
+    result: String,
+}
+
+/// `{"item_type": "GoldCoin", "facet": 0, "at": {...}, "amount": 50, "hue": 53,
+/// "result": "ok"}`; `facet` is the map id, and `hue` is left out for the type's own.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnItemJson {
+    item_type: String,
+    facet: u8,
+    at: PointJson,
+    amount: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hue: Option<u16>,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "layer": 21, "graphic": 3701, "hue": 0, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GiveWornItemJson {
+    mobile: String,
+    layer: u8,
+    graphic: u16,
+    hue: u16,
+    result: String,
+}
+
+/// `{"name": "GoldCoin", "components": [{"type": "Body", "data": {...}}, ...]}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DefinePrefabJson {
+    name: String,
+    components: Vec<ComponentEntryJson>,
+}
+
+/// `{"layer": 11, "graphic": 8251, "hue": 1102}`; `layer` is the wire code.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WornLookJson {
+    layer: u8,
+    graphic: u16,
+    hue: u16,
+}
+
+impl From<&CharacterLook> for CharacterLookJson {
+    fn from(look: &CharacterLook) -> Self {
+        Self {
+            body: look.body,
+            hue: look.hue,
+            strength: look.stats.str_val,
+            dexterity: look.stats.dex_val,
+            intelligence: look.stats.int_val,
+            worn: look
+                .worn
+                .iter()
+                .map(|worn| WornLookJson {
+                    layer: worn.layer.to_wire(),
+                    graphic: worn.graphic,
+                    hue: worn.hue,
+                })
+                .collect(),
+            skills: look.skills.iter().map(StartingSkillJson::of).collect(),
+        }
+    }
+}
+
+impl CharacterLookJson {
+    fn into_look(self) -> Result<CharacterLook, String> {
+        let worn = self
+            .worn
+            .into_iter()
+            .map(|worn| {
+                Layer::from_wire(worn.layer)
+                    .map(|layer| WornLook {
+                        layer,
+                        graphic: worn.graphic,
+                        hue: worn.hue,
+                    })
+                    .ok_or_else(|| format!("unknown layer {}", worn.layer))
+            })
+            .collect::<Result<_, _>>()?;
+        let skills = self
+            .skills
+            .into_iter()
+            .map(|entry| entry.entry())
+            .collect::<Result<_, _>>()?;
+        Ok(CharacterLook {
+            body: self.body,
+            hue: self.hue,
+            stats: Stats {
+                str_val: self.strength,
+                dex_val: self.dexterity,
+                int_val: self.intelligence,
+            },
+            worn,
+            skills,
+        })
+    }
+}
+
+/// `{"mobile": "0x00000001", "direction": 2, "running": false, "result": "blocked"}`;
+/// `direction` is the facing code `0` (north) to `7`.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveJson {
+    mobile: String,
+    direction: u8,
+    running: bool,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "war_mode": true, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetWarModeJson {
+    mobile: String,
+    war_mode: bool,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "target": "0x00000002", "result": "ok"}`; `target` is `null`
+/// when the mobile stops fighting.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttackJson {
+    mobile: String,
+    target: Option<String>,
+    result: String,
+}
+
+/// `{"attacker": "0x00000001", "defender": "0x00000002", "damage": 5, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrikeJson {
+    attacker: String,
+    defender: String,
+    damage: u16,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResurrectJson {
+    mobile: String,
+    result: String,
+}
+
+/// `{"murderer": "0x00000001", "victim": "0x00000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CountMurderJson {
+    murderer: String,
+    victim: String,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DespawnCreatureJson {
+    mobile: String,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "facet": 0, "to": {"x": 5394, "y": 127, "z": 0}, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TeleportJson {
+    mobile: String,
+    facet: u8,
+    to: PointJson,
+    result: String,
+}
+
+/// `{"tamer": "0x00000001", "creature": "0x00000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TameJson {
+    tamer: String,
+    creature: String,
+    result: String,
+}
+
+/// `{"master": "0x00000001", "pet": "0x00000002", "order": "attack", "target": "0x00000003",
+/// "result": "ok"}`; `target` is left out for the orders that take none.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OrderPetJson {
+    master: String,
+    pet: String,
+    order: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
+    result: String,
+}
+
+/// `{"master": "0x00000001", "pet": "0x00000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReleasePetJson {
+    master: String,
+    pet: String,
+    result: String,
+}
+
+/// `{"rider": "0x00000001", "mount": "0x00000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MountJson {
+    rider: String,
+    mount: String,
+    result: String,
+}
+
+/// `{"rider": "0x00000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DismountJson {
+    rider: String,
+    result: String,
+}
+
+/// `{"item": "0x40000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecayCorpseJson {
+    item: String,
+    result: String,
+}
+
+/// `{"item_type": "GoldCoin", "container": "0x40000001", "at": {...}, "amount": 12,
+/// "hue": 53, "result": "ok"}`; `at` is the spot in the container's gump, and `hue` is left
+/// out when the item has its type's.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnItemInJson {
+    item_type: String,
+    container: String,
+    at: PointJson,
+    amount: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hue: Option<u16>,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "hits": 1, "stam": 0, "mana": 1, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegenerateJson {
+    mobile: String,
+    hits: u16,
+    stam: u16,
+    mana: u16,
+    result: String,
+}
+
+/// `{"buyer": "0x00000001", "vendor": "0x00000002", "paid": [{"pile": "0x40000003", "amount":
+/// 16}], "into": "0x40000001", "wares": [{"item_type": "Torch", "amount": 2, "at": {...}}],
+/// "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BuyJson {
+    buyer: String,
+    vendor: String,
+    paid: Vec<UnitsTakenJson>,
+    into: String,
+    wares: Vec<NewStackJson>,
+    result: String,
+}
+
+/// `{"seller": "0x00000001", "vendor": "0x00000002", "sold": [{"pile": "0x40000004", "amount":
+/// 3}], "into": "0x40000001", "paid": [{"item_type": "GoldCoin", "amount": 12, "at": {...}}],
+/// "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SellJson {
+    seller: String,
+    vendor: String,
+    sold: Vec<UnitsTakenJson>,
+    into: String,
+    paid: Vec<NewStackJson>,
+    result: String,
+}
+
+/// `{"first": {"mobile": "0x00000001", "pack": "0x40000001", "gives": ["0x40000005"]},
+/// "second": {...}, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TradeJson {
+    first: TradeSideJson,
+    second: TradeSideJson,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "pack": "0x40000001", "gives": ["0x40000005"]}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TradeSideJson {
+    mobile: String,
+    pack: String,
+    gives: Vec<String>,
+}
+
+impl From<&TradeSide> for TradeSideJson {
+    fn from(side: &TradeSide) -> Self {
+        Self {
+            mobile: side.mobile.to_string(),
+            pack: side.pack.to_string(),
+            gives: side.gives.iter().map(ToString::to_string).collect(),
+        }
+    }
+}
+
+/// `{"pile": "0x40000003", "amount": 16}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnitsTakenJson {
+    pile: String,
+    amount: u16,
+}
+
+/// `{"item_type": "Torch", "amount": 2, "at": {"x": 60, "y": 80, "z": 0}}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewStackJson {
+    item_type: String,
+    amount: u16,
+    at: PointJson,
+}
+
+/// `{"mobile": "0x00000001", "item_type": "IronOre", "amount": 1, "into": "0x40000001",
+/// "joins": "0x40000005", "at": {"x": 60, "y": 80, "z": 0}, "result": "ok"}` (`joins` is
+/// omitted for a new stack)
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GatherJson {
+    mobile: String,
+    item_type: String,
+    amount: u16,
+    into: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    joins: Option<String>,
+    at: PointJson,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "used": [{"pile": "0x40000003", "amount": 9}], "made":
+/// {"item_type": "Stool", "into": "0x40000001", "at": {"x": 60, "y": 80, "z": 0}},
+/// "result": "ok"}` (`made` is omitted for a failure)
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CraftJson {
+    mobile: String,
+    used: Vec<UnitsTakenJson>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    made: Option<ItemMadeJson>,
+    result: String,
+}
+
+/// `{"item_type": "IronIngot", "amount": 4, "into": "0x40000001", "joins": "0x40000005",
+/// "at": {"x": 60, "y": 80, "z": 0}}` (`amount` is omitted when it is one, `joins` when the
+/// units make a new stack)
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemMadeJson {
+    item_type: String,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    amount: u16,
+    into: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    joins: Option<String>,
+    at: PointJson,
+}
+
+/// The default of an amount the JSON omits.
+const fn one() -> u16 {
+    1
+}
+
+/// Whether an amount is the default the JSON omits.
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
+const fn is_one(amount: &u16) -> bool {
+    *amount == 1
+}
+
+/// `{"mobile": "0x00000001", "stam": 6, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TireJson {
+    mobile: String,
+    stam: u16,
+    result: String,
+}
+
+/// `{"facet":0,"at":{"x":100,"y":100,"z":0},"radius":0,"kind":"Thermal","intensity":500,"tick":1,"result":"ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApplyStimulusJson {
+    facet: u8,
+    at: PointJson,
+    radius: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
+    kind: String,
+    intensity: u16,
+    tick: u64,
+    result: String,
+}
+
+/// `{"tick":1,"result":"ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StepChemistryTickJson {
+    tick: u64,
+    result: String,
+}
+
+/// `{"facet":0,"at":{"x":100,"y":100,"z":0},"mark_kind":"Puddle","intensity":800,"created_tick":1,"decay_ticks":40,"result":"ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlaceTerrainMarkJson {
+    facet: u8,
+    at: PointJson,
+    mark_kind: String,
+    intensity: u16,
+    created_tick: u64,
+    decay_ticks: u64,
+    result: String,
+}
+
+/// `{"name":"wax_seal","display_name":"wax seal","graphic":4100,"hue":33,"weight":1,"props":{...},"result":"ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DefineMaterialPrefabJson {
+    name: String,
+    display_name: String,
+    graphic: u16,
+    hue: u16,
+    weight: u16,
+    props: MaterialPropsJson,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "item": "0x40000001", "amount": 5, "result": "ok"}`; `amount` is
+/// left out when the whole stack is lifted (and in rows written before stacks could split).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LiftItemJson {
+    mobile: String,
+    item: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    amount: Option<u16>,
+    result: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum DropTargetJson {
+    Ground {
+        facet: u8,
+        pos: PointJson,
+    },
+    Container {
+        container: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pos: Option<PointJson>,
+    },
+    Stack {
+        stack: String,
+    },
+}
+
+/// `{"mobile": "0x00000001", "item": "0x40000001", "target": ..., "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DropItemJson {
+    mobile: String,
+    item: String,
+    target: DropTargetJson,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "item": "0x40000001", "wearer": "0x00000001", "layer": 21, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EquipItemJson {
+    mobile: String,
+    item: String,
+    wearer: String,
+    layer: u8,
+    result: String,
+}
+
+/// `{"name": "MerchantsGuild", "kind": "guild", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnCollectiveJson {
+    name: String,
+    kind: String,
+    result: String,
+}
+
+/// `{"name": "GoblinIncursion", "facet": 0, "center": {...}, "radius": 24, "intensity": 300, "stage": "seed", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnCrisisJson {
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    facet: Option<u8>,
+    center: PointJson,
+    radius: u16,
+    intensity: u16,
+    stage: String,
+    result: String,
+}
+
+/// `{"subject": "0x00000001", "target": "0x00000002", "relation": "Opinion", "score": 500, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetSocialRelationJson {
+    subject: String,
+    target: String,
+    relation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    score: Option<i16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    amount: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    role: Option<String>,
+    result: String,
+}
+
+/// `{"subject": "0x00000001", "target": "0x00000002", "relation": "Opinion", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveSocialRelationJson {
+    subject: String,
+    target: String,
+    relation: String,
+    result: String,
+}
+
+/// `{"crisis": "0x80000001", "stage": "peak", "intensity": 800, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetCrisisStageJson {
+    crisis: String,
+    stage: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    intensity: Option<u16>,
+    result: String,
+}
+
+/// `{"collective": "0x80000000", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecomputeCollectiveAggregatesJson {
+    collective: String,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "tier": "notable", "budget": 5, "plan_due_tick": 100, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssignMindJson {
+    mobile: String,
+    tier: String,
+    budget: u16,
+    plan_due_tick: u64,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "new_tier": "prominent", "reason": "...", "diegetic_signifier": "...", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetMindTierJson {
+    mobile: String,
+    new_tier: String,
+    reason: String,
+    diegetic_signifier: String,
+    result: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DistributionEntryJson {
+    label: String,
+    bps: u16,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CausalRecordJson {
+    provider: String,
+    release: String,
+    question: String,
+    digest_hash: u64,
+    distribution: Vec<DistributionEntryJson>,
+    summary: String,
+    diegetic_signifier: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "type", deny_unknown_fields)]
+enum MindActionJson {
+    AdjustOpinion { target: String, delta: i16 },
+    SetTrade { target: String },
+    AdvanceCrisis { crisis: String, stage: String },
+    Proclaim { text: String },
+    AdjustRenown { target: String, delta: i32 },
+    StepToward { direction: u8, running: bool },
+    Address { to: String, line: Option<String> },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MindActJson {
+    mobile: String,
+    based_on_tick: u64,
+    action: MindActionJson,
+    cause: CausalRecordJson,
+    result: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordChronicleJson {
+    chronicler: String,
+    facet: u8,
+    at: PointJson,
+    title: String,
+    body: String,
+    source_op_id: i64,
+    result: String,
+}
+
+impl WorldDb {
+    /// Appends the facts of one tick that no command caused, all or nothing; see
+    /// [`WorldDb::append_tick`].
+    ///
+    /// # Errors
+    ///
+    /// As for [`WorldDb::append_tick`].
+    pub fn append_facts(&mut self, tick: u64, facts: &[Fact]) -> Result<Option<u64>, DbError> {
+        let rows = facts
+            .iter()
+            .map(|fact| Row::fact(fact, false))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.append_rows(tick, &rows)
+    }
+
+    /// Appends one tick batch to the op-log, all or nothing, and returns the id of the last row
+    /// written (`None`, without touching the database, when the batch holds nothing).
+    ///
+    /// Entries are written in the order given: each command first, then the facts it caused,
+    /// whose `cause` is the command's id. Rows are numbered `seq = 0, 1, ...` within the tick;
+    /// a second batch for the same tick continues that numbering.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::InvalidOpLog`] if `tick` is older than an op or checkpoint already
+    /// recorded (the log only moves forward), or does not fit SQLite's integer range, and
+    /// [`DbError::Sqlite`] if the write fails.
+    pub fn append_tick(&mut self, tick: u64, entries: &[LogEntry]) -> Result<Option<u64>, DbError> {
+        let mut rows = Vec::new();
+        for entry in entries {
+            if let Some(record) = &entry.command {
+                rows.push(Row::command(record)?);
+            }
+            for fact in &entry.facts {
+                rows.push(Row::fact(fact, entry.command.is_some())?);
+            }
+        }
+        self.append_rows(tick, &rows)
+    }
+
+    fn append_rows(&mut self, tick: u64, rows: &[Row]) -> Result<Option<u64>, DbError> {
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let stored_tick = to_sql_int(tick, "tick")?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let branch = active_branch(&tx)?;
+        reject_tick_before_head(&tx, branch, tick)?;
+        let first_seq: i64 = tx
+            .prepare_cached(NEXT_SEQ_SQL)?
+            .query_row(params![branch, stored_tick], |row| row.get(0))?;
+        let mut last_id = 0;
+        let mut last_command = None;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO ops (branch, tick, seq, kind, cause, payload) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for (seq, row) in (first_seq..).zip(rows) {
+                let cause = if row.caused { last_command } else { None };
+                stmt.execute(params![
+                    branch,
+                    stored_tick,
+                    seq,
+                    row.kind,
+                    cause,
+                    row.payload
+                ])?;
+                last_id = tx.last_insert_rowid();
+                if row.kind >= FIRST_COMMAND_KIND {
+                    last_command = Some(last_id);
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(Some(from_sql_int(last_id, "ops.id")?))
+    }
+
+    /// Saves `snapshot` as a checkpoint at `tick`, all or nothing.
+    ///
+    /// The stored world is replaced as by [`WorldDb::save_world`], and the checkpoint records
+    /// the newest logged fact as already contained in it. Append every fact the snapshot
+    /// reflects with [`WorldDb::append_facts`] first: a fact appended later is replayed on top
+    /// of this checkpoint during recovery.
+    ///
+    /// # Errors
+    ///
+    /// Everything [`WorldDb::save_world`] rejects, and [`DbError::InvalidOpLog`] if `tick` is
+    /// older than a fact or checkpoint already recorded.
+    pub fn save_checkpoint(
+        &mut self,
+        snapshot: &WorldSnapshot,
+        tick: u64,
+    ) -> Result<Checkpoint, DbError> {
+        self.write_checkpoint(snapshot, tick, None)
+    }
+
+    /// Saves `snapshot` as a checkpoint at `tick`, like [`WorldDb::save_checkpoint`], after
+    /// the facts of the ticks from `first_lost_tick` on could not be logged. The checkpoint
+    /// holds the world those ticks made, but the world during them cannot be rebuilt:
+    /// [`WorldDb::load_at_tick`] reports them as [`DbError::OutOfHistory`] instead of
+    /// rebuilding them from an older checkpoint without their facts.
+    ///
+    /// When `first_lost_tick` is `tick` itself, no tick before it was lost: nothing is marked.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`WorldDb::save_checkpoint`].
+    pub fn save_checkpoint_after_lost_ticks(
+        &mut self,
+        snapshot: &WorldSnapshot,
+        tick: u64,
+        first_lost_tick: u64,
+    ) -> Result<Checkpoint, DbError> {
+        self.write_checkpoint(snapshot, tick, Some(first_lost_tick))
+    }
+
+    fn write_checkpoint(
+        &mut self,
+        snapshot: &WorldSnapshot,
+        tick: u64,
+        first_lost_tick: Option<u64>,
+    ) -> Result<Checkpoint, DbError> {
+        check_format_version(snapshot.format_version)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let branch = active_branch(&tx)?;
+        let head = reject_tick_before_head(&tx, branch, tick)?;
+        write_world(&tx, snapshot)?;
+        let checkpoint = insert_checkpoint(&tx, branch, snapshot, tick, head.last_op_id)?;
+        if let Some(first) = first_lost_tick.filter(|&first| first < tick) {
+            tx.execute(
+                "INSERT INTO history_gaps (checkpoint_id, first_lost_tick) VALUES (?1, ?2)",
+                params![
+                    to_sql_int(checkpoint.id, "checkpoint id")?,
+                    to_sql_int(first, "tick")?
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(checkpoint)
+    }
+
+    /// The newest checkpoint, or `None` if no world was ever saved.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a stored number is out of range or SQLite fails.
+    pub fn latest_checkpoint(&self) -> Result<Option<Checkpoint>, DbError> {
+        read_latest_checkpoint(&self.conn, active_branch(&self.conn)?)
+    }
+
+    /// Every fact logged after the op with id `op_id`, in log order, without the commands.
+    /// `facts_after(0)` is every fact in the log.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::InvalidOpLog`] naming the first row that is malformed (an unknown
+    /// kind, a payload this build cannot decode, numbers out of range).
+    pub fn facts_after(&self, op_id: u64) -> Result<Vec<LoggedFact>, DbError> {
+        read_facts_after(&self.conn, active_branch(&self.conn)?, op_id)
+    }
+
+    /// Every command logged after the op with id `op_id`, in log order, without the facts.
+    /// `commands_after(0)` is every command in the log.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::InvalidOpLog`] naming the first row that is malformed (an unknown
+    /// kind, a payload this build cannot decode, numbers out of range).
+    pub fn commands_after(&self, op_id: u64) -> Result<Vec<LoggedCommand>, DbError> {
+        let branch = active_branch(&self.conn)?;
+        Ok(
+            read_ops(&self.conn, branch, op_id, OpFilter::Commands, None)?
+                .into_iter()
+                .filter_map(|op| match op {
+                    LoggedOp::Command(command) => Some(command),
+                    LoggedOp::Fact(_) => None,
+                })
+                .collect(),
+        )
+    }
+
+    /// Every command and fact logged after the op with id `op_id`, in log order.
+    /// `ops_after(0)` is the whole log.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::InvalidOpLog`] naming the first row that is malformed (an unknown
+    /// kind, a payload this build cannot decode, numbers out of range).
+    pub fn ops_after(&self, op_id: u64) -> Result<Vec<LoggedOp>, DbError> {
+        read_ops(
+            &self.conn,
+            active_branch(&self.conn)?,
+            op_id,
+            OpFilter::All,
+            None,
+        )
+    }
+
+    /// The newest checkpoint with its world and the facts logged after it, or `None` for a
+    /// database that has neither.
+    ///
+    /// Everything is read in one transaction, so a tick batch committing concurrently is
+    /// either fully included or not at all.
+    ///
+    /// # Errors
+    ///
+    /// Everything [`WorldDb::load_world`] and [`WorldDb::facts_after`] report, and
+    /// [`DbError::InvalidOpLog`] if facts are logged but no checkpoint was ever saved, or a
+    /// world is stored without a checkpoint.
+    pub fn load_recovery(&self) -> Result<Option<Recovery>, DbError> {
+        Ok(self
+            .load_from_checkpoint(read_facts_after)?
+            .map(|loaded| Recovery {
+                checkpoint: loaded.checkpoint,
+                snapshot: loaded.snapshot,
+                facts: loaded.after,
+                tick: loaded.tick,
+            }))
+    }
+
+    /// The newest checkpoint with its world and every command and fact logged after it, or
+    /// `None` for a database that has neither. This is what re-running the logged commands
+    /// needs (RFC-0008 invariant 2); recovery only needs [`WorldDb::load_recovery`].
+    ///
+    /// Everything is read in one transaction, like [`WorldDb::load_recovery`].
+    ///
+    /// # Errors
+    ///
+    /// The same as [`WorldDb::load_recovery`], with [`WorldDb::ops_after`] in place of
+    /// [`WorldDb::facts_after`].
+    pub fn load_replay(&self) -> Result<Option<ReplaySource>, DbError> {
+        Ok(self
+            .load_from_checkpoint(|conn, branch, op_id| {
+                read_ops(conn, branch, op_id, OpFilter::All, None)
+            })?
+            .map(|loaded| ReplaySource {
+                checkpoint: loaded.checkpoint,
+                snapshot: loaded.snapshot,
+                ops: loaded.after,
+            }))
+    }
+
+    /// Reads the newest checkpoint, its world, what `read_after` returns for the ops after it
+    /// and the newest tick recorded, in one transaction.
+    fn load_from_checkpoint<T>(
+        &self,
+        read_after: impl FnOnce(&Connection, i64, u64) -> Result<Vec<T>, DbError>,
+    ) -> Result<Option<FromCheckpoint<T>>, DbError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let branch = active_branch(&tx)?;
+        let snapshot = read_world(&tx)?;
+        let checkpoint = read_latest_checkpoint(&tx, branch)?;
+        let loaded = match (snapshot, checkpoint) {
+            (None, None) => {
+                let head = read_head(&tx, branch)?;
+                if head.last_op_id != 0 {
+                    return Err(DbError::InvalidOpLog(
+                        "facts are logged but no checkpoint was ever saved".to_string(),
+                    ));
+                }
+                None
+            }
+            (Some(snapshot), Some(checkpoint)) => {
+                let after = read_after(&tx, branch, checkpoint.last_op_id)?;
+                let tick = read_head(&tx, branch)?.tick;
+                Some(FromCheckpoint {
+                    checkpoint,
+                    snapshot,
+                    after,
+                    tick,
+                })
+            }
+            (Some(_), None) => {
+                return Err(DbError::InvalidOpLog(
+                    "a world is saved but no checkpoint records it".to_string(),
+                ));
+            }
+            (None, Some(checkpoint)) => {
+                return Err(DbError::InvalidOpLog(format!(
+                    "checkpoint {} has no saved world",
+                    checkpoint.id
+                )));
+            }
+        };
+        tx.commit()?;
+        Ok(loaded)
+    }
+}
+
+/// Records the checkpoint written by [`WorldDb::save_world`], at the tick the log has reached.
+pub(crate) fn checkpoint_at_head(
+    conn: &Connection,
+    snapshot: &WorldSnapshot,
+) -> Result<Checkpoint, DbError> {
+    let branch = active_branch(conn)?;
+    let head = read_head(conn, branch)?;
+    insert_checkpoint(conn, branch, snapshot, head.tick, head.last_op_id)
+}
+
+/// Records a checkpoint of `snapshot` and keeps a copy of it, so the world can later be
+/// rebuilt from this checkpoint even after newer saves replace the world tables.
+pub(crate) fn insert_checkpoint(
+    conn: &Connection,
+    branch: i64,
+    snapshot: &WorldSnapshot,
+    tick: u64,
+    last_op_id: u64,
+) -> Result<Checkpoint, DbError> {
+    conn.execute(
+        "INSERT INTO checkpoints (branch, tick, last_op_id, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            branch,
+            to_sql_int(tick, "tick")?,
+            to_sql_int(last_op_id, "last_op_id")?,
+            crate::now_unix(),
+        ],
+    )?;
+    let checkpoint = Checkpoint {
+        id: from_sql_int(conn.last_insert_rowid(), "checkpoints.id")?,
+        tick,
+        last_op_id,
+    };
+    write_checkpoint_world(conn, checkpoint.id, snapshot)?;
+    Ok(checkpoint)
+}
+
+/// Fails unless `tick` is at or after every fact and checkpoint already recorded.
+fn reject_tick_before_head(conn: &Connection, branch: i64, tick: u64) -> Result<LogHead, DbError> {
+    let head = read_head(conn, branch)?;
+    if tick < head.tick {
+        return Err(DbError::InvalidOpLog(format!(
+            "tick {tick} is older than tick {} already recorded",
+            head.tick
+        )));
+    }
+    Ok(head)
+}
+
+/// The first free `seq` of a tick, found through `UNIQUE (branch, tick, seq)`.
+pub(crate) const NEXT_SEQ_SQL: &str =
+    "SELECT COALESCE(MAX(seq) + 1, 0) FROM ops WHERE branch = ?1 AND tick = ?2";
+
+/// Reads [`read_head`]'s four maxima. Each one is the last entry of an index on `(branch, x)`
+/// (schema v8), so its cost does not grow with the log: every tick batch runs it.
+pub(crate) const HEAD_SQL: &str = "SELECT \
+    (SELECT COALESCE(MAX(id), 0) FROM ops WHERE branch = ?1), \
+    (SELECT COALESCE(MAX(last_op_id), 0) FROM checkpoints WHERE branch = ?1), \
+    (SELECT COALESCE(MAX(tick), 0) FROM ops WHERE branch = ?1), \
+    (SELECT COALESCE(MAX(tick), 0) FROM checkpoints WHERE branch = ?1)";
+
+/// The newest op and tick of `branch`.
+///
+/// A branch forked by rewind starts with a checkpoint whose `last_op_id` is an op of its parent,
+/// so the newest op of a branch is the newer of its own newest op and that.
+pub(crate) fn read_head(conn: &Connection, branch: i64) -> Result<LogHead, DbError> {
+    let (op_id, checkpoint_op_id, op_tick, checkpoint_tick): (i64, i64, i64, i64) =
+        conn.prepare_cached(HEAD_SQL)?.query_row([branch], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?;
+    Ok(LogHead {
+        last_op_id: from_sql_int(op_id.max(checkpoint_op_id), "ops.id")?,
+        tick: from_sql_int(op_tick.max(checkpoint_tick), "tick")?,
+    })
+}
+
+pub(crate) fn read_latest_checkpoint(
+    conn: &Connection,
+    branch: i64,
+) -> Result<Option<Checkpoint>, DbError> {
+    let row: Option<(i64, i64, i64)> = conn
+        .query_row(
+            "SELECT id, tick, last_op_id FROM checkpoints WHERE branch = ?1 \
+             ORDER BY id DESC LIMIT 1",
+            [branch],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    row.map(|(id, tick, last_op_id)| {
+        Ok(Checkpoint {
+            id: from_sql_int(id, "checkpoints.id")?,
+            tick: from_sql_int(tick, "checkpoints.tick")?,
+            last_op_id: from_sql_int(last_op_id, "checkpoints.last_op_id")?,
+        })
+    })
+    .transpose()
+}
+
+/// Names one `ops` row in error messages.
+#[derive(Debug, Clone, Copy)]
+struct OpContext(i64);
+
+impl OpContext {
+    fn error(self, reason: impl fmt::Display) -> DbError {
+        DbError::InvalidOpLog(format!("{self}: {reason}"))
+    }
+
+    /// Converts an error raised by the shared snapshot decoders into one naming this row.
+    fn wrap(self, err: DbError) -> DbError {
+        match err {
+            DbError::InvalidSnapshot(reason) => self.error(reason),
+            other => other,
+        }
+    }
+}
+
+impl fmt::Display for OpContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "op {}", self.0)
+    }
+}
+
+fn parse_payload<J: DeserializeOwned>(payload: &[u8], context: OpContext) -> Result<J, DbError> {
+    // As for components: serde would also accept a positional array, which is never written.
+    if payload.trim_ascii_start().first() != Some(&b'{') {
+        return Err(context.error("malformed payload (expected a JSON object)"));
+    }
+    serde_json::from_slice(payload)
+        .map_err(|err| context.error(format_args!("malformed payload ({err})")))
+}

@@ -1,0 +1,58 @@
+name: Agent Task
+description: Scoped engineering task for a crate-worker or human contributor
+title: "<crate>: "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use one issue per PR. Once scoped and ready to execute, add the `agent-ready` label (or move it to `Ready` on the **ds-shard** board).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - "server-core (uo-types, uo-crypto, uo-protocol, uo-net, uo-smoke)"
+        - "ecsr-sim (uo-ecsr, uo-world, uo-data, uo-db, uo-server, uo-bench)"
+        - "agents-ci (xtask, .agents, workflows, governance)"
+        - "docs-rfc (RFCs, design docs, AGENTS.md)"
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options:
+        - P0 Urgent
+        - P1 High
+        - P2 Medium
+        - P3 Low
+    validations:
+      required: true
+  - type: input
+    id: rfc
+    attributes:
+      label: RFC reference
+      placeholder: "RFC-0033"
+  - type: textarea
+    id: goal
+    attributes:
+      label: Outcome & Context
+      description: What concrete problem does this task solve?
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: Objective checks / tests that prove this task is done.
+      placeholder: |
+        - [ ] Unit test covering ...
+        - [ ] `cargo xtask check` passes
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Expected Files / Constraints
+      description: Crates and files expected to change, plus any dependencies or blockers.

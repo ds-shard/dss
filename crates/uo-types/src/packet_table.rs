@@ -37,6 +37,67 @@ pub const WORLD_ITEM_STYGIAN_ABYSS_LENGTH: usize = 0x18;
 /// Server `0xF3` World Item from `7.0.9.0` (two trailing zero bytes).
 pub const WORLD_ITEM_HIGH_SEAS_LENGTH: usize = 0x1A;
 
+// Shard extensions (RFC-0017 §3). They ride inside `0xBF` (dynamic), so stock servers, proxies
+// and assistants frame them like any other `0xBF` and skip an unknown subcommand.
+
+/// `0xBF` General Information subcommand that carries the capability handshake in both
+/// directions (`0x4E54`, "NT"). Its payload is the bitset as a big-endian `u32`.
+pub const CAPABILITIES_SUBCOMMAND: u16 = 0x4E54;
+
+/// Payload length of the capability subcommand, in bytes (the `u32` bitset).
+pub const CAPABILITIES_PAYLOAD_LENGTH: usize = 4;
+
+/// `0xBF` General Information subcommand that carries a per-mobile body scale update from server
+/// to client (`0x4E55`, "NU"; RFC-0041 §1). `0x4E54` is already the capability handshake
+/// subcommand; `0x4E55` carries the `u32` BE serial followed by the `u16` BE scale percentage.
+pub const BODY_SCALE_SUBCOMMAND: u16 = 0x4E55;
+
+/// Payload length of the body scale subcommand, in bytes (`Serial` 4B BE + `scale_pct` 2B BE).
+pub const BODY_SCALE_PAYLOAD_LENGTH: usize = 6;
+
+/// `0xBF` General Information subcommand that tells a client whether its player stands in the
+/// miasma's grey, server to client (`0x4E56`, "NV"; RFC-0017 §3, RFC-0033 §1).
+pub const MIASMA_GREY_SUBCOMMAND: u16 = 0x4E56;
+
+/// Payload length of the miasma subcommand, in bytes (`1` in the grey, `0` out of it).
+pub const MIASMA_GREY_PAYLOAD_LENGTH: usize = 1;
+
+/// `0xBF` General Information subcommand carrying the extended 2-layer skills catalog,
+/// progressive-discovery state snapshots/deltas, lock changes, and skill-use requests
+/// (`0x4E57`, "NW"; RFC-0046 Phase C, gated behind [`crate::Capabilities::SKILLS_EXT`]).
+pub const SKILLS_EXT_SUBCOMMAND: u16 = 0x4E57;
+
+/// Maximum serialized byte size of one `0xBF 0x4E57` catalog chunk packet.
+pub const SKILLS_EXT_MAX_CHUNK_BYTES: usize = 32_768;
+
+/// Maximum domains allowed in one `0xBF 0x4E57` catalog chunk.
+pub const SKILLS_EXT_MAX_DOMAINS: usize = 64;
+
+/// Maximum skill definitions allowed in one `0xBF 0x4E57` catalog chunk.
+pub const SKILLS_EXT_MAX_SKILLS_PER_CHUNK: usize = 512;
+
+/// Maximum GURPS default entries allowed per skill in `0xBF 0x4E57`.
+pub const SKILLS_EXT_MAX_DEFAULTS_PER_SKILL: usize = 16;
+
+/// Maximum entries allowed in one `0xBF 0x4E57` list of skill states or of usable skills.
+pub const SKILLS_EXT_MAX_STATE_ENTRIES: usize = 1024;
+
+/// Maximum UTF-8 byte length allowed for any slug, name, engine, or role field in `0xBF 0x4E57`.
+pub const SKILLS_EXT_MAX_TEXT_BYTES: usize = 256;
+
+/// `0xBF` General Information subcommand by which the shard opens, changes and closes windows on
+/// a client (`0x4E58`, "NX"; RFC-0010 §2). Its length varies.
+pub const UI_UPDATE_SUBCOMMAND: u16 = 0x4E58;
+
+/// `0xBF` General Information subcommand by which a client tells what its player did with such a
+/// window (`0x4E59`, "NY"; RFC-0010 §2). Its length varies.
+pub const UI_EVENT_SUBCOMMAND: u16 = 0x4E59;
+
+/// `0xBF` General Information subcommand that lists what may be done with something in the shard's
+/// own words, server to client (`0x4E5A`, "NZ"; RFC-0010 §3, gated behind
+/// [`crate::Capabilities::MENU_TEXT`]). Its length varies.
+pub const TEXT_MENU_SUBCOMMAND: u16 = 0x4E5A;
+
 /// Complete 256-entry UO packet length table calibrated for a specific client version.
 #[derive(Debug, Clone)]
 pub struct PacketLengthTable {
