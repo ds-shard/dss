@@ -1,0 +1,12 @@
+id = "2026-12-15-R7"
+audit = "2026-12-15"
+title = "Licença AGPL em todo o workspace"
+action = "Partir do que já existe no branch chore/license-agpl3, se ele ainda não foi integrado. Pôr o arquivo LICENSE com a AGPL-3.0, trocar a licença do Cargo.toml para AGPL-3.0-or-later, liberar essa licença no deny.toml e acertar a RFC-0017 e o README."
+acceptance = "O LICENSE está na raiz, cargo metadata mostra AGPL-3.0-or-later em todos os crates do workspace e cargo deny check licenses passa."
+repo = "dss"
+area = "agents-ci"
+priority = "P1"
+recommended_by = "claude/auditor"
+expected_start = 2027-01-04
+latest_start = 2027-01-11
+issue = 88
