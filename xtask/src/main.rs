@@ -8,6 +8,7 @@
 //! - `cargo xtask perf --base <rev> [--head <rev>] [--scenario <name>]...` — compare two revisions under load (RFC-0022)
 //! - `cargo xtask docs` — every generated page of `docs/`: `tables`, the code described by itself (`docs/reference/code/`) and the game by itself (`docs/reference/guide/`, `docs/reference/secrets/`; RFC-0056)
 //! - `cargo xtask tables` — the catalogs of `data/` as Markdown tables (`docs/design/catalogs/`)
+//! - `cargo xtask wiki` — the pages of `docs/` as a site with a menu and a search box, in `target/wiki/book/` (RFC-0056)
 //! - `cargo xtask fuzz [target]... [--time <secs>] [--build-only]` — libFuzzer targets for the wire layers (`fuzz/`)
 
 mod code_docs;
@@ -16,6 +17,7 @@ mod perf;
 mod rfcs;
 mod swarm;
 mod tables;
+mod wiki;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -48,8 +50,9 @@ fn main() -> ExitCode {
         "fuzz" => fuzz::run_fuzz(&root, &args[1..]),
         "docs" => run_docs(&root),
         "tables" => tables::run(&root),
+        "wiki" => wiki::run(&root),
         other => Err(format!(
-            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf | fuzz | docs | tables"
+            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf | fuzz | docs | tables | wiki"
         )),
     };
 
@@ -163,6 +166,7 @@ fn run_guards(root: &Path) -> Result<(), String> {
     rfcs::guard_rfc_index(root)?;
     tables::guard_catalog_tables(root)?;
     code_docs::guard_code_reference(root)?;
+    wiki::guard_wiki(root)?;
     guard_catalog_sync(root)?;
     guard_crate_boundaries(root)?;
     guard_sim_ordered_collections(root)?;

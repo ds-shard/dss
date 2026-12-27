@@ -735,8 +735,8 @@ fn dig_out(plans: &mut [OpeningPlan<'_>], wanted: impl Fn(&OpeningPlan<'_>) -> b
 }
 
 /// The inside of every space whose stamp has one drawn, told of the tunnels that come in and of
-/// the places a portal may stand on.
-fn furnish_spaces(manifest: &DungeonManifest, rects: &[CarvedRect], seed: u64) -> Vec<Interior> {
+/// the places a portal may stand on. The cycle's seed has no say but in the tunnels.
+fn furnish_spaces(manifest: &DungeonManifest, rects: &[CarvedRect]) -> Vec<Interior> {
     let tunnels = &rects[manifest.spaces.len()..];
     let inside = |(name, space): (&String, &SpaceSpec)| {
         let stamp = space.stamp.as_deref()?;
@@ -779,7 +779,7 @@ fn furnish_spaces(manifest: &DungeonManifest, rects: &[CarvedRect], seed: u64) -
             .map(|at| (at.x, at.y))
             .collect();
         let size = (space.width, space.height);
-        Interior::new(stamp, (space.x, space.y), size, seed, mouths, portals)
+        Interior::new((name, stamp), (space.x, space.y), size, mouths, portals)
     };
     manifest.spaces.iter().filter_map(inside).collect()
 }
@@ -1005,7 +1005,7 @@ pub fn synthesize(
     validate_anchor_los(&manifest.spaces, &rects)?;
 
     let derivation_hash = compute_derivation_hash(manifest_hash, cycle_seed, echo_hash);
-    let interiors = furnish_spaces(manifest, &rects, render_seed);
+    let interiors = furnish_spaces(manifest, &rects);
     let niches = niches::dig(&rects, &levelled, (floor_w, floor_h), render_seed);
 
     Ok(SynthesizedDungeon {

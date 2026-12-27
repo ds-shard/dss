@@ -29,7 +29,7 @@ const LANDING_SALT: u64 = 0x1A4D_0000_0000_0001;
 const LODE_CHAMBER_SALT: u64 = 0x10DE_0000_0000_0001;
 
 /// The middle of a chamber, and how far from it, in each direction, its walls surely are. What is
-/// rock or water in between changes each cycle; the middle itself is always clear.
+/// rock or water in between only the floor itself tells; the middle itself is always clear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Chamber {
     pub(crate) middle: Point3D,

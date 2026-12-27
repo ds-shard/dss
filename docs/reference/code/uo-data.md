@@ -19,7 +19,7 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 | [`dungeon/corridors.rs`](../../../crates/uo-data/src/dungeon/corridors.rs) | The tunnels of a floor: where each opening leaves its rooms, how it bends and climbs, and the branches the grammar adds. |
 | [`dungeon/facet.rs`](../../../crates/uo-data/src/dungeon/facet.rs) | A facet made of dungeons, carved or open: each lies where it was placed, and solid void fills the rest. |
 | [`dungeon/heights.rs`](../../../crates/uo-data/src/dungeon/heights.rs) | Floor heights where tunnels meet: no two tiles side by side differ by more than a step. |
-| [`dungeon/interiors.rs`](../../../crates/uo-data/src/dungeon/interiors.rs) | What a chamber looks like inside ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §6): a stamp names what the place is, and the cycle's seed draws one of the forms such a place takes. The chamber stays where the manifest puts it; its walls, its rooms, its water and what lies about are new each cycle. |
+| [`dungeon/interiors.rs`](../../../crates/uo-data/src/dungeon/interiors.rs) | What a chamber looks like inside ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §6): a stamp names what the place is, and the chamber's name draws one of the forms such a place takes. The manifest alone says how a chamber looks: its walls, its rooms, its water and what lies about are the same every cycle, so people learn the place. Only the ways to the tunnels, which are new each cycle, are cut anew. |
 | [`dungeon/manifest.rs`](../../../crates/uo-data/src/dungeon/manifest.rs) | TOML BIM-lite dungeon manifest schema, strict validation, and canonical deterministic hashing. |
 | [`dungeon/mod.rs`](../../../crates/uo-data/src/dungeon/mod.rs) | Declarative BIM-lite dungeon manifests, deterministic synthesis, and clash detection ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md)). |
 | [`dungeon/niches.rs`](../../../crates/uo-data/src/dungeon/niches.rs) | What widens a tunnel here and there ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §6): niches in its walls, some with something in them. A niche is floor beside the tunnel's own, at its height, and never in its way; it keeps clear of every other room and tunnel, so it opens no way round. |
@@ -101,6 +101,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `PORTAL_CLEARING` | `4` | Clear floor round a place a portal may stand on. |
 | `WAY` | `2` | Half the width of the way from a tunnel to the middle. |
 | `LONGEST` | `(3, 2)` | How much longer than the straight walk the one from a tunnel to the middle may be: three times for every two. |
+| `CAVE` | `120` | A cave this big is worth a way to it. |
 | `STALAGMITES` | `[0x08E0, 0x08E1, 0x08E4, 0x08E5, 0x08E7, 0x08E9, 0x08EA]` |  |
 | `MUSHROOMS` | `[ 0x0D0C, 0x0D0D, 0x0D0E, 0x0D0F, 0x0D10, 0x0D11, 0x0D12, 0x0D13, ]` |  |
 | `FERNS` | `[0x0C9F, 0x0CA0, 0x0CA2, 0x0CA4]` |  |

@@ -1,12 +1,13 @@
 //! What a chamber looks like inside (RFC-0040 §6): a stamp names what the place is, and the
-//! cycle's seed draws one of the forms such a place takes. The chamber stays where the manifest
-//! puts it; its walls, its rooms, its water and what lies about are new each cycle.
+//! chamber's name draws one of the forms such a place takes. The manifest alone says how a chamber
+//! looks: its walls, its rooms, its water and what lies about are the same every cycle, so people
+//! learn the place. Only the ways to the tunnels, which are new each cycle, are cut anew.
 //!
-//! A form only says which tiles are rock. Whatever it says, a way is then cut from every tunnel's
-//! mouth that needs one, the middle and the places a portal may stand on are cleared, and what no
-//! way leads to is filled in: so every tile of floor is one walk from any other. What lies about is
-//! put down one by one with clear floor all round, which never cuts a way, whatever a client's
-//! files let people walk over.
+//! A form only says which tiles are rock. Whatever it says, the middle and the places a portal may
+//! stand on are then cleared, and what they do not lead to is filled in; last, a way is cut
+//! from the mouth of every tunnel that needs one: so every tile of floor is one walk from any other. What
+//! lies about is put down one by one with clear floor all round, which never cuts a way, whatever a
+//! client's files let people walk over.
 
 use std::collections::VecDeque;
 use std::sync::OnceLock;
@@ -28,6 +29,9 @@ const WAY: i32 = 2;
 /// How much longer than the straight walk the one from a tunnel to the middle may be: three times
 /// for every two.
 const LONGEST: (i32, i32) = (3, 2);
+
+/// A cave this big is worth a way to it.
+const CAVE: usize = 120;
 
 const SALT_FORM: u64 = 0x6A09_E667_F3BC_C908;
 const SALT_NOISE: u64 = 0xBB67_AE85_84CA_A73B;
@@ -64,7 +68,7 @@ impl Stamp {
         })
     }
 
-    /// The forms it takes; one is drawn each cycle.
+    /// The forms it takes; each chamber has one of them.
     const fn forms(self) -> &'static [Form] {
         match self {
             Self::Landing => &[Form::Grotto, Form::Cavern],
@@ -163,7 +167,7 @@ pub(super) struct Interior {
     size: (i32, i32),
     stamp: Stamp,
     seed: u64,
-    /// Where each tunnel comes in.
+    /// Where each of the cycle's tunnels comes in.
     mouths: Vec<Tile>,
     /// Places a portal may stand on.
     portals: Vec<Tile>,
@@ -186,17 +190,20 @@ pub(super) enum Look {
 
 impl Interior {
     /// The inside of the chamber `size` tiles big whose north-west tile is `(west, north)`, or
-    /// `None` where the stamp has none drawn or the chamber is too small for one. `mouths` and
-    /// `portals` are tiles of the floor inside it.
+    /// `None` where the stamp has none drawn or the chamber is too small for one. `name` is the
+    /// chamber's own: with the stamp and the size it settles all but the ways to the `mouths` of
+    /// the tunnels. `mouths` and `portals` are tiles of the floor inside it.
     pub(super) fn new(
-        stamp: &str,
+        (name, stamp): (&str, &str),
         (west, north): (u16, u16),
         size: (u16, u16),
-        seed: u64,
         mouths: Vec<(u16, u16)>,
         portals: Vec<(u16, u16)>,
     ) -> Option<Self> {
         let size = (i32::from(size.0), i32::from(size.1));
+        let seed = name.bytes().fold(SALT_FORM, |seed, letter| {
+            hash(seed, SALT_FORM, u64::from(letter), 0)
+        });
         let stamp = Stamp::of(stamp).filter(|_| size.0.min(size.1) >= LEAST_SIDE)?;
         let within = |(x, y): (u16, u16)| {
             (
@@ -209,7 +216,7 @@ impl Interior {
             north,
             size,
             stamp,
-            seed: hash(seed, SALT_FORM, u64::from(west), u64::from(north)),
+            seed,
             mouths: mouths.into_iter().map(within).collect(),
             portals: portals.into_iter().map(within).collect(),
             drawn: OnceLock::new(),
@@ -259,6 +266,8 @@ struct Sketch<'a> {
     h: i32,
     cells: Vec<Cell>,
     rolled: u64,
+    /// The chamber is drawn: from here on only rock and water give way, to the tunnels.
+    settled: bool,
 }
 
 impl<'a> Sketch<'a> {
@@ -270,6 +279,7 @@ impl<'a> Sketch<'a> {
             h,
             cells: vec![Cell::Rock; (w * h) as usize],
             rolled: 0,
+            settled: false,
         }
     }
 
@@ -286,8 +296,16 @@ impl<'a> Sketch<'a> {
     }
 
     fn set(&mut self, tile: Tile, cell: Cell) {
-        if self.has(tile) {
-            let at = self.at(tile);
+        if !self.has(tile) {
+            return;
+        }
+        let at = self.at(tile);
+        if !self.settled {
+            self.cells[at] = cell;
+        } else if self.cells[at] == Cell::Water {
+            // A way across the water is of what its shores are.
+            self.cells[at] = Cell::Patch;
+        } else if self.cells[at] == Cell::Rock {
             self.cells[at] = cell;
         }
     }
@@ -402,28 +420,45 @@ impl<'a> Sketch<'a> {
         if self.of.stamp == Stamp::Lake {
             self.flood_a_lake();
         }
-        self.cut_ways();
+        self.clear_places();
+        self.gather();
         self.fill_pockets();
         self.patch();
-        let things = self.litter();
+        let mut things = self.litter();
+        self.cut_ways();
+        // Not so much as a bone in the mouth of a tunnel.
+        let (w, mouths) = (self.w, &self.of.mouths);
+        things.retain(|&(at, _)| {
+            let (x, y) = (at as i32 % w, at as i32 / w);
+            let far = |&(mx, my): &Tile| (x - mx).abs().max((y - my).abs()) > WAY + 1;
+            mouths.iter().all(far)
+        });
         Drawn {
             cells: self.cells,
             things,
         }
     }
 
-    /// The ways that must be there whatever the form left. Where the form leads to the middle by
-    /// itself nothing is cut: a way straight through would make every chamber the same walk.
-    fn cut_ways(&mut self) {
+    /// The middle and the places a portal may stand on, whatever the form left there.
+    fn clear_places(&mut self) {
         let middle = self.middle();
         self.disc(middle, CLEARING, Cell::Floor);
-        for mouth in self.of.mouths.clone() {
-            self.disc(mouth, WAY + 1, Cell::Floor);
-            self.join(mouth);
-        }
         for portal in self.of.portals.clone() {
             self.disc(portal, PORTAL_CLEARING, Cell::Floor);
             self.join(portal);
+        }
+    }
+
+    /// The ways the cycle's tunnels need, through a chamber that stays as it is. Where the form
+    /// leads to the middle by itself nothing is cut: a way straight through would make every
+    /// chamber the same walk.
+    fn cut_ways(&mut self) {
+        self.settled = true;
+        for mouth in self.of.mouths.clone() {
+            // The same mouth draws the same way, whatever others there are.
+            self.rolled = (1 + self.at(mouth) as u64) << 32;
+            self.disc(mouth, WAY + 1, Cell::Floor);
+            self.join(mouth);
         }
     }
 
@@ -437,13 +472,44 @@ impl<'a> Sketch<'a> {
             Some(walked) if walked * LONGEST.1 <= straight * LONGEST.0 => {}
             Some(_) => self.way(tile, middle, WAY),
             None => {
-                let away = |(x, y): Tile| (x - tile.0).abs().max((y - tile.1).abs());
-                let near = self
-                    .tiles()
-                    .filter(|&it| steps[self.at(it)].is_some() && self.depth(it) > WAY)
-                    .min_by_key(|&(x, y)| (away((x, y)), y, x));
-                self.way(tile, near.unwrap_or(middle), WAY);
+                let near = self.nearest(tile, &steps);
+                self.way(tile, near, WAY);
                 self.shorten(tile, middle, straight);
+            }
+        }
+    }
+
+    /// The tile nearest to `tile` that leads to the middle.
+    fn nearest(&self, tile: Tile, steps: &[Option<i32>]) -> Tile {
+        let away = |(x, y): Tile| (x - tile.0).abs().max((y - tile.1).abs());
+        self.tiles()
+            .filter(|&it| steps[self.at(it)].is_some() && self.depth(it) > WAY)
+            .min_by_key(|&(x, y)| (away((x, y)), y, x))
+            .unwrap_or_else(|| self.middle())
+    }
+
+    /// Joins to the rest every cave of [`CAVE`] tiles or more that leads to no other.
+    fn gather(&mut self) {
+        let mut seen: Vec<bool> = self.steps().iter().map(Option::is_some).collect();
+        for tile in self.tiles() {
+            if seen[self.at(tile)] || self.cells[self.at(tile)] != Cell::Floor {
+                continue;
+            }
+            let mut cave = vec![tile];
+            let mut next = 0;
+            seen[self.at(tile)] = true;
+            while let Some(&(x, y)) = cave.get(next) {
+                next += 1;
+                for tile in [(x, y - 1), (x + 1, y), (x, y + 1), (x - 1, y)] {
+                    let floor = self.has(tile) && self.cells[self.at(tile)] == Cell::Floor;
+                    if floor && !std::mem::replace(&mut seen[self.at(tile)], true) {
+                        cave.push(tile);
+                    }
+                }
+            }
+            if cave.len() >= CAVE {
+                let near = self.nearest(cave[cave.len() / 2], &self.steps());
+                self.way(cave[cave.len() / 2], near, WAY);
             }
         }
     }
@@ -822,8 +888,7 @@ impl<'a> Sketch<'a> {
                     !taken[at] && matches!(self.cells[at], Cell::Floor | Cell::Patch)
                 }
             });
-            let by_a_mouth = self.of.mouths.iter().any(|&it| clear(it, WAY + 1));
-            if !apart || by_a_mouth {
+            if !apart {
                 continue;
             }
             taken[at] = true;
@@ -853,9 +918,14 @@ mod tests {
     const MOUTHS: [(u16, u16); 4] = [(300, 240), (375, 200), (449, 290), (330, 331)];
     const PORTAL: (u16, u16) = (420, 310);
 
-    fn interior(stamp: &str, seed: u64) -> Option<Interior> {
-        let (mouths, portals) = (MOUTHS.to_vec(), vec![PORTAL]);
-        Interior::new(stamp, (300, 200), SIZE, seed, mouths, portals)
+    /// The `nth` chamber of its stamp.
+    fn interior(stamp: &str, nth: u64) -> Option<Interior> {
+        reached_by(stamp, nth, MOUTHS.to_vec())
+    }
+
+    fn reached_by(stamp: &str, nth: u64, mouths: Vec<(u16, u16)>) -> Option<Interior> {
+        let name = format!("chamber_{nth}");
+        Interior::new((&name, stamp), (300, 200), SIZE, mouths, vec![PORTAL])
     }
 
     /// Whether something can stand on each tile, if all that lies about stopped it.
@@ -906,7 +976,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chamber_changes_with_the_seed_and_with_nothing_else() {
+    fn a_chamber_has_a_look_of_its_own() {
         for stamp in STAMPS {
             let (Some(a), Some(b)) = (interior(stamp, 7), interior(stamp, 7)) else {
                 panic!("{stamp} is not drawn");
@@ -920,10 +990,34 @@ mod tests {
         }
     }
 
+    /// Tunnels that come in elsewhere open rock and water, and leave the rest alone.
+    #[test]
+    fn the_tunnels_of_a_cycle_only_cut_their_ways() {
+        for stamp in STAMPS {
+            for nth in 0..20 {
+                let shut = reached_by(stamp, nth, Vec::new());
+                let (Some(shut), Some(open)) = (shut, interior(stamp, nth)) else {
+                    panic!("{stamp} is not drawn");
+                };
+                let (shut, open) = (shut.drawn(), open.drawn());
+                for (before, after) in shut.cells.iter().zip(&open.cells) {
+                    let cut = matches!(before, Cell::Rock | Cell::Water);
+                    assert!(
+                        cut || before == after,
+                        "{stamp} {nth}: {before:?} {after:?}"
+                    );
+                }
+                let lay = |it: &(u32, u16)| shut.things.contains(it);
+                assert!(open.things.iter().all(lay), "{stamp} {nth}");
+            }
+        }
+    }
+
     #[test]
     fn what_nobody_drew_stays_bare() {
         assert!(interior("volcano_v1", 1).is_none());
-        let small = Interior::new("landing_v1", (0, 0), (40, 90), 1, Vec::new(), Vec::new());
+        let small = ("small", "landing_v1");
+        let small = Interior::new(small, (0, 0), (40, 90), Vec::new(), Vec::new());
         assert!(small.is_none());
     }
 }
