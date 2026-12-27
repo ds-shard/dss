@@ -467,6 +467,21 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
     })
 }
 
+/// The built-in type `item_type` of whichever system has one: gathering's, crafting's, smelting's,
+/// alchemy's, the tester's box's, the fragment stone, the rift's, the veins or the Labyrinth
+/// catalog's (monster parts).
+pub(crate) fn any_builtin_type(item_type: &str) -> Option<ItemType> {
+    builtin_type(item_type)
+        .or_else(|| crafting::builtin_type(item_type))
+        .or_else(|| smelting::builtin_type(item_type))
+        .or_else(|| alchemy::builtin_type(item_type))
+        .or_else(|| tester_box::builtin_type(item_type))
+        .or_else(|| crate::fragment::builtin_type(item_type))
+        .or_else(|| crate::rift::builtin_type(item_type))
+        .or_else(|| crate::lodes::builtin_type(item_type))
+        .or_else(|| crate::catalog::builtin_type(item_type))
+}
+
 /// Whether `a` stands in `facet` within `range` tiles of `pos`.
 fn near(me: &MobileSnapshot, facet: Facet, pos: Point3D, range: u16) -> bool {
     me.facet == facet && me.pos.x.abs_diff(pos.x) <= range && me.pos.y.abs_diff(pos.y) <= range
@@ -474,10 +489,8 @@ fn near(me: &MobileSnapshot, facet: Facet, pos: Point3D, range: u16) -> bool {
 
 impl ShardState {
     /// Defines `item_type` from [`metal_tiers::material_builtin_type`] (as a material prefab
-    /// carrying orthogonal [`uo_ecsr::MaterialProps`]), or from [`builtin_type`], crafting's,
-    /// smelting's, alchemy's, the tester's box's, the rift's or the Labyrinth catalog's (monster
-    /// parts) built-in types, unless the world already has
-    /// it. Returns whether the type exists now.
+    /// carrying orthogonal [`uo_ecsr::MaterialProps`]), or from [`any_builtin_type`], unless the
+    /// world already has it. Returns whether the type exists now.
     pub(crate) fn ensure_builtin_type(&mut self, item_type: &str) -> bool {
         if self.world.is_spawnable_item(item_type) {
             return true;
@@ -501,16 +514,7 @@ impl ShardState {
                 })
                 .is_ok();
         }
-        let Some(t) = builtin_type(item_type)
-            .or_else(|| crafting::builtin_type(item_type))
-            .or_else(|| smelting::builtin_type(item_type))
-            .or_else(|| alchemy::builtin_type(item_type))
-            .or_else(|| tester_box::builtin_type(item_type))
-            .or_else(|| crate::fragment::builtin_type(item_type))
-            .or_else(|| crate::rift::builtin_type(item_type))
-            .or_else(|| crate::lodes::builtin_type(item_type))
-            .or_else(|| crate::catalog::builtin_type(item_type))
-        else {
+        let Some(t) = any_builtin_type(item_type) else {
             return false;
         };
         self.apply_command(GameCommand::DefineItemType {

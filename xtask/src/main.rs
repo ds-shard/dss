@@ -1,19 +1,23 @@
 //! Mechanical governance ratchets and local-CI parity runner for `dss`.
 //!
 //! Commands:
-//! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates, the RFC index, the catalogs' tables)
+//! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates, the RFC index, the generated pages of `docs/`)
 //! - `cargo xtask smoke` — real TCP ClassicUO wire-protocol end-to-end smoke test
 //! - `cargo xtask check [--skip-smoke]` — full local === CI parity gate
 //! - `cargo xtask swarm route|record|calibrate` — confidence-gated worker routing (RFC-0011)
 //! - `cargo xtask perf --base <rev> [--head <rev>] [--scenario <name>]...` — compare two revisions under load (RFC-0022)
+//! - `cargo xtask docs` — every generated page of `docs/`: `tables`, the code described by itself (`docs/reference/code/`) and the game by itself (`docs/reference/guide/`, `docs/reference/secrets/`; RFC-0056)
 //! - `cargo xtask tables` — the catalogs of `data/` as Markdown tables (`docs/design/catalogs/`)
+//! - `cargo xtask wiki` — the pages of `docs/` as a site with a menu and a search box, in `target/wiki/book/` (RFC-0056)
 //! - `cargo xtask fuzz [target]... [--time <secs>] [--build-only]` — libFuzzer targets for the wire layers (`fuzz/`)
 
+mod code_docs;
 mod fuzz;
 mod perf;
 mod rfcs;
 mod swarm;
 mod tables;
+mod wiki;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -44,9 +48,11 @@ fn main() -> ExitCode {
         "swarm" => swarm::run(&args[1..]),
         "perf" => perf::run_perf(&root, &args[1..]),
         "fuzz" => fuzz::run_fuzz(&root, &args[1..]),
+        "docs" => run_docs(&root),
         "tables" => tables::run(&root),
+        "wiki" => wiki::run(&root),
         other => Err(format!(
-            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf | fuzz | tables"
+            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf | fuzz | docs | tables | wiki"
         )),
     };
 
@@ -68,6 +74,16 @@ fn workspace_root() -> Result<PathBuf, String> {
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| "xtask directory has no parent workspace root".to_string())
+}
+
+/// Writes every generated page of `docs/`. The game's own are written by `uo-world`, which has to
+/// build for it: its tests hold them to the game.
+fn run_docs(root: &Path) -> Result<(), String> {
+    tables::run(root)?;
+    code_docs::run(root)?;
+    let game = "run -q -p uo-world --example reference -- docs/reference";
+    let game: Vec<&str> = game.split(' ').collect();
+    run_cmd(root, "cargo", &game, &[])
 }
 
 fn run_check(root: &Path, skip_smoke: bool) -> Result<(), String> {
@@ -149,6 +165,8 @@ fn run_guards(root: &Path) -> Result<(), String> {
     guard_doc_sizes(root)?;
     rfcs::guard_rfc_index(root)?;
     tables::guard_catalog_tables(root)?;
+    code_docs::guard_code_reference(root)?;
+    wiki::guard_wiki(root)?;
     guard_catalog_sync(root)?;
     guard_crate_boundaries(root)?;
     guard_sim_ordered_collections(root)?;

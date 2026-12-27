@@ -142,11 +142,12 @@ impl ShardState {
     }
 
     /// Whether `mobile` takes in what happens around it: a person or one of the townsfolk,
-    /// alive and not knocked out.
+    /// alive, not knocked out and not asleep.
     pub(crate) fn is_awake_somebody(&self, mobile: Serial) -> bool {
         (is_person(&self.world, mobile) || self.is_townsfolk(mobile))
             && self.world.dead(mobile).is_none()
             && self.world.downed(mobile).is_none()
+            && !self.is_asleep(mobile)
     }
 
     /// The townsfolk among `witnesses` saw `about` do `kind` to `against`: each swears to

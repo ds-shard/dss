@@ -16,13 +16,13 @@ use uo_types::{Facet, Serial};
 use crate::state::ShardState;
 
 /// Cycles in a row with no fall that make a feat, and as many more the next.
-const UNFALLEN_CYCLES: u32 = 3;
+pub(crate) const UNFALLEN_CYCLES: u32 = 3;
 /// The kills of one species that make a feat are this, then ten times that, and so on.
-const SLAYER_KILLS: u32 = 10;
+pub(crate) const SLAYER_KILLS: u32 = 10;
 
 /// Something an explorer did that is worth experience.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Feat {
+pub(crate) enum Feat {
     /// Came back from the first cycle it went into.
     FirstReturn,
     /// Went through this many cycles in a row without a fall.
@@ -56,7 +56,7 @@ impl Feat {
         }
     }
 
-    const fn xp(self) -> u32 {
+    pub(crate) const fn xp(self) -> u32 {
         match self {
             Self::FirstReturn | Self::Unfallen(_) => 2,
             Self::Slayer(kills) => match kills.checked_ilog10() {
@@ -68,7 +68,7 @@ impl Feat {
 }
 
 /// The experience of the first kill of a species whose essence is of `grade`.
-const fn first_kill_xp(grade: u8) -> u32 {
+pub(crate) const fn first_kill_xp(grade: u8) -> u32 {
     grade_rank(grade) as u32
 }
 

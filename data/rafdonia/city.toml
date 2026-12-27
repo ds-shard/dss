@@ -1,0 +1,325 @@
+# The city of Rafdonia as a BIM-lite manifest (RFC-0040 §4): what each district is for, what it is
+# built of and which buildings it must have. The generator (`uo_data::rafdonia::city`) lays the
+# streets and raises the walls from the island's seed; nothing here is a tile.
+#
+# Everything here is provisional: change a number or a name and the city changes with it, streets
+# and bridges aside. `character` names an entry of [characters], `public` and `trades` entries of
+# [buildings]. The thirteen districts are in the order of their numbers.
+
+# Who keeps the shops and the public buildings, drawn in the order the seed gives.
+women = [
+    "Adélia", "Amparo", "Aurora", "Belmira", "Cândida", "Celeste", "Clemência", "Dalva",
+    "Deolinda", "Efigênia", "Elvira", "Eufrásia", "Felícia", "Florinda", "Graciosa", "Honorina",
+    "Inácia", "Jacinta", "Joaquina", "Laurinda", "Lindalva", "Luzia", "Marcolina", "Mercês",
+    "Noêmia", "Odete", "Otília", "Perpétua", "Quitéria", "Raimunda", "Rosália", "Sebastiana",
+    "Sinhá", "Teodora", "Umbelina", "Venância",
+]
+men = [
+    "Abelardo", "Alcides", "Anacleto", "Baltazar", "Benedito", "Bento", "Casimiro", "Cícero",
+    "Conrado", "Damião", "Edmundo", "Eleutério", "Estêvão", "Fausto", "Firmino", "Genésio",
+    "Heitor", "Isidoro", "Jerônimo", "Justino", "Leopoldo", "Lourenço", "Macário", "Matias",
+    "Nazário", "Olegário", "Onofre", "Pascoal", "Plácido", "Romualdo", "Severino", "Tertuliano",
+    "Ubaldo", "Valdevino", "Vicente", "Zeferino",
+]
+
+# ---------------------------------------------------------------------------
+# Districts
+# ---------------------------------------------------------------------------
+
+[[districts]] # 1
+name = "Kardon"
+character = "court"
+square = "Praça Dimensional"
+public = ["temple", "bank", "exchange", "guildhall", "town_hall", "library"]
+trades = ["armorer", "weaponsmith", "apothecary", "bakery", "tailor", "tavern"]
+
+[[districts]] # 2
+name = "Komelbi do Mercado"
+character = "market"
+square = "Praça do Mercado"
+public = ["exchange", "inn", "warehouse"]
+trades = ["weaponsmith", "armorer", "provisioner", "tavern", "bakery", "apothecary", "carpenter", "tailor"]
+
+[[districts]] # 3
+name = "Komelbi do Porto"
+character = "harbour"
+square = "Largo do Cais"
+public = ["warehouse", "inn", "warehouse", "bank", "warehouse"]
+trades = ["tavern", "provisioner", "carpenter", "tavern", "weaponsmith", "bakery"]
+
+[[districts]] # 4
+name = "Komelbi da Ponte"
+character = "market"
+square = "Largo da Ponte"
+public = ["theatre", "bank", "inn"]
+trades = ["tailor", "apothecary", "armorer", "bakery", "tavern", "carpenter", "provisioner"]
+
+[[districts]] # 5
+name = "Komelbi Alto"
+character = "craft"
+square = "Praça dos Ofícios"
+public = ["smithy", "mage_tower", "stable"]
+trades = ["carpenter", "weaponsmith", "tailor", "provisioner", "apothecary", "tavern"]
+
+[[districts]] # 6
+name = "Noumtree"
+character = "garden"
+square = "Jardim das Mercês"
+public = ["temple", "baths", "library"]
+trades = ["tailor", "apothecary", "bakery"]
+
+[[districts]] # 7
+name = "Ravigion do Cais"
+character = "homes"
+square = "Largo do Cais Velho"
+public = ["inn", "barracks"]
+trades = ["bakery", "provisioner", "tavern", "carpenter"]
+
+[[districts]] # 8
+name = "Ravigion de Cima"
+character = "homes"
+square = "Praça da Torre"
+public = ["barracks", "smithy", "temple"]
+trades = ["bakery", "tavern", "weaponsmith", "tailor"]
+
+[[districts]] # 9
+name = "Ravigion do Farol"
+character = "harbour"
+square = "Largo do Farol"
+public = ["lighthouse", "warehouse", "inn"]
+trades = ["tavern", "provisioner", "bakery"]
+
+[[districts]] # 10
+name = "Ravigion das Hortas"
+character = "allotments"
+square = "Largo das Hortas"
+public = ["stable", "temple"]
+trades = ["bakery", "provisioner", "tavern"]
+
+[[districts]] # 11
+name = "Ravigion do Poço"
+character = "homes"
+square = "Praça do Poço"
+public = ["inn", "smithy"]
+trades = ["bakery", "apothecary", "tavern", "provisioner"]
+
+[[districts]] # 12
+name = "Ravigion dos Tecelões"
+character = "craft"
+square = "Largo dos Tecelões"
+public = ["warehouse", "smithy"]
+trades = ["tailor", "carpenter", "bakery", "tavern"]
+
+[[districts]] # 13
+name = "Ravigion do Arrabalde"
+character = "allotments"
+square = "Largo do Arrabalde"
+public = ["stable", "inn"]
+trades = ["provisioner", "bakery", "carpenter"]
+
+# ---------------------------------------------------------------------------
+# Characters: how a district is laid out and what it is built of
+#
+# blocks: least and most side of a city block. lots: least and most frontage of a house.
+# depths: least and most depth of a house. walls and roofs: names in `city/art.rs`; a roof
+# called "terrace" is flat, with a parapet. upper, alley and setback are per mille of the houses
+# that have an upper storey, an alley beside them, and a strip of garden in front. mix weighs what
+# the blocks nobody asked for become.
+# ---------------------------------------------------------------------------
+
+[characters.court]
+blocks = [32, 46]
+lots = [9, 14]
+depths = [9, 12]
+walls = ["white_marble", "granite", "sandstone"]
+roofs = ["slate", "terrace", "tile"]
+upper = 700
+alley = 350
+setback = 500
+street = "flagstone"
+mix = { terrace = 5, estate = 4, garden = 4 }
+
+[characters.market]
+blocks = [28, 40]
+lots = [8, 12]
+depths = [8, 11]
+walls = ["plaster", "timbered", "light_brick", "sandstone"]
+roofs = ["tile", "slate", "shingle"]
+upper = 550
+alley = 250
+setback = 100
+street = "cobbles"
+mix = { terrace = 9, market = 3, garden = 2, yard = 1 }
+
+[characters.harbour]
+blocks = [30, 42]
+lots = [8, 12]
+depths = [8, 11]
+walls = ["dark_wood", "log", "fieldstone", "plaster"]
+roofs = ["shingle", "slate", "thatch"]
+upper = 350
+alley = 300
+setback = 50
+street = "cobbles"
+mix = { terrace = 7, yard = 4, market = 2, garden = 1 }
+
+[characters.craft]
+blocks = [28, 40]
+lots = [8, 12]
+depths = [8, 11]
+walls = ["fieldstone", "timbered", "grey_brick", "light_wood"]
+roofs = ["shingle", "tile", "slate"]
+upper = 400
+alley = 350
+setback = 150
+street = "cobbles"
+mix = { terrace = 9, yard = 3, garden = 2, market = 1, allotment = 1 }
+
+[characters.garden]
+blocks = [36, 52]
+lots = [10, 14]
+depths = [9, 12]
+walls = ["white_marble", "tan_marble", "sandstone"]
+roofs = ["terrace", "slate"]
+upper = 500
+alley = 600
+setback = 900
+street = "flagstone"
+mix = { estate = 6, garden = 7, terrace = 1 }
+
+[characters.homes]
+blocks = [28, 42]
+lots = [7, 11]
+depths = [7, 10]
+walls = ["plaster", "timbered", "light_wood", "fieldstone", "grey_brick"]
+roofs = ["tile", "shingle", "thatch"]
+upper = 300
+alley = 400
+setback = 350
+street = "cobbles"
+mix = { terrace = 12, garden = 2, allotment = 3, graveyard = 1, market = 1 }
+
+[characters.allotments]
+blocks = [30, 46]
+lots = [7, 11]
+depths = [7, 9]
+walls = ["log", "light_wood", "plaster", "fieldstone"]
+roofs = ["thatch", "shingle"]
+upper = 100
+alley = 700
+setback = 600
+street = "dirt"
+mix = { terrace = 6, allotment = 7, garden = 2, yard = 1, graveyard = 1 }
+
+# ---------------------------------------------------------------------------
+# Buildings. size: frontage and depth of a public building (a trade takes a house's lot). names:
+# what the signs say, one per building in the order the seed gives, and `title` where there are
+# more buildings than names.
+# ---------------------------------------------------------------------------
+
+[buildings.temple]
+title = "Templo"
+size = [20, 26]
+names = ["Templo da Mãe da Proteção", "Capela de Santo Diplan", "Capela das Hortas", "Capela da Torre"]
+
+[buildings.bank]
+title = "Banco"
+size = [15, 13]
+names = ["Banco da Coroa", "Banco do Cais", "Banco da Ponte"]
+
+[buildings.exchange]
+title = "Casa de Câmbio"
+size = [15, 12]
+names = ["Casa de Câmbio Real", "Câmbio do Mercado"]
+
+[buildings.guildhall]
+title = "Guilda"
+size = [22, 17]
+names = ["Guilda dos Exploradores"]
+
+[buildings.town_hall]
+title = "Paço"
+size = [23, 17]
+names = ["Paço da Coroa"]
+
+[buildings.library]
+title = "Biblioteca"
+size = [19, 15]
+names = ["Biblioteca Central", "Biblioteca de Noumtree"]
+
+[buildings.inn]
+title = "Estalagem"
+size = [18, 14]
+names = ["Estalagem do Capibaribe", "Estalagem da Última Vela", "Estalagem do Poço", "Estalagem Três Pontes", "Estalagem do Farol", "Estalagem do Arrabalde", "Estalagem do Cais Velho"]
+
+[buildings.stable]
+title = "Cocheira"
+size = [18, 11]
+names = ["Cocheira das Hortas", "Cocheira do Alto", "Cocheira do Arrabalde"]
+
+[buildings.smithy]
+title = "Forja"
+size = [13, 11]
+names = ["Forja da Torre", "Forja do Poço", "Forja do Alto", "Forja dos Tecelões"]
+
+[buildings.barracks]
+title = "Quartel"
+size = [22, 15]
+names = ["Quartel da Guarda", "Quartel do Cais"]
+
+[buildings.mage_tower]
+title = "Torre"
+size = [13, 13]
+names = ["Torre dos Magos"]
+
+[buildings.lighthouse]
+title = "Farol"
+size = [11, 11]
+names = ["Farol de Ravigion"]
+
+[buildings.theatre]
+title = "Teatro"
+size = [21, 18]
+names = ["Teatro da Ponte"]
+
+[buildings.baths]
+title = "Termas"
+size = [20, 16]
+names = ["Termas de Noumtree"]
+
+[buildings.warehouse]
+title = "Armazém"
+size = [20, 13]
+names = ["Armazém da Alfândega", "Trapiche Velho", "Armazém do Sal", "Armazém das Pedras", "Armazém dos Panos", "Trapiche do Farol"]
+
+[buildings.armorer]
+title = "Armaduras"
+names = ["Couraça e Elmo", "A Cota Fechada", "O Escudeiro"]
+
+[buildings.weaponsmith]
+title = "Armas"
+names = ["O Fio da Espada", "Aço de Komelbi", "Gume do Cais", "Lança e Machado", "Arsenal da Torre"]
+
+[buildings.apothecary]
+title = "Botica"
+names = ["Botica da Aurora", "Frasco Azul", "Botica do Boticário Cego", "Ervas de Noumtree", "Botica do Poço"]
+
+[buildings.provisioner]
+title = "Mantimentos"
+names = ["Mantimentos do Explorador", "Corda e Picareta", "Armazém do Bento", "O Alforje", "Farnel do Cais", "Tralha e Cia.", "O Último Farnel"]
+
+[buildings.bakery]
+title = "Padaria"
+names = ["Pão de Rafdonia", "Forno Velho", "Padaria do Largo", "Massa Dourada", "Padaria da Ponte", "Bolo de Rolo", "Padaria do Farol", "O Pão Nosso", "Padaria das Hortas", "Fornada das Seis", "Padaria do Poço"]
+
+[buildings.tavern]
+title = "Taverna"
+names = ["O Goblin Bêbado", "A Quarta Queda", "O Lobo Manso", "Âncora Torta", "Barril sem Fundo", "O Ghoul Risonho", "A Pedra de Grau Nove", "Taverna da Maré", "O Explorador Deitado", "Caneco Rachado", "Taverna do Poço"]
+
+[buildings.tailor]
+title = "Alfaiataria"
+names = ["Linha e Agulha", "Tesoura de Prata", "Panos de Kardon", "O Bom Corte", "Alfaiataria dos Tecelões"]
+
+[buildings.carpenter]
+title = "Marcenaria"
+names = ["Serra e Formão", "Marcenaria do Porto", "O Bom Encaixe", "Tábua Corrida", "Marcenaria do Arrabalde"]

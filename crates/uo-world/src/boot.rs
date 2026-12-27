@@ -226,10 +226,8 @@ pub async fn spawn_shard(mut config: ShardConfig) -> io::Result<ShardHandle> {
 
     // A rule that loots gold needs the gold coin type (RFC-0023 §8).
     config.item_types = loot::with_gold(std::mem::take(&mut config.item_types), &config.creatures);
-    for name in config.minds.who.iter().flatten() {
-        if !config.npcs.iter().any(|npc| npc.name == *name) {
-            warn!(%name, "nobody of this name keeps a post, so nobody thinks for it");
-        }
+    for key in config.minds.nobodys(&config.npcs) {
+        warn!(%key, "nobody of this key keeps a post, so nobody thinks for it");
     }
     // The broker runs here, on the caller's runtime, so that it never takes the shard's thread.
     let minds = config.minds.broker(config.tick_interval);

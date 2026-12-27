@@ -2,7 +2,7 @@ name: Nightly (tests too slow for every push)
 
 # Issue #315. Runs every test marked `#[ignore]`, in release. Reports, never gates: kept out of
 # `cargo xtask check` / ci.yml (RFC-0003 parity). Runs nightly, on demand, and on PRs that touch
-# the generators these tests are about.
+# the generators these tests are about, or the whole game played by packets (`whole_game.rs`).
 on:
   schedule:
     - cron: "47 3 * * *"
@@ -11,6 +11,8 @@ on:
       - "crates/uo-data/src/dungeon/**"
       - "crates/uo-data/src/procgen.rs"
       - "crates/uo-data/src/rafdonia/**"
+      - "crates/uo-world/src/tests/expedition.rs"
+      - "crates/uo-world/src/tests/whole_game.rs"
       - ".github/workflows/nightly.yml"
   workflow_dispatch:
 

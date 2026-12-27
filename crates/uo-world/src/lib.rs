@@ -12,6 +12,7 @@ mod alchemy;
 mod alloys;
 mod appearance;
 mod armor;
+mod atlas;
 mod bank;
 mod bestiary;
 mod blacksmithy;
@@ -83,11 +84,13 @@ mod physical_verbs;
 mod plaza;
 mod poison;
 mod portals;
+pub mod reference;
 mod regen;
 mod repairs;
 mod replay;
 mod requests;
 mod rift;
+mod routines;
 mod rubble;
 mod rule_keys;
 mod senses;
@@ -114,6 +117,7 @@ mod tests;
 mod threat;
 mod tick;
 mod tooltips;
+mod townsfolk;
 mod trade;
 mod uses;
 mod veins;
@@ -127,6 +131,7 @@ mod windows;
 mod words;
 
 pub use accounts::{SeedAccount, add_account, reset_password};
+pub use atlas::write_atlas;
 pub use boot::ShardHandle;
 pub use boot::spawn_shard;
 pub use boot::{lay_map_edits, open_rafdonia};
@@ -154,6 +159,7 @@ pub use minds::{
 pub use npcs::{NpcRole, NpcSpawn, default_outfit};
 pub use plaza::play_rafdonia_plaza;
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
+pub use routines::{Activity, Routine, Shift};
 pub use rule_keys::required as required_rule_key;
 pub use skills_catalog::{
     DomainDef, SkillAttr, SkillCatalog, SkillCatalogError, SkillDef, SkillDefault, SkillDifficulty,
@@ -166,6 +172,7 @@ pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{
     CreatureStats, DamageRange, RuleKey, Stats, Temper, WornLook, is_valid_prefab_name,
 };
+pub use uo_mind::Simulated;
 pub use vendors::{MAX_WARES, Purchase, Ware};
 
 /// Where characters are born on flat ground. On Rafdonia it is the plaza.

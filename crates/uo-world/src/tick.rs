@@ -16,7 +16,7 @@ use crate::command::CommandRules;
 use crate::config::ShardConfig;
 use crate::metrics::ShardMetrics;
 use crate::state::{Persistence, ShardEvent, ShardState, without_session_mobiles};
-use crate::{command, metrics, regen};
+use crate::{atlas, command, metrics, regen};
 
 /// The shard loop's links to its owner: the shutdown signal in, the metrics out (RFC-0022).
 pub(crate) struct LoopControl {
@@ -232,6 +232,7 @@ impl ShardState {
         self.metrics.lap("items", &mut lap);
         self.run_fading_essences().await;
         self.metrics.lap("essences", &mut lap);
+        self.run_routines().await;
         self.run_creatures().await;
         self.metrics.lap("creatures", &mut lap);
         self.run_law().await;
@@ -364,6 +365,7 @@ pub(crate) async fn run_shard_loop(
     let commands_tx = net_handle.commands_tx.clone();
     let mut state = ShardState::new(config, local_addr, advertise_ip, commands_tx, persistence);
     state.thinkers.connect(minds);
+    atlas::redraw(&state.config, atlas::Part::Whole);
     state.log_out_characters();
     state.give_rule_keys();
     state.seed_characters(seeds);

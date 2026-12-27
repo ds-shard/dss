@@ -450,7 +450,7 @@ impl ShardState {
             return Err(LiftRejectReason::OutOfRange);
         }
         let z = match self.config.terrain.as_deref() {
-            Some(data) => match data.top_z(actor.facet, x, y) {
+            Some(data) => match data.rest_z(actor.facet, x, y, actor.pos.z) {
                 Ok(Some(top)) => top,
                 Ok(None) | Err(_) => return Err(LiftRejectReason::CannotLift),
             },

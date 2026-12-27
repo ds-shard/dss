@@ -79,7 +79,6 @@ pub(crate) enum Craft {
     Alchemy,
 }
 
-#[cfg(test)]
 impl Craft {
     /// Every craft with a menu.
     pub(crate) const ALL: [Self; 3] = [Self::Carpentry, Self::Blacksmithy, Self::Alchemy];

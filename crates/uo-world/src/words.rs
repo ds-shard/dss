@@ -13,7 +13,6 @@ macro_rules! words {
 
         impl Word {
             /// Every word, in the order of the list.
-            #[cfg(test)]
             pub(crate) const ALL: &'static [Self] = &[$(Self::$word),+];
 
             /// How it is said, as [`plain`] writes it: the Portuguese the shard's own lines
@@ -62,6 +61,8 @@ words! {
     News: "novidades" | "novidade" | "noticias" | "news";
     /// Whoever keeps a post says what it does.
     Help: "ajuda" | "help";
+    /// The townsfolk tell where one of them is.
+    Where: "onde" | "cade" | "where";
 }
 
 /// `text` in lower case and without its accents: how what was said is compared.

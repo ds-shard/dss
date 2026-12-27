@@ -60,6 +60,8 @@ struct FileConfig {
     stand_in_land: Option<bool>,
     /// World project of GUO's editor whose map edits are laid over the land.
     map_edits: Option<PathBuf>,
+    /// Where the shard keeps its atlas ([`ShardConfig::atlas`]).
+    atlas: Option<PathBuf>,
     /// Days of whole op-log history to keep; older history keeps one world per day.
     history_days: Option<u16>,
     /// Whether a login with an unknown account name creates the account (default `true`).
@@ -111,6 +113,9 @@ struct FileConfig {
     /// Whether the tester's box lies by the birth tile ([`uo_world::TESTER_BOX_POS`]): yes
     /// unless `false`, except on a `[test]` shard.
     tester_box: Option<bool>,
+    /// Whether the townsfolk of the plaza leave their posts for a meal, the evening and the night
+    /// ([`ShardConfig::keep_posts`]): yes unless `false`, except on a `[test]` shard.
+    routines: Option<bool>,
     /// Whether clients are sent the land their own map files have otherwise
     /// ([`ShardConfig::live_map`]): unless said, when the shard grows any.
     live_map: Option<bool>,
@@ -151,7 +156,7 @@ impl From<LandingFile> for Landing {
 #[serde(deny_unknown_fields)]
 struct MindsFile {
     who: Option<Vec<String>>,
-    /// `"played"` (the default) or `"none"`.
+    /// `"none"` (the default) or `"played"`.
     model: Option<String>,
     calls_each: Option<u16>,
     calls_in_all: Option<u32>,
@@ -164,8 +169,8 @@ impl MindsFile {
         Ok(MindsConfig {
             who: self.who,
             model: match self.model.as_deref() {
-                None | Some("played") => by_default.model,
-                Some("none") => None,
+                None | Some("none") => by_default.model,
+                Some("played") => Some(uo_world::Simulated::default()),
                 Some(other) => {
                     return Err(format!("minds model {other:?}: \"played\" or \"none\""));
                 }
@@ -596,6 +601,7 @@ impl FileConfig {
         let mut cfg: Self = toml::from_str(text).map_err(|e| e.to_string())?;
         cfg.data_dir = cfg.data_dir.map(|p| base_dir.join(p));
         cfg.map_edits = cfg.map_edits.map(|p| base_dir.join(p));
+        cfg.atlas = cfg.atlas.map(|p| base_dir.join(p));
         cfg.db_path = cfg.db_path.map(|p| base_dir.join(p));
         cfg.creature_spawns = std::mem::take(&mut cfg.creatures)
             .into_iter()
@@ -676,6 +682,7 @@ struct CliArgs {
     rewind_to: Option<u64>,
     account: Option<AccountAction>,
     export_maps: Option<PathBuf>,
+    export_atlas: Option<PathBuf>,
     show_help: bool,
 }
 
@@ -721,6 +728,10 @@ struct CliOptions {
     /// Write the client map files of the facets the shard grows into this folder and exit
     /// instead of serving.
     export_maps: Option<PathBuf>,
+    /// Draw the atlas of the land into this folder and exit instead of serving.
+    export_atlas: Option<PathBuf>,
+    /// Where the shard keeps its atlas while it serves.
+    atlas: Option<PathBuf>,
     /// Creature spawn rules (RFC-0019).
     creatures: Vec<CreatureSpawn>,
     /// Item types and ground item placements (RFC-0021).
@@ -737,6 +748,8 @@ struct CliOptions {
     sky: SkyConfig,
     /// Whether the tester's box lies by the birth tile.
     tester_box: bool,
+    /// Whether the townsfolk of the plaza leave their posts by the hour.
+    routines: bool,
     /// Whether clients are sent the land around their player.
     live_map: bool,
     /// Most ticks each stretch of the Labyrinth's timetable lasts, a test aid.
@@ -800,6 +813,7 @@ where
             "--branch" => cli.branch = Some(number(&flag, &value("id")?)?),
             "--rewind-to" => cli.rewind_to = Some(number(&flag, &value("tick")?)?),
             "--export-maps" => cli.export_maps = Some(PathBuf::from(value("dir")?)),
+            "--export-atlas" => cli.export_atlas = Some(PathBuf::from(value("dir")?)),
             "--add-account" => {
                 cli.account = Some(AccountAction::Add(value("name")?));
             }
@@ -826,6 +840,7 @@ where
             cli.branch.map(|_| "--branch"),
             cli.rewind_to.map(|_| "--rewind-to"),
             cli.export_maps.as_ref().map(|_| "--export-maps"),
+            cli.export_atlas.as_ref().map(|_| "--export-atlas"),
         ]
         .into_iter()
         .flatten()
@@ -841,6 +856,7 @@ where
         cli.at_tick.map(|_| "--at-tick"),
         cli.branches.then_some("--branches"),
         cli.export_maps.as_ref().map(|_| "--export-maps"),
+        cli.export_atlas.as_ref().map(|_| "--export-atlas"),
     ]
     .into_iter()
     .flatten()
@@ -916,6 +932,8 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         auto_create_accounts: file.auto_create_accounts.unwrap_or(true),
         account: cli.account,
         export_maps: cli.export_maps,
+        export_atlas: cli.export_atlas,
+        atlas: file.atlas,
         creatures: file.creature_spawns,
         ground_items: file.ground_items,
         guarded: file.guarded_areas,
@@ -924,6 +942,8 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         sky: file.sky,
         // A test shard lays no box unless it asks, so testers find only what is theirs.
         tester_box: file.tester_box.unwrap_or(file.test.is_none()),
+        // Its testers go to each post whatever the hour.
+        routines: file.routines.unwrap_or(file.test.is_none()),
         labyrinth_hurry: file.labyrinth_hurry,
         labyrinth_landing: file.labyrinth_landing.map(Landing::from),
         test_accounts: file.test.map(|test| {
@@ -1066,6 +1086,9 @@ fn print_usage() {
         export::OVERRIDE_FILE
     );
     println!("                              exit. Never writes into the client data dir");
+    println!("        --export-atlas <dir>  Draw the land the shard grows, with --map-edits laid,");
+    println!("                              as pictures and a page that shows them, into <dir>,");
+    println!("                              and exit. Needs no client data dir");
     println!("    -h, --help                Print help information");
     println!();
     println!("ENVIRONMENT:");
@@ -1097,14 +1120,17 @@ async fn main() -> ExitCode {
     };
     let opts = resolve(cli, file);
 
-    // Reads only the client data, so it needs neither the database nor a port.
+    // These read at most the client data, so they need neither the database nor a port.
+    let land = export::Land {
+        data_dir: opts.data_dir.as_deref(),
+        rafdonia_seed: opts.rafdonia_seed.unwrap_or(DEFAULT_RAFDONIA_SEED),
+        map_edits: opts.map_edits.as_deref(),
+    };
     if let Some(dir) = &opts.export_maps {
-        let land = export::Land {
-            data_dir: opts.data_dir.as_deref(),
-            rafdonia_seed: opts.rafdonia_seed.unwrap_or(DEFAULT_RAFDONIA_SEED),
-            map_edits: opts.map_edits.as_deref(),
-        };
         return export::run(dir, &land);
+    }
+    if let Some(dir) = &opts.export_atlas {
+        return export::run_atlas(dir, &land);
     }
 
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
@@ -1133,7 +1159,9 @@ async fn main() -> ExitCode {
     config.npcs = opts.npcs;
     config.minds = opts.minds;
     config.sky = opts.sky;
+    config.keep_posts = !opts.routines;
     config.live_map = opts.live_map;
+    config.atlas = opts.atlas;
     config.tester_box = opts
         .tester_box
         .then_some((Facet::Felucca, uo_world::TESTER_BOX_POS));

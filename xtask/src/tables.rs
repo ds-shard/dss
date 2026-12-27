@@ -49,8 +49,11 @@ pub(crate) fn guard_catalog_tables(root: &Path) -> Result<(), String> {
     ))
 }
 
-/// How the tables on disk (file name → text) differ from the `wanted` ones, in a fixed order.
-fn check(wanted: &BTreeMap<String, String>, written: &BTreeMap<String, String>) -> Vec<String> {
+/// How the pages on disk (file name → text) differ from the `wanted` ones, in a fixed order.
+pub(crate) fn check(
+    wanted: &BTreeMap<String, String>,
+    written: &BTreeMap<String, String>,
+) -> Vec<String> {
     let mut problems = Vec::new();
     for (name, text) in wanted {
         match written.get(name) {
@@ -63,7 +66,7 @@ fn check(wanted: &BTreeMap<String, String>, written: &BTreeMap<String, String>) 
         }
     }
     for name in written.keys().filter(|name| !wanted.contains_key(*name)) {
-        problems.push(format!("{name}: no catalog makes it, delete it"));
+        problems.push(format!("{name}: nothing makes it, delete it"));
     }
     problems
 }
@@ -78,7 +81,7 @@ fn written(root: &Path) -> Result<BTreeMap<String, String>, String> {
 }
 
 /// The files of `dir` whose name ends in `suffix`, file name → text.
-fn files_ending(dir: &Path, suffix: &str) -> Result<BTreeMap<String, String>, String> {
+pub(crate) fn files_ending(dir: &Path, suffix: &str) -> Result<BTreeMap<String, String>, String> {
     let fail = |e: std::io::Error| format!("tables: {}: {e}", dir.display());
     let mut files = BTreeMap::new();
     for entry in fs::read_dir(dir).map_err(fail)? {
@@ -455,7 +458,7 @@ fn render_labyrinth(path: &str, source: &str) -> Result<String, String> {
     for at in known.chain([None]) {
         let mut sections = String::new();
         let mut section = |title: &str, grid: Grid| {
-            if !grid.rows.is_empty() {
+            if !grid.is_empty() {
                 sections.push_str(&format!("\n### {title}\n\n{}", grid.render()));
             }
         };
@@ -829,31 +832,35 @@ fn escaped(text: &str) -> String {
     out
 }
 
-fn code(text: &str) -> String {
+pub(crate) fn code(text: &str) -> String {
     format!("`{}`", text.replace('|', "\\|"))
 }
 
 /// A Markdown table of cells already escaped.
-struct Grid {
+pub(crate) struct Grid {
     head: Vec<&'static str>,
     rows: Vec<Vec<String>>,
 }
 
 impl Grid {
-    fn new(head: &[&'static str]) -> Self {
+    pub(crate) fn new(head: &[&'static str]) -> Self {
         Self {
             head: head.to_vec(),
             rows: Vec::new(),
         }
     }
 
-    fn row<const N: usize>(&mut self, cells: [String; N]) {
+    pub(crate) fn row<const N: usize>(&mut self, cells: [String; N]) {
         debug_assert_eq!(N, self.head.len());
         self.rows.push(cells.into());
     }
 
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
     /// The table, without the columns no row fills.
-    fn render(&self) -> String {
+    pub(crate) fn render(&self) -> String {
         let filled = |column: &usize| {
             let cell = |row: &Vec<String>| row.get(*column).is_some_and(|cell| !cell.is_empty());
             self.rows.iter().any(cell)
@@ -1073,7 +1080,7 @@ provisional = true
             [
                 "a.md: differs from line 2",
                 "b.md: missing",
-                "c.md: no catalog makes it, delete it"
+                "c.md: nothing makes it, delete it"
             ]
         );
     }

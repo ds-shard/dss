@@ -92,6 +92,17 @@ With `live_map = false` in the config the shard sends no land, and the first flo
 launchers/game/play.sh --files-override ~/rafdonia/maps/files_override.txt   # in dss-client's checkout
 ```
 
+### See the land on a map
+
+The shard draws its own atlas: the city from above and with the roofs off, the island and the Labyrinth's floors, and a page with every shop, public building, square and chamber on it, to search and zoom. It needs no client data:
+
+```bash
+"$server" --export-atlas atlas       # with the shard's --rafdonia and --map-edits, if any
+xdg-open atlas/index.html
+```
+
+With `atlas = "atlas"` in the config a running shard keeps that folder itself: it draws it as it opens, and the first floor again each cycle.
+
 ### Edit the map by hand
 
 GUO's editor, which comes with `dss-client`, draws on the maps `--export-maps` writes and keeps the edits in a folder of its own, a *world project*. The shard lays that folder over its land with `--map-edits` (or `map_edits` in the config). In `~/rafdonia`, with `$server` and `$UO` as above:

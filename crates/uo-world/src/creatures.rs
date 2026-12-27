@@ -79,6 +79,9 @@ pub(crate) const MAX_SEARCHES_PER_TICK: usize = 4;
 /// Node budget of one wander path search (about 1 ms on Felucca); a goal further than that
 /// is given up and the creature rests instead.
 pub(crate) const WANDER_PATH_NODES: usize = 256;
+/// Node budget of the path of one who goes somewhere on purpose (`routines.rs`), which is a few
+/// times a day: across the plaza and round what stands on it.
+const ERRAND_PATH_NODES: usize = 1_024;
 /// Node budget of the check that a new creature's tile can be walked to from its home.
 const SPAWN_PATH_NODES: usize = 128;
 /// Most creatures spawned in one tick, each with one path check: a boot or a large refill is
@@ -136,18 +139,29 @@ pub(crate) struct Wander {
     heard: BTreeMap<Serial, Point3D>,
     /// The tick from which each creature that went after a sound heeds another.
     listens: BTreeMap<Serial, u64>,
+    /// Where those who spend a part of the day elsewhere keep to, and how far they wander from
+    /// there, in place of their home (`routines.rs`).
+    kept: BTreeMap<Serial, (Point3D, u8)>,
 }
 
-/// Whether a creature at `pos` is played: one of the `players` in the game is within
-/// [`WAKE_RANGE`] of it.
-pub(crate) fn is_awake(
+/// Where each of `players` in the game stands.
+pub(crate) fn places_of(
     world: &EcsrWorld,
     players: &BTreeMap<Serial, SessionId>,
-    facet: Facet,
-    pos: Point3D,
-) -> bool {
-    let near = world.mobiles_in_range(facet, pos, WAKE_RANGE);
-    near.iter().any(|mobile| players.contains_key(mobile))
+) -> Vec<(Facet, Point3D)> {
+    let players = players.keys();
+    players
+        .filter_map(|&player| world.entity_placement(player))
+        .collect()
+}
+
+/// Whether a creature at `pos` is played: one of the players at `places` ([`places_of`]) is
+/// within [`WAKE_RANGE`] of it. It is asked of every creature each tick, and players are few: to
+/// ask the spatial index took most of a tick of a shard whose creatures sleep.
+pub(crate) fn is_awake(places: &[(Facet, Point3D)], facet: Facet, pos: Point3D) -> bool {
+    places
+        .iter()
+        .any(|&(there, at)| there == facet && at.chebyshev_distance(pos) <= WAKE_RANGE)
 }
 
 impl Wander {
@@ -180,6 +194,7 @@ impl Wander {
         self.plans.retain(|serial, _| alive(serial));
         self.startled.retain(|serial, _| alive(serial));
         self.heard.retain(|serial, _| alive(serial));
+        self.kept.retain(|serial, _| alive(serial));
         self.listens
             .retain(|serial, from| alive(serial) && tick < *from);
         let mut searches = 0;
@@ -187,12 +202,14 @@ impl Wander {
         self.go_and_see(world, terrain, tick, &mut searches);
         let mut due = Vec::new();
         for (serial, creature) in creatures {
+            // Most sleep, and where one is costs far less to ask than all it is.
+            let placed = world.entity_placement(serial);
+            if !placed.is_some_and(|(facet, at)| awake(facet, at)) {
+                continue;
+            }
             let Ok(snapshot) = world.mobile_snapshot(serial) else {
                 continue;
             };
-            if !awake(snapshot.facet, snapshot.pos) {
-                continue;
-            }
             if world.combatant(serial).is_some() {
                 // Fighting (RFC-0023): the combat planner moves it. Once the fight is over it
                 // rests, then picks a new goal near home.
@@ -212,8 +229,16 @@ impl Wander {
                     continue;
                 }
                 searches += 1;
-                let goal = wander_goal(serial, tick, &creature, snapshot.facet, terrain);
-                let steps = walk(world, terrain, snapshot.facet, (snapshot.pos, goal));
+                let kept = self.kept.get(&serial).copied();
+                let around = kept.unwrap_or((creature.home, creature.range));
+                let goal = wander_goal(serial, tick, around, snapshot.facet, terrain);
+                let way = (snapshot.pos, goal);
+                let steps = match (kept, terrain) {
+                    (Some(_), Some(data)) => {
+                        way_round(world, data, snapshot.facet, way, ERRAND_PATH_NODES)
+                    }
+                    _ => walk(world, terrain, snapshot.facet, way),
+                };
                 *plan = match steps {
                     Some(steps) if !steps.is_empty() => Plan::Walking {
                         steps: steps.into(),
@@ -382,6 +407,13 @@ impl Wander {
     /// replaces an older one that is not served yet.
     pub(crate) fn hear(&mut self, creature: Serial, at: Point3D) {
         self.heard.insert(creature, at);
+    }
+
+    /// Has `mobile` keep within `range` tiles of `at` from `tick` on, in place of its home. It sets
+    /// out at once.
+    pub(crate) fn keep_to(&mut self, mobile: Serial, at: Point3D, range: u8, tick: u64) {
+        self.kept.insert(mobile, (at, range));
+        self.plans.insert(mobile, Plan::Resting { until: tick });
     }
 
     /// Whether `mobile` is walking somewhere now.
@@ -703,29 +735,25 @@ pub(crate) fn birth(
     }
 }
 
-/// `pos` with Z on the highest standable surface of its tile, when terrain is loaded and the
-/// tile has one.
+/// `pos` with Z on the surface of its tile it rests on ([`ClientData::rest_z`]), when terrain is
+/// loaded and the tile has one.
 pub(crate) fn snapped(terrain: Option<&ClientData>, facet: Facet, pos: Point3D) -> Point3D {
     let z = terrain
-        .and_then(|data| data.top_z(facet, pos.x, pos.y).ok().flatten())
+        .and_then(|data| data.rest_z(facet, pos.x, pos.y, pos.z).ok().flatten())
         .unwrap_or(pos.z);
     Point3D::new(pos.x, pos.y, z)
 }
 
-/// Where `serial` walks to when its rest ends at `tick`: a tile within its range of home.
+/// Where `serial` walks to when its rest ends at `tick`: a tile within `range` of `home`.
 fn wander_goal(
     serial: Serial,
     tick: u64,
-    creature: &Creature,
+    (home, range): (Point3D, u8),
     facet: Facet,
     terrain: Option<&ClientData>,
 ) -> Point3D {
     let seed = mix(u64::from(serial.raw()) ^ mix(tick));
-    snapped(
-        terrain,
-        facet,
-        offset(creature.home, creature.range, facet, seed),
-    )
+    snapped(terrain, facet, offset(home, range, facet, seed))
 }
 
 /// The directions that walk from `from` to `goal`: with terrain, a path round what is in the way;
@@ -835,10 +863,10 @@ impl ShardState {
         }
         let due = {
             let world = &self.world;
-            let sessions = &self.serial_to_session;
+            let players = places_of(world, &self.serial_to_session);
             self.wander
                 .due_steps(world, terrain.as_deref(), tick, |facet, pos| {
-                    is_awake(world, sessions, facet, pos)
+                    is_awake(&players, facet, pos)
                 })
         };
         for step in due {
