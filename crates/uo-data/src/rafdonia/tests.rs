@@ -67,7 +67,7 @@ fn golden_checksum_pins_cross_platform_output() -> Result<(), DataError> {
     Ok(())
 }
 
-const GOLDEN: u64 = 0xE116_A48F_6112_7567;
+const GOLDEN: u64 = 0xE9DF_59E7_071D_8C76;
 const GOLDEN_LAYOUT: u64 = 0xD06B_DA6B_13A2_5045;
 
 /// Blocks covering the inclusive facet rectangle `(west, north, east, south)`.
@@ -296,8 +296,12 @@ fn rings_run_from_the_walls_out_to_sea() -> Result<(), DataError> {
             let (fx, fy) = (ox + x as u16, oy + y as u16);
             let zone = terrain.zone(fx, fy);
             if matches!(zone, Zone::Bridge | Zone::River) {
+                // A gate's apron, or a river on its way to the sea: before the grey, it is part
+                // of the wild ring.
+                let wild = zone == Zone::River && terrain.miasma(fx, fy) < MIASMA_GREY_THRESHOLD;
+                seen[1] += usize::from(wild);
                 (x, y) = (x + dx, y + dy);
-                continue; // a gate's apron, or a river on its way to the sea
+                continue;
             }
             let rank = ring(zone);
             assert!(
@@ -453,9 +457,9 @@ fn one_goes_round_the_city_by_road_from_gate_to_gate() -> Result<(), DataError> 
         (440, 1000),
         (440, 1238),
         (466, 1400),
-        (445, 1640),
-        (580, 1870),
-        (800, 1980),
+        (440, 1640),
+        (640, 1956),
+        (800, 2009),
         (980, 2060),
         (1210, 2060),
         (1300, 1930),

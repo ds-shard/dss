@@ -78,6 +78,8 @@ struct Patch {
 struct WildsMap {
     hills: Vec<Hill>,
     rivers: Vec<Course>,
+    /// Where the waters inside the walls go on outside; each starts and ends at the wall.
+    basins: Vec<Patch>,
     mangroves: Vec<Patch>,
     sands: Vec<Patch>,
     reefs: Vec<Course>,
@@ -98,6 +100,9 @@ impl WildsMap {
         let lines = map.rivers.iter_mut().chain(&mut map.roads);
         for it in lines.chain(&mut map.reefs) {
             it.line = wind(&it.line);
+        }
+        for it in &mut map.basins {
+            it.outline = wind(&it.outline);
         }
         Ok(map)
     }
@@ -123,7 +128,7 @@ impl WildsMap {
                 return Err(format!("a line {} tiles wide", it.width));
             }
         }
-        for it in self.mangroves.iter().chain(&self.sands) {
+        for it in self.mangroves.iter().chain(&self.sands).chain(&self.basins) {
             shape(&it.outline, 3)?;
         }
         Ok(())
@@ -203,6 +208,9 @@ impl Drawn {
         for it in &map.mangroves {
             fill(&it.outline, |tile| set(tile, Land::Mangrove));
         }
+        for it in &map.basins {
+            fill(&it.outline, |tile| set(tile, Land::River));
+        }
         for (courses, it) in [
             (&map.reefs, Land::Reef),
             (&map.rivers, Land::River),
@@ -229,6 +237,8 @@ impl Drawn {
             .rivers
             .iter()
             .map(|it| distance_to(&it.line, tile) - i64::from(it.width) / 2 - 4);
+        let shore = map.basins.iter();
+        let bank = bank.chain(shore.map(|it| distance_to(&it.outline, tile) - 4));
         let ease = bank.min().unwrap_or(VALLEY).clamp(0, VALLEY) * i64::from(FREE) / VALLEY;
         (hill.max().unwrap_or(0) as u8, ease as u8)
     }
