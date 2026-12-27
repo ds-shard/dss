@@ -190,8 +190,7 @@ async fn stop_server(mut child: Child) -> Result<(), String> {
 struct Roll {
     entered: u32,
     home: u32,
-    /// Times a bot came to the first floor.
-    down: u32,
+    hunting: u32,
     failed: u32,
     errors: Vec<String>,
 }
@@ -205,7 +204,7 @@ impl Roll {
         match event {
             BotEvent::Entered { .. } => self.entered += 1,
             BotEvent::Home { .. } => self.home += 1,
-            BotEvent::Down { .. } => self.down += 1,
+            BotEvent::Hunting { .. } => self.hunting += 1,
             BotEvent::Failed { index, error } => {
                 self.failed += 1;
                 if self.errors.len() < 5 {
@@ -576,13 +575,26 @@ mod tests {
         assert_eq!(roll.home, load.bots, "{roll:?}");
         if hunt.is_some() {
             phase_tx.send(Phase::Descend).map_err(|e| e.to_string())?;
-            // However long the way down takes the machine this runs on.
-            while roll.down < load.bots {
-                let event = timeout(Duration::from_secs(20), events_rx.recv())
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while roll.hunting + roll.failed < load.bots {
+                let left = deadline.saturating_duration_since(Instant::now());
+                let event = timeout(left, events_rx.recv())
                     .await
-                    .map_err(|_| format!("bots did not go down: {roll:?}"))?
+                    .map_err(|_| {
+                        format!(
+                            "only {} of {} bots went down within 20 s",
+                            roll.hunting, load.bots
+                        )
+                    })?
                     .ok_or("event channel closed")?;
                 roll.apply(event);
+            }
+            if roll.failed > 0 {
+                return Err(format!(
+                    "{} bots failed before going down: {}",
+                    roll.failed,
+                    roll.errors.join("; ")
+                ));
             }
         }
         phase_tx.send(Phase::Measure).map_err(|e| e.to_string())?;

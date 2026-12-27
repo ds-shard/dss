@@ -63,8 +63,8 @@ pub enum BotEvent {
         /// The bot.
         index: u32,
     },
-    /// The bot, sent down to hunt, stands on the first floor.
-    Down {
+    /// The bot went down to the floor it hunts on.
+    Hunting {
         /// The bot.
         index: u32,
     },
@@ -579,6 +579,8 @@ struct Bot {
     hunt: Hunt,
     /// Whether the hunting bots were told to go down.
     descends: bool,
+    /// Whether the bot has told the runner it is hunting on the floor.
+    hunted: bool,
     /// Whether it stands on the first floor with its sword still sheathed.
     sheathed: bool,
     /// Steps still to take out of the way of what stopped it, and where to.
@@ -629,6 +631,7 @@ impl Bot {
             hunting: plan.hunt,
             hunt: Hunt::default(),
             descends: false,
+            hunted: false,
             sheathed: true,
             aside: (0, Direction::North),
             portal_next: true,
@@ -682,10 +685,10 @@ impl Bot {
                     if let Some(ServerPacket::LiveMap(LiveMap::AskHashes { facet, block })) = pkt {
                         self.tell_hashes(facet, block).await?;
                     }
-                    let above = !self.is_hunting();
                     self.on_packet(id, pkt);
-                    if above && self.is_hunting() {
-                        let _ = events.send(BotEvent::Down { index: self.index });
+                    if self.is_hunting() && !self.hunted {
+                        self.hunted = true;
+                        let _ = events.send(BotEvent::Hunting { index: self.index });
                     }
                     // Its way home led over an open portal: it is part of the crowd already.
                     if travel.is_some() && self.facet != PLAZA_FACET {

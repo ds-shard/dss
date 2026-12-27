@@ -28,6 +28,7 @@
       "Bash(git worktree list:*)",
       "Bash(git ls-files:*)",
       "Bash(git rev-parse:*)",
+      "Bash(git add:*)",
       "Bash(git commit:*)",
       "Bash(git push -u origin:*)",
       "Bash(git push origin:*)",
