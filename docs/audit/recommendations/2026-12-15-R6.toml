@@ -1,0 +1,12 @@
+id = "2026-12-15-R6"
+audit = "2026-12-15"
+title = "RFC Proposed vira gate"
+action = "Criar um guard que falha quando um PR implementa ou cita como decisão uma RFC ainda Proposed, e levar ao dono a lista das que já têm código, para aceitar ou não."
+acceptance = "cargo xtask guards falha num PR de teste que cita uma RFC Proposed e passa quando ela é Accepted; toda RFC com código no main tem o status decidido pelo dono."
+repo = "dss"
+area = "docs-rfc"
+priority = "P2"
+recommended_by = "claude/auditor"
+expected_start = 2027-01-18
+latest_start = 2027-02-01
+issue = 84

@@ -1,0 +1,12 @@
+id = "2026-12-15-R2"
+audit = "2026-12-15"
+title = "Agentes com identidade própria e label land só do dono"
+action = "Dar aos agentes uma conta ou um GitHub App próprio, fazer o land.yml aceitar o label land só quando aplicado pelo dono, tirar gh pr edit da lista liberada em .claude/settings.json e registrar no PR o uso do worker DeepSeek. Criar a conta ou o App é ato do dono."
+acceptance = "Um PR com o label land aplicado pela identidade dos agentes não é mesclado, o mesmo PR com o label aplicado pelo dono é, e gh pr edit pede confirmação no Claude Code."
+repo = "dss"
+area = "agents-ci"
+priority = "P2"
+recommended_by = "claude/auditor"
+expected_start = 2027-01-11
+latest_start = 2027-01-25
+issue = 85
