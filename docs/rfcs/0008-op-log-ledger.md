@@ -1,6 +1,7 @@
 # RFC-0008: Op-Log Ledger — Tick-Stamped Commands, Facts and Checkpoints
 
 - **Status:** Accepted (2026-12-09)
+- **Amended by:** [RFC-0055](0055-world-data-out-of-the-binary.md) (invariant 2: command replay also needs the world content the log recorded; proposed)
 - **Owner:** `uo-world` (tick loop, command intake), `uo-ecsr` (fact emission), `uo-db` (storage)
 - **Origin:** Design pillar B3 (RFC-0006): lossless deep-time history on an op-log, `WorldSnapshot` as checkpoint
 - **Depends on:** RFC-0001 (ECSR), RFC-0006 (pillars A5, B3, B5, B6)
@@ -60,6 +61,7 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 
 1. **Fact replay round-trip:** checkpoint *N* + facts until checkpoint *N+1* reproduces snapshot *N+1* exactly (`uo-ecsr` `tests/fact_replay.rs`), and the world rebuilt at any tick *t* from any kept checkpoint ≤ *t* is the world the shard would have saved at *t* (`uo-world` `history::tests`). "The same world" means the same snapshot, the same answer from every read query and the same spatial grid (`EcsrWorld::query_view`); `uo-world` `equivalence` plays random games with checkpoints and crashes and holds recovery, command replay, every past tick and a restored snapshot to it.
 2. **Command determinism:** recorded commands replayed on the same build from the same checkpoint produce a byte-identical fact stream (`uo-world` `replay::tests`, and `uo-server --replay` on a real database).
+   > [RFC-0055](0055-world-data-out-of-the-binary.md) proposes to amend this: "the same build" becomes the same code with the content the log recorded.
 3. **No unlogged mutation:** every `&mut self` mutator in `EcsrWorld` emits at least one fact or returns an error (a test per mutator, or a guard).
 4. **Deterministic iteration in simulation crates:** `uo-ecsr` and `uo-world` must not iterate `HashMap` / `HashSet` where order can reach a fact or command. Enforced by the `sim-ordered-collections` guard in `cargo xtask guards`: those crates use `BTreeMap` / `BTreeSet` only. Flecs query order is storage order, which a restore or a replay changes, so a query that returns several entities sorts them (by serial) before anyone can act on the order. `equipped_items` broke this until the equivalence tests caught it (2026-12-14).
 5. **Single writer:** only the shard loop appends to `ops` (unchanged `uo-db` rule).
