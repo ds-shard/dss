@@ -216,6 +216,112 @@ fn whoever_serves_has_a_name_and_a_sign_to_be_found_by() -> Result<(), DataError
     Ok(())
 }
 
+/// The plan of a building says what stands there: its rooms are all its floor, each of its walls
+/// is a wall, what opens one is a gap or a window, and one walks from the street to every room
+/// through the doorways it lists.
+#[test]
+fn the_plan_of_a_building_is_what_stands() -> Result<(), DataError> {
+    for seed in [0x5EED, 1, 24_301] {
+        let terrain = rafdonia(seed)?;
+        let land = terrain.land();
+        let (ox, oy) = terrain.city.origin;
+        let here = |(x, y): (u16, u16)| (i32::from(x) - ox, i32::from(y) - oy);
+        let mut uses = BTreeSet::new();
+        for it in terrain.buildings() {
+            let canvas = &terrain.city.district(&land, it.district).plan.canvas;
+            let label = format!("seed {seed:#x} {:?} {:?}", it.kind, it.bounds);
+            let mut floor = BTreeSet::new();
+            for room in &it.plan.rooms {
+                uses.insert(room.usage);
+                for &[west, north, east, south] in &room.floor {
+                    for tile in (north..=south).flat_map(|y| (west..=east).map(move |x| (x, y))) {
+                        assert!(floor.insert(tile), "{label}: {tile:?} twice");
+                        assert_eq!(it.plan.room_at(tile.0, tile.1), Some(room.id), "{label}");
+                    }
+                }
+            }
+            let of = |&tile: &(u16, u16)| canvas.building(here(tile));
+            let numbers: BTreeSet<u32> = floor.iter().map(of).collect();
+            assert_eq!(numbers.len(), 1, "{label}");
+            let (west, north, east, south) = it.bounds;
+            let lot = (north..=south).flat_map(|y| (west..=east).map(move |x| (x, y)));
+            let missed = lot
+                .filter(|tile| numbers.contains(&of(tile)) && !floor.contains(tile))
+                .count();
+            assert_eq!(missed, 0, "{label}: floor in no room");
+
+            for wall in &it.plan.walls {
+                let (from, to) = (here(wall.from), here(wall.to));
+                assert!(from.0 == to.0 || from.1 == to.1, "{label}: {wall:?}");
+                for tile in Area::new(from.0, from.1, to.0, to.1).tiles() {
+                    let mut opening = wall.openings.iter().filter(|it| {
+                        let (a, b) = (here(it.from), here(it.to));
+                        Area::new(a.0, a.1, b.0, b.1).contains(tile)
+                    });
+                    let filling = opening.next().map(|it| it.filling);
+                    assert!(opening.next().is_none(), "{label}: {wall:?}");
+                    let gap = filling == Some(Filling::Nothing);
+                    assert_eq!(canvas.is_solid(tile), !gap, "{label}: {tile:?} {wall:?}");
+                }
+            }
+
+            let mut reached = BTreeSet::from([Beyond::Outdoors]);
+            loop {
+                let before = reached.len();
+                for (room, beyond) in it.plan.doorways() {
+                    let room = Beyond::Room(room);
+                    if reached.contains(&room) || reached.contains(&beyond) {
+                        reached.extend([room, beyond]);
+                    }
+                }
+                if reached.len() == before {
+                    break;
+                }
+            }
+            assert!(!reached.contains(&Beyond::Neighbour), "{label}");
+            assert_eq!(
+                reached.len(),
+                it.plan.rooms.len() + 1,
+                "{label}: {:?}",
+                it.plan
+            );
+        }
+        assert_eq!(uses.len(), 8, "{uses:?}");
+    }
+    Ok(())
+}
+
+/// A window of the plan is a window on the wall, and the other way round.
+#[test]
+fn the_windows_of_the_plan_are_the_ones_that_stand() -> Result<(), DataError> {
+    let terrain = rafdonia(7)?;
+    let land = terrain.land();
+    let mut planned = BTreeSet::new();
+    for it in terrain.buildings() {
+        for opening in it.plan.walls.iter().flat_map(|wall| &wall.openings) {
+            if opening.filling == Filling::Window {
+                assert_eq!(opening.from, opening.to);
+                planned.insert(opening.from);
+            }
+        }
+    }
+    let windows: BTreeSet<u16> = art::WALLS
+        .iter()
+        .flat_map(|it| [it.window_south, it.window_east])
+        .collect();
+    let mut stand = BTreeSet::new();
+    for id in 1..=DISTRICT_COUNT as u8 {
+        for piece in &terrain.city.district(&land, id).plan.canvas.pieces {
+            if piece.z == 0 && windows.contains(&piece.id) {
+                stand.insert(terrain.city.facet((piece.at.1, piece.at.0)));
+            }
+        }
+    }
+    assert!(stand.len() > 5_000);
+    assert_eq!(planned, stand);
+    Ok(())
+}
+
 #[test]
 fn a_manifest_that_makes_no_sense_is_refused() {
     let good = include_str!("../../../../../data/rafdonia/city.toml");

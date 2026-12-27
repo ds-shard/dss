@@ -34,7 +34,7 @@ const LODE_SALT: u64 = 0x0E1A_5E57_0000_0001;
 /// How many tiles are drawn for one a vein can lie on.
 const DRAWS: u64 = 32;
 /// Most tiles looked at for a walk from the middle of a chamber to its vein.
-const PATH_NODES: usize = 256;
+const PATH_NODES: usize = 768;
 
 /// Item type of a vein of `tier`.
 pub(crate) fn vein_type(tier: MetalTier) -> String {

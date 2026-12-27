@@ -589,6 +589,18 @@ impl Expedition {
         let post = npcs.filter(|npc| npc.name.starts_with(name));
         let post = post.map(|npc| npc.home).next().ok_or(name)?;
         self.go(post, 2, |_| false).await?;
+        // The townsfolk have a day of their own, so whoever is not at the post is walked up to.
+        let (facet, _) = self.place()?;
+        let near = self.state.world.mobiles_in_range(facet, post, 18);
+        let who = near.into_iter().find(|&serial| {
+            let who = self.state.world.mobile_snapshot(serial);
+            who.is_ok_and(|who| who.name.starts_with(name))
+        });
+        if let Some(who) = who {
+            let at = self.state.world.mobile_snapshot(who);
+            let at = at.map_err(|e| e.to_string())?.pos;
+            self.go(at, 2, |_| false).await?;
+        }
         self.look_back();
         self.say(text).await;
         Ok(())

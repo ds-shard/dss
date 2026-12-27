@@ -122,7 +122,7 @@ fn a_chamber_is_the_same_place_every_cycle() -> TestResult {
         let first = open(&cycles[0], space);
         for cycle in &cycles[1..] {
             let changed = differ(&first, &open(cycle, space));
-            assert!(changed <= 20, "{name}: {changed}% of it changed");
+            assert!(changed <= 10, "{name}: {changed}% of it changed");
         }
         for (other, its, look) in &looks {
             if its.stamp == space.stamp && look.len() == first.len() {

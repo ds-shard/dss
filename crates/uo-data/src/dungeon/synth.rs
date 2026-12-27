@@ -48,7 +48,7 @@ use crate::terrain::{BlockPos, TerrainSource, block_out_of_range};
 ///
 /// Bump this whenever synthesizer output changes for an identical
 /// `(manifest_hash, cycle_seed, echo_hash)` tuple (RFC-0040 functional reproducibility).
-pub const SYNTH_SCHEMA_VERSION: u32 = 5;
+pub const SYNTH_SCHEMA_VERSION: u32 = 6;
 /// Canonical hash schema version tag for [`CycleEchoSummary::echo_hash`].
 const ECHO_HASH_SCHEMA_VERSION: u32 = 1;
 /// Hub space preferred as the BFS connectivity root when declared.

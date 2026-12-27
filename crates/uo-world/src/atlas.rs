@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::Serialize;
 use tracing::{info, warn};
 use uo_data::atlas::{Cut, Frame, Picture};
-use uo_data::rafdonia::{BuildingKind, CORE_SIDE, ISLAND_SIDE, PlaceKind};
+use uo_data::rafdonia::{BuildingKind, BuildingPlan, CORE_SIDE, ISLAND_SIDE, PlaceKind};
 use uo_data::{ClientData, RafdoniaTerrain};
 use uo_types::Facet;
 
@@ -28,6 +28,8 @@ const PAGE: &str = include_str!("atlas.html");
 const HOLE: &str = "/*ATLAS*/null";
 /// The page's file.
 const INDEX: &str = "index.html";
+/// The plans of the city's buildings, for whoever reads them by program.
+const PLANS: &str = "plantas.json";
 
 /// A pin of the atlas.
 #[derive(Debug, Clone, Serialize)]
@@ -100,6 +102,38 @@ impl Sheet {
 struct Page<'a> {
     about: String,
     maps: &'a [Sheet],
+}
+
+/// A building in [`PLANS`]: where it stands, and its rooms, walls and openings. Every tile is of
+/// the facet, west and north first.
+#[derive(Serialize)]
+struct Planned<'a> {
+    name: Option<&'a str>,
+    kind: &'static str,
+    district: &'a str,
+    /// West, north, east and south, walls included.
+    bounds: (u16, u16, u16, u16),
+    storeys: u8,
+    /// The tile just outside its door.
+    door: (u16, u16),
+    #[serde(flatten)]
+    plan: &'a BuildingPlan,
+}
+
+/// The plan of every building of the city.
+fn plans(island: &RafdoniaTerrain) -> Vec<Planned<'_>> {
+    let buildings = island.buildings().iter();
+    buildings
+        .map(|it| Planned {
+            name: it.name.as_deref(),
+            kind: building_kind(it.kind),
+            district: island.district_name(it.district),
+            bounds: it.bounds,
+            storeys: it.storeys,
+            door: it.door,
+            plan: &it.plan,
+        })
+        .collect()
 }
 
 /// Which pictures of the atlas to draw. The page always goes with them.
@@ -291,6 +325,9 @@ fn draw(
             files.push(put(dir, sheet.file, &sheet.draw(land)?)?);
         }
     }
+    if part == Part::Whole {
+        files.push(put(dir, PLANS, &serde_json::to_vec(&plans(island))?)?);
+    }
     let page = Page {
         about: format!(
             "Semente {} · {} prédios, {} lugares abertos",
@@ -360,7 +397,18 @@ mod tests {
         let end = start + page[start..].find(";\n").ok_or("its end")?;
         let shown: serde_json::Value = serde_json::from_str(&page[start..end])?;
         let maps = shown["maps"].as_array().ok_or("maps")?;
-        assert_eq!(maps.len() + 1, files.len());
+        assert_eq!(maps.len() + 2, files.len());
+        let plans: serde_json::Value = serde_json::from_slice(&fs::read(dir.join(PLANS))?)?;
+        let plans = plans.as_array().ok_or("the plans")?;
+        assert_eq!(plans.len(), island.buildings().len());
+        let inn = plans.iter().find(|it| it["kind"] == "estalagem");
+        let rooms = inn.ok_or("an inn")?["rooms"]
+            .as_array()
+            .ok_or("its rooms")?;
+        assert!(
+            rooms.iter().any(|room| room["use"] == "bedroom"),
+            "{rooms:?}"
+        );
         for (map, file) in maps.iter().zip(&files) {
             assert_eq!(
                 map["file"].as_str(),

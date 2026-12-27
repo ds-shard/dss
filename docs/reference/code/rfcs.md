@@ -678,6 +678,7 @@ No file cites it.
 - [`crates/uo-data/src/rafdonia/city/layout.rs`](../../../crates/uo-data/src/rafdonia/city/layout.rs)
 - [`crates/uo-data/src/rafdonia/city/manifest.rs`](../../../crates/uo-data/src/rafdonia/city/manifest.rs)
 - [`crates/uo-data/src/rafdonia/city/mod.rs`](../../../crates/uo-data/src/rafdonia/city/mod.rs)
+- [`crates/uo-data/src/rafdonia/city/plan.rs`](../../../crates/uo-data/src/rafdonia/city/plan.rs)
 - [`crates/uo-db/src/mapping/body_scale.rs`](../../../crates/uo-db/src/mapping/body_scale.rs)
 - [`crates/uo-db/src/oplog/body_scale.rs`](../../../crates/uo-db/src/oplog/body_scale.rs)
 - [`crates/uo-ecsr/src/command.rs`](../../../crates/uo-ecsr/src/command.rs)
@@ -798,6 +799,7 @@ No file cites it.
 
 [Tamanho dos Andares 1 e 2, Ninhos da Caverna e Saída do Labirinto (pt-BR)](../../rfcs/0045-labyrinth-floor-size-nests-and-exits.md)
 
+- [`crates/uo-data/src/dungeon/interiors.rs`](../../../crates/uo-data/src/dungeon/interiors.rs)
 - [`crates/uo-data/src/dungeon/open.rs`](../../../crates/uo-data/src/dungeon/open.rs)
 - [`crates/uo-server/src/export.rs`](../../../crates/uo-server/src/export.rs)
 - [`crates/uo-world/src/catalog.rs`](../../../crates/uo-world/src/catalog.rs)

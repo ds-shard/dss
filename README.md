@@ -94,7 +94,7 @@ launchers/game/play.sh --files-override ~/rafdonia/maps/files_override.txt   # i
 
 ### See the land on a map
 
-The shard draws its own atlas: the city from above and with the roofs off, the island and the Labyrinth's floors, and a page with every shop, public building, square and chamber on it, to search and zoom. It needs no client data:
+The shard draws its own atlas: the city from above and with the roofs off, the island and the Labyrinth's floors, and a page with every shop, public building, square and chamber on it, to search and zoom. Beside it, `plantas.json` has the rooms, walls and openings of every building. It needs no client data:
 
 ```bash
 "$server" --export-atlas atlas       # with the shard's --rafdonia and --map-edits, if any

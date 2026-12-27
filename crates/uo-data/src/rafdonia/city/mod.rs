@@ -11,6 +11,7 @@ mod canvas;
 mod layout;
 mod manifest;
 mod outdoors;
+mod plan;
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +26,7 @@ pub use self::building::{BuildingKind, Fixture};
 use self::canvas::{Area, Canvas, Ground, Piece, Tile};
 use self::layout::{Plan, Site};
 use self::manifest::{CityManifest, Program};
+pub use self::plan::{Beyond, BuildingPlan, Filling, Room, RoomUse, Wall, WallOpening, WallSide};
 use super::core::{Core, SIDE};
 use super::{DISTRICT_COUNT, PLAZA_HALF, Zone, palette};
 
@@ -65,6 +67,8 @@ pub struct Building {
     pub sign: Option<((u16, u16), u16)>,
     /// What the shard has to stand in it, on tiles kept clear for them.
     pub fixtures: Vec<(Fixture, (u16, u16))>,
+    /// Its rooms and the walls between them.
+    pub plan: BuildingPlan,
 }
 
 /// What an open place of the city is.
@@ -329,7 +333,12 @@ impl City {
             let mut served = [0; BuildingKind::ALL.len()];
             let mut buildings = Vec::new();
             for id in 1..=DISTRICT_COUNT as u8 {
-                for raised in &self.district(land, id).plan.buildings {
+                let Plan {
+                    canvas,
+                    buildings: raised_here,
+                    ..
+                } = &self.district(land, id).plan;
+                for raised in raised_here {
                     let design = &raised.design;
                     let public = !design.kind.is_home();
                     let name = public.then(|| {
@@ -355,6 +364,7 @@ impl City {
                             .iter()
                             .map(|&(fixture, tile)| (fixture, self.facet(tile)))
                             .collect(),
+                        plan: plan::of(canvas, raised_here, raised, |tile| self.facet(tile)),
                     });
                 }
             }

@@ -83,7 +83,10 @@ pub(crate) const WANDER_PATH_NODES: usize = 256;
 /// times a day: across the plaza and round what stands on it.
 const ERRAND_PATH_NODES: usize = 1_024;
 /// Node budget of the check that a new creature's tile can be walked to from its home.
-const SPAWN_PATH_NODES: usize = 256;
+const SPAWN_PATH_NODES: usize = 1_024;
+/// Tiles tried for one of those: most are walked to at once, and a cycle's births must not stall
+/// the tick.
+const SPAWN_TRIES: usize = 6;
 /// Tiles drawn for one a creature can stand on, where it rises and where it wanders to: rock and
 /// water fill half of some chambers.
 const TILE_DRAWS: u64 = 16;
@@ -721,7 +724,8 @@ pub(crate) fn birth(
     home: Point3D,
     seed: u64,
 ) -> GameCommand {
-    let mut drawn = standable(terrain, rule.facet, (home, rule.range), seed);
+    let drawn = standable(terrain, rule.facet, (home, rule.range), seed);
+    let mut drawn = drawn.take(SPAWN_TRIES);
     let at = match terrain {
         Some(data) => drawn
             .find(|&at| way_round(world, data, rule.facet, (home, at), SPAWN_PATH_NODES).is_some()),

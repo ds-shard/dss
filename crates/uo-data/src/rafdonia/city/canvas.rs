@@ -423,6 +423,12 @@ impl Canvas {
         (here != room((x, y + 1)), here != room((x + 1, y)))
     }
 
+    /// Whether there is a doorway between `from` and its neighbour to `side`.
+    pub(super) fn is_open(&self, from: Tile, side: Side) -> bool {
+        let (tile, flag) = Self::edge(from, side);
+        self.has(tile, flag)
+    }
+
     pub(super) fn is_opened(&self, tile: Tile) -> bool {
         self.has(tile, OPEN_SOUTH | OPEN_EAST)
     }
