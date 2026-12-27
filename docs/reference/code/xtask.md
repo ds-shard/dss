@@ -17,6 +17,7 @@ Mechanical governance ratchets and local-CI parity runner for `dss`.
 | [`rfcs.rs`](../../../xtask/src/rfcs.rs) | `rfc-index-guard` (#161): `docs/rfcs/README.md` stays true to the RFC files, numbers are never reused or skipped, and every supersession is marked on both sides. The rules live in that README ("Status, supersession and numbers"); this guard only checks them. |
 | [`swarm.rs`](../../../xtask/src/swarm.rs) | Confidence-gated routing for external swarm workers ([RFC-0011](../../rfcs/0011-confidence-gated-swarm-routing.md)). |
 | [`tables.rs`](../../../xtask/src/tables.rs) | `cargo xtask tables`: the catalogs of `data/`, written out as Markdown tables to read (`docs/design/catalogs/`), and `catalog-tables-guard`, which fails when a table no longer says what its catalog says. |
+| [`wiki.rs`](../../../xtask/src/wiki.rs) | `cargo xtask wiki`: the pages of `docs/` as a site with a menu and a search box, and `wiki-guard`, which fails when a page of it links to a file that is not there ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md)). |
 
 ## Numbers
 
