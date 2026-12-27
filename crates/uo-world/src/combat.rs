@@ -616,6 +616,7 @@ impl ShardState {
                         .mobile_snapshot(mobile)
                         .map(|before| self.others_in_view(&before))
                         .unwrap_or_default();
+                    self.open_the_way(mobile, step.direction).await;
                     for command in creatures::step_commands(&self.world, step) {
                         if self.apply_command(command).is_err() {
                             break;

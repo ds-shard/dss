@@ -225,6 +225,8 @@ impl ShardState {
             packet @ ClientPacket::TextCommand { .. } => {
                 if let Some(skill) = packet.used_skill() {
                     self.handle_use_skill(session, skill).await;
+                } else if packet.opens_door() {
+                    self.open_the_door_ahead(session).await;
                 } else {
                     debug!(?session, ?packet, "0x12 text command ignored");
                 }
@@ -234,6 +236,9 @@ impl ShardState {
             }
             ClientPacket::StatLockRequest { stat, lock } => {
                 self.handle_stat_lock(session, stat, lock).await;
+            }
+            ClientPacket::PropertiesRequest(asked) => {
+                self.handle_properties_request(session, asked).await;
             }
             ClientPacket::SingleClick { serial } => {
                 self.handle_single_click(session, serial).await;
@@ -281,6 +286,12 @@ impl ShardState {
             }
             ClientPacket::SecureTrade { container, action } => {
                 self.handle_trade_action(session, container, action).await;
+            }
+            ClientPacket::MenuRequest { serial } => {
+                self.handle_menu_request(session, serial).await;
+            }
+            ClientPacket::MenuPick { serial, index } => {
+                self.handle_menu_pick(session, serial, index).await;
             }
             ClientPacket::Party(request) => {
                 self.handle_party_request(session, request).await;

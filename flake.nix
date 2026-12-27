@@ -20,6 +20,7 @@
             rust-analyzer
             cargo-deny
             cargo-fuzz
+            mdbook
             stdenv.cc
             clang
             pkg-config

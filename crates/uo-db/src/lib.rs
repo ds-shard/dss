@@ -73,6 +73,7 @@ mod mapping;
 mod oplog;
 mod retention;
 mod schema;
+mod shut_doors;
 #[cfg(test)]
 mod tests;
 mod world;

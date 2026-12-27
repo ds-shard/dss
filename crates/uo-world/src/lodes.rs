@@ -18,10 +18,10 @@ use uo_types::{Facet, Point3D, Serial};
 
 use crate::cavern::{self, Chamber};
 use crate::creatures::{self, mix};
+use crate::doors::way_round;
 use crate::floor1::{FLOOR1_HOME, VEIN_ORE, VEINS};
 use crate::items::ItemType;
 use crate::metal_tiers::{ALL_METAL_TIERS, MetalTier, prefix_for, spec_for};
-use crate::rubble::way_round;
 use crate::state::ShardState;
 use crate::veins::FLOOR1;
 
@@ -34,7 +34,7 @@ const LODE_SALT: u64 = 0x0E1A_5E57_0000_0001;
 /// How many tiles are drawn for one a vein can lie on.
 const DRAWS: u64 = 32;
 /// Most tiles looked at for a walk from the middle of a chamber to its vein.
-const PATH_NODES: usize = 256;
+const PATH_NODES: usize = 768;
 
 /// Item type of a vein of `tier`.
 pub(crate) fn vein_type(tier: MetalTier) -> String {
@@ -133,7 +133,8 @@ impl ShardState {
             let free = self.world.items_in_range(floor, at, 0).is_empty();
             let walked_to = || {
                 terrain.is_none_or(|terrain| {
-                    way_round(&self.world, terrain, floor, (middle, at), PATH_NODES).is_some()
+                    let ends = (middle, at);
+                    way_round(&self.world, terrain, (floor, None), ends, PATH_NODES).is_some()
                 })
             };
             (free && walked_to()).then_some(at)

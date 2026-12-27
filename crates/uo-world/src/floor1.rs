@@ -219,7 +219,8 @@ impl ShardState {
     /// shard's land; else it is as the shard opened it, for they walk on the map files they were
     /// given.
     ///
-    /// A cavern is some 2000 tiles across and takes under a tick to dig, once every two hours.
+    /// A cavern is some 2000 tiles across and takes under a tick to dig, once every two hours. The
+    /// inside of each chamber is drawn the first time somebody needs it, in a few milliseconds.
     pub(crate) fn next_floor1(&self, cycle_id: u64) -> NextFloor {
         let config = &self.config;
         if let (true, Some(island), Some(opened)) =
@@ -346,10 +347,10 @@ fn lies_elsewhere(rule: &CreatureSpawn, start_tick: u64) -> bool {
 }
 
 /// The species that rises where explorers died: the floor's undead (RFC-0040 §3).
-const ECHO_SPECIES: &str = "ghoul";
+pub(crate) const ECHO_SPECIES: &str = "ghoul";
 /// How many of it each death brings, and the most that rise in one chamber. Provisional.
-const ECHO_PER_DEATH: u16 = 3;
-const ECHO_MOST: u16 = 12;
+pub(crate) const ECHO_PER_DEATH: u16 = 3;
+pub(crate) const ECHO_MOST: u16 = 12;
 
 /// The rule an echo's ghouls have in each chamber they may rise in: they are ghouls like the
 /// others, but for where they live.

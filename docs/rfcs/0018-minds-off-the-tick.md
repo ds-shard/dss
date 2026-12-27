@@ -1,7 +1,7 @@
 # RFC-0018: Minds Off the Tick — Tiered AI Actors, Wake-Ups and Dense Relations
 
 - **Status:** Accepted (2026-12-22)
-- **Owner:** `uo-ecsr` (`Mind`, digests, relation storage), `uo-world` (wake queue, mind commands), a future `uo-mind` crate (the broker)
+- **Owner:** `uo-ecsr` (`Mind`, relation storage), `uo-world` (wake queue, digests, mind commands), `uo-mind` (the broker)
 - **Depends on:** [RFC-0006](0006-design-pillars.md) pillars A5, B5 and B6, [RFC-0008](0008-op-log-ledger.md) (commands, causality, replay), [RFC-0011](0011-confidence-gated-swarm-routing.md) (Jev as a calibrated decision source)
 - **Origin:** Owner's long-term target (2026-12-11)
 
@@ -20,7 +20,20 @@ Pillar B6 already fixes the interface: minds read an observation digest and writ
 
 ## Decision
 
-### 1. Tiers decide how often a mind may think and with what
+### 1. Four layers decide, and tiers say how often each may
+
+Settled by the owner on 2026-12-26. A mind decides with four layers, each dearer than the one below:
+
+| Layer | What it is | Where it runs |
+| :--- | :--- | :--- |
+| 1. Rules | deterministic rules: what a mind may do at all, and what it always does | the shard, on the tick |
+| 2. Neuro-symbolic tools | utility AI, schedulers and the other AI craft of role-playing games and simulators: what is worth doing now, and when to look | the shard, on the tick |
+| 3. Jev | a call for one typed choice | the broker (§4), off the tick |
+| 4. LLM | a call for words or a plan | the broker (§4), off the tick |
+
+- **Layers 3 and 4 work apart from each other**, and each builds on the two below: rules write the options a model may take, utility puts them in order, and when no answer comes utility's choice stands.
+- **For now only layers 1 and 2 decide.** No model is asked on a shard unless its config says so, and no real one exists yet. All a mind does must therefore make sense with these two alone.
+- **Layer 2 is legible and repeatable:** worths are whole numbers, dice are a hash of who, whom and the tick, and the causal record keeps every option's odds and the reasons for the one taken.
 
 What each tier means in the game, and how promotion works as a story, is design and lives in [the social world](../design/social-world.md); this section owns only the engineering. A mind is a `Mind { tier, plan_due_tick }` component on a mobile (or on a collective entity, see §6). Tiers, with the owner's budgets per budget window:
 
@@ -66,6 +79,8 @@ A new crate, `uo-mind` (tokio, no `flecs_ecs`), receives digests through a chann
 - **Queues per tier with priorities**, one request in flight per mind, timeouts and per-provider concurrency limits.
 - **Budgets as hard caps per window.** An exhausted budget degrades the request (LLM to Jev, Jev to `Rules`); it never blocks the tick and never queues without bound.
 - **Fallbacks** when a provider is down: the same degradation path.
+
+**As built (Phase 2).** What crosses the channel is a question, not the digest itself: the shard puts the digest into words and lists what the mind may do, and a provider picks from the list with odds. So a model can do nothing the shard did not offer, every provider answers the same form (Jev's *Choice*), and the words of the world stay the shard's. No name or line of a player goes into a question, because whoever serves the model reads it. The lower layers are not providers of the broker: it declines, with the reason, and the shard goes by its own choice on the world as it stands then.
 
 ### 5. Answers come back as logged commands
 
@@ -128,12 +143,17 @@ An illustration of the owner's budgets, assuming the window is one real day, 20 
 1. **Phase 0 — relation storage:** pick the first many-target relations, mark them `DontFragment`, and add a test that fails if building the reference world of §6 grows the table count beyond a bound.
 2. **Phase 1 — minds without models:** `Mind` and tiers, the wake queue fed by the fact stream and by observers, digest building, and the `Rules` provider only. Tests cover coalescing, cadence and stale-command rejection.
 3. **Phase 2 — the broker and Jev:** the `uo-mind` crate (catalog row and `AGENTS.md` in the same PR), budgets, timeouts, degradation, mind commands with causal records in the op-log.
+   - **Built:** the broker, with a played model in Jev's place, and the first minds of the live shard: three `Notable` townsfolk of Rafdonia's plaza, who decide what to do about a player who comes near (`MindAction::Address`). Cost and delay are measured in [experiment 0003](../experiments/0003-minds-asked-off-the-tick.md).
+   - **Built since, layers 1 and 2:** those three decide by utility AI (`minds/utility.rs`), with no model asked: what a visitor needs from them (a fall not yet mended, no weapon in hand), a wound, how soon a portal opens or closes, how long the two have not met, and how many just spoke to the visitor.
+   - **Built since, in layer 2:** the day of the townsfolk (`routines.rs`). Every ten seconds a scheduler weighs, for each of the plaza's ten, what the hour asks against keeping the post: a meal at the inn, the evening there with the others, where tales go round, and the night by the plaza's edge, a little off the clock for each on each day. The innkeeper works late, sees to the shops in the afternoon and sleeps from 3 to 9. While a portal to the Labyrinth stands open, and a minute before, the post outweighs the hour, for explorers come and go then. Rules come first: nobody leaves whoever waits at its post, for up to an hour of the world, and an innkeeper never leaves a guest who rests. They serve wherever they stand, asleep or not, and any of them tells where another is ("onde está o ferreiro?"). They walk while a player may see it and are simply there otherwise, always by logged commands. Off on a `[test]` shard. The hours and places are provisional.
+   - **Left in layer 2:** more of the townsfolk deciding by utility what to say, and routines for people outside the plaza.
+   - **Left in layers 3 and 4, when the owner wants them:** a provider that asks Jev, once the owner picks the model and its budget, with the books kept on disk before it is paid for. Minds decided on the tick (crises, heroes, the `jev-sim` of the experiments) still go by `MindProvider`.
 4. **Phase 3 — LLM plans:** replans for `Prominent` minds and the monthly cadence of `Slow` minds from aggregates.
 5. **Phase 4 — chroniclers:** WAL sidecar readers that write chronicle entries.
 
 ## Open questions
 
-- **The budget window:** the owner's figures (about 20, about 1, almost never) need a unit of time. This RFC assumes one real day until the owner says otherwise.
+- **The budget window:** the owner's figures (about 20, about 1, almost never) need a unit of time. This RFC, and the shard, assume one real day until the owner says otherwise.
 - **How long is a game day and a game month**, for cadences.
 - **Which LLM** and its token cap per window.
 - **Who decides promotions:** a rule, a Jev question, or both.

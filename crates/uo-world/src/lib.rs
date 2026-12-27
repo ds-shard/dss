@@ -12,6 +12,7 @@ mod alchemy;
 mod alloys;
 mod appearance;
 mod armor;
+mod atlas;
 mod bank;
 mod bestiary;
 mod blacksmithy;
@@ -26,11 +27,13 @@ mod combat;
 mod command;
 mod config;
 mod containers;
+mod context_menu;
 mod crafting;
 mod creature_casts;
 mod creature_file;
 mod creatures;
 mod death;
+mod doors;
 mod drag_drop;
 #[cfg(test)]
 mod equivalence;
@@ -82,11 +85,13 @@ mod physical_verbs;
 mod plaza;
 mod poison;
 mod portals;
+pub mod reference;
 mod regen;
 mod repairs;
 mod replay;
 mod requests;
 mod rift;
+mod routines;
 mod rubble;
 mod rule_keys;
 mod senses;
@@ -112,6 +117,8 @@ mod testimony;
 mod tests;
 mod threat;
 mod tick;
+mod tooltips;
+mod townsfolk;
 mod trade;
 mod uses;
 mod veins;
@@ -125,6 +132,7 @@ mod windows;
 mod words;
 
 pub use accounts::{SeedAccount, add_account, reset_password};
+pub use atlas::write_atlas;
 pub use boot::ShardHandle;
 pub use boot::spawn_shard;
 pub use boot::{lay_map_edits, open_rafdonia};
@@ -142,7 +150,8 @@ pub use metal_tiers::{
     ALL_METAL_TIERS, MetalTier, MetalTierSpec, material_props_for, spec_for, tier_by_name,
     tier_for_ingot,
 };
-pub use metrics::{Histogram, LifeMetrics, MetricsLine, ShardMetrics};
+pub use metrics::{Histogram, LifeMetrics, MetricsLine, MindMetrics, ShardMetrics};
+pub use minds::thinkers::MindsConfig;
 pub use minds::{
     BudgetMetrics, CalibratedChoiceProvider, DigestItem, DigestMobile, DigestRelation,
     MindBudgetConfig, MindDecision, MindProvider, MindScheduler, ObservationDigest, RulesProvider,
@@ -151,6 +160,7 @@ pub use minds::{
 pub use npcs::{NpcRole, NpcSpawn, default_outfit};
 pub use plaza::play_rafdonia_plaza;
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
+pub use routines::{Activity, Routine, Shift};
 pub use rule_keys::required as required_rule_key;
 pub use skills_catalog::{
     DomainDef, SkillAttr, SkillCatalog, SkillCatalogError, SkillDef, SkillDefault, SkillDifficulty,
@@ -163,12 +173,14 @@ pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{
     CreatureStats, DamageRange, RuleKey, Stats, Temper, WornLook, is_valid_prefab_name,
 };
+pub use uo_mind::Simulated;
 pub use vendors::{MAX_WARES, Purchase, Ware};
 
 /// Where characters are born on flat ground. On Rafdonia it is the plaza.
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
 /// Default Area-of-Interest tile radius (Chebyshev distance) for movement and removal broadcasts.
-pub const DEFAULT_AOI_RANGE: u16 = 18;
+/// Provisory 2x vision range paired with `dss-client`.
+pub const DEFAULT_AOI_RANGE: u16 = 36;
 
 /// How many tiles away a player reaches to lift an item or drop it (ModernUO's 2; ClassicUO
 /// lets the player try from 3 and shows the server's refusal).

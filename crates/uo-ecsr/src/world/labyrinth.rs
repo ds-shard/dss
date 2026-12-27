@@ -272,6 +272,30 @@ impl EcsrWorld {
         self.stand_portal(("a way down", DESCENT_HUE), gate, floor, at)
     }
 
+    /// The lower end of a way down stands at `at` on the second floor, for the running cycle
+    /// (RFC-0045 §4): it leads back up to the first floor, opens and closes with the ways down
+    /// ([`Self::stand_descent`]) and goes with them. Until then the floor may still hold an
+    /// earlier cycle's explorers, whom [`Self::enter_portal`] lets through no portal of this
+    /// one. Returns it.
+    ///
+    /// # Errors
+    /// An error if no cycle is running or `at` lies off the second floor; nothing changes then.
+    pub fn stand_ascent(&mut self, at: Point3D) -> Result<Serial, EcsrError> {
+        let (_, cycle) = self.active_cycle().ok_or(DungeonRefusal::NoCycle)?;
+        let above = floor_facet(1).ok_or(DungeonRefusal::NoSuchFloor(1))?;
+        let floor = floor_facet(2).ok_or(DungeonRefusal::NoSuchFloor(2))?;
+        self.facet_entity(floor, at)?;
+        let gate = PortalGate {
+            kind: PortalKind::Ascent,
+            opens_tick: cycle.start_tick.saturating_add(DESCENT_OPENS_TICKS),
+            closes_tick: cycle.floor1_expulsion_tick,
+            target_facet: above,
+            random_arrival: true,
+            open: false,
+        };
+        self.stand_portal(("a way back up", DESCENT_HUE), gate, floor, at)
+    }
+
     /// The floor on `facet`, below the first, takes the running cycle's explorers: its rule
     /// expels them at the cycle's start plus the floor's hours (RFC-0033 §2.2), whenever they
     /// came down. While the rule of an earlier cycle stands, nobody else goes down.
@@ -334,13 +358,13 @@ impl EcsrWorld {
 
     /// `mobile` walks through the open `portal` at tick `now` and arrives at `dest` on the
     /// floor it leads to (RFC-0033 §2.2). Through a plaza portal (Blue or Red) it enters the
-    /// running cycle, which records how ([`CycleEntry`]); a way down or into a rift keeps that
-    /// record and needs it. The way out of a rift (RFC-0043 §6) asks for nothing but to be
+    /// running cycle, which records how ([`CycleEntry`]); a way down, back up or into a rift
+    /// keeps that record and needs it. The way out of a rift (RFC-0043 §6) asks for nothing but to be
     /// awake: the dead walk out of it too.
     ///
     /// # Errors
     /// An error if `mobile` cannot act, `portal` is not an open portal, no cycle is running,
-    /// `mobile` entered this cycle already (plaza portal) or never did (a way in or down), or
+    /// `mobile` entered this cycle already (plaza portal) or never did (any other way in), or
     /// `dest` lies off the floor; nothing changes then.
     pub fn enter_portal(
         &mut self,
@@ -402,8 +426,8 @@ impl EcsrWorld {
     /// Closes the floor on `facet` at tick `now`: every player on it (a character, or a guest who
     /// came in through a portal) is sent to `to` on `to_facet`, leaves the cycle (RFC-0033 §1,
     /// §2.2) and is out of every fight: Rafdonia's law would weigh the next blow (Invariant 5).
-    /// Expelling the first floor ends the running cycle and takes its portals away, its ways
-    /// down too; whoever went down stays on the second floor until that floor's own expulsion,
+    /// Expelling the first floor ends the running cycle and takes its portals away, both ends of
+    /// its ways down too; whoever went down stays on the second floor until that floor's own expulsion,
     /// which takes the floor's rule away. Creatures and what lies on the ground stay until the
     /// shard clears the floor ([`Self::clear_floor`]). Returns the players sent back, by serial.
     ///
@@ -470,6 +494,7 @@ impl EcsrWorld {
                     PortalKind::Blue
                         | PortalKind::Red
                         | PortalKind::Descent
+                        | PortalKind::Ascent
                         | PortalKind::Rift
                         | PortalKind::RiftExit
                 ) {
@@ -1144,6 +1169,91 @@ mod tests {
     fn descent(w: &mut EcsrWorld) -> Serial {
         w.stand_descent(Point3D::new(120, 100, 0))
             .unwrap_or_else(|e| panic!("descent: {e}"))
+    }
+
+    /// RFC-0045 §4: the lower end of a way down opens with it, takes back up only who is in the
+    /// running cycle, as often as they like, and goes with the first floor's expulsion.
+    #[test]
+    fn whoever_went_down_goes_back_up_while_the_first_floor_is_open() {
+        let mut w = EcsrWorld::new();
+        let landing = Point3D::new(200, 200, 0);
+        assert_eq!(
+            refusal(
+                w.stand_ascent(landing)
+                    .err()
+                    .unwrap_or_else(|| panic!("no cycle"))
+            ),
+            DungeonRefusal::NoCycle
+        );
+        let x = 5_000;
+        w.start_labyrinth_cycle(start(1), x)
+            .unwrap_or_else(|e| panic!("start: {e}"));
+        let ann = explorer(&mut w, "Ann");
+        let (blue, _) = gate_of(&w, PortalKind::Blue);
+        w.enter_portal(ann, blue, Point3D::new(100, 100, 0), x + 10)
+            .unwrap_or_else(|e| panic!("blue: {e}"));
+        let down = descent(&mut w);
+        let up = w
+            .stand_ascent(landing)
+            .unwrap_or_else(|e| panic!("ascent: {e}"));
+        let (first, second) = (
+            floor_facet(1).unwrap_or_else(|| panic!("floor 1")),
+            floor_facet(2).unwrap_or_else(|| panic!("floor 2")),
+        );
+        let gate = |w: &EcsrWorld, portal| {
+            w.portal_gate(portal)
+                .unwrap_or_else(|| panic!("a gate: {portal}"))
+        };
+        assert_eq!(
+            gate(&w, up),
+            PortalGate {
+                kind: PortalKind::Ascent,
+                target_facet: first,
+                ..gate(&w, down)
+            },
+            "it opens and closes with the way down"
+        );
+        assert_eq!(w.ground_item(up).map(|item| item.facet), Ok(second));
+        assert!(
+            !w.loose_on(second).contains(&up),
+            "it stays as the floor is cleared of the last cycle"
+        );
+
+        for portal in [down, up] {
+            w.set_portal_open(portal, true)
+                .unwrap_or_else(|e| panic!("open: {e}"));
+        }
+        let above = Point3D::new(121, 100, 0);
+        for now in [x + 72_000, x + 72_100] {
+            w.enter_portal(ann, down, landing, now)
+                .unwrap_or_else(|e| panic!("down: {e}"));
+            w.enter_portal(ann, up, above, now + 1)
+                .unwrap_or_else(|e| panic!("up: {e}"));
+            assert_eq!(
+                w.mobile_snapshot(ann).map(|s| (s.facet, s.pos)).ok(),
+                Some((first, above))
+            );
+        }
+        assert_eq!(
+            w.cycle_entry(ann).map(|e| e.portal),
+            Some(PortalKind::Blue),
+            "going up keeps how she came in"
+        );
+        let stranger = explorer(&mut w, "Stranger");
+        assert_eq!(
+            refusal(
+                w.enter_portal(stranger, up, above, x + 72_000)
+                    .err()
+                    .unwrap_or_else(|| panic!("a stranger went up"))
+            ),
+            DungeonRefusal::NotInCycle(stranger)
+        );
+
+        let sent_back = w
+            .expel_floor(first, Facet::Felucca, PLAZA, x + 144_000)
+            .unwrap_or_else(|e| panic!("expel the first: {e}"));
+        assert_eq!(sent_back, vec![ann], "whoever is up goes with the first");
+        assert!(w.portals_of(PortalKind::Ascent).is_empty(), "ways up go");
     }
 
     /// RFC-0033 §2.2: a way down opens an hour in and leads to the second floor, which keeps

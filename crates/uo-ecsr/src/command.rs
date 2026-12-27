@@ -662,6 +662,13 @@ pub enum GameCommand {
         /// Where it stands, on the first floor.
         at: Point3D,
     },
+    /// The lower end of a way down stands at `at` on the second floor, for the running cycle
+    /// (RFC-0045 §4): it leads back up to the first floor, and opens and closes with the ways
+    /// down. Refused with no cycle running or when `at` lies off the floor.
+    StandAscent {
+        /// Where it stands, on the second floor.
+        at: Point3D,
+    },
     /// `mobile` walks through the open `portal` and arrives at `dest_pos` on the floor it
     /// leads to; through a plaza portal it enters the running cycle (RFC-0033 §2.2). The
     /// arrival spot is the shard's draw, carried so a replay never draws.
@@ -1294,6 +1301,24 @@ pub enum GameCommand {
         /// Where each lies, and the graphic it shows.
         tiles: Vec<(Point3D, u16)>,
     },
+    /// The doors of `facet` are `doors` from now on, and no others (`CommandKind = 355`, RFC-0040
+    /// §1). One that hangs already stays as it is, open or shut and however worn; a new one is
+    /// shut.
+    HangDoors {
+        /// What they are; a type made of something ([`Self::DefineMaterialPrefab`]).
+        item_type: String,
+        /// The facet they stand on.
+        facet: Facet,
+        /// Each leaf.
+        doors: Vec<crate::Door>,
+    },
+    /// A door opens or shuts (`CommandKind = 356`, RFC-0040 §1).
+    SetDoor {
+        /// Which.
+        door: Serial,
+        /// Whether it stands open from now on.
+        open: bool,
+    },
     /// `facet` is planned like this from now on, in place of the plan it had
     /// (`CommandKind = 354`, RFC-0040 §1): which chambers it has, and what joins them.
     SetFloorPlan {
@@ -1495,6 +1520,13 @@ pub enum MindAction {
         /// Whether the mind runs.
         running: bool,
     },
+    /// Turns to `to`, who came near: says `line` aloud, or nothing.
+    Address {
+        /// Whom it has in mind.
+        to: Serial,
+        /// What it says, if anything.
+        line: Option<String>,
+    },
 }
 
 /// Typed social/economic relationship update carried by [`GameCommand::SetSocialRelation`].
@@ -1570,10 +1602,13 @@ impl GameCommand {
             | Self::StartLabyrinthCycle { .. }
             | Self::SetPortalState { .. }
             | Self::StandDescent { .. }
+            | Self::StandAscent { .. }
             | Self::ExpelFloor { .. }
             | Self::ClearFloor { .. }
             | Self::SetNarrowPassages { .. }
             | Self::RaiseBarrier { .. }
+            | Self::HangDoors { .. }
+            | Self::SetDoor { .. }
             | Self::SetFloorPlan { .. }
             | Self::SetRuleKey { .. }
             | Self::DefineEssence { .. }

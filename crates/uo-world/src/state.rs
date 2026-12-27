@@ -17,14 +17,16 @@ use uo_types::{Capabilities, ClientVersion, MoveSequence, Serial};
 
 use crate::accounts::{PasswordCheck, PasswordDigest};
 use crate::config::ShardConfig;
-use crate::creatures::{Wander, is_awake};
+use crate::creatures::{Wander, is_awake, places_of};
 use crate::fragment::{Reading, Readings};
 use crate::login_guard::LoginGuard;
 use crate::metrics::{LifeMetrics, ShardMetrics};
+use crate::minds::thinkers::Thinkers;
 use crate::minds::{
     CalibratedChoiceProvider, MindBudgetConfig, MindDecision, MindProvider, MindScheduler,
     ObservationDigest, RulesProvider,
 };
+use crate::routines::Routines;
 use crate::speech::Breath;
 use crate::windows::{Shown, Window};
 use crate::{
@@ -125,6 +127,9 @@ pub(crate) struct SessionState {
     pub(crate) told_too_big: bool,
     /// The windows of the shard's this client has open, as it was last told (RFC-0010 §2).
     pub(crate) windows: BTreeMap<Window, Shown>,
+    /// The things whose tooltip this client asked for last, the newest at the end, each with the
+    /// version it was sent (RFC-0010 §3).
+    pub(crate) tooltips: Vec<(Serial, u32)>,
 }
 
 impl Default for SessionState {
@@ -151,6 +156,7 @@ impl Default for SessionState {
             weather: None,
             told_too_big: false,
             windows: BTreeMap::new(),
+            tooltips: Vec::new(),
         }
     }
 }
@@ -284,6 +290,9 @@ pub(crate) struct ShardState {
     pub(crate) next_spawn_check: u64,
     /// The tick at which the shard next defines its item types and fills its placements.
     pub(crate) next_item_check: u64,
+    /// When each door that stands open is due to shut (`doors.rs`); `None` until the shard hung
+    /// them. Never saved: a door found open then is due anew.
+    pub(crate) open_doors: Option<BTreeMap<Serial, u64>>,
     /// The tick at which the shard next fills the tester's box.
     pub(crate) next_tester_box_check: u64,
     /// The tick at which the shard next looks at every player's light (RFC-0024 §2).
@@ -297,6 +306,10 @@ pub(crate) struct ShardState {
     pub(crate) mind_scheduler: MindScheduler,
     /// Model-agnostic decision provider (RFC-0018 §4).
     pub(crate) mind_provider: ActiveMindProvider,
+    /// The townsfolk who think, and what they are thinking about: never saved.
+    pub(crate) thinkers: Thinkers,
+    /// What the townsfolk are at, by the hour (`routines.rs`).
+    pub(crate) routines: Routines,
     /// Maximum coalesced mind dispatches served per tick.
     pub(crate) mind_dispatch_per_tick: usize,
 }
@@ -428,6 +441,7 @@ impl ShardState {
             vendor_stock: BTreeMap::new(),
             next_spawn_check: 0,
             next_item_check: 0,
+            open_doors: None,
             next_tester_box_check: 0,
             next_light_check: 0,
             next_weather_check: 0,
@@ -437,6 +451,8 @@ impl ShardState {
                 0x0018_2026,
                 MindBudgetConfig::default(),
             )),
+            thinkers: Thinkers::default(),
+            routines: Routines::default(),
             mind_dispatch_per_tick: 16,
         }
     }
@@ -458,10 +474,11 @@ impl ShardState {
     fn life(&self) -> LifeMetrics {
         let world = &self.world;
         let players = &self.serial_to_session;
+        let places = places_of(world, players);
         let mut life = LifeMetrics::default();
         for (creature, _) in world.creatures() {
             let at = world.mobile_snapshot(creature);
-            let awake = at.is_ok_and(|at| is_awake(world, players, at.facet, at.pos));
+            let awake = at.is_ok_and(|at| is_awake(&places, at.facet, at.pos));
             life.creatures_awake += u64::from(awake);
         }
         for (fighter, _) in world.combatants() {

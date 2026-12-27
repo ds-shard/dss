@@ -525,7 +525,7 @@ fn veins_lie_within_a_walk(terrain: &Arc<ClientData>) -> Result<(), String> {
         slowest = slowest.max(started.elapsed());
         let at = site.ok_or_else(|| format!("no tile for the vein of seed {seed}"))?;
         assert!(at.chebyshev_distance(chamber.middle) <= u16::from(chamber.reach));
-        let back = terrain.find_path(floor, at, chamber.middle, 2_000);
+        let back = terrain.find_path(floor, at, chamber.middle, 6_000);
         let back = back.map_err(|e| e.to_string())?;
         assert!(back.is_some(), "a miner at {at:?} can walk out");
     }

@@ -93,6 +93,23 @@ impl HeadlessShard {
         self.state.mind_dispatch_per_tick = dispatch_per_tick;
     }
 
+    /// Starts the broker of [`ShardConfig::minds`] on the runtime of the caller, as the live
+    /// shard does as it boots. Without it, the townsfolk who think go by the rules.
+    ///
+    /// # Panics
+    /// Outside a tokio runtime.
+    pub fn connect_minds(&mut self) {
+        let config = &self.state.config;
+        let broker = config.minds.broker(config.tick_interval);
+        self.state.thinkers.connect(broker.map(uo_mind::spawn));
+    }
+
+    /// What the shard measured since it was opened.
+    #[must_use]
+    pub fn metrics(&mut self) -> crate::ShardMetrics {
+        self.state.metrics_snapshot()
+    }
+
     /// Configures the deterministic [`RulesProvider`] with per-tick dispatch cap.
     pub fn configure_rules_minds(&mut self, dispatch_per_tick: usize) {
         self.state.mind_provider = ActiveMindProvider::Rules(RulesProvider);

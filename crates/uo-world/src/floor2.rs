@@ -5,11 +5,11 @@
 //! Its creatures rise as the ways down open and only then, because until an hour before the
 //! floor still holds the last cycle's explorers. Whoever dies is not replaced before the next
 //! cycle's (RFC-0043 §5), and those left go with the expulsion. Nothing here is saved: the ways
-//! down are logged commands (`StandDescent`), and the expulsion and which creatures rise on a
-//! tick follow from the floor's rule.
+//! down are logged commands (`StandDescent`, and `StandAscent` for their lower ends), and the
+//! expulsion and which creatures rise on a tick follow from the floor's rule.
 
 use uo_ecsr::{DESCENT_OPENS_TICKS, FLOOR2_EXPULSION_TICKS, GameCommand, PortalKind, floor_facet};
-use uo_types::{Facet, Serial};
+use uo_types::{Facet, Point3D, Serial};
 
 use crate::catalog::{CatalogCreature, Place, catalog};
 use crate::creatures::CreatureSpawn;
@@ -60,12 +60,23 @@ impl ShardState {
         self.bring(risen).await;
     }
 
-    /// Stands the ways down of the cycle that started at `start_tick` on the first floor.
+    /// Stands the ways down of the cycle that started at `start_tick` on the first floor, and
+    /// their lower ends wherever they lead to on the second (RFC-0045 §4).
     pub(crate) fn stand_descents(&mut self, start_tick: u64) {
         for at in wilds::ways_down(start_tick) {
             // The command fails with no cycle or off the floor; neither changes anything.
             let _ = self.apply_command(GameCommand::StandDescent { at });
         }
+        for at in wilds::landings() {
+            let _ = self.apply_command(GameCommand::StandAscent { at });
+        }
+    }
+
+    /// Where the way down whose lower end stands at `end` stands on the first floor.
+    pub(crate) fn way_above(&self, end: Point3D) -> Option<Point3D> {
+        let ways = self.world.portals_of(PortalKind::Descent).into_iter();
+        let stand = ways.filter_map(|way| Some(self.world.ground_item(way).ok()?.pos));
+        wilds::way_above(end, stand)
     }
 
     /// Expels the floors below the first whose hour has come back to the Blue portal's tile on

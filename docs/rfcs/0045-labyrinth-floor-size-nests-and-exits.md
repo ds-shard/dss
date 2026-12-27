@@ -50,7 +50,7 @@ Elas vão da **floresta** ao **deserto**. Em 2026-12-24 o dono aprovou as quatro
 * **Quem chega** pela praça surge num lugar qualquer do andar, sorteado por ciclo e por pessoa entre todos os tiles onde se anda (o dono, 2026-12-24), fora do alcance dos ninhos (invariante 2). Um grupo tem um sorteio só, o do líder na hora de entrar no portal: companheiros, até seis (RFC-0030 §3), chegam juntos, mesmo que um entre pelo Azul e outro pelo Vermelho.
 * **O Deathfiend é um só** e nasce num dos quatro ninhos grandes da borda, sorteado a cada ciclo. Saber em qual ele está é informação que se descobre, se vende ou se esconde.
 
-### 4. Do 1º andar só se sai para baixo
+### 4. Do 1º andar só se sai para baixo, e do 2º se volta ao 1º
 
 À pergunta "dá para sair do 1º andar antes da expulsão?", o dono respondeu: "sim, pro 2º andar. não dá pra sair pra fora do labirinto".
 
@@ -58,7 +58,13 @@ Antes da expulsão, a única saída do 1º andar é um portal de descida para o 
 
 **Por um portal qualquer um pode fugir**, também um criminoso e quem está no meio de uma luta (o dono, 2026-12-24): nem a cor do nome nem um combate fecham um portal. O crime vai junto, como diz a RFC-0038.
 
-Provisório: o 2º andar segue a mesma regra. Para os andares de baixo, que ainda não existem, nada foi decidido.
+**Do 2º andar se volta ao 1º pelo mesmo portal** (o dono, 2026-12-22: "sim, pelo mesmo portal"). Quem desceu pode voltar para buscar alguém ou emboscar quem ficou, e descer de novo, quantas vezes quiser:
+
+* **A ponta de baixo** de cada descida abre com ela, uma hora depois do início do ciclo, e some com ela na expulsão do 1º andar (`x + 2h00`). Depois disso, quem está no 2º andar fica nele até a expulsão dele (`x + 3h00`).
+* **Quem sobe** surge ao lado da descida daquela região no 1º andar, com seus animais. Só passa quem entrou no ciclo em curso.
+* **Provisório:** há uma ponta de baixo em cada um dos oito pontos de chegada de cada região, e todas levam à mesma descida. Assim, quem desce chega sempre ao lado do portal por onde pode voltar.
+
+Do 2º andar também não se sai para Rafdonia antes da expulsão. Para os andares de baixo, que ainda não existem, nada foi decidido.
 
 ### 5. Os mapas clássicos são só um empréstimo
 
@@ -68,13 +74,13 @@ Felucca, Trammel, Ilshenar, Malas e os outros não existem no jogo: ele terá um
 
 1. De ponta a ponta, o 1º andar leva de 5 a 10 minutos correndo a pé, em linha reta e pelos túneis de oeste a leste.
 2. Nenhuma chegada fica a 24 tiles ou menos de um ninho.
-3. Nenhum `EnterPortal` leva do 1º andar a Rafdonia; só `ExpelFloor` faz isso.
+3. Nenhum `EnterPortal` leva do 1º ou do 2º andar a Rafdonia; só `ExpelFloor` faz isso.
 
 ## Consequences
 
 * Ninguém sabe de antemão onde vai surgir, nem quem estará por perto: até cerca de 6 min correndo separam alguém do Monumento, e o Vermelho, 50 min depois, encontra um andar grande o bastante para não cair em cima dos pioneiros.
 * Limpar o andar rende cerca de 600 Pedras Mágicas, seis vezes mais que antes dos ninhos. O imposto (250), o Templo (100, 200, 400…) e a oferenda da fenda (200) ficaram como estavam, então pesam menos.
-* Quem desce não volta para vender o saque: carregar peso e guardar suprimentos até a expulsão do 2º andar (`x + 3h00`) viram decisão.
+* Quem desce pode voltar ao 1º andar enquanto ele está aberto, mas não a Rafdonia para vender o saque: carregar peso e guardar suprimentos até a expulsão do 2º andar (`x + 3h00`) viram decisão.
 * A checagem de conectividade da síntese passou a consultar um índice de retângulos por área. O resultado é idêntico (`SYNTH_SCHEMA_VERSION` não muda), e a síntese do andar leva cerca de 25 ms em release. (Desde então a versão mudou por outro motivo: RFC-0040 §2.)
 
 ## Alternatives rejected
@@ -86,7 +92,8 @@ Felucca, Trammel, Ilshenar, Malas e os outros não existem no jogo: ele terá um
 ## Rollout
 
 1. Manifesto de 2048×2048 com 25 câmaras, 40 passagens e as chegadas nos cantos: feito com este RFC.
-2. O andar sintetizado na faceta 1, no shard e nos arquivos que `--export-maps` escreve para o cliente, com o monumento, as chegadas, as descidas, os veios do RFC-0044 e as criaturas no Salão do Monumento, e a cidadela à parte: feito (`floor1::map`). Num shard que joga o Labirinto, as portas, cidades, músicas e o clima fixo de Britannia não existem. Cada ciclo cava a caverna de novo (RFC-0040 §3): as câmaras ficam, os túneis mudam. O comando que abre o ciclo grava a semente, e o replay cava a mesma. Num shard que não envia o chão aos clientes (`live_map = false`) ela não muda, porque eles andam nos arquivos que `--export-maps` escreveu. Um mundo salvo antes disto no meio de um ciclo guarda as posições do mapa antigo: quem estava no 1º andar acorda no vazio, e o monumento e as descidas ficam fora de alcance até a expulsão daquele ciclo (no máximo 2 h). O ciclo seguinte põe tudo no lugar novo. O eco do ciclo anterior (RFC-0040 §3) são carniçais a mais na câmara mais próxima de onde cada explorador morreu de vez: três por morte, no máximo doze por câmara, só no ciclo seguinte (provisório). Os túneis não leem o eco, porque a semente nova já os sorteia; flores-cadáver, variantes abissais e Fendas mais prováveis ainda faltam.
+2. O andar sintetizado na faceta 1, no shard e nos arquivos que `--export-maps` escreve para o cliente, com o monumento, as chegadas, as descidas, os veios do RFC-0044 e as criaturas no Salão do Monumento, e a cidadela à parte: feito (`floor1::map`). Num shard que joga o Labirinto, as portas, cidades, músicas e o clima fixo de Britannia não existem. Cada ciclo cava a caverna de novo (RFC-0040 §3): as câmaras ficam onde estão e mudam por dentro, os túneis mudam (RFC-0040 §2). O comando que abre o ciclo grava a semente, e o replay cava a mesma. Num shard que não envia o chão aos clientes (`live_map = false`) ela não muda, porque eles andam nos arquivos que `--export-maps` escreveu. Um mundo salvo antes disto no meio de um ciclo guarda as posições do mapa antigo: quem estava no 1º andar acorda no vazio, e o monumento e as descidas ficam fora de alcance até a expulsão daquele ciclo (no máximo 2 h). O ciclo seguinte põe tudo no lugar novo. O eco do ciclo anterior (RFC-0040 §3) são carniçais a mais na câmara mais próxima de onde cada explorador morreu de vez: três por morte, no máximo doze por câmara, só no ciclo seguinte (provisório). Os túneis não leem o eco, porque a semente nova já os sorteia; flores-cadáver, variantes abissais e Fendas mais prováveis ainda faltam.
 3. As chegadas pelo andar inteiro, os ninhos do §3 e os veios pela caverna: feito (`cavern.rs`, que lê os lugares do manifesto). As descidas ficavam no Salão do Monumento até o item 5.
 4. Recusar no `uo-ecsr` um portal `Descent` cujo destino não seja um andar do Labirinto (invariante 3). As descidas existem desde o #331 (`floor2.rs`) e só levam ao 2º andar.
 5. O 2º andar do §2: o manifesto e o gerador de chão aberto (`uo_data::dungeon::OpenFloor`), o andar na faceta 2 no lugar do chão emprestado e as descidas e chegadas por região (`wilds.rs`): feito. A forma do andar vem da semente do shard e ainda não muda a cada ciclo, como o RFC-0040 §3 pede. As criaturas nos ninhos, com os números do catálogo: feito (`floor2.rs`).
+6. A volta do 2º ao 1º andar do §4 (`PortalKind::Ascent`): feito (`floor2.rs` e `wilds.rs`). Um mundo salvo antes disto no meio de um ciclo só ganha as pontas de baixo no ciclo seguinte.

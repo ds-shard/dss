@@ -17,6 +17,7 @@ use uo_ecsr::{
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, skill_ids};
 
 use crate::body_scale::melee_reach_of;
+use crate::minds::thinkers;
 use crate::skills_catalog::SkillCatalog;
 
 /// Maximum age (in simulation ticks) of an `ObservationDigest` before a [`GameCommand::MindAct`]
@@ -41,7 +42,7 @@ impl CommandRules<'_> {
         let (facet, pos) = self.spawn;
         let z = self
             .terrain
-            .and_then(|terrain| terrain.top_z(facet, pos.x, pos.y).ok().flatten())
+            .and_then(|terrain| terrain.rest_z(facet, pos.x, pos.y, pos.z).ok().flatten())
             .unwrap_or(pos.z);
         (facet, Point3D::new(pos.x, pos.y, z))
     }
@@ -427,6 +428,18 @@ pub(crate) fn execute(
             .set_narrow_passages(*facet, passages)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::HangDoors {
+            item_type,
+            facet,
+            doors,
+        } => world
+            .hang_doors(item_type, *facet, doors)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SetDoor { door, open } => world
+            .set_door(*door, *open)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SetFloorPlan { facet, plan } => world
             .set_floor_plan(*facet, plan)
             .map(|()| None)
@@ -732,6 +745,10 @@ pub(crate) fn execute(
             .map_err(|err| failed(command, &err)),
         GameCommand::StandDescent { at } => world
             .stand_descent(*at)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::StandAscent { at } => world
+            .stand_ascent(*at)
             .map(Some)
             .map_err(|err| failed(command, &err)),
         GameCommand::ClearFloor { facet } => world
@@ -1259,6 +1276,14 @@ fn execute_mind_act(
                 .adjust_renown(*target, *delta)
                 .map_err(|_| CommandRejection::StaleMindCommand)?;
         }
+        MindAction::Address { to, line } => {
+            if line.as_ref().is_some_and(|line| line.trim().is_empty()) {
+                return Err(CommandRejection::Failed);
+            }
+            if !thinkers::may_address(world, mobile, *to) {
+                return Err(CommandRejection::StaleMindCommand);
+            }
+        }
         MindAction::StepToward { direction, running } => {
             match rules.resolve_terrain_step(world, mobile, *direction) {
                 Some(None) => return Err(CommandRejection::Blocked),
@@ -1280,7 +1305,8 @@ fn execute_mind_act(
         updated.plan_due_tick = rules
             .tick
             .saturating_add(crate::minds::default_plan_cadence(updated.tier));
-        if provider != "rules" && updated.budget_remaining > 0 {
+        // The shard's own layers are free (RFC-0018 §1); a model's choice costs a call.
+        if !matches!(provider, "rules" | "utility") && updated.budget_remaining > 0 {
             updated.budget_remaining -= 1;
         }
         let _ = world.set_mind(mobile, updated);

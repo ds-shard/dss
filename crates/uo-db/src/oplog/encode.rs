@@ -642,6 +642,10 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
                     direction: *direction as u8,
                     running: *running,
                 },
+                MindAction::Address { to, line } => MindActionJson::Address {
+                    to: to.to_string(),
+                    line: line.clone(),
+                },
             };
             let cause = CausalRecordJson {
                 provider: cause.provider.clone(),
@@ -756,6 +760,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::CloseRift { .. }
         | GameCommand::OpenRiftExit { .. }
         | GameCommand::StandDescent { .. }
+        | GameCommand::StandAscent { .. }
         | GameCommand::ClearFloor { .. }) => labyrinth::encode(command, result),
         command @ (GameCommand::DefineEssence { .. }
         | GameCommand::DefineMagicStone { .. }
@@ -774,6 +779,8 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         command @ (GameCommand::SetBodyScale { .. }
         | GameCommand::SetNarrowPassages { .. }
         | GameCommand::RaiseBarrier { .. }
+        | GameCommand::HangDoors { .. }
+        | GameCommand::SetDoor { .. }
         | GameCommand::SetFloorPlan { .. }) => super::body_scale::encode(command, result),
         command @ GameCommand::SetRuleKey { .. } => super::rule_keys::encode(command, result),
         command @ GameCommand::Tell { .. } => super::tales::encode(command, result),

@@ -10,7 +10,7 @@
 //! The table only describes; the combat planner reads it when a mobile swings, so nothing here
 //! is world state and a replay never reads it (the damage travels in `Strike`).
 
-use uo_ecsr::EcsrWorld;
+use uo_ecsr::{EcsrWorld, MaterialProps, MaterialState};
 use uo_types::{Layer, Serial};
 
 use crate::bodies::BodyKind;
@@ -108,6 +108,13 @@ pub(crate) struct Weapon {
 }
 
 impl Weapon {
+    /// Adds the damage of what it is made of, as worn as it is.
+    pub(crate) const fn harden(&mut self, props: &MaterialProps, state: Option<&MaterialState>) {
+        let bonus = crate::metal_tiers::material_damage_bonus(props, state);
+        self.min_damage = self.min_damage.saturating_add(bonus);
+        self.max_damage = self.max_damage.saturating_add(bonus);
+    }
+
     /// The sounds of this weapon swung by `body`: its own, or for bare hands a person's
     /// punches ([`sound::FISTS`]); any other body's bare hands are silent.
     pub(crate) const fn sounds_for(&self, body: u16) -> Option<sound::Sounds> {
@@ -326,9 +333,7 @@ pub(crate) fn wielded_item(world: &EcsrWorld, mobile: Serial) -> (Option<Serial>
     };
     if let Ok(Some(props)) = world.material_props(serial) {
         let state = world.material_state(serial).ok().flatten();
-        let bonus = crate::metal_tiers::material_damage_bonus(&props, state.as_ref());
-        weapon.min_damage = weapon.min_damage.saturating_add(bonus);
-        weapon.max_damage = weapon.max_damage.saturating_add(bonus);
+        weapon.harden(&props, state.as_ref());
     }
     (Some(serial), weapon)
 }

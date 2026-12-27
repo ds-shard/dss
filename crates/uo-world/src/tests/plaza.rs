@@ -101,13 +101,15 @@ async fn every_ware_exists_and_does_what_its_shop_says() -> Result<(), String> {
     Ok(())
 }
 
-/// The plaza on a flat world with Ann, an explorer with a session, in its middle.
-pub(super) fn shard() -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial), String> {
+/// A shard of `config`, with a database of its own.
+pub(super) fn shard_of(
+    config: ShardConfig,
+) -> Result<(ShardState, mpsc::Receiver<NetCommand>), String> {
     let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
     let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
     let (tx, rx) = mpsc::channel(65_536);
-    let mut state = ShardState::new(
-        config(),
+    let state = ShardState::new(
+        config,
         SocketAddr::from(([127, 0, 0, 1], 2593)),
         Ipv4Addr::LOCALHOST,
         tx,
@@ -117,6 +119,12 @@ pub(super) fn shard() -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial)
             tick,
         },
     );
+    Ok((state, rx))
+}
+
+/// The plaza on a flat world with Ann, an explorer with a session, in its middle.
+pub(super) fn shard() -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial), String> {
+    let (mut state, rx) = shard_of(config())?;
     let ann = GameCommand::CreateCharacter {
         account: ANN.0,
         slot: 0,

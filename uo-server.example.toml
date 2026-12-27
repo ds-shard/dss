@@ -28,6 +28,12 @@ port = 2593
 # boot and only read. `--map-edits <dir>` does the same ("Edit the map by hand" in README.md).
 # map_edits = "rafdonia-edits"
 
+# Where the shard keeps its atlas: pictures of the city, the insides of its buildings, the island
+# and the Labyrinth's floors, and an index.html that shows them with every shop and square on it.
+# Drawn as the shard opens and as each cycle digs the first floor anew; none unless said.
+# `uo-server --export-atlas <dir>` draws it once and needs no client data.
+# atlas = "atlas"
+
 # Whether the shard sends each client the land around its player that the client's own map files
 # have otherwise (RFC-0009 §8). The client then plays on a copy of its maps, some 240 MB, which
 # it makes the first time. On by default with data_dir, off without it. With `false`, clients
@@ -66,6 +72,13 @@ port = 2593
 # forge beside it. A bag taken out comes back full within 10 s, and so does a box taken away.
 # On unless `false`; a [test] shard has none unless it says `true`.
 # tester_box = true
+
+# The townsfolk of the plaza leave their posts for a meal, sit together by the innkeeper in the
+# evening and sleep by the plaza's edge (RFC-0018 §1), but not while a portal to the Labyrinth is
+# open. Wherever they are they do what they do at their posts, and "onde está o ferreiro?" finds
+# one. With `false` they never leave. On unless `false`; a [test] shard has it off unless it says
+# `true`, and a hurried one (`labyrinth_hurry`) always does.
+# routines = true
 
 # The Labyrinth in a hurry, a test aid for load runs and testers: each stretch of its timetable
 # (RFC-0033 §2.2) lasts at most this many ticks (20 a second), and then the shard's clock leaps
@@ -221,6 +234,20 @@ port = 2593
 #: y = 2062
 #: z = 0
 #: amount = 50
+
+# Which of the shard's people think before they speak to a player who comes within 4 tiles
+# (RFC-0018 §4), by rule key (RFC-0053). Left out, Rafdonia's priest, innkeeper and weaponsmith do;
+# with `who = []` nobody does. The shard's rules say what each may do, and utility AI picks what is
+# worth the most. `model = "played"` tries out what a model would do in its place: a played one,
+# which calls nobody, costs nothing and picks by dice, off the tick. When a cap is reached or no
+# answer comes within 2 s, utility picks after all. The caps are for one day (24 h of running): `calls_each` for each of them (default
+# 1), `calls_in_all` (default 580) and `tokens_in_all` (default 1160000) for all together.
+#: [minds]
+#: who = ["banker"]
+#: model = "played"
+#: calls_each = 1
+#: calls_in_all = 580
+#: tokens_in_all = 1160000
 
 # People the shard keeps at their posts (RFC-0026): they wander up to `range` tiles (default 2)
 # from their post, cannot be harmed, and come back within 10 s when gone. `role = "banker"`

@@ -907,6 +907,10 @@ pub(super) fn decode_command(
                         running,
                     }
                 }
+                MindActionJson::Address { to, line } => MindAction::Address {
+                    to: serial(&to)?,
+                    line,
+                },
             };
             let cause = CausalRecord {
                 provider: json.cause.provider,
@@ -981,6 +985,7 @@ pub(super) fn decode_command(
         | CommandKind::CloseRift
         | CommandKind::OpenRiftExit
         | CommandKind::StandDescent
+        | CommandKind::StandAscent
         | CommandKind::ClearFloor) => labyrinth::decode(kind, payload, context)?,
         kind @ (CommandKind::DefineEssence
         | CommandKind::DefineMagicStone
@@ -1004,6 +1009,8 @@ pub(super) fn decode_command(
         CommandKind::SetBodyScale
         | CommandKind::SetNarrowPassages
         | CommandKind::RaiseBarrier
+        | CommandKind::HangDoors
+        | CommandKind::SetDoor
         | CommandKind::SetFloorPlan => body_scale::decode(kind, payload, context)?,
         CommandKind::SetRuleKey => rule_keys::decode(kind, payload, context)?,
         CommandKind::Tell => tales::decode(kind, payload, context)?,

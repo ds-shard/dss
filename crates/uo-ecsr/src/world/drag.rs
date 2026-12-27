@@ -11,11 +11,20 @@ pub(super) fn is_fixed(item: EntityView<'_>) -> bool {
     item.has(TerrainMark::id())
         || item.has(PortalGate::id())
         || item.owns(Barrier::id())
+        || item.owns(Door::id())
         || item.try_get::<&Weight>(|w| w.0) == Some(FIXED_WEIGHT)
         || (item.owns(Body::id()) && item.try_get::<&Body>(|b| b.0) == Some(CORPSE_GRAPHIC))
 }
 
 impl EcsrWorld {
+    /// Whether nobody can lift `item` from where it lies, however near: a portal, a corpse, an ore
+    /// vein.
+    #[must_use]
+    pub fn stays_put(&self, item: Serial) -> bool {
+        let id = self.by_serial.get(&item);
+        id.is_none_or(|&id| is_fixed(self.world.entity_from_id(id)))
+    }
+
     /// The item on `mobile`'s cursor, if any.
     #[must_use]
     pub fn held_item(&self, mobile: Serial) -> Option<Serial> {

@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use uo_ecsr::{
-    Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, EcsrError,
+    Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, Door, EcsrError,
     EcsrWorld, EssenceColor, Fact, FloorPlan, Hue, MindTier, Name, NarrowPassage, Opening,
     PetOrder, RelationKind, RuleKey, Said, SkillValue, Skills, SnapshotComponent, SocialRelation,
     Space, Stance, Stats, TaleKind, Temper, Weight,
@@ -83,7 +83,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(70) {
+    match rng.below(71) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -661,7 +661,7 @@ fn step(
                 .portal_gates()
                 .get(rng.below(5))
                 .map_or(item, |(gate, _)| *gate);
-            match rng.below(7) {
+            match rng.below(8) {
                 0 => {
                     let start = uo_ecsr::LabyrinthStart {
                         cycle_id: u64::try_from(rng.below(5)).unwrap_or(0),
@@ -678,7 +678,8 @@ fn step(
                     .open_rift_exit(Facet::Trammel, tile(rng), tile(rng), now)
                     .is_ok(),
                 4 => w.stand_descent(tile(rng)).is_ok(),
-                5 => w
+                5 => w.stand_ascent(tile(rng)).is_ok(),
+                6 => w
                     .expel_floor(Facet::Ilshenar, Facet::Felucca, tile(rng), now)
                     .is_ok(),
                 _ => w
@@ -763,6 +764,25 @@ fn step(
                 }
                 Err(_) => false,
             }
+        }
+        70 => {
+            // A house gets a door, or one it has swings (RFC-0040 §1).
+            let facet = rng.pick(&FACETS);
+            let mut doors: Vec<_> = w.doors(facet);
+            if !doors.is_empty() && rng.below(3) > 0 {
+                let (leaf, _) = doors[rng.below(doors.len())];
+                return w.set_door(leaf, w.is_barrier(leaf)).is_ok();
+            }
+            if rng.below(3) == 0 {
+                doors.pop();
+            }
+            let mut doors: Vec<_> = doors.into_iter().map(|(_, door)| door).collect();
+            doors.push(Door {
+                at: tile(rng),
+                graphic: 0x06A5,
+                aside: (-1, 0),
+            });
+            w.hang_doors("stone_pillar", facet, &doors).is_ok()
         }
         69 => {
             // A floor gets another plan (RFC-0040 §1): a hall and what leads out of it.

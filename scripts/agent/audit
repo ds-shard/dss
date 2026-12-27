@@ -1,0 +1,989 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The audit's control system (RFC-0054): deadlines, monthly plan, monitoring, dispatch.
+
+The audit team writes the register (docs/audit/); the execution team starts what it says.
+
+Usage:
+  audit check    [--base REF]                 validate the register, and that history was kept
+  audit monitor  [--ref REF] [--json|--brief] [--publish]
+                                              what is due, late, stalled or waiting on the audit
+  audit new      --audit A --number N --title T --action X --acceptance Y --area AREA
+                 --priority P0..P3 --expected DATE --latest DATE --by WHO [--repo R] [--issue N]
+  audit propose  ID --expected DATE --latest DATE --reason WHY --by WHO     (once, ever)
+  audit decide   ID approved|rejected --note WHY --by WHO                   (audit only)
+  audit withdraw ID --reason WHY --by WHO                                   (audit only)
+  audit plan     YYYY-MM --by WHO             write the month's plan (PAINT) from the register
+  audit dispatch [--max N] [--harness H] [--dry-run]    start every recommendation that is due
+  audit start    ID [--harness H] [--again] [--dry-run] start one
+  audit runs     [--json]                     the builders this machine started
+  audit tick     [--every MINUTES] [--dry-run]          one round of both teams, or a loop
+
+WHO is <harness>/<role> (claude/auditor, agy/audit-dispatcher) or `owner`.
+Harnesses: claude, agy, opencode (through scripts/agent/deepseek), auto.
+
+Exit codes: 0 fine, 1 error, 3 `monitor` found something that needs a team, 64 usage.
+"""
+
+import argparse
+import datetime as dt
+import fcntl
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import tomllib
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+
+DIR = "docs/audit"
+LABEL = "audit"
+MONITOR_LABEL = "audit-monitor"
+MONITOR_TITLE = "Monitoramento da auditoria"
+HARNESSES = ("claude", "agy", "opencode")
+AUDITOR, DISPATCHER = "auditor", "audit-dispatcher"
+REC_ID = re.compile(r"^\d{4}-\d{2}-\d{2}(?:-[a-z0-9]+)*-R\d+$")
+MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+ISSUE_FIELDS = "number,title,body,state,stateReason,assignees,updatedAt,url"
+REC_KEYS = {
+    "id": str, "audit": str, "title": str, "action": str, "acceptance": str,
+    "repo": str, "area": str, "priority": str, "recommended_by": str,
+    "expected_start": dt.date, "latest_start": dt.date,
+}
+
+
+class AuditError(RuntimeError):
+    """A rule was broken, or a step cannot be done; the message says which."""
+
+
+def load_board():
+    loader = importlib.machinery.SourceFileLoader("dss_board", str(HERE / "board"))
+    spec = importlib.util.spec_from_loader("dss_board", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+board = load_board()
+
+
+# --- register ---------------------------------------------------------------------------------
+
+
+def git(root, *args):
+    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise AuditError(f"git {' '.join(args)}: {proc.stderr.strip()}")
+    return proc.stdout
+
+
+def repo_root():
+    return Path(git(HERE, "rev-parse", "--show-toplevel").strip())
+
+
+def shared_root(root):
+    return Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()).parent
+
+
+def read_files(root, ref=None):
+    """Every register file as {path under docs/audit: text}, from the checkout or from `ref`."""
+    if ref is None:
+        base = Path(root) / DIR
+        return {str(p.relative_to(base)): p.read_text("utf-8") for p in sorted(base.rglob("*.toml"))}
+    names = git(root, "ls-tree", "-r", "--name-only", ref, "--", f"{DIR}/").split("\n")
+    return {n[len(DIR) + 1:]: git(root, "show", f"{ref}:{n}") for n in names if n.endswith(".toml")}
+
+
+class Register:
+    def __init__(self, files):
+        self.config, self.recs, self.plans, self.errors = {}, {}, {}, []
+        for path, text in files.items():
+            try:
+                data = tomllib.loads(text)
+            except tomllib.TOMLDecodeError as e:
+                self.errors.append(f"{path}: invalid TOML: {e}")
+                continue
+            folder, _, name = path.rpartition("/")
+            stem = name[: -len(".toml")]
+            if path == "audit.toml":
+                self.config = data
+            elif folder == "recommendations":
+                self.recs[stem] = data
+            elif folder == "paint":
+                self.plans[stem] = data
+            else:
+                self.errors.append(f"{path}: not a place for register files")
+
+    def setting(self, key, default):
+        return self.config.get(key, default)
+
+    def audits(self):
+        return {a.get("id"): a for a in self.config.get("audits", [])}
+
+    def get(self, rid):
+        if rid not in self.recs:
+            raise AuditError(f"{rid}: no such recommendation in {DIR}/recommendations/")
+        return self.recs[rid]
+
+
+def decision(rec):
+    return rec.get("proposal", {}).get("decision")
+
+
+def dates(rec):
+    """The dates in force: the proposal's once the audit approved it, else the original ones."""
+    src = rec["proposal"] if (decision(rec) or {}).get("verdict") == "approved" else rec
+    return src["expected_start"], src["latest_start"]
+
+
+def pending(rec, today):
+    """A proposal waits for the audit until the original limit; after that it lapses."""
+    return "proposal" in rec and not decision(rec) and today <= rec["latest_start"]
+
+
+def role_of(who):
+    if who == "owner":
+        return "owner"
+    harness, _, role = str(who).partition("/")
+    return role if harness in HARNESSES and role in (AUDITOR, DISPATCHER) else None
+
+
+def is_date(v):
+    return isinstance(v, dt.date) and not isinstance(v, dt.datetime)
+
+
+def need_date(table, key, where, errors):
+    if not is_date(table.get(key)):
+        errors.append(f"{where}: `{key}` must be a date (YYYY-MM-DD)")
+        return False
+    return True
+
+
+def need_window(table, where, errors):
+    ok = [need_date(table, k, where, errors) for k in ("expected_start", "latest_start")]
+    if all(ok) and table["expected_start"] > table["latest_start"]:
+        errors.append(f"{where}: `expected_start` is after `latest_start`")
+        return False
+    return all(ok)
+
+
+def need_text(table, key, where, errors):
+    if not isinstance(table.get(key), str) or not table[key].strip():
+        errors.append(f"{where}: `{key}` is missing")
+
+
+def need_role(table, key, role, where, errors):
+    if role_of(table.get(key)) not in (role, "owner"):
+        errors.append(f"{where}: `{key}` must be <harness>/{role} or owner, not {table.get(key)!r}")
+
+
+def check_rec(stem, rec, reg, errors):
+    where = f"recommendations/{stem}"
+    for key, kind in REC_KEYS.items():
+        if kind is str:
+            need_text(rec, key, where, errors)
+    for key in rec.keys() - REC_KEYS.keys() - {"issue", "proposal", "withdrawn"}:
+        errors.append(f"{where}: unknown field `{key}`")
+    if rec.get("id") != stem or not REC_ID.match(stem):
+        errors.append(f"{where}: `id` must equal the file name, as <audit>-R<number>")
+    if rec.get("audit") not in reg.audits() or not stem.startswith(f"{rec.get('audit')}-R"):
+        errors.append(f"{where}: audit {rec.get('audit')!r} is not the one in its id, or not in audit.toml")
+    for key, allowed in (("repo", board.REPOS), ("area", board.AREAS), ("priority", ("P0", "P1", "P2", "P3"))):
+        if rec.get(key) not in allowed:
+            errors.append(f"{where}: `{key}` must be one of {', '.join(allowed)}")
+    if "issue" in rec and (type(rec["issue"]) is not int or rec["issue"] < 1):
+        errors.append(f"{where}: `issue` must be an issue number")
+    need_role(rec, "recommended_by", AUDITOR, where, errors)
+    window = need_window(rec, where, errors)
+
+    if "proposal" in rec:
+        prop, at = rec["proposal"], f"{where} [proposal]"
+        if not isinstance(prop, dict):
+            errors.append(f"{at}: one table, because a deadline may be changed only once")
+            return
+        need_text(prop, "reason", at, errors)
+        need_role(prop, "by", DISPATCHER, at, errors)
+        need_window(prop, at, errors)
+        on = need_date(prop, "on", at, errors)
+        if on and window and prop["on"] > rec["latest_start"]:
+            errors.append(f"{at}: made after the limit it wants to change ({rec['latest_start']})")
+        if "decision" in prop:
+            dec, at = prop["decision"], f"{where} [proposal.decision]"
+            if dec.get("verdict") not in ("approved", "rejected"):
+                errors.append(f"{at}: `verdict` must be approved or rejected")
+            need_text(dec, "note", at, errors)
+            need_role(dec, "by", AUDITOR, at, errors)
+            if need_date(dec, "on", at, errors) and on and window:
+                if dec["on"] < prop["on"]:
+                    errors.append(f"{at}: decided before it was proposed")
+                if dec.get("verdict") == "approved" and dec["on"] > rec["latest_start"]:
+                    errors.append(f"{at}: approved after the original limit; the proposal had lapsed")
+    if "withdrawn" in rec:
+        at = f"{where} [withdrawn]"
+        need_text(rec["withdrawn"], "reason", at, errors)
+        need_role(rec["withdrawn"], "by", AUDITOR, at, errors)
+        need_date(rec["withdrawn"], "on", at, errors)
+
+
+def check_plan(stem, plan, reg, errors):
+    where = f"paint/{stem}"
+    if not MONTH.match(stem) or plan.get("month") != stem:
+        errors.append(f"{where}: `month` must equal the file name, as YYYY-MM")
+        return
+    need_role(plan, "prepared_by", AUDITOR, where, errors)
+    need_date(plan, "prepared_on", where, errors)
+    for rid in plan.get("recommendations", []):
+        if rid not in reg.recs:
+            errors.append(f"{where}: unknown recommendation {rid}")
+    for i, a in enumerate(plan.get("audits", [])):
+        at = f"{where} [[audits]] #{i + 1}"
+        need_text(a, "object", at, errors)
+        need_text(a, "scope", at, errors)
+        if need_date(a, "starts_on", at, errors) and a["starts_on"].strftime("%Y-%m") != stem:
+            errors.append(f"{at}: starts outside the month")
+
+
+def check_register(reg):
+    errors = list(reg.errors)
+    if not MONTH.match(str(reg.setting("first_plan", ""))):
+        errors.append("audit.toml: `first_plan` must be a month, as YYYY-MM")
+    for key in ("plan_days_before", "stale_days", "max_parallel", "retry_hours"):
+        if type(reg.setting(key, None)) is not int or reg.setting(key, 0) < 1:
+            errors.append(f"audit.toml: `{key}` must be a positive integer")
+    for stem, rec in reg.recs.items():
+        check_rec(stem, rec, reg, errors)
+    for stem, plan in reg.plans.items():
+        check_plan(stem, plan, reg, errors)
+    return errors
+
+
+def check_history(old, new):
+    """What the register once said stays said: no deadline moves except by the one proposal."""
+    errors = []
+    for rid, was in old.recs.items():
+        now = new.recs.get(rid)
+        if now is None:
+            errors.append(f"recommendations/{rid}: removed; withdraw it instead")
+            continue
+        for key in ("audit", "expected_start", "latest_start"):
+            if now.get(key) != was.get(key):
+                errors.append(
+                    f"recommendations/{rid}: `{key}` changed from {was.get(key)} to {now.get(key)};"
+                    " a deadline moves only through [proposal], once"
+                )
+        if "withdrawn" in was and now.get("withdrawn") != was["withdrawn"]:
+            errors.append(f"recommendations/{rid}: [withdrawn] is final")
+        if "proposal" in was:
+            before, after = dict(was["proposal"]), dict(now.get("proposal", {}))
+            dec_before, dec_after = before.pop("decision", None), after.pop("decision", None)
+            if before != after:
+                errors.append(f"recommendations/{rid}: [proposal] was changed or removed; there is only one")
+            if dec_before is not None and dec_after != dec_before:
+                errors.append(f"recommendations/{rid}: the audit's decision is final")
+    return errors
+
+
+# --- issues -----------------------------------------------------------------------------------
+
+
+def marker(rid):
+    return f"<!-- audit-recommendation: {rid} -->"
+
+
+def repo_full(rec):
+    return f"{board.OWNER}/{rec['repo']}"
+
+
+def fetch_issues(recs):
+    """{id: issue or None}, plus the repos that could not be read (never taken for "no issue")."""
+    found, unreadable = {}, {}
+    for repo in sorted({r["repo"] for r in recs.values()}):
+        full = f"{board.OWNER}/{repo}"
+        mine = {rid: r for rid, r in recs.items() if r["repo"] == repo}
+        try:
+            listed = json.loads(board.run_gh(
+                ["issue", "list", "-R", full, "--label", LABEL, "--state", "all", "--limit", "1000",
+                 "--json", ISSUE_FIELDS]))
+            for rid, rec in mine.items():
+                if "issue" in rec:
+                    found[rid] = json.loads(board.run_gh(
+                        ["issue", "view", str(rec["issue"]), "-R", full, "--json", ISSUE_FIELDS]))
+                else:
+                    hits = [i for i in listed if marker(rid) in (i.get("body") or "")]
+                    found[rid] = min(hits, key=lambda i: i["number"]) if hits else None
+        except (RuntimeError, OSError, ValueError) as e:
+            unreadable[repo] = str(e)
+            for rid in mine:
+                found.pop(rid, None)
+    return found, unreadable
+
+
+# --- monitoring -------------------------------------------------------------------------------
+
+NEEDS_START = ("late", "due")
+LABELS = {
+    "late": "atrasada", "due": "a iniciar", "stalled": "parada", "dropped": "fechada sem fazer",
+    "unknown": "sem leitura", "proposal": "prazo em análise", "scheduled": "programada",
+    "running": "em andamento", "done": "concluída", "withdrawn": "retirada",
+}
+ALERTS = {
+    "late": "{0}: passou do limite de início ({2})",
+    "due": "{0}: já devia ter começado ({1}); o limite é {2}",
+    "stalled": "{0}: começou, mas a issue está parada",
+    "dropped": "{0}: a issue foi fechada sem ser feita; a auditoria retira a recomendação ou a reabre",
+    "unknown": "{0}: não deu para ler a issue",
+    "proposal": "{0}: proposta de novo prazo espera a auditoria até {3}",
+    "unplanned": "{0}: começa neste mês e não está no PAINT",
+    "plan-missing": "PAINT de {0} não existe",
+    "plan-due": "PAINT de {0} precisa ser elaborado",
+    "not-imported": "auditoria {0}: as recomendações ainda não estão no registro",
+}
+# `not-imported` waits for whoever holds the report, so it is shown but wakes nobody.
+FOR_AUDITOR = {"proposal", "dropped", "unplanned", "plan-missing", "plan-due"}
+
+
+def state_of(rec, issue, readable, today, stale_days):
+    if "withdrawn" in rec:
+        return "withdrawn"
+    if not readable:
+        return "unknown"
+    if issue and issue["state"].upper() == "CLOSED":
+        return "dropped" if (issue.get("stateReason") or "").upper() in ("NOT_PLANNED", "DUPLICATE") else "done"
+    if issue and issue["assignees"]:
+        updated = dt.datetime.fromisoformat(issue["updatedAt"].replace("Z", "+00:00")).date()
+        return "stalled" if (today - updated).days >= stale_days else "running"
+    expected, latest = dates(rec)
+    if today > latest:
+        return "late"
+    # While the audit decides, the expected start waits; the limit does not.
+    if pending(rec, today) and today < latest:
+        return "proposal"
+    return "due" if today >= expected else "scheduled"
+
+
+def month_after(day):
+    return (day.replace(day=1) + dt.timedelta(days=32)).replace(day=1)
+
+
+def snapshot(reg, issues, unreadable, today):
+    rows, alerts = [], []
+    month = today.strftime("%Y-%m")
+    for rid, rec in reg.recs.items():
+        state = state_of(rec, issues.get(rid), rec["repo"] not in unreadable, today, reg.setting("stale_days", 5))
+        expected, latest = dates(rec)
+        rows.append({"id": rid, "title": rec["title"], "priority": rec["priority"], "state": state,
+                     "expected": expected, "latest": latest, "issue": (issues.get(rid) or {}).get("url", "")})
+        if state in ALERTS:
+            alerts.append((state, rid, expected, latest, rec["latest_start"]))
+        if state == "due" and pending(rec, today):
+            alerts.append(("proposal", rid, expected, latest, rec["latest_start"]))
+        plan = reg.plans.get(month)
+        if state in ("scheduled", "due") and plan and expected.strftime("%Y-%m") == month \
+                and rid not in plan.get("recommendations", []):
+            alerts.append(("unplanned", rid, expected, latest, rec["latest_start"]))
+    first = reg.setting("first_plan", month)
+    if month >= first and month not in reg.plans:
+        alerts.append(("plan-missing", month, None, None, None))
+    nxt = month_after(today)
+    name = nxt.strftime("%Y-%m")
+    if name >= first and name not in reg.plans and (nxt - today).days <= reg.setting("plan_days_before", 5):
+        alerts.append(("plan-due", name, None, None, None))
+    for aid, a in reg.audits().items():
+        if not a.get("imported", True):
+            alerts.append(("not-imported", aid, None, None, None))
+    order = list(ALERTS)
+    alerts.sort(key=lambda a: (order.index(a[0]), str(a[3]), a[1]))
+    rows.sort(key=lambda r: (list(LABELS).index(r["state"]), r["latest"], r["priority"], r["id"]))
+    return {"today": today, "rows": rows, "unreadable": unreadable,
+            "alerts": [{"kind": k, "of": of, "text": ALERTS[k].format(of, e, l, limit)}
+                       for k, of, e, l, limit in alerts]}
+
+
+def take_snapshot(root, ref=None, today=None):
+    reg = Register(read_files(root, ref))
+    errors = check_register(reg)
+    if errors:
+        raise AuditError("the register is not valid (audit check):\n  " + "\n  ".join(errors))
+    issues, unreadable = fetch_issues(reg.recs)
+    return reg, issues, snapshot(reg, issues, unreadable, today or dt.date.today())
+
+
+def cell(text):
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def render(snap):
+    out = [f"Situação em {snap['today']}.", ""]
+    out += [f"- {a['text']}" for a in snap["alerts"]] or ["Nada atrasado nem esperando decisão."]
+    for repo, err in snap["unreadable"].items():
+        out.append(f"- não deu para ler as issues de {repo}: {cell(err)[:200]}")
+    if snap["rows"]:
+        out += ["", "| Recomendação | Situação | Início esperado | Limite | Issue |", "| :--- | :--- | :--- | :--- | :--- |"]
+        out += [f"| {r['id']}: {cell(r['title'])} | {LABELS[r['state']]} | {r['expected']} | {r['latest']} | {r['issue']} |"
+                for r in snap["rows"]]
+    return "\n".join(out)
+
+
+def publish(snap):
+    """Keep one issue in dss with the current picture; comment only when a new alert appears."""
+    full = f"{board.OWNER}/dss"
+    keys = sorted(f"{a['kind']}:{a['of']}" for a in snap["alerts"])
+    body = f"{render(snap)}\n\n<!-- audit-alerts: {' '.join(keys)} -->\n"
+    listed = json.loads(board.run_gh(["issue", "list", "-R", full, "--label", MONITOR_LABEL, "--state", "open",
+                                      "--limit", "10", "--json", "number,body"]))
+    if not listed:
+        board.run_gh(["label", "create", MONITOR_LABEL, "-R", full, "--force", "--color", "5319E7",
+                      "--description", "The audit's monitoring (RFC-0054)"])
+        return board.run_gh(["issue", "create", "-R", full, "--title", MONITOR_TITLE,
+                             "--label", MONITOR_LABEL, "--body", body]).strip()
+    issue = min(listed, key=lambda i: i["number"])
+    was = issue["body"].replace("\r\n", "\n")
+    if was.strip() == body.strip():
+        return "unchanged"
+    board.run_gh(["issue", "edit", str(issue["number"]), "-R", full, "--body", body])
+    seen = re.search(r"<!-- audit-alerts: (.*?) -->", was)
+    known = set(seen.group(1).split()) if seen else set()
+    fresh = [a["text"] for a in snap["alerts"] if f"{a['kind']}:{a['of']}" not in known]
+    if fresh:
+        board.run_gh(["issue", "comment", str(issue["number"]), "-R", full,
+                      "--body", "Novo no monitoramento:\n\n" + "\n".join(f"- {t}" for t in fresh)])
+    return "updated"
+
+
+# --- writing the register ---------------------------------------------------------------------
+
+
+def q(text):
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def rec_path(root, rid):
+    return Path(root) / DIR / "recommendations" / f"{rid}.toml"
+
+
+def save(root, path, text):
+    """Write, then keep it only if the whole register still holds."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    before = path.read_text("utf-8") if path.exists() else None
+    path.write_text(text, "utf-8")
+    errors = check_register(Register(read_files(root)))
+    if errors:
+        path.unlink() if before is None else path.write_text(before, "utf-8")
+        raise AuditError("not written:\n  " + "\n  ".join(errors))
+    print(path.relative_to(root))
+
+
+def append(root, rid, lines):
+    path = rec_path(root, rid)
+    save(root, path, path.read_text("utf-8").rstrip("\n") + "\n\n" + "\n".join(lines) + "\n")
+
+
+def cmd_new(args, root, today):
+    rid = f"{args.audit}-R{args.number}"
+    path = rec_path(root, rid)
+    if path.exists():
+        raise AuditError(f"{rid} is already in the register")
+    lines = [f"id = {q(rid)}", f"audit = {q(args.audit)}", f"title = {q(args.title)}",
+             f"action = {q(args.action)}", f"acceptance = {q(args.acceptance)}", f"repo = {q(args.repo)}",
+             f"area = {q(args.area)}", f"priority = {q(args.priority)}", f"recommended_by = {q(args.by)}",
+             f"expected_start = {args.expected}", f"latest_start = {args.latest}"]
+    if args.issue:
+        lines.append(f"issue = {args.issue}")
+    save(root, path, "\n".join(lines) + "\n")
+
+
+def cmd_propose(args, root, today):
+    rec = Register(read_files(root)).get(args.id)
+    if "proposal" in rec:
+        raise AuditError(f"{args.id}: a new deadline was already proposed on {rec['proposal']['on']}; only one is allowed")
+    if "withdrawn" in rec:
+        raise AuditError(f"{args.id}: withdrawn")
+    if today > rec["latest_start"]:
+        raise AuditError(f"{args.id}: its limit ({rec['latest_start']}) has passed; start it")
+    if args.expected < today:
+        raise AuditError("the new expected start is in the past")
+    if (args.expected, args.latest) == (rec["expected_start"], rec["latest_start"]):
+        raise AuditError("the proposal changes nothing")
+    issues, unreadable = fetch_issues({args.id: rec})
+    if unreadable:
+        raise AuditError(f"cannot tell whether it already started: {unreadable[rec['repo']]}")
+    if state_of(rec, issues[args.id], True, today, 10**6) in ("running", "done", "dropped"):
+        raise AuditError(f"{args.id}: it already started, so its start has no deadline to change")
+    append(root, args.id, ["[proposal]", f"expected_start = {args.expected}", f"latest_start = {args.latest}",
+                           f"reason = {q(args.reason)}", f"by = {q(args.by)}", f"on = {today}"])
+
+
+def cmd_decide(args, root, today):
+    rec = Register(read_files(root)).get(args.id)
+    if "proposal" not in rec:
+        raise AuditError(f"{args.id}: no proposal to decide")
+    if decision(rec):
+        raise AuditError(f"{args.id}: already {decision(rec)['verdict']}")
+    append(root, args.id, ["[proposal.decision]", f"verdict = {q(args.verdict)}", f"note = {q(args.note)}",
+                           f"by = {q(args.by)}", f"on = {today}"])
+
+
+def cmd_withdraw(args, root, today):
+    if "withdrawn" in Register(read_files(root)).get(args.id):
+        raise AuditError(f"{args.id}: already withdrawn")
+    append(root, args.id, ["[withdrawn]", f"reason = {q(args.reason)}", f"by = {q(args.by)}", f"on = {today}"])
+
+
+def cmd_plan(args, root, today):
+    if not MONTH.match(args.month):
+        raise AuditError("the month is written YYYY-MM")
+    path = Path(root) / DIR / "paint" / f"{args.month}.toml"
+    if path.exists():
+        raise AuditError(f"{path.relative_to(root)} exists; edit it")
+    reg = Register(read_files(root))
+    issues, unreadable = fetch_issues(reg.recs)
+    due = []
+    for rid, rec in sorted(reg.recs.items(), key=lambda kv: (dates(kv[1])[1], kv[0])):
+        state = state_of(rec, issues.get(rid), rec["repo"] not in unreadable, today, 10**6)
+        if state not in ("done", "running", "dropped", "withdrawn") and dates(rec)[0].strftime("%Y-%m") <= args.month:
+            due.append(rid)
+    lines = [f"month = {q(args.month)}", f"prepared_by = {q(args.by)}", f"prepared_on = {today}", "",
+             "# Recommendations that start this month, or should have started before it.",
+             "recommendations = [", *(f"  {q(r)}," for r in due), "]", "",
+             "# One table per audit the team will do this month:",
+             "# [[audits]]", '# object = "o que será auditado"', '# scope = "o que entra e o que fica de fora"',
+             f"# starts_on = {args.month}-05"]
+    save(root, path, "\n".join(lines) + "\n")
+
+
+# --- execution --------------------------------------------------------------------------------
+
+
+def runs_file(root):
+    return shared_root(root) / ".agents" / "worktrees" / "audit-runs.jsonl"
+
+
+def read_runs(root):
+    path = runs_file(root)
+    if not path.exists():
+        return []
+    latest = {}
+    for line in path.read_text("utf-8").splitlines():
+        run = json.loads(line)
+        latest[run["id"]] = run
+    return list(latest.values())
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    # A finished child nobody waited for still answers to kill.
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] != "Z"
+    except OSError:
+        return True
+
+
+def ended_without_pr(run):
+    if alive(run["pid"]):
+        return False
+    prs = json.loads(board.run_gh(["pr", "list", "-R", run["repo"], "--head", run["branch"], "--state", "all",
+                                   "--json", "number"]))
+    return not prs
+
+
+def installed(harness):
+    return shutil.which(harness) is not None
+
+
+def pick_harness(want, runs=()):
+    """`auto` spreads work over the harnesses that finish a PR alone; opencode is asked for by name."""
+    if want != "auto":
+        if not installed(want):
+            raise AuditError(f"{want} is not installed here")
+        return want
+    options = [h for h in ("claude", "agy") if installed(h)]
+    if not options:
+        raise AuditError("neither claude nor agy is installed here; name another harness")
+    busy = [r["harness"] for r in runs if alive(r["pid"])]
+    return min(options, key=busy.count)
+
+
+def harness_command(harness, prompt):
+    if harness == "claude":
+        return ["claude", "-p", prompt, "--permission-mode", "acceptEdits",
+                "--allowedTools", "Bash(scripts/agent/audit:*)", "Bash(scripts/agent/board:*)"]
+    if harness == "agy":
+        return ["agy", "-p", prompt]
+    return ["opencode", "run", prompt]
+
+
+def issue_body(rid, rec):
+    expected, latest = dates(rec)
+    return (f"## Goal\n\n{rec['action']}\n\n## Acceptance Criteria\n\n{rec['acceptance']}\n\n"
+            f"## Audit\n\nRecomendação {rid}. Início esperado: {expected}. Limite de início: {latest}. "
+            f"Registro: `{DIR}/recommendations/{rid}.toml` em `dss` (RFC-0054).\n\n{marker(rid)}\n")
+
+
+def open_issue(rid, rec):
+    full = repo_full(rec)
+    board.run_gh(["label", "create", LABEL, "-R", full, "--force", "--color", "5319E7",
+                  "--description", "An audit recommendation (RFC-0054)"])
+    title = f"{rec['title']} ({rid})"
+    try:
+        meta = board.load_project_meta()
+    except board.ScopeError:
+        url = board.run_gh(["issue", "create", "-R", full, "--title", title, "--body", issue_body(rid, rec),
+                            "--label", f"{LABEL},{rec['priority']},area:{rec['area']}"]).strip()
+        return {"number": int(url.rsplit("/", 1)[1]), "url": url}
+    # Not Ready: a Ready card invites any cycle to take it, and this one is about to be claimed.
+    item = board.do_new(meta, rec["repo"], title, body=issue_body(rid, rec), priority=rec["priority"],
+                        area=rec["area"], status="Backlog", extra_labels=(LABEL,))
+    return {"number": item["number"], "url": item["url"]}
+
+
+def claim(rec, number):
+    try:
+        board.do_claim(board.load_project_meta(), repo_full(rec), number, hint_kind="issue")
+    except board.ScopeError:
+        board.run_gh(["issue", "edit", str(number), "-R", repo_full(rec), "--add-assignee", "@me"])
+
+
+def checkout_of(root, repo):
+    """The shared checkout of `repo` on this machine: this one, or dss-client beside it."""
+    if repo == "dss":
+        return shared_root(root)
+    path = Path(os.environ.get("DSS_CLIENT_DIR") or shared_root(root).parent / repo)
+    if not (path / ".git").exists():
+        raise AuditError(f"no {repo} checkout at {path}; set DSS_CLIENT_DIR")
+    return path
+
+
+def make_worktree(root, repo, branch):
+    checkout = checkout_of(root, repo)
+    path = checkout / ".agents" / "worktrees" / branch.replace("/", "-")
+    if path.exists():
+        return path
+    if repo != "dss":
+        git(checkout, "fetch", "-q", "origin", "main")
+        git(checkout, "worktree", "add", "-q", "--no-track", "-b", branch, str(path), "origin/main")
+    else:
+        proc = subprocess.run([str(HERE / "wt"), branch], cwd=root, capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise AuditError(f"scripts/agent/wt {branch}: {proc.stderr.strip()}")
+    return path
+
+
+def builder_prompt(rid, rec, issue):
+    return (f"Do issue {issue['url']}, which is audit recommendation {rid}. You are in its own worktree and "
+            "branch, already claimed: do not claim or pick another. Read AGENTS.md and "
+            ".agents/guides/parallel-agents.md and follow them to the end: gate green, PR that closes the issue, "
+            "review rounds, land. What those files leave to the owner stays with the owner: say so in the PR and "
+            f"stop there.\n\nGoal: {rec['action']}\n\nAcceptance criteria: {rec['acceptance']}\n")
+
+
+def launch(root, rid, rec, issue, harness, branch, tree):
+    log = tree.parent / f"{tree.name}.audit.log"
+    prompt = builder_prompt(rid, rec, issue)
+    if harness == "opencode":
+        task = tree.parent / f"{tree.name}.task.md"
+        task.write_text(f"{rec['title']} ({issue['url']})\n\nGoal: {rec['action']}\n\n"
+                        f"Acceptance criteria: {rec['acceptance']}\n", "utf-8")
+        cmd = [str(HERE / "deepseek"), str(tree), str(task)]
+    else:
+        cmd = harness_command(harness, prompt)
+    with open(log, "ab") as out:
+        proc = subprocess.Popen(cmd, cwd=tree, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                                start_new_session=True)
+    run = {"id": rid, "issue": issue["url"], "repo": repo_full(rec), "harness": harness, "branch": branch,
+           "worktree": str(tree), "log": str(log), "pid": proc.pid, "started": dt.date.today().isoformat()}
+    with open(runs_file(root), "a", encoding="utf-8") as f:
+        f.write(json.dumps(run) + "\n")
+    return run
+
+
+def start(root, rid, rec, issue, want, dry_run=False, again=False):
+    runs = read_runs(root)
+    if again and any(r["id"] == rid and alive(r["pid"]) for r in runs):
+        raise AuditError(f"{rid}: its builder is still running")
+    harness = pick_harness(want, runs)
+    checkout_of(root, rec["repo"])
+    if harness == "opencode" and rec["repo"] != "dss":
+        raise AuditError(f"{rid}: the owner approved the DeepSeek worker for dss only")
+    branch = f"feat/audit-{rid.lower()}"
+    if dry_run:
+        print(f"{rid}: would start with {harness} on {branch}, limit {dates(rec)[1]}")
+        return
+    issue = issue or open_issue(rid, rec)
+    tree = make_worktree(root, rec["repo"], branch)
+    if not again:
+        claim(rec, issue["number"])
+    try:
+        run = launch(root, rid, rec, issue, harness, branch, tree)
+    except OSError as e:
+        if not again:
+            board.run_gh(["issue", "edit", str(issue["number"]), "-R", repo_full(rec), "--remove-assignee", "@me"])
+        raise AuditError(f"{rid}: {harness} did not start: {e}") from e
+    board.run_gh(["issue", "comment", str(issue["number"]), "-R", repo_full(rec), "--body",
+                  f"Iniciada pela equipe de execução com `{harness}` em `{branch}` (RFC-0054)."])
+    print(f"{rid}: started with {harness} on {branch} (pid {run['pid']}, log {run['log']})")
+
+
+class Lock:
+    """One dispatcher per machine, so two rounds never start the same recommendation."""
+
+    def __init__(self, root, name):
+        self.path = shared_root(root) / ".agents" / "worktrees" / f"audit-{name}.lock"
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.file = open(self.path, "w")
+        try:
+            fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as e:
+            self.file.close()
+            raise AuditError(f"another round holds {self.path}") from e
+
+    def __exit__(self, *_):
+        self.file.close()
+
+
+def fresh_ref(root):
+    """The register that counts is the one on main, whatever this checkout has."""
+    git(root, "fetch", "-q", "origin", "main")
+    return "origin/main"
+
+
+def to_start(reg, snap, limit=None):
+    rows = [r for r in snap["rows"] if r["state"] in NEEDS_START]
+    room = reg.setting("max_parallel", 3) - sum(r["state"] == "running" for r in snap["rows"])
+    return rows[: max(0, room if limit is None else min(room, limit))]
+
+
+def cmd_dispatch(args, root, today):
+    with Lock(root, "dispatch"):
+        reg, issues, snap = take_snapshot(root, fresh_ref(root), today)
+        rows, failed = to_start(reg, snap, args.max), []
+        if not rows:
+            print("Nothing to start now.")
+        for row in rows:
+            try:
+                start(root, row["id"], reg.recs[row["id"]], issues.get(row["id"]), args.harness, args.dry_run)
+            except RuntimeError as e:
+                failed.append(f"{row['id']}: {e}")
+        if failed:
+            raise AuditError("\n".join(failed))
+
+
+def cmd_start(args, root, today):
+    with Lock(root, "dispatch"):
+        reg, issues, snap = take_snapshot(root, fresh_ref(root), today)
+        rec = reg.get(args.id)
+        state = next(r["state"] for r in snap["rows"] if r["id"] == args.id)
+        if state in ("done", "withdrawn", "dropped", "unknown"):
+            raise AuditError(f"{args.id}: {state}")
+        if state in ("running", "stalled") and not args.again:
+            raise AuditError(f"{args.id}: already started; --again hands the same branch to a new builder")
+        start(root, args.id, rec, issues.get(args.id), args.harness, args.dry_run,
+              again=args.again and state in ("running", "stalled"))
+
+
+def cmd_runs(args, root, today):
+    runs = [{**r, "alive": alive(r["pid"])} for r in read_runs(root)]
+    if args.json:
+        print(json.dumps(runs, indent=2))
+    for r in runs if not args.json else []:
+        print(f"{r['id']}  {'running' if r['alive'] else 'ended'}  {r['harness']}  {r['branch']}  {r['log']}")
+
+
+def role_prompt(role, alerts):
+    return (f"Load the `audit` skill (.agents/skills/audit/SKILL.md) and do one round as the {role}, "
+            "in the harness you are running in. The monitoring found:\n"
+            + "\n".join(f"- {t}" for t in alerts) + "\nDo what the skill says for these and stop.")
+
+
+def asked_lately(root, role, work, hours):
+    """The same work asked of a team less than `hours` ago: it is on it, or it could not do it."""
+    path = shared_root(root) / ".agents" / "worktrees" / f"audit-{role}.json"
+    now = time.time()
+    if path.exists():
+        last = json.loads(path.read_text("utf-8"))
+        if last["work"] == work and now - last["at"] < hours * 3600:
+            return True
+    path.write_text(json.dumps({"work": work, "at": now}), "utf-8")
+    return False
+
+
+def tick(root, today, dry_run=False):
+    with Lock(root, "tick"):
+        reg, issues, snap = take_snapshot(root, fresh_ref(root), today)
+        audit_work = [a["text"] for a in snap["alerts"] if a["kind"] in FOR_AUDITOR]
+        startable = {r["id"] for r in to_start(reg, snap)}
+        exec_work = [a["text"] for a in snap["alerts"]
+                     if a["kind"] == "stalled" or (a["kind"] in NEEDS_START and a["of"] in startable)]
+        still_open = {r["id"] for r in snap["rows"] if r["state"] in ("running", "stalled")}
+        exec_work += [f"{r['id']}: o executor terminou sem abrir PR (log {r['log']})"
+                      for r in read_runs(root) if r["id"] in still_open and ended_without_pr(r)]
+        # The two teams run in different harnesses when there are two, so neither marks its own work.
+        have = [h for h in HARNESSES if installed(h)]
+        if (audit_work or exec_work) and not have:
+            raise AuditError("no harness is installed here (claude, agy or opencode)")
+        # The audit goes first: a decided deadline changes what there is to start.
+        for role, work, harness in ((AUDITOR, audit_work, have[:1]), (DISPATCHER, exec_work, have[1:2] or have[:1])):
+            if not work:
+                print(f"{role}: nothing to do")
+                continue
+            print(f"{role}: {harness[0]}, {len(work)} item(s)")
+            if dry_run:
+                print("\n".join(f"  - {t}" for t in work))
+                continue
+            if asked_lately(root, role, work, reg.setting("retry_hours", 12)):
+                print(f"{role}: already asked, waiting")
+                continue
+            log = shared_root(root) / ".agents" / "worktrees" / f"audit-{role}.log"
+            with open(log, "ab") as out:
+                try:
+                    code = subprocess.run(harness_command(harness[0], role_prompt(role, work)), cwd=root,
+                                          stdin=subprocess.DEVNULL, stdout=out, stderr=out, timeout=3600).returncode
+                except subprocess.TimeoutExpired:
+                    code = 124
+            if code:
+                print(f"{role}: exit {code}, see {log}", file=sys.stderr)
+
+
+def cmd_tick(args, root, today):
+    if not args.every:
+        return tick(root, today, args.dry_run)
+    while True:
+        try:
+            tick(root, dt.date.today(), args.dry_run)
+        except (RuntimeError, OSError) as e:
+            print(f"audit: {e}", file=sys.stderr)
+        sys.stdout.flush()
+        time.sleep(args.every * 60)
+
+
+# --- commands ---------------------------------------------------------------------------------
+
+
+def cmd_check(args, root, today):
+    new = Register(read_files(root))
+    errors = check_register(new)
+    note, base = "", args.base
+    if base is None:
+        try:
+            base = git(root, "merge-base", "HEAD", "origin/main").strip()
+        except AuditError:
+            note = " (no origin/main here: history not compared)"
+    if base:
+        errors += check_history(Register(read_files(root, base)), new)
+    if errors:
+        raise AuditError("the register breaks its rules (RFC-0054):\n  " + "\n  ".join(errors))
+    print(f"audit register: {len(new.recs)} recommendation(s), {len(new.plans)} plan(s), ok{note}")
+
+
+def cmd_monitor(args, root, today):
+    _, _, snap = take_snapshot(root, args.ref, today)
+    if args.json:
+        print(json.dumps(snap, indent=2, default=str, ensure_ascii=False))
+    elif args.brief:
+        print("\n".join(f"- {a['text']}" for a in snap["alerts"]))
+    else:
+        print(render(snap))
+    if args.publish:
+        print(f"monitor issue: {publish(snap)}", file=sys.stderr)
+    return 3 if snap["alerts"] or snap["unreadable"] else 0
+
+
+def day(text):
+    try:
+        return dt.date.fromisoformat(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a date (YYYY-MM-DD)") from e
+
+
+def who(text):
+    if role_of(text) is None:
+        raise argparse.ArgumentTypeError(f"{text!r} is not <harness>/{AUDITOR}, <harness>/{DISPATCHER} or owner")
+    return text
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="audit", description="The audit's control system (RFC-0054)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def add(name, func, text):
+        s = sub.add_parser(name, help=text)
+        s.set_defaults(func=func)
+        return s
+
+    s = add("check", cmd_check, "Validate the register and its history")
+    s.add_argument("--base", help="compare with this revision (default: where the branch left origin/main)")
+    s = add("monitor", cmd_monitor, "What is due, late, stalled or waiting on the audit")
+    s.add_argument("--ref", help="read the register from this revision instead of the checkout")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--brief", action="store_true", help="alerts only")
+    s.add_argument("--publish", action="store_true", help="update the monitoring issue")
+    s = add("new", cmd_new, "Register a recommendation")
+    for flag in ("--audit", "--title", "--action", "--acceptance"):
+        s.add_argument(flag, required=True)
+    s.add_argument("--number", type=int, required=True)
+    s.add_argument("--repo", choices=board.REPOS, default="dss")
+    s.add_argument("--area", choices=board.AREAS, required=True)
+    s.add_argument("--priority", choices=("P0", "P1", "P2", "P3"), required=True)
+    s.add_argument("--expected", type=day, required=True)
+    s.add_argument("--latest", type=day, required=True)
+    s.add_argument("--issue", type=int, help="an issue that already exists for it")
+    s.add_argument("--by", type=who, required=True)
+    s = add("propose", cmd_propose, "Propose a new deadline, once")
+    s.add_argument("id")
+    s.add_argument("--expected", type=day, required=True)
+    s.add_argument("--latest", type=day, required=True)
+    s.add_argument("--reason", required=True)
+    s.add_argument("--by", type=who, required=True)
+    s = add("decide", cmd_decide, "Approve or reject the proposed deadline")
+    s.add_argument("id")
+    s.add_argument("verdict", choices=("approved", "rejected"))
+    s.add_argument("--note", required=True)
+    s.add_argument("--by", type=who, required=True)
+    s = add("withdraw", cmd_withdraw, "Withdraw a recommendation that no longer applies")
+    s.add_argument("id")
+    s.add_argument("--reason", required=True)
+    s.add_argument("--by", type=who, required=True)
+    s = add("plan", cmd_plan, "Write the month's plan (PAINT) from the register")
+    s.add_argument("month")
+    s.add_argument("--by", type=who, required=True)
+    s = add("dispatch", cmd_dispatch, "Start every recommendation that is due")
+    s.add_argument("--max", type=int)
+    s.add_argument("--harness", choices=(*HARNESSES, "auto"), default="auto")
+    s.add_argument("--dry-run", action="store_true")
+    s = add("start", cmd_start, "Start one recommendation")
+    s.add_argument("id")
+    s.add_argument("--harness", choices=(*HARNESSES, "auto"), default="auto")
+    s.add_argument("--again", action="store_true", help="a new builder on the same branch")
+    s.add_argument("--dry-run", action="store_true")
+    s = add("runs", cmd_runs, "The builders this machine started")
+    s.add_argument("--json", action="store_true")
+    s = add("tick", cmd_tick, "One round of both teams, spending no agent when nothing is due")
+    s.add_argument("--every", type=int, metavar="MINUTES", help="keep going")
+    s.add_argument("--dry-run", action="store_true")
+    return p
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    try:
+        return args.func(args, repo_root(), dt.date.today()) or 0
+    except (RuntimeError, OSError) as e:
+        print(f"audit: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

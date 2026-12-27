@@ -105,6 +105,33 @@ impl NarrowPassage {
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Barrier;
 
+/// The leaf of a door (RFC-0040 §1). Shut, it stands in its doorway and is a [`Barrier`]; open, it
+/// leans aside, and one passes. Instance-only.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Door {
+    /// The tile it shuts.
+    pub at: Point3D,
+    /// Its graphic when shut; the next one shows it open.
+    pub graphic: u16,
+    /// How far from `at` it stands when open, in tiles to the east and to the south.
+    pub aside: (i8, i8),
+}
+
+impl Door {
+    /// Where the leaf stands, and the graphic it shows.
+    #[must_use]
+    pub const fn stands(self, open: bool) -> (Point3D, u16) {
+        if !open {
+            return (self.at, self.graphic);
+        }
+        let (east, south) = self.aside;
+        let mut at = self.at;
+        at.x = at.x.saturating_add_signed(east as i16);
+        at.y = at.y.saturating_add_signed(south as i16);
+        (at, self.graphic.saturating_add(1))
+    }
+}
+
 /// Marker tag identifying a Mobile entity.
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct MobileTag;
@@ -1712,6 +1739,8 @@ pub enum PortalKind {
     Red,
     /// A way down to the next floor.
     Descent,
+    /// The lower end of a way down (RFC-0045 §4): back up to the floor it came from.
+    Ascent,
     /// The way into a rift, an instance opened on demand.
     Rift,
     /// The way out of a rift whose guardian fell (RFC-0043 §6). It has two ends: the one in the

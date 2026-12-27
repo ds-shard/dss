@@ -67,6 +67,35 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
+                GameCommand::MindAct {
+                    mobile: Serial::new(1),
+                    based_on_tick: 10,
+                    action: MindAction::Address {
+                        to: Serial::new(2),
+                        line: Some("Well met, traveller.".to_string()),
+                    },
+                    cause: CausalRecord {
+                        provider: "rules".to_string(),
+                        release: "v1".to_string(),
+                        question: "What do you do?".to_string(),
+                        digest_hash: 7,
+                        distribution: vec![("Greet them.".to_string(), 10_000)],
+                        summary: "Greet them.".to_string(),
+                        diegetic_signifier: "Ilda greets a traveller".to_string(),
+                    },
+                },
+                Ok(()),
+            ),
+            kind: 152,
+            payload: concat!(
+                r#"{"mobile":"0x00000001","based_on_tick":10,"action":{"type":"Address","to":"0x00000002","line":"Well met, traveller."},"#,
+                r#""cause":{"provider":"rules","release":"v1","question":"What do you do?","digest_hash":7,"#,
+                r#""distribution":[{"label":"Greet them.","bps":10000}],"summary":"Greet them.","#,
+                r#""diegetic_signifier":"Ilda greets a traveller"},"result":"ok"}"#
+            ),
+        },
+        Case {
+            record: record(
                 GameCommand::RecordChronicle {
                     chronicler: Serial::new(3),
                     facet: Facet::Felucca,

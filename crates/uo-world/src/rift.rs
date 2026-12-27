@@ -128,6 +128,11 @@ impl ShardState {
             && of.is_none_or(|item| self.monument_on(me.facet) == Some(item))
     }
 
+    /// Whether `item` is the monument.
+    pub(crate) fn is_the_monument(&self, item: Serial) -> bool {
+        uo_ecsr::floor_facet(1).is_some_and(|floor| self.monument_on(floor) == Some(item))
+    }
+
     /// The monument, if it stands on `floor`.
     fn monument_on(&self, floor: Facet) -> Option<Serial> {
         self.world

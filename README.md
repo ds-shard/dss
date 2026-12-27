@@ -10,6 +10,7 @@ flowchart LR
     Net -->|"NetEvent channel"| World["uo-world (Deterministic Tick)"]
     World -->|"NetCommand channel"| Net
     World <-->|"Flecs v4 E-E Relations & Queries"| ECSR["uo-ecsr (flecs_ecs)"]
+    World <-->|"questions, answers"| Mind["uo-mind (tokio)"]
     Net --> Proto["uo-protocol"]
     Net --> Crypto["uo-crypto"]
     Proto --> Types["uo-types"]
@@ -22,6 +23,7 @@ flowchart LR
 - **`uo-protocol`** — Safe zero-`unsafe` big-endian/mixed-endian codec for UO login and game packets (verified against `dss-client` & ModernUO).
 - **`uo-net`** — Decoupled `tokio` TCP stack (`TCP_NODELAY`), strict `NetState` handshake state machine (`0xEF` vs 4-byte seed, login/game relay, CUO reconnect handling, bounded queues).
 - **`uo-ecsr`** — Flecs v4 world using Entity-Entity relationships (`ContainedIn`, `EquippedOn`, `InFacet`, `ControlledBy`, `HostileTo`, `AlliedWith`, `MemberOf`, `IsA` prefabs).
+- **`uo-mind`** — Broker that asks decision models what NPCs who think do, off the tick and under hard budgets.
 - **`uo-world`** — Deterministic game loop bridging network events to ECSR world mutations and broadcasts.
 - **`uo-server`** — Thin binary entrypoint.
 - **`uo-smoke`** — Headless TCP client that executes a real end-to-end handshake, Huffman-compressed game login, ping, and movement sequence verification.
@@ -89,6 +91,17 @@ With `live_map = false` in the config the shard sends no land, and the first flo
 "$server" --export-maps maps --data-dir "$UO"   # with the shard's --rafdonia, if any; 200 MB
 launchers/game/play.sh --files-override ~/rafdonia/maps/files_override.txt   # in dss-client's checkout
 ```
+
+### See the land on a map
+
+The shard draws its own atlas: the city from above and with the roofs off, the island and the Labyrinth's floors, and a page with every shop, public building, square and chamber on it, to search and zoom. Beside it, `plantas.json` has the rooms, walls and openings of every building. It needs no client data:
+
+```bash
+"$server" --export-atlas atlas       # with the shard's --rafdonia and --map-edits, if any
+xdg-open atlas/index.html
+```
+
+With `atlas = "atlas"` in the config a running shard keeps that folder itself: it draws it as it opens, and the first floor again each cycle.
 
 ### Edit the map by hand
 

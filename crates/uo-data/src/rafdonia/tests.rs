@@ -5,6 +5,7 @@ use std::sync::Arc;
 use uo_types::{Facet, Point3D};
 
 use super::*;
+use crate::atlas::BuildingPiece;
 use crate::client::ClientData;
 use crate::physics::StepOutcome;
 use crate::testdata::{StaticDef, TileDataLayout, tiledata_image};
@@ -66,8 +67,8 @@ fn golden_checksum_pins_cross_platform_output() -> Result<(), DataError> {
     Ok(())
 }
 
-const GOLDEN: u64 = 0xDEAE_950C_2424_B5B8;
-const GOLDEN_LAYOUT: u64 = 0x6346_CC73_8F78_9905;
+const GOLDEN: u64 = 0xE9DF_59E7_071D_8C76;
+const GOLDEN_LAYOUT: u64 = 0xD06B_DA6B_13A2_5045;
 
 /// Blocks covering the inclusive facet rectangle `(west, north, east, south)`.
 fn blocks_under((west, north, east, south): (u16, u16, u16, u16)) -> Vec<BlockPos> {
@@ -161,7 +162,7 @@ fn other_seeds_build_too() -> Result<(), DataError> {
             .iter()
             .filter(|b| b.from.is_some())
             .count();
-        assert_eq!(joined, terrain.core.bridge_pairs().len(), "seed {seed:#x}");
+        assert_eq!(joined, terrain.core.chart().bridges.len(), "seed {seed:#x}");
         assert_gates_cross_their_sides(&terrain);
         // `new` rejects a seed whose plaza is not all district land; check it holds.
         let (w, n, e, s) = terrain.plaza_bounds();
@@ -294,9 +295,13 @@ fn rings_run_from_the_walls_out_to_sea() -> Result<(), DataError> {
         while (0..i32::from(ISLAND_SIDE)).contains(&x) && (0..i32::from(ISLAND_SIDE)).contains(&y) {
             let (fx, fy) = (ox + x as u16, oy + y as u16);
             let zone = terrain.zone(fx, fy);
-            if zone == Zone::Bridge {
+            if matches!(zone, Zone::Bridge | Zone::River) {
+                // A gate's apron, or a river on its way to the sea: before the grey, it is part
+                // of the wild ring.
+                let wild = zone == Zone::River && terrain.miasma(fx, fy) < MIASMA_GREY_THRESHOLD;
+                seen[1] += usize::from(wild);
                 (x, y) = (x + dx, y + dy);
-                continue; // a gate's apron
+                continue;
             }
             let rank = ring(zone);
             assert!(
@@ -430,6 +435,49 @@ fn districts_are_islands_that_only_bridges_join() -> Result<(), DataError> {
     Ok(())
 }
 
+/// The roads join the four gates to one another over the hills and the rivers, none of them too
+/// steep and every river with a ford where they meet it.
+#[test]
+fn one_goes_round_the_city_by_road_from_gate_to_gate() -> Result<(), DataError> {
+    let terrain = rafdonia(SEED)?;
+    let data = client_data(terrain.clone())?;
+    let (ox, oy) = terrain.origin();
+    let place = |(x, y): (u16, u16)| -> Result<Point3D, DataError> {
+        let z = data.top_z(Facet::Felucca, ox + x, oy + y)?;
+        Ok(Point3D::new(ox + x, oy + y, z.unwrap_or(0)))
+    };
+    // North gate, the ford of the Beberibe, the hills, west gate, the fords of the Capibaribe
+    // and the Tejipió, Bipron's road, the ford of the estuary, south gate.
+    let stages = [
+        (1279, 596),
+        (1240, 468),
+        (1000, 416),
+        (680, 520),
+        (500, 740),
+        (440, 1000),
+        (440, 1238),
+        (466, 1400),
+        (440, 1640),
+        (640, 1956),
+        (800, 2009),
+        (980, 2060),
+        (1210, 2060),
+        (1300, 1930),
+        (1300, 1806),
+    ];
+    for leg in stages.windows(2) {
+        let (from, to) = (place(leg[0])?, place(leg[1])?);
+        let path = data.find_path(Facet::Felucca, from, to, LEG_NODES)?;
+        let path = path.map(|path| path.len());
+        let far = usize::from(from.chebyshev_distance(to));
+        assert!(
+            path.is_some_and(|steps| steps < far * 3 / 2 + 20),
+            "{leg:?}: {path:?} steps for {far}"
+        );
+    }
+    Ok(())
+}
+
 /// Client data whose tiledata gives the palette the flags of the real client.
 fn client_data(terrain: RafdoniaTerrain) -> Result<ClientData, DataError> {
     let land_flags = |id: u16| {
@@ -449,8 +497,24 @@ fn client_data(terrain: RafdoniaTerrain) -> Result<ClientData, DataError> {
     statics
         .extend(palette::BOULDERS.map(|id| StaticDef::simple(id, TileFlags::IMPASSABLE.bits(), 3)));
     statics.extend(palette::HERBS.map(|id| StaticDef::simple(id, 0, 1)));
+    statics
+        .extend(palette::PALMS.map(|id| StaticDef::simple(id, TileFlags::IMPASSABLE.bits(), 20)));
     statics.extend(palette::RUINS.map(|id| StaticDef::simple(id, solid, 3)));
-    let tiledata = tiledata_image(TileDataLayout::Modern, land_flags, &statics, 0x1900);
+    // In the city, as if everything but a floor and a flower bed stopped people.
+    let known: Vec<u16> = statics.iter().map(|def| def.id).collect();
+    for (id, stops) in terrain.city.static_ids(&terrain.land()) {
+        if !known.contains(&id) {
+            let (flags, height) = match (stops, city_piece(id)) {
+                (_, Some(BuildingPiece::Roof { .. } | BuildingPiece::Floor(_))) => {
+                    (TileFlags::SURFACE.bits(), 0)
+                }
+                (true, _) => (solid, 20),
+                (false, _) => (0, 1),
+            };
+            statics.push(StaticDef::simple(id, flags, height));
+        }
+    }
+    let tiledata = tiledata_image(TileDataLayout::Modern, land_flags, &statics, 0x3000);
     let mut data = ClientData::from_memory(&tiledata, Vec::new())?;
     data.mount(Facet::Felucca, Arc::new(terrain))?;
     Ok(data)

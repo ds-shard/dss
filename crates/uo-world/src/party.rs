@@ -72,8 +72,14 @@ pub(crate) struct Parties {
 }
 
 impl Parties {
+    /// Whether `mobile` leads its party.
+    pub(crate) fn leads(&self, mobile: Serial) -> bool {
+        self.of(mobile)
+            .is_some_and(|id| self.parties[&id].members.first() == Some(&mobile))
+    }
+
     /// The party `mobile` is in.
-    fn of(&self, mobile: Serial) -> Option<u32> {
+    pub(crate) fn of(&self, mobile: Serial) -> Option<u32> {
         self.parties
             .iter()
             .find(|(_, party)| party.members.contains(&mobile))

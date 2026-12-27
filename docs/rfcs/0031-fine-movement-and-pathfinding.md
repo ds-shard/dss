@@ -132,7 +132,7 @@ A `u64` key per square cell: facet bits, then the tile coordinates with x and y 
 4. An odd `s` on an odd facing truncates the minor axis (`s = 1` moves straight along an axis). Reject odd `s` on the wire?
 5. Do creatures take fine steps (uohd NPC step 6) or stay tile to tile, which costs no extra packets?
 6. Is `0xFE` safe to repurpose against the clients this shard supports?
-7. Licensing: the ModernUO fork is GPL-3.0 and the licence of UltimateProtocol has not been checked. Implement from the specification, not by copying code, until that is settled.
+7. Licensing: **settled (2026-12-26).** `UltimateProtocol` published a `BSD-2-Clause` `LICENSE` (`a78295ba` / `e4d055c0`), so its contracts and shared code may be referenced with attribution. `ultimate-dream/ModernUO` remains `GPL-3.0` and must never be copied into `dss` (`MIT OR Apache-2.0`).
 
 ## References
 

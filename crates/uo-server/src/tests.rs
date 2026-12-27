@@ -555,6 +555,33 @@ fn the_testers_box_lies_unless_turned_off() -> Result<(), String> {
 }
 
 #[test]
+fn the_townsfolk_have_routines_but_for_a_test_shard() -> Result<(), String> {
+    let config = |text: &str| -> Result<bool, String> {
+        Ok(resolve(args(&[])?, FileConfig::parse(text, Path::new("."))?).routines)
+    };
+    assert!(config("")?, "on by default");
+    assert!(!config("routines = false\n")?);
+    assert!(!config("[test]\n")?, "testers find each at its post");
+    assert!(config("routines = true\n[test]\n")?);
+    Ok(())
+}
+
+#[test]
+fn minds_are_capped_and_a_test_shard_has_none_unless_it_says_who() -> Result<(), String> {
+    let minds = |text: &str| -> Result<MindsConfig, String> {
+        Ok(resolve(args(&[])?, FileConfig::parse(text, Path::new("."))?).minds)
+    };
+    assert_eq!(minds("")?, MindsConfig::default());
+    assert_eq!(minds("[test]\n")?.who, Some(Vec::new()));
+    let said = minds("[minds]\nwho = [\"banker\"]\ncalls_each = 20\n[test]\n")?;
+    assert_eq!(said.who, Some(vec!["banker".to_string()]));
+    assert_eq!((said.calls_each, said.calls_in_all), (20, 580));
+    assert_eq!(minds("[minds]\nmodel = \"none\"\n")?.model, None);
+    assert!(minds("[minds]\nmodel = \"gpt\"\n").is_err());
+    Ok(())
+}
+
+#[test]
 fn flags_override_file() -> Result<(), String> {
     let file = FileConfig::parse(
         "port = 2600\ndata_dir = \"/uo\"\nname = \"File\"\n",

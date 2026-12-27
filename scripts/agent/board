@@ -997,6 +997,7 @@ def do_new(
     rfc=None,
     cycle=None,
     status="Triage",
+    extra_labels=(),
 ):
     if repo not in REPOS:
         raise ValueError(f"Unknown repo '{repo}'. Expected one of: {', '.join(REPOS)}")
@@ -1019,6 +1020,7 @@ def do_new(
         labels.append(f"area:{area}")
     if target_status == "Ready":
         labels.append("agent-ready")
+    labels.extend(extra_labels)
     if kind_field and kind_field not in KINDS:
         raise ValueError(f"Unknown kind '{kind_field}'. Expected one of: {', '.join(KINDS)}")
     cycle_title = ""

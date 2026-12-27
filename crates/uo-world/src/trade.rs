@@ -459,7 +459,7 @@ impl ShardState {
 
     /// The trade `item` is offered in, itself or inside a container that is (ModernUO
     /// `Item.InSecureTrade`).
-    fn in_trade(&self, item: Serial) -> Option<u32> {
+    pub(crate) fn in_trade(&self, item: Serial) -> Option<u32> {
         let container_of = |&item: &Serial| {
             let held = self.world.contained_item(item);
             held.ok().map(|held| held.container)

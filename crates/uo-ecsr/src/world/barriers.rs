@@ -59,34 +59,23 @@ impl EcsrWorld {
     /// Where the piece of a barrier on the tile `(x, y)` of `facet` lies, if one does.
     #[must_use]
     pub fn barrier_at(&self, facet: Facet, x: u16, y: u16) -> Option<Point3D> {
-        let here = self.grid.entities_in_range(facet, Point3D::new(x, y, 0), 0);
-        let piece = here.into_iter().find(|&item| self.is_barrier(item))?;
+        let piece = self.grid.bar_at(facet, x, y)?;
         self.entity_tile(piece).ok().map(|(_, at)| at)
     }
 
     /// The tiles of `facet` with a barrier on them.
     #[must_use]
     pub fn barriers(&self, facet: Facet) -> BTreeSet<(u16, u16)> {
-        let mut tiles = BTreeSet::new();
-        self.queries.barriers.each_entity(|piece, (_, at)| {
-            if self.facet_of_entity(piece.id()) == Some(facet) {
-                tiles.insert((at.0.x, at.0.y));
-            }
-        });
-        tiles
+        self.grid.bars(facet)
     }
 
     /// Whether a barrier stands between `from` and `to`, neither of them included.
     #[must_use]
     pub fn barred_between(&self, facet: Facet, from: Point3D, to: Point3D) -> bool {
-        // Asked of every sight line, and most lands have none.
-        if !self.queries.barriers.is_true() {
-            return false;
-        }
         let ends = [(from.x, from.y), (to.x, to.y)];
         let line = from.line_to(to).into_iter();
         let mut between = line.filter(|tile| !ends.contains(tile));
-        between.any(|(x, y)| self.barrier_at(facet, x, y).is_some())
+        between.any(|(x, y)| self.grid.bar_at(facet, x, y).is_some())
     }
 }
 

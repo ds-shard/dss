@@ -21,7 +21,9 @@ use uo_types::packet_table::SKILLS_EXT_MAX_CHUNK_BYTES;
 use uo_types::{Capabilities, SKILL_CAP, Serial};
 
 use crate::hiding::USABLE;
-use crate::skills_catalog::{SkillAttr, SkillCatalog, SkillDifficulty, SkillKind, SkillLayer};
+use crate::skills_catalog::{
+    SkillAttr, SkillCatalog, SkillDef, SkillDifficulty, SkillKind, SkillLayer, TRUNK_DEFAULT_BPS,
+};
 use crate::state::ShardState;
 
 /// Cached wire chunks and deterministic hash of the embedded catalog.
@@ -120,14 +122,7 @@ fn build_wire_catalog(catalog: &SkillCatalog) -> Result<CachedWireCatalog, Strin
                 base_attr: wire_attr(s.base_attr),
                 difficulty: wire_difficulty(s.difficulty),
                 kind: wire_kind(s.kind),
-                defaults: s
-                    .defaults
-                    .iter()
-                    .map(|d| WireSkillDefault {
-                        skill_id: d.skill_id,
-                        factor_bps: d.factor_bps,
-                    })
-                    .collect(),
+                defaults: wire_defaults(s),
                 slug: s.slug.clone(),
                 name: s.name.clone(),
                 role: s.role.clone(),
@@ -203,6 +198,29 @@ fn build_wire_catalog(catalog: &SkillCatalog) -> Result<CachedWireCatalog, Strin
         catalog_hash,
         chunks,
     })
+}
+
+/// The defaults of `skill` as the client gets them: the catalog's own, and, for a specialty
+/// whose own do not name its trunk, the trunk at [`TRUNK_DEFAULT_BPS`], as
+/// [`SkillCatalog::effective_skill`] counts it (RFC-0046 Phase B3).
+fn wire_defaults(skill: &SkillDef) -> Vec<WireSkillDefault> {
+    let mut defaults: Vec<WireSkillDefault> = skill
+        .defaults
+        .iter()
+        .map(|d| WireSkillDefault {
+            skill_id: d.skill_id,
+            factor_bps: d.factor_bps,
+        })
+        .collect();
+    if let Some(trunk) = skill.parent_id
+        && !skill.defaults.iter().any(|d| d.skill_id == trunk)
+    {
+        defaults.push(WireSkillDefault {
+            skill_id: trunk,
+            factor_bps: TRUNK_DEFAULT_BPS,
+        });
+    }
+    defaults
 }
 
 fn cached_wire_catalog() -> &'static CachedWireCatalog {
@@ -427,6 +445,24 @@ mod tests {
                 panic!("expected CatalogChunk, got {chunk:?}");
             }
         }
+
+        // A specialty that names no default to its trunk carries the trunk's provisional share,
+        // so the client counts what the server counts.
+        let meditation = SkillCatalog::embedded()
+            .by_slug("meditacao_fluxo")
+            .expect("meditation");
+        let trunk = meditation.parent_id.expect("a specialty has a trunk");
+        let sent = seen_skills
+            .iter()
+            .find(|skill| skill.id == meditation.id)
+            .expect("meditation is sent");
+        assert_eq!(
+            sent.defaults,
+            vec![WireSkillDefault {
+                skill_id: trunk,
+                factor_bps: TRUNK_DEFAULT_BPS,
+            }]
+        );
 
         assert_eq!(seen_domains.len(), expected_domains);
         assert_eq!(seen_skills.len(), expected_count);

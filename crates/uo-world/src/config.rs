@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use uo_data::{ClientData, RafdoniaTerrain};
 use uo_db::Retention;
+use uo_ecsr::Door;
 use uo_net::NetConfig;
 use uo_types::{Facet, Point3D};
 
@@ -16,7 +17,9 @@ use crate::creatures::CreatureSpawn;
 use crate::history::TimelineStart;
 use crate::items::{ItemPlacement, ItemType};
 use crate::law::GuardedArea;
+use crate::minds::thinkers::MindsConfig;
 use crate::npcs::NpcSpawn;
+use crate::routines::Routine;
 use crate::sky::SkyConfig;
 
 /// Configuration for booting a `uo-world` shard instance.
@@ -54,6 +57,11 @@ pub struct ShardConfig {
     /// otherwise (`live_map.rs`, RFC-0009 §8). Each then keeps a copy of its maps for this
     /// shard, made the first time it enters. Needs [`Self::terrain`]. `false` by default.
     pub live_map: bool,
+    /// Where the shard keeps its atlas (`atlas.rs`): pictures of the city, the island and the
+    /// Labyrinth's floors and a page that shows them, drawn as it opens and as each cycle digs
+    /// the first floor anew. Needs [`Self::terrain`] and [`Self::rafdonia`]. `None` by default:
+    /// no atlas.
+    pub atlas: Option<PathBuf>,
     /// SQLite world database. When set, the world is loaded from it at boot, autosaved every
     /// [`Self::autosave_interval`] and saved on shutdown.
     pub db_path: Option<PathBuf>,
@@ -77,10 +85,21 @@ pub struct ShardConfig {
     pub item_types: Vec<ItemType>,
     /// Items the shard keeps lying on the ground, by type (RFC-0021). Empty by default.
     pub items: Vec<ItemPlacement>,
+    /// The doors on facet 0 (RFC-0040 §1), those of the city's buildings among them. Empty by
+    /// default.
+    pub doors: Vec<Door>,
     /// Where guards answer a "guards" call (RFC-0027). Empty by default: no guards anywhere.
     pub guarded: Vec<GuardedArea>,
     /// People the shard keeps at their posts, bankers among them (RFC-0026). Empty by default.
     pub npcs: Vec<NpcSpawn>,
+    /// Which of [`Self::npcs`] think, who is asked for them and how often (RFC-0018 §4). Nobody
+    /// by default; the plaza of Rafdonia names a few.
+    pub minds: MindsConfig,
+    /// The day of the townsfolk (RFC-0018 §1): where each is when it is not at its post. Empty by
+    /// default; the plaza of Rafdonia brings its own, unless `keep_posts` says nobody leaves.
+    pub routines: Vec<Routine>,
+    /// Whether everybody of the plaza stays at its post all day.
+    pub keep_posts: bool,
     /// Accounts and characters made at boot when missing; the characters through logged
     /// commands, so a replay from the boot checkpoint covers them (a test shard's testers,
     /// dss-client `testers/README.md`). Needs [`Self::db_path`] when not empty.
@@ -145,6 +164,7 @@ impl Default for ShardConfig {
             terrain: None,
             rafdonia: None,
             live_map: false,
+            atlas: None,
             db_path: None,
             autosave_interval: Duration::from_secs(300),
             spawn: (Facet::Felucca, DEFAULT_SPAWN_POS),
@@ -153,8 +173,12 @@ impl Default for ShardConfig {
             creatures: Vec::new(),
             item_types: Vec::new(),
             items: Vec::new(),
+            doors: Vec::new(),
             guarded: Vec::new(),
             npcs: Vec::new(),
+            minds: MindsConfig::default(),
+            routines: Vec::new(),
+            keep_posts: false,
             seed_accounts: Vec::new(),
             sky: SkyConfig::default(),
             tester_box: None,

@@ -167,6 +167,12 @@ impl ShardState {
             self.absorb(session, own, item).await;
             return true;
         }
+        if self.world.door(item).is_some() {
+            if self.world.dead(own).is_none() && !self.refuse_the_fallen(session).await {
+                self.use_door(session, own, item).await;
+            }
+            return true;
+        }
         let used = self.world.item_stack(item).ok().and_then(|stack| {
             let item_type = stack.item_type.unwrap_or_default();
             use_of(stack.graphic, &item_type)
@@ -830,6 +836,11 @@ impl ShardState {
         } else {
             serial
         };
+        self.open_paperdoll(session, target).await;
+    }
+
+    /// Opens the paperdoll of `target` for `session`'s player, if it makes out who that is.
+    pub(crate) async fn open_paperdoll(&mut self, session: SessionId, target: Serial) {
         let Some((own, seen)) = self.visible_to(session, target) else {
             debug!(?session, %target, "0x06 double click on nothing in view ignored");
             return;

@@ -1,6 +1,6 @@
 # RFC-0048: O Cronista Acha Histórias: Padrões Incrementais sobre o Op-Log (pt-BR)
 
-- **Status:** Proposed (2026-12-24)
+- **Status:** Proposed (2026-12-24, revista em 2026-12-25)
 - **Owner:** `uo-world` (`chronicler.rs`: o garimpo; `uo-server` só liga o sidecar), `uo-ecsr` (`RecordChronicle` e `ChronicleEntry` ganham as fontes), `data/stories.toml` (os padrões)
 - **Depends on:** [RFC-0006](0006-design-pillars.md) (B3, B5, B6), [RFC-0008](0008-op-log-ledger.md) §4 (leitor ao lado do shard) e fase 4c (retenção), [RFC-0018](0018-minds-off-the-tick.md) §1 e §7 (cronistas leem o log), [RFC-0038](0038-knowledge-gossip-and-names.md) §7 (o que se conta, e o que passa por verdade; só a fase 3)
 - **Origin:** canal Labs, cards [`kreminski2021winnow`](../research/06-minds-and-sifting/kreminski2021winnow.md), [`kreminski2022select`](../research/06-minds-and-sifting/kreminski2022select.md) e [`lyu2025stories`](../research/06-minds-and-sifting/lyu2025stories.md)
@@ -97,14 +97,16 @@ O texto sai do molde do padrão. Quando o `uo-mind` existir ([#212](https://gith
 Em 2026-12-25 Clara decidiu que a verdade é estrutura: o que vale num lugar vem de quem contou a quem, e nada no jogo confere um conto com o que aconteceu (RFC-0038 §7 e invariante 7). Um livro tirado do op-log faria essa conferência: bastaria ele existir para provar a morte. Por isso:
 
 - **Fases 1 e 2** só imprimem um relatório para quem administra, que já pode ler o op-log.
-- **Na fase 3, uma pessoa que fere ou mata outra nunca entra num livro pelo op-log.** Proposta: nos padrões com violência entre pessoas, esse passo deixa de ser o comando e passa a ser o conto (`Tale`) que o cronista tem por verdadeiro. Um conto falso que o convenceu também vira livro, e uma morte que ninguém contou não vira.
+- **Em mortes entre pessoas, o cronista escreve o que se conta, e não o que aconteceu, mesmo que seja mentira.** Clara decidiu em 2026-12-25. Uma morte que ninguém contou não vira livro; o epitáfio (RFC-0033 §6) continua como é, sem dizer quem matou. Esta RFC aplica a mesma regra a quem fere sem matar.
 - As outras histórias, como `fera-solta`, continuam vindo do op-log.
 
-É a primeira pergunta para Clara, e nada da fase 3 começa antes da resposta.
+Como isso funciona na fase 3 *(proposta)*: nos padrões com violência entre pessoas, esse passo deixa de ser o comando que feriu ou matou e passa a ser o conto (`Tale`) que o cronista tem por verdadeiro. A fonte do passo é o `Tell` que o convenceu. O livro prova que alguém contou, e não que aconteceu.
+
+A RFC-0038 ainda cita os cronistas entre quem lê a verdade dos feitos (§2) e a contagem de mortes (§8). Para o que vira livro, vale a decisão acima, e a fase 3 ajusta essas duas linhas.
 
 ## Invariants
 
-1. **O garimpo incremental acha o mesmo que a releitura completa** do mesmo trecho do log, enquanto o teto do §2 não descarta nada. Com descarte, ele acha um subconjunto, nunca uma história falsa, e o contador diz quantas saíram.
+1. **O garimpo incremental acha o mesmo que a releitura completa** do mesmo trecho do log, enquanto o teto do §2 não descarta nada. Com descarte, ele acha um subconjunto, nunca uma história que a releitura não acharia, e o contador diz quantas saíram.
 2. **Um reinício não repete nem perde** uma crônica cujas fontes ainda estão na retenção.
 3. **Toda crônica aponta as suas fontes**, e cada fonte existe no log quando ela é escrita (B5).
 4. **As histórias pela metade têm teto**, e passar dele é contado.
@@ -122,7 +124,7 @@ Em 2026-12-25 Clara decidiu que a verdade é estrutura: o que vale num lugar vem
 
 1. **Fase 1:** `stories.toml`, o garimpo, os três padrões, as fontes em lista e os invariantes 1 a 4. Roda nos testes e num comando `uo-server --stories`, que lê um banco e imprime o que acharia, sem escrever no mundo.
 2. **Fase 2:** a raridade do §4 no mesmo comando.
-3. **Fase 3:** o `uo-server` liga o sidecar ao shard, e as crônicas viram livros. Depende da primeira pergunta abaixo.
+3. **Fase 3:** o `uo-server` liga o sidecar ao shard, e as crônicas viram livros. Mortes e violência entre pessoas entram pelo que se conta (§6).
 4. **Depois, em outra RFC:** histórias feitas de histórias (Lyu 2025), e histórias pela metade como motivo para acordar uma mente (RFC-0018 §2).
 
 ## Alternatives rejected
@@ -136,9 +138,11 @@ Em 2026-12-25 Clara decidiu que a verdade é estrutura: o que vale num lugar vem
 
 ## Open questions
 
+*(Respondida em 2026-12-25: em mortes entre pessoas, o cronista escreve o que se conta, §6.)*
+
 Para Clara:
 
-1. **O cronista escreve o que aconteceu ou o que se conta?** *Sugestão:* o que se conta, como no §6, mesmo que seja mentira. Uma falsificação só entra se alguém a denunciou; o código de hoje nomearia o falsificador ("Secret Forgery Logged"). Quem mata continua sem nome (§1), embora os contos o digam em voz alta.
+1. **Uma falsificação só vira livro se alguém a denunciou, e quem mata continua sem nome?** *Sugestão:* sim às duas. O código de hoje nomearia o falsificador ("Secret Forgery Logged"). Os contos dizem em voz alta quem matou, mas o livro não diria (§1).
 2. **Quem é o cronista, e onde os livros aparecem?** *Sugestão:* um personagem na praça de Rafdonia, com os livros ao lado dele.
 3. **Os três padrões do §1 são as histórias que você quer ouvir primeiro?** E quais faltam?
 4. **Três livros por dia** é pouco, muito ou certo?

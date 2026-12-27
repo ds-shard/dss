@@ -161,6 +161,12 @@ impl ShardState {
                 .await;
             return;
         }
+        // To ask again does not start the rest anew.
+        if self.world.inn_rest(explorer).is_some() {
+            self.tell_mobile(explorer, "Você já está descansando.")
+                .await;
+            return;
+        }
         let begin = GameCommand::SetResting {
             explorer,
             resting: true,

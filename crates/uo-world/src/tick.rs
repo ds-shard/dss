@@ -16,12 +16,14 @@ use crate::command::CommandRules;
 use crate::config::ShardConfig;
 use crate::metrics::ShardMetrics;
 use crate::state::{Persistence, ShardEvent, ShardState, without_session_mobiles};
-use crate::{command, metrics, regen};
+use crate::{atlas, command, metrics, regen};
 
 /// The shard loop's links to its owner: the shutdown signal in, the metrics out (RFC-0022).
 pub(crate) struct LoopControl {
     pub(crate) shutdown_rx: watch::Receiver<bool>,
     pub(crate) metrics_tx: watch::Sender<ShardMetrics>,
+    /// The broker who asks a model for the townsfolk who think, if any (RFC-0018 §4).
+    pub(crate) minds: Option<uo_mind::Link>,
 }
 
 /// What a command given after tick `tick` needs to know of a shard set as `config`.
@@ -226,10 +228,12 @@ impl ShardState {
         self.run_trades().await;
         self.run_parties().await;
         self.run_items().await;
+        self.run_doors().await;
         self.run_tester_box().await;
         self.metrics.lap("items", &mut lap);
         self.run_fading_essences().await;
         self.metrics.lap("essences", &mut lap);
+        self.run_routines().await;
         self.run_creatures().await;
         self.metrics.lap("creatures", &mut lap);
         self.run_law().await;
@@ -258,6 +262,7 @@ impl ShardState {
         self.run_sky().await;
         self.run_weather().await;
         self.run_windows().await;
+        self.run_tooltips().await;
         self.metrics.lap("sky", &mut lap);
         self.run_chemistry().await;
         self.run_marks().await;
@@ -349,6 +354,7 @@ pub(crate) async fn run_shard_loop(
     let LoopControl {
         mut shutdown_rx,
         metrics_tx,
+        minds,
     } = control;
     let dt_secs = config.tick_interval.as_secs_f32().max(0.001);
     let tick_interval = config.tick_interval.max(Duration::from_millis(1));
@@ -359,8 +365,11 @@ pub(crate) async fn run_shard_loop(
 
     let commands_tx = net_handle.commands_tx.clone();
     let mut state = ShardState::new(config, local_addr, advertise_ip, commands_tx, persistence);
+    state.thinkers.connect(minds);
+    atlas::redraw(&state.config, atlas::Part::Whole);
     state.log_out_characters();
     state.give_rule_keys();
+    state.hang_doors();
     state.seed_characters(seeds);
     let mut deadline = Instant::now() + tick_interval;
 

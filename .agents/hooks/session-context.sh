@@ -94,10 +94,25 @@ if [ -n "$others" ]; then
 fi
 
 if command -v gh >/dev/null 2>&1; then
+  # Beside the PR list, not after it: this hook has 15 seconds in all.
+  audit_out=""
+  if [ -x "$top/scripts/agent/audit" ] && audit_out=$(mktemp 2>/dev/null); then
+    timeout 6 "$top/scripts/agent/audit" monitor --brief >"$audit_out" 2>/dev/null &
+    audit_pid=$!
+  fi
   prs=$(timeout 6 gh pr list --limit 15 --json number,title,headRefName,labels \
     --template '{{range .}}- #{{.number}} [{{.headRefName}}] {{.title}}{{range .labels}} ({{.name}}){{end}}{{"\n"}}{{end}}' 2>/dev/null || true)
   if [ -n "$prs" ]; then
     msg="${msg}"$'\n\n'"## Open PRs (claim nothing already in flight)"$'\n'"${prs}"
+  fi
+
+  if [ -n "$audit_out" ]; then
+    wait "$audit_pid" 2>/dev/null || true
+    audit_alerts=$(head -n 12 "$audit_out")
+    rm -f "$audit_out"
+    if [ -n "$audit_alerts" ]; then
+      msg="${msg}"$'\n\n'"## Audit monitoring (RFC-0054; the audit teams handle these, do not claim them)"$'\n'"${audit_alerts}"
+    fi
   fi
 
   board_summary=""

@@ -193,7 +193,10 @@ impl EcsrWorld {
         self.world.entity_from_id(id).destruct();
         // The observers saw every component go while the entity was still readable, so they
         // cannot tell a despawn from a removal: drop the entry here (RFC-0033 §4.2).
-        self.grid.update(|grid| grid.remove(serial));
+        self.grid.update(|grid| {
+            grid.remove(serial);
+            grid.bar(serial, None);
+        });
         Ok(())
     }
 
@@ -609,6 +612,7 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
         ComponentKind::Poisoned => remove_owned!(Poisoned),
         ComponentKind::MiasmaProtection => remove_owned!(MiasmaProtection),
         ComponentKind::Barrier => remove_owned!(Barrier),
+        ComponentKind::Door => remove_owned!(Door),
         ComponentKind::ExplorerProgress => remove_owned!(ExplorerProgress),
         ComponentKind::Downed => remove_owned!(Downed),
         ComponentKind::Permadead => remove_owned!(Permadead),
