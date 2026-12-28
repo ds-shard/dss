@@ -208,14 +208,8 @@ impl ShardState {
                 .mobiles_in_range(me.facet, me.pos, DEFAULT_AOI_RANGE)
             {
                 if let Some(&near_session) = self.serial_to_session.get(&mobile) {
-                    self.send_packet(
-                        near_session,
-                        ServerPacket::PlaySound {
-                            sound,
-                            pos: me.pos,
-                        },
-                    )
-                    .await;
+                    self.send_packet(near_session, ServerPacket::PlaySound { sound, pos: me.pos })
+                        .await;
                 }
             }
         }
@@ -224,6 +218,10 @@ impl ShardState {
 
     /// Deals `damage` to the BIM-lite wall directly ahead of `session`'s character. Returns `true`
     /// when a wall was struck.
+    ///
+    /// Not yet reachable from a client packet: buildings do not appear to clients (RFC-0065 §8),
+    /// so only tests drive it until the first structure is on the map.
+    #[cfg(test)]
     pub(crate) async fn strike_wall_ahead(&mut self, session: SessionId, damage: u32) -> bool {
         let Some(&own) = self.session_to_serial.get(&session) else {
             return false;
@@ -257,6 +255,10 @@ impl ShardState {
 
     /// Repairs `amount` hit points of the BIM-lite wall directly ahead of `session`'s character.
     /// Returns `true` when the wall took repairs.
+    ///
+    /// Not yet reachable from a client packet: buildings do not appear to clients (RFC-0065 §8),
+    /// so only tests drive it until the first structure is on the map.
+    #[cfg(test)]
     pub(crate) async fn repair_wall_ahead(&mut self, session: SessionId, amount: u32) -> bool {
         let Some(&own) = self.session_to_serial.get(&session) else {
             return false;

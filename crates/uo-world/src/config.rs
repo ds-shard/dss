@@ -150,7 +150,12 @@ pub struct StructurePlacement {
 impl StructurePlacement {
     /// Creates a placement from compiled `.dssbim` bytes already in memory.
     #[must_use]
-    pub const fn from_bytes(compiled: Vec<u8>, facet: Facet, origin: Point3D, rotation: u8) -> Self {
+    pub const fn from_bytes(
+        compiled: Vec<u8>,
+        facet: Facet,
+        origin: Point3D,
+        rotation: u8,
+    ) -> Self {
         Self {
             facet,
             origin,
@@ -163,12 +168,7 @@ impl StructurePlacement {
     ///
     /// # Errors
     /// Propagates any [`io::Error`] reading `path`.
-    pub fn from_file(
-        path: &Path,
-        facet: Facet,
-        origin: Point3D,
-        rotation: u8,
-    ) -> io::Result<Self> {
+    pub fn from_file(path: &Path, facet: Facet, origin: Point3D, rotation: u8) -> io::Result<Self> {
         let compiled = std::fs::read(path)?;
         Ok(Self::from_bytes(compiled, facet, origin, rotation))
     }

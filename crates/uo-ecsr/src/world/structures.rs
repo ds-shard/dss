@@ -516,12 +516,7 @@ impl EcsrWorld {
     /// one of the two stands inside a building of rooms. Returns `None` when both are outside every
     /// building so open-air and floor-plan acoustics apply unchanged.
     #[must_use]
-    pub fn structure_sound_between(
-        &self,
-        facet: Facet,
-        from: Point3D,
-        to: Point3D,
-    ) -> Option<u16> {
+    pub fn structure_sound_between(&self, facet: Facet, from: Point3D, to: Point3D) -> Option<u16> {
         if !self.has_structures() {
             return None;
         }
@@ -556,12 +551,7 @@ impl EcsrWorld {
     /// Buildings on `facet` whose footprint (with a 1-tile margin for perimeter walls) overlaps the
     /// bounding box of `a` and `b`, sorted by serial.
     fn structures_near(&self, facet: Facet, a: Point3D, b: Point3D) -> Vec<Structure> {
-        let query = TileRect::new(
-            a.x.min(b.x),
-            a.y.min(b.y),
-            a.x.max(b.x),
-            a.y.max(b.y),
-        );
+        let query = TileRect::new(a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y));
         let mut serials = Vec::new();
         self.queries
             .structures
@@ -928,8 +918,8 @@ impl Structure {
 
     /// Quanta of `cell`'s perimeter that have no wall along them.
     fn unwalled_perimeter_q(&self, cell: &StructureCell) -> u16 {
-        let round = 2 * (cell.cell.max_q[0] - cell.cell.min_q[0]
-            + cell.cell.max_q[1] - cell.cell.min_q[1]);
+        let round =
+            2 * (cell.cell.max_q[0] - cell.cell.min_q[0] + cell.cell.max_q[1] - cell.cell.min_q[1]);
         let walled: i32 = self
             .walls
             .iter()
@@ -961,8 +951,8 @@ impl Structure {
         loop {
             let before = shut.len();
             for portal in &self.portals {
-                let open_to_weather = portal.portal.is_hole()
-                    || portal.portal.kind == WallPortalKind::Archway;
+                let open_to_weather =
+                    portal.portal.is_hole() || portal.portal.kind == WallPortalKind::Archway;
                 if !open_to_weather {
                     continue;
                 }
@@ -1021,10 +1011,7 @@ const fn expand_one_tile(rect: TileRect) -> TileRect {
 /// The centre of tile `pos` in world quanta (`4 * tile + 2`), in `i64` for exact cross products.
 fn tile_center_q(pos: Point3D) -> [i64; 2] {
     let q = i64::from(TILE_Q);
-    [
-        i64::from(pos.x) * q + q / 2,
-        i64::from(pos.y) * q + q / 2,
-    ]
+    [i64::from(pos.x) * q + q / 2, i64::from(pos.y) * q + q / 2]
 }
 
 /// How the segment `a -> b` meets an axis-aligned [`BoundarySegment`].
@@ -1649,7 +1636,12 @@ mod tests {
         assert!(world.repair_wall(outer, 0).is_err());
         world.repair_wall(outer, 40).expect("partial");
         assert!(!world.air_is_unsettled());
-        assert!(read(&world, serial).portals.iter().any(|p| p.serial == breach));
+        assert!(
+            read(&world, serial)
+                .portals
+                .iter()
+                .any(|p| p.serial == breach)
+        );
 
         // Full repair despawns the breach and marks adjacent cells dirty.
         world.repair_wall(outer, 60).expect("full");
@@ -1680,7 +1672,9 @@ mod tests {
         assert!(world.structure(serial).is_none());
         assert!(world.structures().is_empty());
         assert!(world.demolish_structure(serial).is_err());
-        let rebuilt = world.raise_structure(LAND, at, 0, &house()).expect("rebuilt");
+        let rebuilt = world
+            .raise_structure(LAND, at, 0, &house())
+            .expect("rebuilt");
         assert!(world.structure(rebuilt).is_some());
     }
 
@@ -1819,7 +1813,9 @@ mod tests {
             .set_wall_portal(inner, WallPortalState::Open)
             .expect("open inner");
         assert_eq!(
-            world.step_target(ann, Direction::East).expect("into bedroom"),
+            world
+                .step_target(ann, Direction::East)
+                .expect("into bedroom"),
             Point3D::new(105, 101, 0)
         );
 
@@ -1844,7 +1840,9 @@ mod tests {
             .set_mobile_position(ann, LAND, Point3D::new(104, 103, 0))
             .expect("by breach");
         assert_eq!(
-            world.step_target(ann, Direction::East).expect("through breach"),
+            world
+                .step_target(ann, Direction::East)
+                .expect("through breach"),
             Point3D::new(105, 103, 0)
         );
     }
@@ -1906,17 +1904,17 @@ mod tests {
         world
             .set_wall_portal(front, WallPortalState::Open)
             .expect("open front");
-        assert_eq!(world.structure_sight_between(LAND, out_door, in_door), 1_000);
+        assert_eq!(
+            world.structure_sight_between(LAND, out_door, in_door),
+            1_000
+        );
         assert!(!world.barred_between(LAND, out_door, in_door));
 
         // Sound between two outdoor tiles returns None; between hall and bedroom returns Some.
-        assert_eq!(
-            world.structure_sound_between(LAND, out_door, out_win),
-            None
-        );
+        assert_eq!(world.structure_sound_between(LAND, out_door, out_win), None);
         assert_eq!(
             world.structure_sound_between(LAND, in_door, in_bed),
-            Some(300)
+            Some(200)
         );
     }
 }

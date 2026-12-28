@@ -827,17 +827,22 @@ fn step(
                     .is_ok();
             }
             let building = &buildings[rng.below(buildings.len())];
-            match rng.below(3) {
+            match rng.below(5) {
                 0 => w.settle_air().is_ok(),
                 1 if !building.walls.is_empty() => {
                     let wall = building.walls[rng.below(building.walls.len())].serial;
                     w.strike_wall(wall, rng.pick(&[0, 40, 100])).is_ok()
                 }
-                _ if !building.portals.is_empty() => {
+                2 if !building.walls.is_empty() => {
+                    let wall = building.walls[rng.below(building.walls.len())].serial;
+                    w.repair_wall(wall, rng.pick(&[0, 40, 100])).is_ok()
+                }
+                3 if !building.portals.is_empty() => {
                     let portal = building.portals[rng.below(building.portals.len())].serial;
                     let state = rng.pick(WallPortalState::ALL);
                     w.set_wall_portal(portal, state).is_ok()
                 }
+                4 => w.demolish_structure(building.serial).is_ok(),
                 _ => false,
             }
         }

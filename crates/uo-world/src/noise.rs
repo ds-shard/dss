@@ -92,7 +92,9 @@ pub(crate) fn hearers(
         }
         let left = match structure_sound {
             Some(left) => u32::from(left),
-            None => world.sound_round(facet, (at, ear), &heaps, MUFFLED).unwrap_or(MUFFLED),
+            None => world
+                .sound_round(facet, (at, ear), &heaps, MUFFLED)
+                .unwrap_or(MUFFLED),
         };
         Some(u32::from(reach) * left / 1_000)
     };

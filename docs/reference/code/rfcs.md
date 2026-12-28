@@ -1024,5 +1024,6 @@ No file cites it.
 - [`crates/uo-ecsr/src/world/mod.rs`](../../../crates/uo-ecsr/src/world/mod.rs)
 - [`crates/uo-ecsr/src/world/queries.rs`](../../../crates/uo-ecsr/src/world/queries.rs)
 - [`crates/uo-ecsr/src/world/structures.rs`](../../../crates/uo-ecsr/src/world/structures.rs)
+- [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
 - [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)
 - [`xtask/src/bim.rs`](../../../xtask/src/bim.rs)

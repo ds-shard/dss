@@ -298,12 +298,19 @@ async fn movement_and_sight_respect_cottage_walls_doors_windows_and_breaches() -
             .map_err(|err| format!("{err:?}"))
     };
     let step = |shard: &mut HeadlessShard, mobile, direction| {
-        // Turn first, then step.
-        let _ = shard.apply_command(GameCommand::Move {
-            mobile,
-            direction,
-            running: false,
-        });
+        // Turn first (unless already facing it), then step.
+        let facing = shard
+            .world()
+            .mobile_snapshot(mobile)
+            .map(|me| me.direction)
+            .ok();
+        if facing != Some(direction) {
+            let _ = shard.apply_command(GameCommand::Move {
+                mobile,
+                direction,
+                running: false,
+            });
+        }
         shard.apply_command(GameCommand::Move {
             mobile,
             direction,
@@ -372,16 +379,16 @@ async fn a_wolf_in_the_bedroom_hears_steps_through_the_partition_according_to_do
     let door = house.portal("bedroom_door").ok_or("bedroom_door")?;
     let (bedroom_door, partition) = (door.serial, door.wall);
 
-    // Maker in hall (1002, 1003) and aggressive wolf in bedroom (1006, 1003): 4 tiles apart across
-    // the solid part of the timber partition (out of direct line of sight).
+    // Maker in hall (1002, 1000) and aggressive wolf in bedroom (1006, 1000): 4 tiles apart across
+    // the solid part of the timber partition, out of the line of the door and of the breach.
     let ann = shard
         .apply_command(GameCommand::EnterWorld {
             name: "Ann".to_owned(),
         })
         .map_err(|err| format!("{err:?}"))?
         .ok_or("ann")?;
-    let maker_pos = Point3D::new(1_002, 1_003, 0);
-    let wolf_pos = Point3D::new(1_006, 1_003, 0);
+    let maker_pos = Point3D::new(1_002, 1_000, 0);
+    let wolf_pos = Point3D::new(1_006, 1_000, 0);
     shard
         .apply_command(GameCommand::Teleport {
             mobile: ann,
