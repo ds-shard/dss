@@ -373,6 +373,7 @@ pub(crate) async fn run_shard_loop(
     state.log_out_characters();
     state.give_rule_keys();
     state.hang_doors();
+    state.raise_configured_structures();
     state.know_breaches();
     state.seed_characters(seeds);
     let mut deadline = Instant::now() + tick_interval;

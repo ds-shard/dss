@@ -141,7 +141,7 @@ pub use boot::spawn_shard;
 pub use boot::{lay_map_edits, open_rafdonia};
 pub use chronicler::{CausalAudit, ChroniclerSidecar, verify_causal_record};
 pub use command::MAX_MIND_STALENESS_TICKS;
-pub use config::{LabyrinthPlaza, Landing, ShardConfig};
+pub use config::{LabyrinthPlaza, Landing, ShardConfig, StructurePlacement};
 pub use creature_file::CreatureFile;
 pub use creatures::CreatureSpawn;
 pub use headless::HeadlessShard;

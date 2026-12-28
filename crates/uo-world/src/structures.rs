@@ -9,9 +9,16 @@ use uo_ecsr::{
     BoundarySegment, Enclosure, GameCommand, Permeability, PlannedCell, PlannedPortal, PlannedWall,
     SpaceCell, StructurePlan, WallPortal, WallPortalKind, WallPortalState,
 };
-use uo_types::{Facet, Point3D};
+use uo_net::SessionId;
+use uo_protocol::ServerPacket;
+use uo_types::{Facet, Point3D, Serial};
 
+use crate::DEFAULT_AOI_RANGE;
 use crate::state::ShardState;
+
+/// Sound effects when a BIM-lite door or shutter swings open or shut.
+const PORTAL_OPEN_SOUND: u16 = 0x00EA;
+const PORTAL_CLOSE_SOUND: u16 = 0x00F1;
 
 /// The command that raises the building in the `.dssbim` bytes `compiled` on `facet`, its origin
 /// at the north-west corner of the tile `origin` and turned `rotation` quarters clockwise. The
@@ -110,9 +117,181 @@ const fn permeability(it: Transmission) -> Permeability {
 }
 
 impl ShardState {
-    /// The tick after a wall was broken through, the rooms beside it are found to be open to the
-    /// weather, or not.
+    /// Raises every compiled building in [`crate::ShardConfig::structures`] that is not already
+    /// standing at the same facet, origin, rotation and blueprint hash. Safe to call on restart
+    /// after op-log recovery.
+    pub(crate) fn raise_configured_structures(&mut self) {
+        self.structures_booted = true;
+        if self.config.structures.is_empty() {
+            return;
+        }
+        let placements = self.config.structures.clone();
+        let existing = self.world.structures();
+        for placement in placements {
+            let hash = match snapshot::hash(&placement.compiled) {
+                Ok(hash) => hash,
+                Err(err) => {
+                    tracing::warn!(%err, "skipping invalid configured .dssbim structure");
+                    continue;
+                }
+            };
+            let already_standing = existing.iter().any(|s| {
+                s.facet == placement.facet
+                    && s.root.origin == placement.origin
+                    && s.root.rotation == placement.rotation
+                    && s.root.blueprint_hash == hash
+            });
+            if already_standing {
+                continue;
+            }
+            match raise_building(
+                &placement.compiled,
+                placement.facet,
+                placement.origin,
+                placement.rotation,
+            ) {
+                Ok(command) => {
+                    if let Err(why) = self.apply_command(command) {
+                        tracing::warn!(?why, "failed to raise configured structure at boot");
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(%err, "failed to decode configured structure at boot");
+                }
+            }
+        }
+    }
+
+    /// Opens or closes a BIM-lite [`WallPortal`] with a leaf (`Door` or `Window`) via a logged
+    /// `SetWallPortal`, playing the swing sound to nearby sessions.
+    pub(crate) async fn toggle_wall_portal(
+        &mut self,
+        session: Option<SessionId>,
+        actor: Serial,
+        portal: Serial,
+        state: WallPortalState,
+    ) -> bool {
+        let next = match state {
+            WallPortalState::Closed => WallPortalState::Open,
+            WallPortalState::Open => WallPortalState::Closed,
+            WallPortalState::Locked => {
+                if let Some(session) = session {
+                    self.tell(session, "That door is locked.").await;
+                }
+                return false;
+            }
+            WallPortalState::Barricaded => {
+                if let Some(session) = session {
+                    self.tell(session, "That way is barricaded.").await;
+                }
+                return false;
+            }
+            WallPortalState::Destroyed => return false,
+        };
+        if self
+            .apply_command(GameCommand::SetWallPortal {
+                portal,
+                state: next,
+            })
+            .is_err()
+        {
+            return false;
+        }
+        let sound = if next == WallPortalState::Open {
+            PORTAL_OPEN_SOUND
+        } else {
+            PORTAL_CLOSE_SOUND
+        };
+        if let Ok(me) = self.world.mobile_snapshot(actor) {
+            for mobile in self
+                .world
+                .mobiles_in_range(me.facet, me.pos, DEFAULT_AOI_RANGE)
+            {
+                if let Some(&near_session) = self.serial_to_session.get(&mobile) {
+                    self.send_packet(
+                        near_session,
+                        ServerPacket::PlaySound {
+                            sound,
+                            pos: me.pos,
+                        },
+                    )
+                    .await;
+                }
+            }
+        }
+        true
+    }
+
+    /// Deals `damage` to the BIM-lite wall directly ahead of `session`'s character. Returns `true`
+    /// when a wall was struck.
+    pub(crate) async fn strike_wall_ahead(&mut self, session: SessionId, damage: u32) -> bool {
+        let Some(&own) = self.session_to_serial.get(&session) else {
+            return false;
+        };
+        if self.refuse_the_fallen(session).await {
+            return false;
+        }
+        let Ok(me) = self.world.mobile_snapshot(own) else {
+            return false;
+        };
+        let (width, height) = me.facet.dimensions();
+        let ahead = me.pos.stepped(me.direction, width, height);
+        let Some(wall) = self.world.structure_wall_between(me.facet, me.pos, ahead) else {
+            return false;
+        };
+        match self.apply_command(GameCommand::StrikeWall {
+            wall: wall.serial,
+            damage,
+        }) {
+            Ok(Some(_)) => {
+                self.tell(session, "The wall gives way!").await;
+                true
+            }
+            Ok(None) => {
+                self.tell(session, "You strike the wall.").await;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Repairs `amount` hit points of the BIM-lite wall directly ahead of `session`'s character.
+    /// Returns `true` when the wall took repairs.
+    pub(crate) async fn repair_wall_ahead(&mut self, session: SessionId, amount: u32) -> bool {
+        let Some(&own) = self.session_to_serial.get(&session) else {
+            return false;
+        };
+        if self.refuse_the_fallen(session).await {
+            return false;
+        }
+        let Ok(me) = self.world.mobile_snapshot(own) else {
+            return false;
+        };
+        let (width, height) = me.facet.dimensions();
+        let ahead = me.pos.stepped(me.direction, width, height);
+        let Some(wall) = self.world.structure_wall_between(me.facet, me.pos, ahead) else {
+            return false;
+        };
+        if self
+            .apply_command(GameCommand::RepairWall {
+                wall: wall.serial,
+                amount,
+            })
+            .is_ok()
+        {
+            self.tell(session, "You repair the wall.").await;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Raises configured buildings if not yet done, and the tick after a wall was broken through
+    /// or repaired, settles how far its rooms are shut off from the weather.
     pub(crate) fn run_structures(&mut self) {
+        if !self.structures_booted {
+            self.raise_configured_structures();
+        }
         if self.world.air_is_unsettled() {
             let _ = self.apply_command(GameCommand::SettleAir);
         }

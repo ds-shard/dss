@@ -7,9 +7,12 @@ use dss_bim_compiler::{Blueprint, Library, snapshot};
 use uo_ecsr::{Enclosure, Structure, StructureCell, WallPortalKind, WallPortalState};
 
 use super::*;
+use uo_net::SessionId;
+
+use crate::doors;
 use crate::noise::{NoiseImpulse, hearers};
 use crate::physical_verbs::in_sight;
-use crate::{HeadlessShard, raise_building};
+use crate::{HeadlessShard, StructurePlacement, raise_building};
 
 const AT: Point3D = Point3D::new(1_000, 1_000, 0);
 /// Steps the smoke of a fire has to get about.
@@ -426,5 +429,165 @@ async fn a_wolf_in_the_bedroom_hears_steps_through_the_partition_according_to_do
         })
         .map_err(|err| format!("{err:?}"))?;
     assert_eq!(hearers(shard.world(), None, running_step, ann), vec![wolf]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn configured_structures_raise_at_boot_idempotently_and_replay() -> Result<(), String> {
+    let (dir, path) = temp_db("structures-boot")?;
+    let placement = StructurePlacement::from_bytes(cottage()?, Facet::Trammel, AT, 0);
+    let config = ShardConfig {
+        db_path: Some(path),
+        structures: vec![placement],
+        ..ShardConfig::default()
+    };
+    let mut shard = HeadlessShard::open(config).map_err(|err| err.to_string())?;
+    shard.step_default_tick().await;
+    assert_eq!(shard.world().structures().len(), 1);
+    assert_eq!(shard.world().structures()[0].blueprint, "stone_cottage_v1");
+
+    // Calling boot placement again must not duplicate or fail.
+    shard.state.raise_configured_structures();
+    assert_eq!(shard.world().structures().len(), 1);
+
+    let commands = floor1::replays(&shard.state)?;
+    assert!(commands >= 1, "{commands}");
+    drop(shard);
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn player_and_npc_operate_wall_portals_and_strike_or_repair_walls_ahead() -> Result<(), String>
+{
+    let placement = StructurePlacement::from_bytes(cottage()?, Facet::Trammel, AT, 0);
+    let config = ShardConfig {
+        structures: vec![placement],
+        ..ShardConfig::default()
+    };
+    let mut shard = HeadlessShard::open(config).map_err(|err| err.to_string())?;
+    shard.step_default_tick().await;
+    let cottage_serial = shard.world().structures()[0].serial;
+
+    // Spawn a player bound to a session outside front_door (1001, 999), facing South.
+    let ann = shard
+        .apply_command(GameCommand::EnterWorld {
+            name: "Ann".to_owned(),
+        })
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("ann")?;
+    let session = SessionId(42);
+    shard.state.session_to_serial.insert(session, ann);
+    shard.state.serial_to_session.insert(ann, session);
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(1_001, 999, 0),
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    let _ = shard.apply_command(GameCommand::Move {
+        mobile: ann,
+        direction: Direction::South,
+        running: false,
+    });
+
+    // Open front_door via 0x12 open_the_door_ahead, then step inside, turn North and close it.
+    assert_eq!(
+        read(&shard, cottage_serial)?
+            .portal("front_door")
+            .ok_or("front_door")?
+            .portal
+            .state,
+        WallPortalState::Closed
+    );
+    shard.state.open_the_door_ahead(session).await;
+    assert_eq!(
+        read(&shard, cottage_serial)?
+            .portal("front_door")
+            .ok_or("front_door")?
+            .portal
+            .state,
+        WallPortalState::Open
+    );
+    shard
+        .apply_command(GameCommand::Move {
+            mobile: ann,
+            direction: Direction::South,
+            running: false,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    let _ = shard.apply_command(GameCommand::Move {
+        mobile: ann,
+        direction: Direction::North,
+        running: false,
+    });
+    shard.state.open_the_door_ahead(session).await;
+    assert_eq!(
+        read(&shard, cottage_serial)?
+            .portal("front_door")
+            .ok_or("front_door")?
+            .portal
+            .state,
+        WallPortalState::Closed
+    );
+
+    // Strike the north stone wall ahead from (1000, 999) facing South, then repair it back to whole.
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(1_000, 999, 0),
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    let _ = shard.apply_command(GameCommand::Move {
+        mobile: ann,
+        direction: Direction::South,
+        running: false,
+    });
+    assert!(shard.state.strike_wall_ahead(session, 5_000).await);
+    assert!(
+        read(&shard, cottage_serial)?
+            .portals
+            .iter()
+            .any(|p| p.portal.kind == WallPortalKind::Breach)
+    );
+    assert!(shard.state.repair_wall_ahead(session, 5_000).await);
+    assert!(
+        !read(&shard, cottage_serial)?
+            .portals
+            .iter()
+            .any(|p| p.portal.kind == WallPortalKind::Breach)
+    );
+
+    // Human NPC before closed bedroom_door can_step and opens it via open_the_way.
+    let bedroom_door = read(&shard, cottage_serial)?
+        .portal("bedroom_door")
+        .ok_or("bedroom_door")?
+        .serial;
+    set(&mut shard, bedroom_door, WallPortalState::Closed)?;
+    let npc = shard
+        .apply_command(GameCommand::EnterWorld {
+            name: "Townsman".to_owned(),
+        })
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("npc")?;
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: npc,
+            facet: Facet::Trammel,
+            to: Point3D::new(1_004, 1_001, 0),
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    assert!(doors::can_step(shard.world(), npc, Direction::East));
+    shard.state.open_the_way(npc, Direction::East).await;
+    assert_eq!(
+        read(&shard, cottage_serial)?
+            .portal("bedroom_door")
+            .ok_or("bedroom_door")?
+            .portal
+            .state,
+        WallPortalState::Open
+    );
     Ok(())
 }

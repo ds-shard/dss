@@ -424,6 +424,58 @@ impl EcsrWorld {
         None
     }
 
+    /// The building portal crossed by a step from `from` to `to` on `facet`, if any.
+    #[must_use]
+    pub fn structure_portal_between(
+        &self,
+        facet: Facet,
+        from: Point3D,
+        to: Point3D,
+    ) -> Option<StructurePortal> {
+        if from == to || !self.has_structures() {
+            return None;
+        }
+        for structure in self.structures_near(facet, from, to) {
+            if let Some(portal) = structure.portal_between(from, to) {
+                return Some(portal.clone());
+            }
+        }
+        None
+    }
+
+    /// The closed door portal crossed by a step from `from` to `to` on `facet`, if any.
+    #[must_use]
+    pub fn structure_closed_door_between(
+        &self,
+        facet: Facet,
+        from: Point3D,
+        to: Point3D,
+    ) -> Option<Serial> {
+        let portal = self.structure_portal_between(facet, from, to)?;
+        (portal.portal.kind == WallPortalKind::Door
+            && portal.portal.state == WallPortalState::Closed)
+            .then_some(portal.serial)
+    }
+
+    /// The building wall crossed by a step from `from` to `to` on `facet`, if any.
+    #[must_use]
+    pub fn structure_wall_between(
+        &self,
+        facet: Facet,
+        from: Point3D,
+        to: Point3D,
+    ) -> Option<StructureWall> {
+        if from == to || !self.has_structures() {
+            return None;
+        }
+        for structure in self.structures_near(facet, from, to) {
+            if let Some(wall) = structure.wall_between(from, to) {
+                return Some(wall.clone());
+            }
+        }
+        None
+    }
+
     /// Whether a building wall or unpassable portal on `facet` blocks a step from `from` to `to`.
     /// When `ghost` is true, closed or locked doors let the mobile through (not barricaded ones,
     /// windows, or solid walls).
@@ -655,6 +707,43 @@ impl Structure {
                 && i64::from(it.cell.min_q[1]) <= qy
                 && qy < i64::from(it.cell.max_q[1])
         })
+    }
+
+    /// The portal of this building crossed by the segment from `from` to `to`, if any.
+    #[must_use]
+    pub fn portal_between(&self, from: Point3D, to: Point3D) -> Option<&StructurePortal> {
+        if from == to {
+            return None;
+        }
+        let a = tile_center_q(from);
+        let b = tile_center_q(to);
+        for wall in &self.walls {
+            if let WallCrossing::At {
+                offset_num,
+                offset_den,
+            } = wall_crossing(a, b, &wall.wall)
+                && let Some(portal) = self.portals.iter().find(|portal| {
+                    portal.wall == wall.serial
+                        && portal_covers(&portal.portal, offset_num, offset_den)
+                })
+            {
+                return Some(portal);
+            }
+        }
+        None
+    }
+
+    /// The wall of this building crossed by the segment from `from` to `to`, if any.
+    #[must_use]
+    pub fn wall_between(&self, from: Point3D, to: Point3D) -> Option<&StructureWall> {
+        if from == to {
+            return None;
+        }
+        let a = tile_center_q(from);
+        let b = tile_center_q(to);
+        self.walls
+            .iter()
+            .find(|wall| !matches!(wall_crossing(a, b, &wall.wall), WallCrossing::None))
     }
 
     /// Whether any wall of this building blocks a step from `from` to `to`.
