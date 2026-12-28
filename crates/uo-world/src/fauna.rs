@@ -9,7 +9,7 @@
 
 use uo_data::rafdonia::Zone;
 use uo_data::{BlockPos, RafdoniaTerrain, TerrainSource};
-use uo_ecsr::{CreatureStats, DamageRange, RuleKey, Stats, Temper};
+use uo_ecsr::{CreatureStats, DamageRange, GameCommand, RuleKey, Stats, Temper};
 use uo_types::{Facet, Point3D};
 
 use crate::creatures::CreatureSpawn;
@@ -86,6 +86,37 @@ pub(crate) const HERDS: [Herd; 5] = [
         damage: [2, 6],
     },
 ];
+
+/// The [`GameCommand::SpawnCreature`] for a new character's starter horse, reusing the
+/// canonical `"horse"` herd stats ([`HERDS`]).
+#[must_use]
+pub(crate) fn starter_horse(facet: Facet, pos: Point3D) -> GameCommand {
+    let horse = &HERDS[0];
+    GameCommand::SpawnCreature {
+        name: horse.name.to_string(),
+        key: Some(RuleKey::of(horse.key)),
+        body: horse.body,
+        hue: 0,
+        facet,
+        at: pos,
+        home: pos,
+        range: HERD_RANGE,
+        temper: Temper::Calm,
+        stats: Some(CreatureStats {
+            hits: horse.hits,
+            stats: Stats {
+                str_val: horse.stats[0],
+                dex_val: horse.stats[1],
+                int_val: horse.stats[2],
+            },
+            damage: DamageRange {
+                min: horse.damage[0],
+                max: horse.damage[1],
+            },
+            skills: Vec::new(),
+        }),
+    }
+}
 
 /// The spawn rules of Rafdonia's tamable herds, on facet 0. A side of the city whose ring the
 /// search does not reach gets no herd.

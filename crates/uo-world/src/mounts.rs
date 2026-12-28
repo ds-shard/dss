@@ -108,6 +108,39 @@ impl ShardState {
             .map(|(item, _)| item)
     }
 
+    /// Gives a newly created character a tamed, mountable horse standing beside it, logged
+    /// through `SpawnCreature` and `Tame` so snapshots and replay keep it without duplicating.
+    pub(crate) async fn give_starter_horse(&mut self, mobile: Serial) {
+        if !self.config.starter_horse {
+            return;
+        }
+        let Ok(owner) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let Ok(Some(horse)) =
+            self.apply_command(crate::fauna::starter_horse(owner.facet, owner.pos))
+        else {
+            return;
+        };
+        if self
+            .apply_command(GameCommand::Tame {
+                tamer: mobile,
+                creature: horse,
+            })
+            .is_err()
+        {
+            return;
+        }
+        let Ok(horse_snap) = self.world.mobile_snapshot(horse) else {
+            return;
+        };
+        for session in self.sessions_that_could_see(&horse_snap) {
+            if self.session_to_serial.get(&session) != Some(&mobile) {
+                self.send_mobile_incoming(session, horse).await;
+            }
+        }
+    }
+
     /// Tells `viewers` a rider got off: the mount item goes, and the mount appears.
     pub(crate) async fn show_dismounted(
         &mut self,

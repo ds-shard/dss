@@ -611,6 +611,9 @@ impl ShardState {
                 requested_name
             };
             let entered = self.apply_command(GameCommand::EnterWorld { name });
+            if let Ok(Some(mobile)) = entered {
+                self.give_starter_horse(mobile).await;
+            }
             self.enter_world(session, entered, slot).await;
             return;
         };
@@ -669,6 +672,9 @@ impl ShardState {
                 name
             };
             let entered = self.apply_command(GameCommand::EnterWorld { name });
+            if let Ok(Some(mobile)) = entered {
+                self.give_starter_horse(mobile).await;
+            }
             self.enter_world(session, entered, 0).await;
             return;
         };
@@ -720,6 +726,9 @@ impl ShardState {
                 }
                 None => Ok(None),
             });
+        if let Ok(Some(mobile)) = entered {
+            self.give_starter_horse(mobile).await;
+        }
         self.enter_world(session, entered, u32::from(slot)).await;
     }
 

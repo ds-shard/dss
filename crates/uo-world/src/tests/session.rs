@@ -4,7 +4,8 @@ use super::*;
 
 #[tokio::test]
 async fn full_login_relay_movement_war_mode_and_speech_loopback() -> Result<(), String> {
-    let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+    let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+    cfg.starter_horse = false;
     let shard = spawn_shard(cfg)
         .await
         .map_err(|e| format!("spawn_shard failed: {e}"))?;
@@ -795,7 +796,8 @@ async fn characters_left_online_are_logged_out_at_boot() -> Result<(), String> {
 /// removed before the new one arrives (RFC-0014).
 #[tokio::test]
 async fn a_guest_logging_in_again_is_replaced_in_view() -> Result<(), String> {
-    let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+    let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+    cfg.starter_horse = false;
     let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
     let ver = ClientVersion::DEFAULT_CLASSIC_UO;
     let (mut alice, _) = login_entry(shard.local_addr, "Alice", "pw", ver).await?;

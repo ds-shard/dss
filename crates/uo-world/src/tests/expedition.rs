@@ -119,6 +119,7 @@ impl Expedition {
             rafdonia: Some(island),
             live_map: true,
             labyrinth_hurry: Some(STRETCH),
+            starter_horse: false,
             ..ShardConfig::default()
         };
         play_rafdonia_plaza(&mut config, plaza);
