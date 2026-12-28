@@ -917,6 +917,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `HIDDEN_HITS_MAX` | `25` | What another player's status bar counts hits out of (ModernUO `AttributeNormalizer`). |
 | `FOLLOWERS_MAX` | `5` | Pet control slots a player has (ModernUO's default `FollowersMax`). |
 
+### `structures.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `PORTAL_OPEN_SOUND` | `0x00EA` | Sound effects when a BIM-lite door or shutter swings open or shut. |
+| `PORTAL_CLOSE_SOUND` | `0x00F1` |  |
+
 ### `taming.rs`
 
 | Number | Value | What it is |

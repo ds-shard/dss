@@ -319,6 +319,11 @@ fn actor_is_the_mobile_that_acts() {
             damage: 1,
         },
         GameCommand::SettleAir,
+        GameCommand::RepairWall {
+            wall: biter,
+            amount: 1,
+        },
+        GameCommand::DemolishStructure { structure: biter },
         GameCommand::ExpelFloor {
             facet: Facet::Trammel,
             to_facet: Facet::Felucca,

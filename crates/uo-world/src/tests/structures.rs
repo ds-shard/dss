@@ -7,7 +7,12 @@ use dss_bim_compiler::{Blueprint, Library, snapshot};
 use uo_ecsr::{Enclosure, Structure, StructureCell, WallPortalKind, WallPortalState};
 
 use super::*;
-use crate::{HeadlessShard, raise_building};
+use uo_net::SessionId;
+
+use crate::doors;
+use crate::noise::{NoiseImpulse, hearers};
+use crate::physical_verbs::in_sight;
+use crate::{HeadlessShard, StructurePlacement, raise_building};
 
 const AT: Point3D = Point3D::new(1_000, 1_000, 0);
 /// Steps the smoke of a fire has to get about.
@@ -180,5 +185,416 @@ async fn the_shard_raises_what_the_compiler_worked_out() -> Result<(), String> {
     let mut damaged = bytes;
     damaged[20] ^= 1;
     assert!(raise_building(&damaged, Facet::Trammel, AT, 0).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_breached_wall_can_be_repaired_and_a_building_demolished_and_replayed()
+-> Result<(), String> {
+    let (dir, path) = temp_db("structures-lifecycle")?;
+    let mut shard = shard(Some(path))?;
+    let cottage = raise(&mut shard)?;
+    shard.step_default_tick().await;
+
+    let house = read(&shard, cottage)?;
+    let bedroom = house.cell("bedroom").ok_or("a bedroom")?.serial;
+    let outer = house
+        .walls
+        .iter()
+        .find(|it| it.cells == [bedroom])
+        .ok_or("an outer wall")?;
+    let (outer_serial, max_hp) = (outer.serial, outer.wall.max_hp);
+
+    // Breach bedroom's outer wall -> bedroom becomes SemiOpen while hall remains Indoor.
+    shard
+        .apply_command(GameCommand::StrikeWall {
+            wall: outer_serial,
+            damage: max_hp,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    shard.step_default_tick().await;
+    let mid = read(&shard, cottage)?;
+    assert_eq!(
+        mid.cell("bedroom").ok_or("a bedroom")?.cell.enclosure,
+        Enclosure::SemiOpen
+    );
+    assert_eq!(
+        mid.cell("hall").ok_or("a hall")?.cell.enclosure,
+        Enclosure::Indoor
+    );
+
+    // Repair outer wall back to full hp -> breach removed, rooms return to Indoor on next tick.
+    shard
+        .apply_command(GameCommand::RepairWall {
+            wall: outer_serial,
+            amount: max_hp,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    shard.step_default_tick().await;
+    let house = read(&shard, cottage)?;
+    assert!(
+        house
+            .cells
+            .iter()
+            .all(|it| !it.dirty && it.cell.enclosure == Enclosure::Indoor)
+    );
+    assert!(
+        !house
+            .portals
+            .iter()
+            .any(|it| it.portal.kind == WallPortalKind::Breach)
+    );
+
+    // Demolish structure -> footprint becomes available again, and full op-log replays cleanly.
+    shard
+        .apply_command(GameCommand::DemolishStructure { structure: cottage })
+        .map_err(|err| format!("{err:?}"))?;
+    assert!(shard.world().structure(cottage).is_none());
+    let rebuilt = raise(&mut shard)?;
+    assert!(shard.world().structure(rebuilt).is_some());
+
+    shard.step_default_tick().await;
+    let commands = floor1::replays(&shard.state)?;
+    assert!(commands >= 7, "{commands}");
+    drop(shard);
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn movement_and_sight_respect_cottage_walls_doors_windows_and_breaches() -> Result<(), String>
+{
+    let mut shard = shard(None)?;
+    let cottage = raise(&mut shard)?;
+    let house = read(&shard, cottage)?;
+    let front_door = house.portal("front_door").ok_or("front_door")?.serial;
+    let window = house
+        .portal("hall_south_window")
+        .ok_or("hall_south_window")?
+        .serial;
+    let bedroom_door = house.portal("bedroom_door").ok_or("bedroom_door")?.serial;
+
+    // Spawn Ann outside front_door (1001, 999) and Bob inside the hall (1001, 1000).
+    let ann = shard
+        .apply_command(GameCommand::EnterWorld {
+            name: "Ann".to_owned(),
+        })
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("ann")?;
+    let bob = shard
+        .apply_command(GameCommand::EnterWorld {
+            name: "Bob".to_owned(),
+        })
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("bob")?;
+    let place = |shard: &mut HeadlessShard, mobile, x, y| -> Result<(), String> {
+        shard
+            .apply_command(GameCommand::Teleport {
+                mobile,
+                facet: Facet::Trammel,
+                to: Point3D::new(x, y, 0),
+            })
+            .map(|_| ())
+            .map_err(|err| format!("{err:?}"))
+    };
+    let step = |shard: &mut HeadlessShard, mobile, direction| {
+        // Turn first (unless already facing it), then step.
+        let facing = shard
+            .world()
+            .mobile_snapshot(mobile)
+            .map(|me| me.direction)
+            .ok();
+        if facing != Some(direction) {
+            let _ = shard.apply_command(GameCommand::Move {
+                mobile,
+                direction,
+                running: false,
+            });
+        }
+        shard.apply_command(GameCommand::Move {
+            mobile,
+            direction,
+            running: false,
+        })
+    };
+
+    // 1. Solid north wall at x=1000 blocks movement and sight.
+    place(&mut shard, ann, 1_000, 999)?;
+    place(&mut shard, bob, 1_000, 1_000)?;
+    assert!(step(&mut shard, ann, Direction::South).is_err());
+    assert!(in_sight(shard.world(), None, ann, bob).is_err());
+    let bob_snap = shard
+        .world()
+        .mobile_snapshot(bob)
+        .map_err(|err| err.to_string())?;
+    assert!(!shard.state.makes_out(ann, &bob_snap));
+
+    // 2. Closed front_door at x=1001 blocks both movement and sight; opening it clears both.
+    place(&mut shard, ann, 1_001, 999)?;
+    place(&mut shard, bob, 1_001, 1_000)?;
+    assert!(step(&mut shard, ann, Direction::South).is_err());
+    assert!(in_sight(shard.world(), None, ann, bob).is_err());
+
+    set(&mut shard, front_door, WallPortalState::Open)?;
+    assert!(in_sight(shard.world(), None, ann, bob).is_ok());
+    let bob_snap = shard
+        .world()
+        .mobile_snapshot(bob)
+        .map_err(|err| err.to_string())?;
+    assert!(shard.state.makes_out(ann, &bob_snap));
+    assert!(step(&mut shard, ann, Direction::South).is_ok());
+    assert_eq!(
+        shard
+            .world()
+            .mobile_snapshot(ann)
+            .map_err(|err| err.to_string())?
+            .pos,
+        Point3D::new(1_001, 1_000, 0)
+    );
+
+    // 3. Open hall_south_window at x=1003 lets sight through, blocks movement; closing shutters blocks sight.
+    place(&mut shard, ann, 1_003, 999)?;
+    place(&mut shard, bob, 1_003, 1_000)?;
+    assert!(step(&mut shard, ann, Direction::South).is_err());
+    assert!(in_sight(shard.world(), None, ann, bob).is_ok());
+    set(&mut shard, window, WallPortalState::Closed)?;
+    assert!(in_sight(shard.world(), None, ann, bob).is_err());
+
+    // 4. Bedroom partition: closing bedroom_door blocks movement and sight across x=1004 -> 1005.
+    place(&mut shard, ann, 1_004, 1_001)?;
+    place(&mut shard, bob, 1_005, 1_001)?;
+    assert!(in_sight(shard.world(), None, ann, bob).is_ok());
+    set(&mut shard, bedroom_door, WallPortalState::Closed)?;
+    assert!(in_sight(shard.world(), None, ann, bob).is_err());
+    assert!(step(&mut shard, ann, Direction::East).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_wolf_in_the_bedroom_hears_steps_through_the_partition_according_to_door_state()
+-> Result<(), String> {
+    let mut shard = shard(None)?;
+    let cottage = raise(&mut shard)?;
+    let house = read(&shard, cottage)?;
+    let door = house.portal("bedroom_door").ok_or("bedroom_door")?;
+    let (bedroom_door, partition) = (door.serial, door.wall);
+
+    // Maker in hall (1002, 1000) and aggressive wolf in bedroom (1006, 1000): 4 tiles apart across
+    // the solid part of the timber partition, out of the line of the door and of the breach.
+    let ann = shard
+        .apply_command(GameCommand::EnterWorld {
+            name: "Ann".to_owned(),
+        })
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("ann")?;
+    let maker_pos = Point3D::new(1_002, 1_000, 0);
+    let wolf_pos = Point3D::new(1_006, 1_000, 0);
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: maker_pos,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    let wolf = shard
+        .apply_command(GameCommand::SpawnCreature {
+            name: "a wolf".to_owned(),
+            key: None,
+            body: 0x00E1,
+            hue: 0,
+            facet: Facet::Trammel,
+            at: wolf_pos,
+            home: wolf_pos,
+            range: 4,
+            temper: Temper::Aggressive,
+            stats: None,
+        })
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("wolf")?;
+
+    let running_step = NoiseImpulse {
+        facet: Facet::Trammel,
+        at: maker_pos,
+        reach: 10,
+    };
+
+    // With bedroom_door closed, sound transmission is 200/1000 -> effective reach 2 < 4 tiles.
+    set(&mut shard, bedroom_door, WallPortalState::Closed)?;
+    assert_eq!(hearers(shard.world(), None, running_step, ann), vec![]);
+
+    // With bedroom_door open, sound goes round at 1000/1000 -> effective reach 10 >= 4 tiles.
+    set(&mut shard, bedroom_door, WallPortalState::Open)?;
+    assert_eq!(hearers(shard.world(), None, running_step, ann), vec![wolf]);
+
+    // Closing the door muffles it again, and breaching the partition lets full sound through.
+    set(&mut shard, bedroom_door, WallPortalState::Closed)?;
+    assert_eq!(hearers(shard.world(), None, running_step, ann), vec![]);
+    shard
+        .apply_command(GameCommand::StrikeWall {
+            wall: partition,
+            damage: u32::MAX,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    assert_eq!(hearers(shard.world(), None, running_step, ann), vec![wolf]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn configured_structures_raise_at_boot_idempotently_and_replay() -> Result<(), String> {
+    let (dir, path) = temp_db("structures-boot")?;
+    let placement = StructurePlacement::from_bytes(cottage()?, Facet::Trammel, AT, 0);
+    let config = ShardConfig {
+        db_path: Some(path),
+        structures: vec![placement],
+        ..ShardConfig::default()
+    };
+    let mut shard = HeadlessShard::open(config).map_err(|err| err.to_string())?;
+    shard.step_default_tick().await;
+    assert_eq!(shard.world().structures().len(), 1);
+    assert_eq!(shard.world().structures()[0].blueprint, "stone_cottage_v1");
+
+    // Calling boot placement again must not duplicate or fail.
+    shard.state.raise_configured_structures();
+    assert_eq!(shard.world().structures().len(), 1);
+
+    let commands = floor1::replays(&shard.state)?;
+    assert!(commands >= 1, "{commands}");
+    drop(shard);
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn player_and_npc_operate_wall_portals_and_strike_or_repair_walls_ahead() -> Result<(), String>
+{
+    let placement = StructurePlacement::from_bytes(cottage()?, Facet::Trammel, AT, 0);
+    let config = ShardConfig {
+        structures: vec![placement],
+        ..ShardConfig::default()
+    };
+    let mut shard = HeadlessShard::open(config).map_err(|err| err.to_string())?;
+    shard.step_default_tick().await;
+    let cottage_serial = shard.world().structures()[0].serial;
+
+    // Spawn a player bound to a session outside front_door (1001, 999), facing South.
+    let ann = shard
+        .apply_command(GameCommand::EnterWorld {
+            name: "Ann".to_owned(),
+        })
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("ann")?;
+    let session = SessionId(42);
+    shard.state.session_to_serial.insert(session, ann);
+    shard.state.serial_to_session.insert(ann, session);
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(1_001, 999, 0),
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    let _ = shard.apply_command(GameCommand::Move {
+        mobile: ann,
+        direction: Direction::South,
+        running: false,
+    });
+
+    // Open front_door via 0x12 open_the_door_ahead, then step inside, turn North and close it.
+    assert_eq!(
+        read(&shard, cottage_serial)?
+            .portal("front_door")
+            .ok_or("front_door")?
+            .portal
+            .state,
+        WallPortalState::Closed
+    );
+    shard.state.open_the_door_ahead(session).await;
+    assert_eq!(
+        read(&shard, cottage_serial)?
+            .portal("front_door")
+            .ok_or("front_door")?
+            .portal
+            .state,
+        WallPortalState::Open
+    );
+    shard
+        .apply_command(GameCommand::Move {
+            mobile: ann,
+            direction: Direction::South,
+            running: false,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    let _ = shard.apply_command(GameCommand::Move {
+        mobile: ann,
+        direction: Direction::North,
+        running: false,
+    });
+    shard.state.open_the_door_ahead(session).await;
+    assert_eq!(
+        read(&shard, cottage_serial)?
+            .portal("front_door")
+            .ok_or("front_door")?
+            .portal
+            .state,
+        WallPortalState::Closed
+    );
+
+    // Strike the north stone wall ahead from (1000, 999) facing South, then repair it back to whole.
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(1_000, 999, 0),
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    let _ = shard.apply_command(GameCommand::Move {
+        mobile: ann,
+        direction: Direction::South,
+        running: false,
+    });
+    assert!(shard.state.strike_wall_ahead(session, 5_000).await);
+    assert!(
+        read(&shard, cottage_serial)?
+            .portals
+            .iter()
+            .any(|p| p.portal.kind == WallPortalKind::Breach)
+    );
+    assert!(shard.state.repair_wall_ahead(session, 5_000).await);
+    assert!(
+        !read(&shard, cottage_serial)?
+            .portals
+            .iter()
+            .any(|p| p.portal.kind == WallPortalKind::Breach)
+    );
+
+    // Human NPC before closed bedroom_door can_step and opens it via open_the_way.
+    let bedroom_door = read(&shard, cottage_serial)?
+        .portal("bedroom_door")
+        .ok_or("bedroom_door")?
+        .serial;
+    set(&mut shard, bedroom_door, WallPortalState::Closed)?;
+    let npc = shard
+        .apply_command(GameCommand::EnterWorld {
+            name: "Townsman".to_owned(),
+        })
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("npc")?;
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: npc,
+            facet: Facet::Trammel,
+            to: Point3D::new(1_004, 1_001, 0),
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    assert!(doors::can_step(shard.world(), npc, Direction::East));
+    shard.state.open_the_way(npc, Direction::East).await;
+    assert_eq!(
+        read(&shard, cottage_serial)?
+            .portal("bedroom_door")
+            .ok_or("bedroom_door")?
+            .portal
+            .state,
+        WallPortalState::Open
+    );
     Ok(())
 }

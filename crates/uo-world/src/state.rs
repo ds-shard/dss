@@ -295,6 +295,8 @@ pub(crate) struct ShardState {
     /// When each door that stands open is due to shut (`doors.rs`); `None` until the shard hung
     /// them. Never saved: a door found open then is due anew.
     pub(crate) open_doors: Option<BTreeMap<Serial, u64>>,
+    /// Whether configured BIM-lite structures have been raised on this shard boot.
+    pub(crate) structures_booted: bool,
     /// The walls of the city that were struck (`breaches.rs`); `None` until they are looked for.
     pub(crate) breaches: Option<Breaches>,
     /// Strangers who were told to leave a private room (`bearings.rs`).
@@ -448,6 +450,7 @@ impl ShardState {
             next_spawn_check: 0,
             next_item_check: 0,
             open_doors: None,
+            structures_booted: false,
             breaches: None,
             intrusions: Intrusions::default(),
             next_tester_box_check: 0,

@@ -7,7 +7,7 @@
 
 use uo_data::ClientData;
 use uo_data::rafdonia::{Leaf, RafdoniaTerrain, STOREY};
-use uo_ecsr::{Door, EcsrError, EcsrWorld, GameCommand};
+use uo_ecsr::{Door, EcsrError, EcsrWorld, GameCommand, WallPortalState};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::{Direction, Facet, Point3D, Serial};
@@ -80,9 +80,22 @@ fn before(world: &EcsrWorld, mobile: Serial, way: Direction) -> Option<Serial> {
     opens_doors(world, mobile).then_some(leaf)
 }
 
+/// The shut BIM-lite door portal that keeps `mobile` from a step to `way`, if it can open it.
+fn before_wall_portal(world: &EcsrWorld, mobile: Serial, way: Direction) -> Option<Serial> {
+    if !opens_doors(world, mobile) {
+        return None;
+    }
+    let me = world.mobile_snapshot(mobile).ok()?;
+    let (width, height) = me.facet.dimensions();
+    let at = me.pos.stepped(way, width, height);
+    world.structure_closed_door_between(me.facet, me.pos, at)
+}
+
 /// Whether `mobile` can take a step to `way`, if need be through a door it opens.
 pub(crate) fn can_step(world: &EcsrWorld, mobile: Serial, way: Direction) -> bool {
-    world.step_target(mobile, way).is_ok() || before(world, mobile, way).is_some()
+    world.step_target(mobile, way).is_ok()
+        || before(world, mobile, way).is_some()
+        || before_wall_portal(world, mobile, way).is_some()
 }
 
 /// Whether something keeps whoever `opens` doors, or does not, from standing at `at`.
@@ -164,6 +177,9 @@ impl ShardState {
     pub(crate) async fn open_the_way(&mut self, mobile: Serial, way: Direction) {
         if let Some(leaf) = before(&self.world, mobile, way) {
             self.swing_door(leaf, true).await;
+        } else if let Some(portal) = before_wall_portal(&self.world, mobile, way) {
+            self.toggle_wall_portal(None, mobile, portal, WallPortalState::Closed)
+                .await;
         }
     }
 
@@ -188,14 +204,29 @@ impl ShardState {
         }
     }
 
-    /// The client's own command to open a door (`0x12`): the one `session`'s player looks at.
+    /// The client's own command to open a door (`0x12`): the one `session`'s player looks at,
+    /// whether a city door item or a BIM-lite wall portal with a leaf.
     pub(crate) async fn open_the_door_ahead(&mut self, session: SessionId) {
-        if let Some(&own) = self.session_to_serial.get(&session)
-            && let Ok(me) = self.world.mobile_snapshot(own)
-            && let Some(leaf) = before(&self.world, own, me.direction)
+        let Some(&own) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Ok(me) = self.world.mobile_snapshot(own) else {
+            return;
+        };
+        if let Some(leaf) = before(&self.world, own, me.direction) {
+            if !self.refuse_the_fallen(session).await {
+                self.swing_door(leaf, true).await;
+            }
+            return;
+        }
+        let (width, height) = me.facet.dimensions();
+        let ahead = me.pos.stepped(me.direction, width, height);
+        if let Some(portal) = self.world.structure_portal_between(me.facet, me.pos, ahead)
+            && portal.portal.kind.has_leaf()
             && !self.refuse_the_fallen(session).await
         {
-            self.swing_door(leaf, true).await;
+            self.toggle_wall_portal(Some(session), own, portal.serial, portal.portal.state)
+                .await;
         }
     }
 
@@ -230,12 +261,20 @@ pub(crate) fn way_round(
     nodes: usize,
 ) -> Option<Vec<Direction>> {
     let opens = walker.is_some_and(|walker| opens_doors(world, walker));
+    let ghost = walker.is_some_and(|walker| world.dead(walker).is_some());
     let way = world.grid().with_bars(facet, |bars| {
-        let barred = |at| {
-            let bar = bars.at(at);
-            bar.is_some_and(|bar| !opens || world.door(bar).is_none())
+        let barred = |step_from, step_to| {
+            let bar = bars.at(step_to);
+            if bar.is_some_and(|bar| !opens || world.door(bar).is_none()) {
+                return true;
+            }
+            world.structure_blocks_step(facet, step_from, step_to, ghost)
+                && (!opens
+                    || world
+                        .structure_closed_door_between(facet, step_from, step_to)
+                        .is_none())
         };
-        terrain.find_path_around(facet, from, to, nodes, barred)
+        terrain.find_path_around_steps(facet, from, to, nodes, barred)
     });
     way.ok().flatten()
 }

@@ -82,6 +82,23 @@ struct SettleAirJson {
     result: String,
 }
 
+/// `{"wall": "0x80000001", "amount": 40, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RepairWallJson {
+    wall: String,
+    amount: u32,
+    result: String,
+}
+
+/// `{"structure": "0x80000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DemolishStructureJson {
+    structure: String,
+    result: String,
+}
+
 pub(super) fn encode(command: &GameCommand, result: String) -> Result<Vec<u8>, serde_json::Error> {
     match command {
         GameCommand::RaiseStructure {
@@ -129,6 +146,17 @@ pub(super) fn encode(command: &GameCommand, result: String) -> Result<Vec<u8>, s
             result,
         }),
         GameCommand::SettleAir => serde_json::to_vec(&SettleAirJson { result }),
+        GameCommand::RepairWall { wall, amount } => serde_json::to_vec(&RepairWallJson {
+            wall: wall.to_string(),
+            amount: *amount,
+            result,
+        }),
+        GameCommand::DemolishStructure { structure } => {
+            serde_json::to_vec(&DemolishStructureJson {
+                structure: structure.to_string(),
+                result,
+            })
+        }
         _ => Err(serde::ser::Error::custom("not a command on a building")),
     }
 }
@@ -171,6 +199,23 @@ pub(super) fn decode(
         CommandKind::SettleAir => {
             let json: SettleAirJson = parse_payload(payload, context)?;
             (GameCommand::SettleAir, json.result)
+        }
+        CommandKind::RepairWall => {
+            let json: RepairWallJson = parse_payload(payload, context)?;
+            let wall = parse_serial(&json.wall, &place).map_err(|err| context.wrap(err))?;
+            (
+                GameCommand::RepairWall {
+                    wall,
+                    amount: json.amount,
+                },
+                json.result,
+            )
+        }
+        CommandKind::DemolishStructure => {
+            let json: DemolishStructureJson = parse_payload(payload, context)?;
+            let structure =
+                parse_serial(&json.structure, &place).map_err(|err| context.wrap(err))?;
+            (GameCommand::DemolishStructure { structure }, json.result)
         }
         other => {
             return Err(context.error(format_args!("{other:?} is not a command on a building")));

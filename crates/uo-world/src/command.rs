@@ -468,6 +468,14 @@ pub(crate) fn execute(
             .settle_air()
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::RepairWall { wall, amount } => world
+            .repair_wall(*wall, *amount)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::DemolishStructure { structure } => world
+            .demolish_structure(*structure)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::Tell {
             teller,
             hearers,

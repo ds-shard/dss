@@ -1,0 +1,679 @@
+diff --git a/crates/uo-db/AGENTS.md b/crates/uo-db/AGENTS.md
+index 0b9cca5..f407eb2 100644
+--- a/crates/uo-db/AGENTS.md
++++ b/crates/uo-db/AGENTS.md
+@@ -13,7 +13,7 @@
+ - **Bodies and floors (RFC-0040/0041)**: `CommandKind` `350..=359` reserved; 350–354 are `SetBodyScale`, `PerformAction` (`oplog/physical_verbs.rs`), `SetNarrowPassages`, `RaiseBarrier`, `SetFloorPlan` (`oplog/body_scale.rs`).
+ - **Tales (RFC-0038 §7)**: `CommandKind` `360..=369` reserved; 360 is `Tell` (`oplog/tales.rs`, `mapping/tales.rs`).
+ - **Rule keys (RFC-0053)**: `CommandKind` `370..=379` reserved; 370 is `SetRuleKey` (`oplog/rule_keys.rs`). `key` of `SpawnCreature`/`SpawnNpc` is omitted when absent.
+-- **Buildings of rooms (RFC-0065)**: `CommandKind` `380..=389` reserved; 380–383 are `RaiseStructure`, `SetWallPortal`, `StrikeWall`, `SettleAir` (`oplog/structures.rs`, `mapping/structures.rs`).
++- **Buildings of rooms (RFC-0065)**: `CommandKind` `380..=389` reserved; 380–385 are `RaiseStructure`, `SetWallPortal`, `StrikeWall`, `SettleAir`, `RepairWall`, `DemolishStructure` (`oplog/structures.rs`, `mapping/structures.rs`).
+ - **Physical claims (RFC-0006 B2)**: `ClaimRecord` and `AuthoritySeal` serialize via `mapping.rs`; `CommandKind` `130..=138` encode `LiftItem`, `DropItem`, `EquipItem`, `IssueDocument`, `SealDocument`, `ForgeDocument`, `BreakSeal`, `DestroyDocument`, `VerifyClaim`.
+ - **Material chemistry (RFC-0006 B1 / RFC-0009)**: `MaterialProps`, `MaterialState`, and `TerrainMark` serialize via `mapping.rs`; `CommandKind` `140..=143` encode `ApplyStimulus`, `StepChemistryTick`, `PlaceTerrainMark`, `DefineMaterialPrefab`.
+ - **Dungeon and Stone (RFC-0033)**: `CommandKind` `300..=349` reserved (explorers `300..=309`, labyrinth `310..=319`, essences `320..=329`, forensics, taxes and repairs `330..=349`); 300–309 are `KnockoutMobile`, `ReviveDowned`, `ExecuteDowned`, `RecoverKnockoutCharge`, `RecordFirstKill`, `CountSpeciesKill`, `AwardAchievement`, `EnlistExplorer`, `RestoreSoulPower`, `SetResting`; 310–319 `StartLabyrinthCycle`, `SetPortalState`, `EnterPortal`, `ExpelFloor`, `OpenRift`, `CloseRift`, `OpenRiftExit`, `StandDescent`, `ClearFloor`, `StandAscent`; 320–328 `DefineEssence`, `SpawnEssenceDrop`, `AbsorbEssence`, `AdvanceEssenceTaming`, `RemoveEssence`, `DefineMagicStone`, `CastEssenceActive`, `FadeEssence`, `CastInnateActive`; 330–334 `InspectFragmentStone`, `ChargeFragmentStone`, `AssessAnnualTax`, `PayTax`, `RepairGear` (JSON in `oplog/essences.rs`). `WorldDb::visit_ops_since_tick` streams what a fragment stone sees. Their command and component JSON live in `oplog/<domain>.rs` and `mapping/<domain>.rs` (`oplog.rs` / `mapping.rs` only delegate; facts live in `oplog/facts.rs`, command encoding in `oplog/encode.rs` and decoding in `oplog/decode.rs`, row reading in `oplog/read.rs`); relation payloads in `mapping/relations.rs` (`SpeciesKills`, `KnownMurders`: `{"count": n}`; `AbsorbedEssence`: `{"taming_progress", "absorbed_tick"}`); a prefab target is `prefab:<name>`.
+diff --git a/crates/uo-db/src/oplog/decode.rs b/crates/uo-db/src/oplog/decode.rs
+index 4ac9191..9db1224 100644
+--- a/crates/uo-db/src/oplog/decode.rs
++++ b/crates/uo-db/src/oplog/decode.rs
+@@ -1017,7 +1017,9 @@ pub(super) fn decode_command(
+         CommandKind::RaiseStructure
+         | CommandKind::SetWallPortal
+         | CommandKind::StrikeWall
+-        | CommandKind::SettleAir => structures::decode(kind, payload, context)?,
++        | CommandKind::SettleAir
++        | CommandKind::RepairWall
++        | CommandKind::DemolishStructure => structures::decode(kind, payload, context)?,
+         CommandKind::Tell => tales::decode(kind, payload, context)?,
+         CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
+     })
+diff --git a/crates/uo-db/src/oplog/encode.rs b/crates/uo-db/src/oplog/encode.rs
+index 420858f..5497d72 100644
+--- a/crates/uo-db/src/oplog/encode.rs
++++ b/crates/uo-db/src/oplog/encode.rs
+@@ -787,7 +787,9 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec&lt;u8&gt;, DbError>
+         command @ (GameCommand::RaiseStructure { .. }
+         | GameCommand::SetWallPortal { .. }
+         | GameCommand::StrikeWall { .. }
+-        | GameCommand::SettleAir) => super::structures::encode(command, result),
++        | GameCommand::SettleAir
++        | GameCommand::RepairWall { .. }
++        | GameCommand::DemolishStructure { .. }) => super::structures::encode(command, result),
+         command @ GameCommand::Tell { .. } => super::tales::encode(command, result),
+         command @ GameCommand::PerformAction { .. } => {
+             super::physical_verbs::encode(command, result)
+diff --git a/crates/uo-db/src/oplog/kind.rs b/crates/uo-db/src/oplog/kind.rs
+index 7e33fb2..ad71ab7 100644
+--- a/crates/uo-db/src/oplog/kind.rs
++++ b/crates/uo-db/src/oplog/kind.rs
+@@ -138,6 +138,8 @@ pub(crate) enum CommandKind {
+     SetWallPortal = 381,
+     StrikeWall = 382,
+     SettleAir = 383,
++    RepairWall = 384,
++    DemolishStructure = 385,
+ }
+ 
+ impl CommandKind {
+@@ -272,6 +274,8 @@ impl CommandKind {
+             GameCommand::SetWallPortal { .. } => Self::SetWallPortal,
+             GameCommand::StrikeWall { .. } => Self::StrikeWall,
+             GameCommand::SettleAir => Self::SettleAir,
++            GameCommand::RepairWall { .. } => Self::RepairWall,
++            GameCommand::DemolishStructure { .. } => Self::DemolishStructure,
+             GameCommand::PerformAction { .. } => Self::PerformAction,
+         }
+     }
+@@ -410,6 +414,8 @@ impl CommandKind {
+             381 => Self::SetWallPortal,
+             382 => Self::StrikeWall,
+             383 => Self::SettleAir,
++            384 => Self::RepairWall,
++            385 => Self::DemolishStructure,
+             _ => return None,
+         })
+     }
+diff --git a/crates/uo-db/src/oplog/structures.rs b/crates/uo-db/src/oplog/structures.rs
+index 381b49b..650d1ba 100644
+--- a/crates/uo-db/src/oplog/structures.rs
++++ b/crates/uo-db/src/oplog/structures.rs
+@@ -82,6 +82,23 @@ struct SettleAirJson {
+     result: String,
+ }
+ 
++/// `{"wall": "0x80000001", "amount": 40, "result": "ok"}`
++#[derive(Debug, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct RepairWallJson {
++    wall: String,
++    amount: u32,
++    result: String,
++}
++
++/// `{"structure": "0x80000001", "result": "ok"}`
++#[derive(Debug, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct DemolishStructureJson {
++    structure: String,
++    result: String,
++}
++
+ pub(super) fn encode(command: &GameCommand, result: String) -> Result<Vec&lt;u8&gt;, serde_json::Error> {
+     match command {
+         GameCommand::RaiseStructure {
+@@ -129,6 +146,17 @@ pub(super) fn encode(command: &GameCommand, result: String) -> Result<Vec&lt;u8&gt;, s
+             result,
+         }),
+         GameCommand::SettleAir => serde_json::to_vec(&SettleAirJson { result }),
++        GameCommand::RepairWall { wall, amount } => serde_json::to_vec(&RepairWallJson {
++            wall: wall.to_string(),
++            amount: *amount,
++            result,
++        }),
++        GameCommand::DemolishStructure { structure } => {
++            serde_json::to_vec(&DemolishStructureJson {
++                structure: structure.to_string(),
++                result,
++            })
++        }
+         _ => Err(serde::ser::Error::custom("not a command on a building")),
+     }
+ }
+@@ -172,6 +200,23 @@ pub(super) fn decode(
+             let json: SettleAirJson = parse_payload(payload, context)?;
+             (GameCommand::SettleAir, json.result)
+         }
++        CommandKind::RepairWall => {
++            let json: RepairWallJson = parse_payload(payload, context)?;
++            let wall = parse_serial(&json.wall, &place).map_err(|err| context.wrap(err))?;
++            (
++                GameCommand::RepairWall {
++                    wall,
++                    amount: json.amount,
++                },
++                json.result,
++            )
++        }
++        CommandKind::DemolishStructure => {
++            let json: DemolishStructureJson = parse_payload(payload, context)?;
++            let structure =
++                parse_serial(&json.structure, &place).map_err(|err| context.wrap(err))?;
++            (GameCommand::DemolishStructure { structure }, json.result)
++        }
+         other => {
+             return Err(context.error(format_args!("{other:?} is not a command on a building")));
+         }
+diff --git a/crates/uo-db/src/tests/oplog/commands/structures.rs b/crates/uo-db/src/tests/oplog/commands/structures.rs
+index 9851009..4cd0d43 100644
+--- a/crates/uo-db/src/tests/oplog/commands/structures.rs
++++ b/crates/uo-db/src/tests/oplog/commands/structures.rs
+@@ -1,4 +1,4 @@
+-//! Op-log cases: commands on buildings of rooms (RFC-0065 §4, codes 380 to 383).
++//! Op-log cases: commands on buildings of rooms (RFC-0065 §4, codes 380 to 385).
+ 
+ use uo_ecsr::{
+     BoundarySegment, CommandRejection, Enclosure, GameCommand, Permeability, PlannedCell,
+@@ -114,6 +114,27 @@ pub(super) fn cases() -> Vec&lt;Case&gt; {
+             kind: 383,
+             payload: r#"{"result":"failed"}"#,
+         },
++        Case {
++            record: record(
++                GameCommand::RepairWall {
++                    wall: Serial::new(0x8000_0002),
++                    amount: 40,
++                },
++                Ok(()),
++            ),
++            kind: 384,
++            payload: r#"{"wall":"0x80000002","amount":40,"result":"ok"}"#,
++        },
++        Case {
++            record: record(
++                GameCommand::DemolishStructure {
++                    structure: Serial::new(0x8000_0003),
++                },
++                Ok(()),
++            ),
++            kind: 385,
++            payload: r#"{"structure":"0x80000003","result":"ok"}"#,
++        },
+     ]
+ }
+ 
+diff --git a/crates/uo-ecsr/src/command.rs b/crates/uo-ecsr/src/command.rs
+index f86d6eb..3290b8b 100644
+--- a/crates/uo-ecsr/src/command.rs
++++ b/crates/uo-ecsr/src/command.rs
+@@ -1364,6 +1364,21 @@ pub enum GameCommand {
+     /// The rooms whose walls were broken through are found to be open to the weather, or not
+     /// (`CommandKind = 383`, RFC-0065 §4).
+     SettleAir,
++    /// A damaged or breached wall of a building is repaired by `amount` (`CommandKind = 384`,
++    /// RFC-0065 §4). Restoring a breached wall to full hit points seals its breaches and marks
++    /// adjacent rooms for [`Self::SettleAir`].
++    RepairWall {
++        /// Which wall.
++        wall: Serial,
++        /// How many hit points are restored.
++        amount: u32,
++    },
++    /// Demolishes a building of rooms and every cell, wall and portal belonging to it
++    /// (`CommandKind = 385`, RFC-0065 §4).
++    DemolishStructure {
++        /// Which building.
++        structure: Serial,
++    },
+     /// `teller` says something of somebody to `hearers`, and stands by it as `stance`
+     /// (`CommandKind = 360`, RFC-0038 §7). With no hearers it gives its word and has told nobody
+     /// yet, as a witness does. Yields the tale.
+@@ -1652,6 +1667,8 @@ impl GameCommand {
+             | Self::SetWallPortal { .. }
+             | Self::StrikeWall { .. }
+             | Self::SettleAir
++            | Self::RepairWall { .. }
++            | Self::DemolishStructure { .. }
+             | Self::SetRuleKey { .. }
+             | Self::DefineEssence { .. }
+             | Self::DefineMagicStone { .. }
+diff --git a/crates/uo-ecsr/src/command/tests.rs b/crates/uo-ecsr/src/command/tests.rs
+index 0daa7a6..4456b3c 100644
+--- a/crates/uo-ecsr/src/command/tests.rs
++++ b/crates/uo-ecsr/src/command/tests.rs
+@@ -319,6 +319,11 @@ fn actor_is_the_mobile_that_acts() {
+             damage: 1,
+         },
+         GameCommand::SettleAir,
++        GameCommand::RepairWall {
++            wall: biter,
++            amount: 1,
++        },
++        GameCommand::DemolishStructure { structure: biter },
+         GameCommand::ExpelFloor {
+             facet: Facet::Trammel,
+             to_facet: Facet::Felucca,
+diff --git a/crates/uo-ecsr/src/world/structures.rs b/crates/uo-ecsr/src/world/structures.rs
+index 4ec006b..010659e 100644
+--- a/crates/uo-ecsr/src/world/structures.rs
++++ b/crates/uo-ecsr/src/world/structures.rs
+@@ -253,6 +253,80 @@ impl EcsrWorld {
+         Ok(breach.map(|(serial, _)| serial))
+     }
+ 
++    /// Restores `amount` hit points to `wall`, up to its `max_hp`. When a wall that had been
++    /// broken through is made whole again, any [`WallPortalKind::Breach`] in it is removed,
++    /// portals that fell with it return to service (shut if they have a leaf, open otherwise), and
++    /// the rooms beside it are marked [`AirtightDirty`] for [`Self::settle_air`].
++    ///
++    /// # Errors
++    /// [`EcsrError::Structure`] when `wall` is no wall, belongs to no building, is whole already,
++    /// or `amount` is zero.
++    pub fn repair_wall(&mut self, wall: Serial, amount: u32) -> Result<(), EcsrError> {
++        let id = self.lookup_id(wall)?;
++        let view = self.world.entity_from_id(id);
++        let mut it = view
++            .try_get::<&BoundarySegment>(|it| *it)
++            .ok_or_else(|| refused(format!("{wall} is no wall")))?;
++        let building = view
++            .target(PartOfStructure::id(), 0)
++            .map(|building| building.id())
++            .ok_or_else(|| refused(format!("{wall} is part of no building")))?;
++        if amount == 0 {
++            return Err(refused("no repair at all".to_owned()));
++        }
++        if it.hp >= it.max_hp {
++            return Err(refused(format!("{wall} is whole already")));
++        }
++        it.hp = it.hp.saturating_add(amount).min(it.max_hp);
++        self.set_component(wall, id, SnapshotComponent::BoundarySegment(it));
++
++        if it.hp == it.max_hp {
++            let mut sealed_any = false;
++            for (serial, portal_id, mut portal) in self.hosted_in(building, id) {
++                if portal.kind == WallPortalKind::Breach {
++                    self.despawn(serial)?;
++                    sealed_any = true;
++                } else if portal.state == WallPortalState::Destroyed {
++                    portal.state = if portal.kind.has_leaf() {
++                        WallPortalState::Closed
++                    } else {
++                        WallPortalState::Open
++                    };
++                    self.set_component(serial, portal_id, SnapshotComponent::WallPortal(portal));
++                    sealed_any = true;
++                }
++            }
++            if sealed_any {
++                for (serial, cell) in self.bounded_by(building, id) {
++                    let dirty = SnapshotComponent::AirtightDirty(AirtightDirty);
++                    self.set_component(serial, cell, dirty);
++                }
++            }
++        }
++        Ok(())
++    }
++
++    /// Demolishes `structure` and every portal, wall and cell belonging to it, freeing its
++    /// footprint for another building.
++    ///
++    /// # Errors
++    /// [`EcsrError::Structure`] when `structure` is no building.
++    pub fn demolish_structure(&mut self, structure: Serial) -> Result<(), EcsrError> {
++        let Some(built) = self.structure(structure) else {
++            return Err(refused(format!("{structure} is no building")));
++        };
++        for portal in built.portals {
++            self.despawn(portal.serial)?;
++        }
++        for wall in built.walls {
++            self.despawn(wall.serial)?;
++        }
++        for cell in built.cells {
++            self.despawn(cell.serial)?;
++        }
++        self.despawn(structure)
++    }
++
+     /// The portals in `wall`, by serial.
+     fn hosted_in(&self, building: Entity, wall: Entity) -> Vec<(Serial, Entity, WallPortal)> {
+         let mut hosted = Vec::new();
+@@ -315,12 +389,12 @@ impl EcsrWorld {
+             let Some(building) = self.structure(building) else {
+                 continue;
+             };
+-            for serial in building.newly_open_to_the_weather() {
++            for (serial, enclosure) in building.enclosure_updates() {
+                 let id = self.lookup_id(serial)?;
+                 let cell = building.cells.iter().find(|it| it.serial == serial);
+                 if let Some(cell) = cell {
+                     let cell = SpaceCell {
+-                        enclosure: Enclosure::SemiOpen,
++                        enclosure,
+                         ..cell.cell
+                     };
+                     self.set_component(serial, id, SnapshotComponent::SpaceCell(cell));
+@@ -539,31 +613,95 @@ impl Structure {
+                 }
+             }
+         }
++        // A SemiOpen cell (such as a porch) also vents directly to outside across any unwalled
++        // stretch of its perimeter.
++        for cell in &self.cells {
++            if cell.cell.enclosure != Enclosure::SemiOpen {
++                continue;
++            }
++            let open_q = self.unwalled_perimeter_q(cell);
++            if open_q == 0 {
++                continue;
++            }
++            let Some(&volume) = volumes.get(&cell.serial) else {
++                continue;
++            };
++            let area = area_dm2(open_q, u64::from(cell.cell.clear_height_mm));
++            let air = (area * DRAUGHT_DM).min(volume / 2);
++            let here = amount.entry(cell.serial).or_default();
++            let gone = u128::from(*here) * u128::from(air) / u128::from(volume);
++            let gone = u64::try_from(gone).unwrap_or(*here);
++            *here -= gone;
++        }
+     }
+ 
+-    /// The indoor cells that a hole leaves open to the weather, by whatever way.
+-    fn newly_open_to_the_weather(&self) -> Vec&lt;Serial&gt; {
+-        let indoor = |it: &&StructureCell| it.cell.enclosure == Enclosure::Indoor;
+-        let mut shut: BTreeSet<_> = self
++    /// Quanta of `cell`'s perimeter that have no wall along them.
++    fn unwalled_perimeter_q(&self, cell: &StructureCell) -> u16 {
++        let round = 2 * (cell.cell.max_q[0] - cell.cell.min_q[0]
++            + cell.cell.max_q[1] - cell.cell.min_q[1]);
++        let walled: i32 = self
++            .walls
++            .iter()
++            .filter(|wall| wall.cells.contains(&cell.serial))
++            .filter_map(|wall| wall.wall.length_q().map(i32::from))
++            .sum();
++        u16::try_from(round.saturating_sub(walled).max(0)).unwrap_or(u16::MAX)
++    }
++
++    /// Computes enclosure transitions after walls are broken or repaired:
++    /// - An `Indoor` cell with a hole leading outside (directly or through another open room)
++    ///   becomes `SemiOpen`.
++    /// - A `SemiOpen` cell whose full perimeter is walled and which has no hole or exterior
++    ///   archway leading to outside (or to another open cell) returns to `Indoor`.
++    fn enclosure_updates(&self) -> Vec<(Serial, Enclosure)> {
++        // Candidate cells that can be indoor: currently Indoor, or SemiOpen with a full walled
++        // perimeter (excluding designed open-sided porches).
++        let mut shut: BTreeSet<Serial> = self
+             .cells
+             .iter()
+-            .filter(indoor)
++            .filter(|it| {
++                it.cell.enclosure == Enclosure::Indoor
++                    || (it.cell.enclosure == Enclosure::SemiOpen
++                        && self.unwalled_perimeter_q(it) == 0)
++            })
+             .map(|it| it.serial)
+             .collect();
+-        let mut open = Vec::new();
++        // Propagate exposure to the weather through holes and unsealed archways.
+         loop {
+-            let before = open.len();
+-            for portal in self.portals.iter().filter(|it| it.portal.is_hole()) {
++            let before = shut.len();
++            for portal in &self.portals {
++                let open_to_weather = portal.portal.is_hole()
++                    || portal.portal.kind == WallPortalKind::Archway;
++                if !open_to_weather {
++                    continue;
++                }
+                 let outside =
+                     portal.cells.len() < 2 || portal.cells.iter().any(|it| !shut.contains(it));
+                 if outside {
+-                    open.extend(portal.cells.iter().filter(|it| shut.remove(it)));
++                    for cell in &portal.cells {
++                        shut.remove(cell);
++                    }
+                 }
+             }
+-            if open.len() == before {
+-                return open;
++            if shut.len() == before {
++                break;
+             }
+         }
++        let mut updates = Vec::new();
++        for cell in &self.cells {
++            if cell.cell.enclosure == Enclosure::Outdoor {
++                continue;
++            }
++            let target = if shut.contains(&cell.serial) {
++                Enclosure::Indoor
++            } else {
++                Enclosure::SemiOpen
++            };
++            if target != cell.cell.enclosure {
++                updates.push((cell.serial, target));
++            }
++        }
++        updates
+     }
+ }
+ 
+@@ -1078,5 +1216,106 @@ mod tests {
+         }
+         assert!(smoke.values().sum::&lt;u64&gt;() < 100_000, "{smoke:?}");
+     }
++
++    #[test]
++    fn repairing_a_breached_wall_seals_the_hole_and_restores_indoor_enclosure() {
++        let mut plan = house();
++        // Give hall and bedroom a full walled perimeter so settle_air can re-seal them.
++        plan.walls = vec![
++            wall(3, [0, 0], [20, 0], &[0]),
++            wall(4, [0, 16], [20, 16], &[0]),
++            wall(5, [0, 0], [0, 16], &[0]),
++            wall(6, [20, 0], [20, 16], &[0, 1]),
++            wall(7, [20, 0], [32, 0], &[1]),
++            wall(8, [20, 16], [32, 16], &[1]),
++            wall(9, [32, 0], [32, 16], &[1]),
++        ];
++        plan.portals = vec![door("front", 10, 0, 2), door("inner", 11, 3, 2)];
++
++        let mut world = EcsrWorld::new();
++        let at = Point3D::new(100, 100, 0);
++        let serial = world.raise_structure(LAND, at, 0, &plan).expect("a house");
++        let before = read(&world, serial);
++        let outer = before.walls[6].serial;
++
++        // Break the bedroom's outer wall: bedroom opens to the weather while hall stays indoor.
++        let breach = world
++            .strike_wall(outer, 100)
++            .expect("strike")
++            .expect("a breach");
++        world.settle_air().expect("settle open");
++        let mid = read(&world, serial);
++        assert_eq!(
++            mid.cell("bedroom").expect("bedroom").cell.enclosure,
++            Enclosure::SemiOpen
++        );
++        assert_eq!(
++            mid.cell("hall").expect("hall").cell.enclosure,
++            Enclosure::Indoor
++        );
++
++        // Partial repair keeps the breach until full hp is restored.
++        assert!(world.repair_wall(outer, 0).is_err());
++        world.repair_wall(outer, 40).expect("partial");
++        assert!(!world.air_is_unsettled());
++        assert!(read(&world, serial).portals.iter().any(|p| p.serial == breach));
++
++        // Full repair despawns the breach and marks adjacent cells dirty.
++        world.repair_wall(outer, 60).expect("full");
++        assert!(world.repair_wall(outer, 1).is_err(), "already whole");
++        assert!(world.air_is_unsettled());
++        assert!(
++            !read(&world, serial)
++                .portals
++                .iter()
++                .any(|p| p.serial == breach)
++        );
++
++        world.settle_air().expect("settle sealed");
++        assert!(
++            read(&world, serial)
++                .cells
++                .iter()
++                .all(|it| it.cell.enclosure == Enclosure::Indoor && !it.dirty)
++        );
++    }
++
++    #[test]
++    fn demolishing_a_building_frees_its_footprint_for_another() {
++        let (mut world, serial) = raised(0);
++        let at = Point3D::new(100, 100, 0);
++        assert!(world.raise_structure(LAND, at, 0, &house()).is_err());
++        world.demolish_structure(serial).expect("demolish");
++        assert!(world.structure(serial).is_none());
++        assert!(world.structures().is_empty());
++        assert!(world.demolish_structure(serial).is_err());
++        let rebuilt = world.raise_structure(LAND, at, 0, &house()).expect("rebuilt");
++        assert!(world.structure(rebuilt).is_some());
++    }
++
++    #[test]
++    fn semi_open_porch_vents_smoke_to_outside_by_itself() {
++        let mut porch = room("porch", 1, [0, 0], [16, 12]);
++        porch.cell.enclosure = Enclosure::SemiOpen;
++        // Only one back wall; three sides open to outside.
++        let plan = StructurePlan {
++            blueprint: "porch".to_owned(),
++            blueprint_hash: [9; 32],
++            cells: vec![porch],
++            walls: vec![wall(2, [0, 0], [16, 0], &[0])],
++            portals: vec![],
++        };
++        let mut world = EcsrWorld::new();
++        let serial = world
++            .raise_structure(LAND, Point3D::new(50, 50, 0), 0, &plan)
++            .expect("porch");
++        let built = read(&world, serial);
++        let porch_id = cell(&built, "porch");
++        let mut smoke = BTreeMap::from([(porch_id, 1_000_000)]);
++        for _ in 0..20 {
++            built.spread_gas(&mut smoke);
++        }
++        assert!(smoke[&porch_id] < 10_000, "porch should vent: {smoke:?}");
++    }
+ }
+ 
+diff --git a/crates/uo-world/src/command.rs b/crates/uo-world/src/command.rs
+index f8f2154..b8b84ce 100644
+--- a/crates/uo-world/src/command.rs
++++ b/crates/uo-world/src/command.rs
+@@ -468,6 +468,14 @@ pub(crate) fn execute(
+             .settle_air()
+             .map(|()| None)
+             .map_err(|err| failed(command, &err)),
++        GameCommand::RepairWall { wall, amount } => world
++            .repair_wall(*wall, *amount)
++            .map(|()| None)
++            .map_err(|err| failed(command, &err)),
++        GameCommand::DemolishStructure { structure } => world
++            .demolish_structure(*structure)
++            .map(|()| None)
++            .map_err(|err| failed(command, &err)),
+         GameCommand::Tell {
+             teller,
+             hearers,
+diff --git a/crates/uo-world/src/tests/structures.rs b/crates/uo-world/src/tests/structures.rs
+index 06ee105..847ad39 100644
+--- a/crates/uo-world/src/tests/structures.rs
++++ b/crates/uo-world/src/tests/structures.rs
+@@ -183,3 +183,76 @@ async fn the_shard_raises_what_the_compiler_worked_out() -> Result<(), String> {
+     Ok(())
+ }
+ 
++#[tokio::test]
++async fn a_breached_wall_can_be_repaired_and_a_building_demolished_and_replayed()
++-> Result<(), String> {
++    let (dir, path) = temp_db("structures-lifecycle")?;
++    let mut shard = shard(Some(path))?;
++    let cottage = raise(&mut shard)?;
++    shard.step_default_tick().await;
++
++    let house = read(&shard, cottage)?;
++    let bedroom = house.cell("bedroom").ok_or("a bedroom")?.serial;
++    let outer = house
++        .walls
++        .iter()
++        .find(|it| it.cells == [bedroom])
++        .ok_or("an outer wall")?;
++    let (outer_serial, max_hp) = (outer.serial, outer.wall.max_hp);
++
++    // Breach bedroom's outer wall -> bedroom becomes SemiOpen while hall remains Indoor.
++    shard
++        .apply_command(GameCommand::StrikeWall {
++            wall: outer_serial,
++            damage: max_hp,
++        })
++        .map_err(|err| format!("{err:?}"))?;
++    shard.step_default_tick().await;
++    let mid = read(&shard, cottage)?;
++    assert_eq!(
++        mid.cell("bedroom").ok_or("a bedroom")?.cell.enclosure,
++        Enclosure::SemiOpen
++    );
++    assert_eq!(
++        mid.cell("hall").ok_or("a hall")?.cell.enclosure,
++        Enclosure::Indoor
++    );
++
++    // Repair outer wall back to full hp -> breach removed, rooms return to Indoor on next tick.
++    shard
++        .apply_command(GameCommand::RepairWall {
++            wall: outer_serial,
++            amount: max_hp,
++        })
++        .map_err(|err| format!("{err:?}"))?;
++    shard.step_default_tick().await;
++    let house = read(&shard, cottage)?;
++    assert!(
++        house
++            .cells
++            .iter()
++            .all(|it| !it.dirty && it.cell.enclosure == Enclosure::Indoor)
++    );
++    assert!(
++        !house
++            .portals
++            .iter()
++            .any(|it| it.portal.kind == WallPortalKind::Breach)
++    );
++
++    // Demolish structure -> footprint becomes available again, and full op-log replays cleanly.
++    shard
++        .apply_command(GameCommand::DemolishStructure { structure: cottage })
++        .map_err(|err| format!("{err:?}"))?;
++    assert!(shard.world().structure(cottage).is_none());
++    let rebuilt = raise(&mut shard)?;
++    assert!(shard.world().structure(rebuilt).is_some());
++
++    shard.step_default_tick().await;
++    let commands = floor1::replays(&shard.state)?;
++    assert!(commands >= 7, "{commands}");
++    drop(shard);
++    let _ = std::fs::remove_dir_all(dir);
++    Ok(())
++}
++
+diff --git a/docs/rfcs/0065-parametric-bim-lite-buildings.md b/docs/rfcs/0065-parametric-bim-lite-buildings.md
+index ed2be4a..e252476 100644
+--- a/docs/rfcs/0065-parametric-bim-lite-buildings.md
++++ b/docs/rfcs/0065-parametric-bim-lite-buildings.md
+@@ -53,7 +53,9 @@ A chave de cada parte é o começo do BLAKE3 de `(blueprint, semente, caminho)`:
+ | 380 | `RaiseStructure` | Põe o prédio de pé, com zero a três quartos de volta. Recusa inteiro o que não fecha, sai do mapa, cai sobre outro prédio ou sobre uma porta da cidade |
+ | 381 | `SetWallPortal` | Abre, fecha, tranca ou barra. **Só o estado muda** |
+ | 382 | `StrikeWall` | Tira `hp`. Em zero, abre uma `Breach` no maior trecho livre da parede; se não cabe uma pessoa ao lado das portas, elas caem junto (`Destroyed`) |
+-| 383 | `SettleAir` | No tick seguinte, refaz `Enclosure`: `Indoor` vira `SemiOpen` se há buraco para fora, direto ou por outro cômodo já aberto |
++| 383 | `SettleAir` | No tick seguinte, refaz `Enclosure`: `Indoor` vira `SemiOpen` se há buraco para fora (direto ou por outro cômodo já aberto), e volta a `Indoor` quando todas as paredes do perímetro estão íntegras e sem buracos |
++| 384 | `RepairWall` | Restaura `hp` até `max_hp`. Ao completar uma parede rompida, remove suas brechas (`Breach`), restaura portais caídos (`Destroyed`) e marca os cômodos vizinhos com `AirtightDirty` |
++| 385 | `DemolishStructure` | Despawna o prédio e todos os seus portais, paredes e células em ordem determinística, liberando o terreno |
+ 
+ - **A permeabilidade não é guardada.** `WallPortal::permeability` a calcula do estado, então as duas não podem discordar: tudo passa se está aberto ou destruído, o que a folha deixa se está fechado ou trancado, metade disso se está barrado.
+ - **Uma brecha entre dois cômodos fechados não os abre ao tempo.** Os dois continuam `Indoor`; o que muda é o que passa de um para o outro.
+@@ -103,7 +105,7 @@ Depois ele abre a parede de fora, vê os dois cômodos virarem `SemiOpen` no tic
+ - **As paredes ainda não barram passo nem vista**, e nada vai ao cliente: faltam tiles, arte e pacotes. O jogador ainda não vê estes prédios.
+ - **Um pavimento.** `VerticalLink`, `Supports`, `StairLink` e lajes que se apoiam em paredes vêm com o segundo.
+ - **Ninguém guarda fumaça no mundo.** `spread_gas` é o passo; falta um incêndio que o chame a cada tick. `heat`, `sight` e `flammability` são gravados e ainda não são lidos por regra nenhuma.
+-- **Sem conserto nem demolição.** Uma parede rompida fica assim.
++- **Conserto e demolição (Ciclo 1):** `RepairWall` (384) e `DemolishStructure` (385) já existem no ECSR e no op-log; falta expor a ação de reparo/demolição ao jogador e aos NPCs pedreiros.
+ 
+ ## A decisão que fica para o dono: dois modelos de prédio
+ 
+@@ -168,6 +170,6 @@ A proposta é a 1 enquanto nenhum prédio de blueprint vai para o mapa, e escolh
+ - No chalé, `needs_hall_beam` pede uma viga acima de 14 Q, mas a cobertura declara vão de 24 Q e nada lê o valor derivado. Um dos dois números precisa mudar, ou a viga precisa existir.
+ - `front_door` e `hall_south_window` estão no eixo `y:1`, que é o lado **norte** no mapa do shard, onde o `y` cresce para o sul. Virar o prédio 180° (`rotation = 2`) os põe no sul.
+ - `shuttered_open`, do rascunho, é lido como `open`: a veneziana aberta ainda não é um estado.
+-- Um cômodo `SemiOpen` por projeto, como um alpendre, ainda não troca ar com o lado de fora por si.
++- ~~Um cômodo `SemiOpen` por projeto, como um alpendre, ainda não troca ar com o lado de fora por si.~~ (Resolvido no Ciclo 1: `spread_gas` ventila o perímetro sem parede de células `SemiOpen` diretamente para fora.)
+ - A arte de cada camada: `blueprints/projection.toml` é a lista que o cliente precisa seguir.
+ 

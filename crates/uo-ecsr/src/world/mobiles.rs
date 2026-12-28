@@ -326,10 +326,14 @@ impl EcsrWorld {
         {
             return Err(EcsrError::NarrowPassageBlocked(serial));
         }
+        let ghost = self.dead(serial).is_some();
         let bar = self.grid.bar_at(facet, tile);
         // A ghost goes through a door, not through rock.
-        let passes = |bar| self.dead(serial).is_some() && self.door(bar).is_some();
+        let passes = |bar| ghost && self.door(bar).is_some();
         if bar.is_some_and(|bar| !passes(bar)) {
+            return Err(EcsrError::Barred(serial));
+        }
+        if self.structure_blocks_step(facet, from, tile, ghost) {
             return Err(EcsrError::Barred(serial));
         }
         if self.grappled_by(serial).is_some() {

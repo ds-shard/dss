@@ -1,7 +1,8 @@
 //! The shard's configuration: every knob `uo-server` reads from its TOML.
 
+use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -88,6 +89,9 @@ pub struct ShardConfig {
     /// The doors on facet 0 (RFC-0040 §1), those of the city's buildings among them. Empty by
     /// default.
     pub doors: Vec<Door>,
+    /// Compiled BIM-lite buildings (`.dssbim`) to raise idempotently at boot (RFC-0065 §4). Empty
+    /// by default.
+    pub structures: Vec<StructurePlacement>,
     /// Where guards answer a "guards" call (RFC-0027). Empty by default: no guards anywhere.
     pub guarded: Vec<GuardedArea>,
     /// People the shard keeps at their posts, bankers among them (RFC-0026). Empty by default.
@@ -128,6 +132,46 @@ pub struct ShardConfig {
     /// arrives, in every cycle, instead of on a drawn tile. `None` by default, and a cycle in
     /// which nobody can stand there, or a tile off the cavern, draws as ever.
     pub labyrinth_landing: Option<Landing>,
+}
+
+/// A compiled BIM-lite building (`.dssbim`) placed on a facet at shard boot (RFC-0065 §4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StructurePlacement {
+    /// Facet where the building stands.
+    pub facet: Facet,
+    /// Tile whose north-west corner the building's plan is measured from.
+    pub origin: Point3D,
+    /// Quarter turns clockwise about `origin` (`0..=3`).
+    pub rotation: u8,
+    /// Compiled `.dssbim` bytes.
+    pub compiled: Vec<u8>,
+}
+
+impl StructurePlacement {
+    /// Creates a placement from compiled `.dssbim` bytes already in memory.
+    #[must_use]
+    pub const fn from_bytes(
+        compiled: Vec<u8>,
+        facet: Facet,
+        origin: Point3D,
+        rotation: u8,
+    ) -> Self {
+        Self {
+            facet,
+            origin,
+            rotation,
+            compiled,
+        }
+    }
+
+    /// Reads a compiled `.dssbim` file from disk for raising at shard boot.
+    ///
+    /// # Errors
+    /// Propagates any [`io::Error`] reading `path`.
+    pub fn from_file(path: &Path, facet: Facet, origin: Point3D, rotation: u8) -> io::Result<Self> {
+        let compiled = std::fs::read(path)?;
+        Ok(Self::from_bytes(compiled, facet, origin, rotation))
+    }
 }
 
 /// Where [`ShardConfig::labyrinth_landing`] takes those who go down to the first floor.
@@ -174,6 +218,7 @@ impl Default for ShardConfig {
             item_types: Vec::new(),
             items: Vec::new(),
             doors: Vec::new(),
+            structures: Vec::new(),
             guarded: Vec::new(),
             npcs: Vec::new(),
             minds: MindsConfig::default(),

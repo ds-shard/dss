@@ -76,6 +76,22 @@ impl ClientData {
         max_nodes: usize,
         barred: impl Fn(Point3D) -> bool,
     ) -> Result<Option<Vec<Direction>>, DataError> {
+        self.find_path_around_steps(facet, from, to, max_nodes, |_, dest| barred(dest))
+    }
+
+    /// [`Self::find_path`] taking no step for which `barred_step(here, next)` holds: handles both
+    /// tile barriers and thin edges between tiles such as BIM-lite walls.
+    ///
+    /// # Errors
+    /// As [`Self::find_path`].
+    pub fn find_path_around_steps(
+        &self,
+        facet: Facet,
+        from: Point3D,
+        to: Point3D,
+        max_nodes: usize,
+        barred_step: impl Fn(Point3D, Point3D) -> bool,
+    ) -> Result<Option<Vec<Direction>>, DataError> {
         let mut walker = self.walker(facet)?;
         if !walker.contains(from.x, from.y) || !walker.contains(to.x, to.y) {
             return Ok(None);
@@ -104,9 +120,10 @@ impl ClientData {
             if expanded > max_nodes {
                 return Ok(None);
             }
-            let landed = walker.steps(Point3D::new(at.0, at.1, at.2))?;
+            let here = Point3D::new(at.0, at.1, at.2);
+            let landed = walker.steps(here)?;
             for (direction, position) in Direction::ALL.into_iter().zip(landed) {
-                let Some(position) = position.filter(|at| !barred(*at)) else {
+                let Some(position) = position.filter(|&next| !barred_step(here, next)) else {
                     continue;
                 };
                 let next = node(position);

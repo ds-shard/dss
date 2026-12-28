@@ -1,4 +1,4 @@
-//! Op-log cases: commands on buildings of rooms (RFC-0065 §4, codes 380 to 383).
+//! Op-log cases: commands on buildings of rooms (RFC-0065 §4, codes 380 to 385).
 
 use uo_ecsr::{
     BoundarySegment, CommandRejection, Enclosure, GameCommand, Permeability, PlannedCell,
@@ -113,6 +113,27 @@ pub(super) fn cases() -> Vec<Case> {
             record: record(GameCommand::SettleAir, Err(CommandRejection::Failed)),
             kind: 383,
             payload: r#"{"result":"failed"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::RepairWall {
+                    wall: Serial::new(0x8000_0002),
+                    amount: 40,
+                },
+                Ok(()),
+            ),
+            kind: 384,
+            payload: r#"{"wall":"0x80000002","amount":40,"result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::DemolishStructure {
+                    structure: Serial::new(0x8000_0003),
+                },
+                Ok(()),
+            ),
+            kind: 385,
+            payload: r#"{"structure":"0x80000003","result":"ok"}"#,
         },
     ]
 }

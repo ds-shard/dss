@@ -53,7 +53,9 @@ A chave de cada parte é o começo do BLAKE3 de `(blueprint, semente, caminho)`:
 | 380 | `RaiseStructure` | Põe o prédio de pé, com zero a três quartos de volta. Recusa inteiro o que não fecha, sai do mapa, cai sobre outro prédio ou sobre uma porta da cidade |
 | 381 | `SetWallPortal` | Abre, fecha, tranca ou barra. **Só o estado muda** |
 | 382 | `StrikeWall` | Tira `hp`. Em zero, abre uma `Breach` no maior trecho livre da parede; se não cabe uma pessoa ao lado das portas, elas caem junto (`Destroyed`) |
-| 383 | `SettleAir` | No tick seguinte, refaz `Enclosure`: `Indoor` vira `SemiOpen` se há buraco para fora, direto ou por outro cômodo já aberto |
+| 383 | `SettleAir` | No tick seguinte, refaz `Enclosure`: `Indoor` vira `SemiOpen` se há buraco para fora (direto ou por outro cômodo já aberto), e volta a `Indoor` quando todas as paredes do perímetro estão íntegras e sem buracos |
+| 384 | `RepairWall` | Restaura `hp` até `max_hp`. Ao completar uma parede rompida, remove suas brechas (`Breach`), restaura portais caídos (`Destroyed`) e marca os cômodos vizinhos com `AirtightDirty` |
+| 385 | `DemolishStructure` | Despawna o prédio e todos os seus portais, paredes e células em ordem determinística, liberando o terreno |
 
 - **A permeabilidade não é guardada.** `WallPortal::permeability` a calcula do estado, então as duas não podem discordar: tudo passa se está aberto ou destruído, o que a folha deixa se está fechado ou trancado, metade disso se está barrado.
 - **Uma brecha entre dois cômodos fechados não os abre ao tempo.** Os dois continuam `Indoor`; o que muda é o que passa de um para o outro.
@@ -103,7 +105,7 @@ Depois ele abre a parede de fora, vê os dois cômodos virarem `SemiOpen` no tic
 - **As paredes ainda não barram passo nem vista**, e nada vai ao cliente: faltam tiles, arte e pacotes. O jogador ainda não vê estes prédios.
 - **Um pavimento.** `VerticalLink`, `Supports`, `StairLink` e lajes que se apoiam em paredes vêm com o segundo.
 - **Ninguém guarda fumaça no mundo.** `spread_gas` é o passo; falta um incêndio que o chame a cada tick. `heat`, `sight` e `flammability` são gravados e ainda não são lidos por regra nenhuma.
-- **Sem conserto nem demolição.** Uma parede rompida fica assim.
+- **Conserto e demolição (Ciclo 1):** `RepairWall` (384) e `DemolishStructure` (385) já existem no ECSR e no op-log; falta expor a ação de reparo/demolição ao jogador e aos NPCs pedreiros.
 
 ## A decisão que fica para o dono: dois modelos de prédio
 
@@ -168,5 +170,5 @@ A proposta é a 1 enquanto nenhum prédio de blueprint vai para o mapa, e escolh
 - No chalé, `needs_hall_beam` pede uma viga acima de 14 Q, mas a cobertura declara vão de 24 Q e nada lê o valor derivado. Um dos dois números precisa mudar, ou a viga precisa existir.
 - `front_door` e `hall_south_window` estão no eixo `y:1`, que é o lado **norte** no mapa do shard, onde o `y` cresce para o sul. Virar o prédio 180° (`rotation = 2`) os põe no sul.
 - `shuttered_open`, do rascunho, é lido como `open`: a veneziana aberta ainda não é um estado.
-- Um cômodo `SemiOpen` por projeto, como um alpendre, ainda não troca ar com o lado de fora por si.
+- ~~Um cômodo `SemiOpen` por projeto, como um alpendre, ainda não troca ar com o lado de fora por si.~~ (Resolvido no Ciclo 1: `spread_gas` ventila o perímetro sem parede de células `SemiOpen` diretamente para fora.)
 - A arte de cada camada: `blueprints/projection.toml` é a lista que o cliente precisa seguir.

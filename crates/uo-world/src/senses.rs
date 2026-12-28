@@ -108,12 +108,23 @@ impl ShardState {
         if viewer == target {
             return true;
         }
+        let place = self.world.entity_placement(viewer);
+        let through = place.map_or(1_000, |(facet, pos)| {
+            self.world.structure_sight_between(facet, pos, at)
+        });
+        if through == 0 {
+            return false;
+        }
         let sharp = self.sharp_sight(viewer);
-        if sharp >= DEFAULT_AOI_RANGE {
+        let effective_sharp = if through == 1_000 {
+            sharp
+        } else {
+            u16::try_from(u32::from(sharp) * u32::from(through) / 1_000).unwrap_or(0)
+        };
+        if effective_sharp >= DEFAULT_AOI_RANGE {
             return true;
         }
-        let place = self.world.entity_placement(viewer);
-        place.is_some_and(|(_, pos)| pos.chebyshev_distance(at) <= sharp)
+        place.is_some_and(|(_, pos)| pos.chebyshev_distance(at) <= effective_sharp)
             || self.parties.together(viewer, target)
             || self.world.controlled_by(target) == Some(viewer)
     }
@@ -192,11 +203,13 @@ impl ShardState {
         viewer: Serial,
         mobile: &MobileSnapshot,
     ) {
-        // By day nobody is a shape. This is asked for every viewer of every step.
-        let by_day = self.sessions.get(&session).is_some_and(|state| {
-            let clear = |light| sharp_range(light) >= DEFAULT_AOI_RANGE;
-            state.light.is_some_and(clear) && state.shapes.is_empty()
-        });
+        // By day nobody is a shape when no building walls stand in the world. This is asked for
+        // every viewer of every step.
+        let by_day = !self.world.has_structures()
+            && self.sessions.get(&session).is_some_and(|state| {
+                let clear = |light| sharp_range(light) >= DEFAULT_AOI_RANGE;
+                state.light.is_some_and(clear) && state.shapes.is_empty()
+            });
         let shape = !by_day && !self.makes_out(viewer, mobile);
         if by_day || shape == self.is_drawn_a_shape(session, mobile.serial) {
             let moving = self.moving_packet(mobile, viewer, shape);
@@ -210,7 +223,8 @@ impl ShardState {
     /// there is nobody to draw anew.
     pub(crate) fn sees_all_clear(&self, session: SessionId, viewer: Serial) -> bool {
         let state = self.sessions.get(&session);
-        state.is_none_or(|state| state.shapes.is_empty())
+        !self.world.has_structures()
+            && state.is_none_or(|state| state.shapes.is_empty())
             && self.sharp_sight(viewer) >= DEFAULT_AOI_RANGE
     }
 
