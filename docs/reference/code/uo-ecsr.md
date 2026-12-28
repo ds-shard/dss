@@ -57,6 +57,7 @@ Entity-Component-System-Relationship ("Not-a-Tree") RPG world backed by Flecs v4
 | [`world/social.rs`](../../../crates/uo-ecsr/src/world/social.rs) | Social relations ([RFC-0006](../../rfcs/0006-design-pillars.md)): factions, collectives, crises, knowledge, opinions, debts and renown. |
 | [`world/stables.rs`](../../../crates/uo-ecsr/src/world/stables.rs) | Stables and pets' names ([RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md) §5 and §6). |
 | [`world/structures.rs`](../../../crates/uo-ecsr/src/world/structures.rs) | Buildings of rooms in the world ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4): raising one from its compiled plan, working its doors, breaking its walls, and what its graph of rooms and portals lets through. |
+| [`world/structures/index.rs`](../../../crates/uo-ecsr/src/world/structures/index.rs) | Observer-maintained BIM-lite footprint and room occupancy spatial index ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md)). |
 | [`world/systems.rs`](../../../crates/uo-ecsr/src/world/systems.rs) | Flecs systems that plan without mutating ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §4.3, the planner-in-ECS pattern). |
 | [`world/tales.rs`](../../../crates/uo-ecsr/src/world/tales.rs) | Tales in the world ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7): who tells whom, and what each listener makes of it. |
 | [`world/taxes.rs`](../../../crates/uo-ecsr/src/world/taxes.rs) | The annual residence tax ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §9): the Crown assesses each explorer once a residence year, and the debt is a `(Owes, polity)` pair paid down in magic stones. |
@@ -109,6 +110,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `TILE_Q` | `4` | Quanta along the side of a tile. |
 | `AMBIENT_HEAT_MILLI_C` | `20_000` | Ambient indoor air temperature in millidegrees Celsius (`20.000 °C`). |
 | `IGNITION_HEAT_MILLI_C` | `250_000` | Room temperature at which flammable walls begin to char and burn (`250.000 °C`). |
+| `SMOKE_HAZARD_THRESHOLD` | `5_000` | Smoke concentration at or above which living mobiles suffer suffocation damage ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) Cycle 9). |
+| `HEAT_HAZARD_MILLI_C` | `65_000` | Room temperature (`65.0 °C`) at or above which living mobiles suffer heat damage ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) Cycle 9). |
 | `PASSABLE` | `(4, 1_800)` | The narrowest and the lowest way through that a person fits. |
 
 ### `snapshot.rs`
@@ -209,3 +212,9 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `REACH_Q` | `1 << 16` | No plan reaches farther from its origin than this, in quanta: past any facet, and far from where whole numbers run out. |
 | `BREACH_Q` | `(4, 6)` | The narrowest and the widest hole a broken wall gets, in quanta. |
 | `BREACH_HEAD_MM` | `2_000` | How high the hole reaches, in millimetres. |
+
+### `world/structures/index.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `STRUCTURE_CHUNK_SHIFT` | `5` | Chunk shift (`2^5 = 32` tiles) for the observer-maintained BIM-lite footprint index. |

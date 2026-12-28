@@ -1,6 +1,8 @@
 //! Buildings of rooms on the shard (RFC-0065 §4): a compiled blueprint becomes the command that
 //! raises it, and the rooms whose walls broke find out how far they are still shut off.
 
+use std::collections::BTreeSet;
+
 use dss_bim_compiler::{
     Enclosure as BuiltEnclosure, PortalKind, PortalState, Transmission,
     snapshot::{self, SnapshotError},
@@ -12,10 +14,10 @@ use uo_ecsr::{
 };
 use uo_net::SessionId;
 use uo_protocol::{
-    BimCell, BimEnclosure, BimPortal, BimPortalKind, BimPortalState, BimStructureMessage, BimWall,
-    ServerPacket,
+    BimCell, BimCellAtmosphere, BimEnclosure, BimPortal, BimPortalKind, BimPortalState, BimStair,
+    BimStructureMessage, BimWall, ServerPacket,
 };
-use uo_types::{Capabilities, Facet, Point3D, Serial};
+use uo_types::{Capabilities, Facet, Point3D, Serial, TileRect};
 
 use crate::DEFAULT_AOI_RANGE;
 use crate::state::ShardState;
@@ -23,6 +25,21 @@ use crate::state::ShardState;
 /// Sound effects when a BIM-lite door or shutter swings open or shut.
 const PORTAL_OPEN_SOUND: u16 = 0x00EA;
 const PORTAL_CLOSE_SOUND: u16 = 0x00F1;
+
+/// AOI radius (in tiles from building footprint) at which a building enters a client's stream.
+pub(crate) const BIM_AOI_ENTER_TILES: u16 = 36;
+/// Hysteresis radius (in tiles) beyond which a streamed building is evicted (`StructureRemoved`).
+pub(crate) const BIM_AOI_LEAVE_TILES: u16 = BIM_AOI_ENTER_TILES + 8;
+
+/// Returns `true` when `pos` lies within `radius` tiles (Chebyshev) of `footprint`.
+#[must_use]
+pub(crate) const fn footprint_within_tiles(footprint: TileRect, pos: Point3D, radius: u16) -> bool {
+    let west = footprint.min_x.saturating_sub(radius);
+    let north = footprint.min_y.saturating_sub(radius);
+    let east = footprint.max_x.saturating_add(radius);
+    let south = footprint.max_y.saturating_add(radius);
+    pos.x >= west && pos.x <= east && pos.y >= north && pos.y <= south
+}
 
 const fn wire_enclosure(enclosure: Enclosure) -> BimEnclosure {
     match enclosure {
@@ -104,6 +121,59 @@ pub(crate) fn structure_snapshot_message(structure: &Structure) -> BimStructureM
             })
             .collect(),
         portals: structure.portals.iter().map(wire_portal).collect(),
+    }
+}
+
+/// Converts a multi-storey [`Structure`]'s vertical stair links into a `0xBF 0x4E5B`
+/// [`BimStructureMessage::StairsSync`], returning `None` when the building has no stairs.
+#[must_use]
+pub(crate) fn structure_stairs_message(structure: &Structure) -> Option<BimStructureMessage> {
+    let stairs: Vec<BimStair> = structure
+        .stairs
+        .iter()
+        .filter_map(|it| {
+            let from_cell = *it.cells.first()?;
+            let to_cell = *it.cells.get(1)?;
+            Some(BimStair {
+                serial: it.serial,
+                from_cell,
+                to_cell,
+                width_q: it.link.width_q,
+                clear_height_mm: it.link.clear_height_mm,
+            })
+        })
+        .collect();
+    if stairs.is_empty() {
+        None
+    } else {
+        Some(BimStructureMessage::StairsSync {
+            structure: structure.serial,
+            stairs,
+        })
+    }
+}
+
+/// Converts any non-ambient room smoke/heat on [`Structure`] into a `0xBF 0x4E5B`
+/// [`BimStructureMessage::CellAtmosphere`], returning `None` when all rooms are quiet.
+#[must_use]
+pub(crate) fn structure_atmosphere_message(structure: &Structure) -> Option<BimStructureMessage> {
+    let cells: Vec<BimCellAtmosphere> = structure
+        .cells
+        .iter()
+        .filter(|it| !it.atmosphere.is_ambient())
+        .map(|it| BimCellAtmosphere {
+            cell: it.serial,
+            smoke: it.atmosphere.smoke,
+            heat_milli_c: it.atmosphere.heat_milli_c,
+        })
+        .collect();
+    if cells.is_empty() {
+        None
+    } else {
+        Some(BimStructureMessage::CellAtmosphere {
+            structure: structure.serial,
+            cells,
+        })
     }
 }
 
@@ -216,47 +286,90 @@ const fn permeability(it: Transmission) -> Permeability {
 }
 
 impl ShardState {
-    /// Raises every compiled building in [`crate::ShardConfig::structures`] that is not already
-    /// standing at the same facet, origin, rotation and blueprint hash. Safe to call on restart
-    /// after op-log recovery.
+    /// Raises every compiled building in [`crate::ShardConfig::structures`] — and, when
+    /// [`crate::ShardConfig::rafdonia_bim_structures`] is enabled with a loaded Rafdonia terrain,
+    /// every Rafdonia city building on [`Facet::Felucca`] — that is not already standing at the
+    /// same facet, origin, rotation and blueprint hash. Safe to call on restart after op-log
+    /// recovery.
     pub(crate) fn raise_configured_structures(&mut self) {
         self.structures_booted = true;
-        if self.config.structures.is_empty() {
-            return;
-        }
-        let placements = self.config.structures.clone();
-        let existing = self.world.structures();
-        for placement in placements {
-            let hash = match snapshot::hash(&placement.compiled) {
-                Ok(hash) => hash,
-                Err(err) => {
-                    tracing::warn!(%err, "skipping invalid configured .dssbim structure");
+        if !self.config.structures.is_empty() {
+            let placements = self.config.structures.clone();
+            let existing = self.world.structures();
+            for placement in placements {
+                let hash = match snapshot::hash(&placement.compiled) {
+                    Ok(hash) => hash,
+                    Err(err) => {
+                        tracing::warn!(%err, "skipping invalid configured .dssbim structure");
+                        continue;
+                    }
+                };
+                let already_standing = existing.iter().any(|s| {
+                    s.facet == placement.facet
+                        && s.root.origin == placement.origin
+                        && s.root.rotation == placement.rotation
+                        && s.root.blueprint_hash == hash
+                });
+                if already_standing {
                     continue;
                 }
-            };
-            let already_standing = existing.iter().any(|s| {
-                s.facet == placement.facet
-                    && s.root.origin == placement.origin
-                    && s.root.rotation == placement.rotation
-                    && s.root.blueprint_hash == hash
-            });
-            if already_standing {
-                continue;
-            }
-            match raise_building(
-                &placement.compiled,
-                placement.facet,
-                placement.origin,
-                placement.rotation,
-            ) {
-                Ok(command) => {
-                    if let Err(why) = self.apply_command(command) {
-                        tracing::warn!(?why, "failed to raise configured structure at boot");
+                match raise_building(
+                    &placement.compiled,
+                    placement.facet,
+                    placement.origin,
+                    placement.rotation,
+                ) {
+                    Ok(command) => {
+                        if let Err(why) = self.apply_command(command) {
+                            tracing::warn!(?why, "failed to raise configured structure at boot");
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err, "failed to decode configured structure at boot");
                     }
                 }
-                Err(err) => {
-                    tracing::warn!(%err, "failed to decode configured structure at boot");
+            }
+        }
+
+        if self.config.rafdonia_bim_structures
+            && let Some(terrain) = self.config.rafdonia.clone()
+        {
+            let existing = self.world.structures();
+            let mut raised: usize = 0;
+            let mut skipped: usize = 0;
+            for (idx, building) in terrain.buildings().iter().enumerate() {
+                let Some(converted) =
+                    crate::rafdonia_structures::convert_rafdonia_building(idx, building)
+                else {
+                    skipped += 1;
+                    continue;
+                };
+                let already_standing = existing.iter().any(|s| {
+                    s.facet == Facet::Felucca
+                        && s.root.origin == converted.origin
+                        && s.root.rotation == 0
+                        && s.root.blueprint_hash == converted.plan.blueprint_hash
+                });
+                if already_standing {
+                    continue;
                 }
+                let cmd = GameCommand::RaiseStructure {
+                    facet: Facet::Felucca,
+                    origin: converted.origin,
+                    rotation: 0,
+                    plan: converted.plan,
+                };
+                match self.apply_command(cmd) {
+                    Ok(Some(_)) => raised += 1,
+                    Ok(None) | Err(_) => skipped += 1,
+                }
+            }
+            if raised > 0 {
+                tracing::info!(
+                    raised,
+                    skipped,
+                    "raised Rafdonia city buildings as BIM-lite structures at boot"
+                );
             }
         }
     }
@@ -296,17 +409,15 @@ impl ShardState {
         {
             return false;
         }
-        if let Some(structure) = self
-            .world
-            .structures()
-            .into_iter()
-            .find(|s| s.portals.iter().any(|p| p.serial == portal))
-        {
-            self.broadcast_bim_message(BimStructureMessage::PortalState {
-                structure: structure.serial,
-                portal,
-                state: wire_portal_state(next),
-            })
+        if let Some(structure_serial) = self.world.structure_serial_of_part(portal) {
+            self.broadcast_bim_for_structure(
+                structure_serial,
+                BimStructureMessage::PortalState {
+                    structure: structure_serial,
+                    portal,
+                    state: wire_portal_state(next),
+                },
+            )
             .await;
         }
         let sound = if next == WallPortalState::Open {
@@ -326,6 +437,89 @@ impl ShardState {
             }
         }
         true
+    }
+
+    /// Handles a `0x06` double-click targeting a BIM-lite [`WallPortal`] serial directly.
+    /// Returns `true` when `portal_serial` belongs to a BIM-lite portal (even if out of reach).
+    pub(crate) async fn use_wall_portal_by_serial(
+        &mut self,
+        session: SessionId,
+        portal_serial: Serial,
+    ) -> bool {
+        let Some(structure_serial) = self.world.structure_serial_of_part(portal_serial) else {
+            return false;
+        };
+        let Some(structure) = self.world.structure(structure_serial) else {
+            return false;
+        };
+        let Some(portal) = structure.portals.iter().find(|p| p.serial == portal_serial) else {
+            return false;
+        };
+        if !portal.portal.kind.has_leaf() {
+            return false;
+        }
+        let Some(&own) = self.session_to_serial.get(&session) else {
+            return true;
+        };
+        if self.refuse_the_fallen(session).await {
+            return true;
+        }
+        let Ok(me) = self.world.mobile_snapshot(own) else {
+            return true;
+        };
+        if me.facet != structure.facet
+            || !footprint_within_tiles(structure.root.footprint, me.pos, 2)
+        {
+            self.tell(session, "You are too far away to do that.").await;
+            return true;
+        }
+        let state = portal.portal.state;
+        self.toggle_wall_portal(Some(session), own, portal_serial, state)
+            .await;
+        true
+    }
+
+    /// Moves `mobile` up or down a BIM-lite [`VerticalLink`] stair from its current room via a
+    /// logged `GameCommand::Teleport`. Returns `true` when the mobile transitioned storeys.
+    pub(crate) fn step_stair_for_mobile(&mut self, mobile: Serial) -> bool {
+        let Ok(me) = self.world.mobile_snapshot(mobile) else {
+            return false;
+        };
+        let stairs = self.world.structure_stairs_at(me.facet, me.pos);
+        let Some(&(_target_cell, target_pos)) = stairs.first() else {
+            return false;
+        };
+        self.apply_command(GameCommand::Teleport {
+            mobile,
+            facet: me.facet,
+            to: target_pos,
+        })
+        .is_ok()
+    }
+
+    /// Climbs or descends a BIM-lite stairwell at `session`'s player position.
+    pub(crate) async fn use_stair_ahead(&mut self, session: SessionId) -> bool {
+        let Some(&own) = self.session_to_serial.get(&session) else {
+            return false;
+        };
+        if self.refuse_the_fallen(session).await {
+            return false;
+        }
+        if self.step_stair_for_mobile(own) {
+            if let Ok(me) = self.world.mobile_snapshot(own) {
+                self.send_packet(
+                    session,
+                    ServerPacket::PlaySound {
+                        sound: PORTAL_OPEN_SOUND,
+                        pos: me.pos,
+                    },
+                )
+                .await;
+            }
+            true
+        } else {
+            false
+        }
     }
 
     /// Deals `damage` to the BIM-lite wall directly ahead of `session`'s character. Returns `true`
@@ -349,16 +543,45 @@ impl ShardState {
         let Some(wall) = self.world.structure_wall_between(me.facet, me.pos, ahead) else {
             return false;
         };
-        match self.apply_command(GameCommand::StrikeWall {
+        let outcome = self.apply_command(GameCommand::StrikeWall {
             wall: wall.serial,
             damage,
-        }) {
-            Ok(Some(_)) => {
-                self.tell(session, "The wall gives way!").await;
-                true
-            }
-            Ok(None) => {
-                self.tell(session, "You strike the wall.").await;
+        });
+        match outcome {
+            Ok(breach_serial) => {
+                if let Some(structure) = self
+                    .world
+                    .structure_serial_of_part(wall.serial)
+                    .and_then(|s| self.world.structure(s))
+                {
+                    let wall_hp = structure
+                        .walls
+                        .iter()
+                        .find(|w| w.serial == wall.serial)
+                        .map_or(0, |w| w.wall.hp);
+                    let breach = breach_serial.and_then(|bs| {
+                        structure
+                            .portals
+                            .iter()
+                            .find(|p| p.serial == bs)
+                            .map(wire_portal)
+                    });
+                    self.broadcast_bim_for_structure(
+                        structure.serial,
+                        BimStructureMessage::WallBreach {
+                            structure: structure.serial,
+                            wall: wall.serial,
+                            wall_hp,
+                            breach,
+                        },
+                    )
+                    .await;
+                }
+                if breach_serial.is_some() {
+                    self.tell(session, "The wall gives way!").await;
+                } else {
+                    self.tell(session, "You strike the wall.").await;
+                }
                 true
             }
             Err(_) => false,
@@ -386,6 +609,17 @@ impl ShardState {
         let Some(wall) = self.world.structure_wall_between(me.facet, me.pos, ahead) else {
             return false;
         };
+        let structure_serial = self.world.structure_serial_of_part(wall.serial);
+        let breaches_before: BTreeSet<Serial> = structure_serial
+            .and_then(|s| self.world.structure(s))
+            .map(|s| {
+                s.portals
+                    .iter()
+                    .filter(|p| p.wall == wall.serial && p.portal.kind == WallPortalKind::Breach)
+                    .map(|p| p.serial)
+                    .collect()
+            })
+            .unwrap_or_default();
         if self
             .apply_command(GameCommand::RepairWall {
                 wall: wall.serial,
@@ -393,6 +627,33 @@ impl ShardState {
             })
             .is_ok()
         {
+            if let Some(structure) = structure_serial.and_then(|s| self.world.structure(s)) {
+                let wall_hp = structure
+                    .walls
+                    .iter()
+                    .find(|w| w.serial == wall.serial)
+                    .map_or(0, |w| w.wall.hp);
+                let breaches_after: BTreeSet<Serial> = structure
+                    .portals
+                    .iter()
+                    .filter(|p| p.wall == wall.serial && p.portal.kind == WallPortalKind::Breach)
+                    .map(|p| p.serial)
+                    .collect();
+                let removed_breaches: Vec<Serial> = breaches_before
+                    .difference(&breaches_after)
+                    .copied()
+                    .collect();
+                self.broadcast_bim_for_structure(
+                    structure.serial,
+                    BimStructureMessage::WallRepaired {
+                        structure: structure.serial,
+                        wall: wall.serial,
+                        wall_hp,
+                        removed_breaches,
+                    },
+                )
+                .await;
+            }
             self.tell(session, "You repair the wall.").await;
             true
         } else {
@@ -400,45 +661,129 @@ impl ShardState {
         }
     }
 
-    /// Sends snapshots of all buildings on `session`'s current facet (or every building if the
-    /// session has not yet entered the world) when the client negotiated `bim_structures`.
-    pub(crate) async fn send_structures_for_session(&mut self, session: SessionId) {
-        let capable = self
-            .sessions
-            .get(&session)
-            .is_some_and(|s| s.capabilities.contains(Capabilities::BIM_STRUCTURES));
-        if !capable {
+    /// Synchronizes `session`'s streamed BIM-lite buildings against its current facet and AOI
+    /// (`BIM_AOI_ENTER_TILES` enter / `BIM_AOI_LEAVE_TILES` leave hysteresis). Sends `Snapshot` +
+    /// `StairsSync` + active `CellAtmosphere` on enter, and `StructureRemoved` on leave.
+    pub(crate) async fn sync_session_bim_aoi(&mut self, session: SessionId) {
+        let Some(known) = self.sessions.get(&session).and_then(|s| {
+            s.capabilities
+                .contains(Capabilities::BIM_STRUCTURES)
+                .then(|| s.known_bim_structures.clone())
+        }) else {
             return;
-        }
-        let facet = self
+        };
+        let Some(me) = self
             .session_to_serial
             .get(&session)
             .and_then(|&serial| self.world.mobile_snapshot(serial).ok())
-            .map(|snap| snap.facet);
-        let packets: Vec<ServerPacket> = self
+        else {
+            return;
+        };
+
+        let leave_rect = TileRect::new(
+            me.pos.x.saturating_sub(BIM_AOI_LEAVE_TILES),
+            me.pos.y.saturating_sub(BIM_AOI_LEAVE_TILES),
+            me.pos.x.saturating_add(BIM_AOI_LEAVE_TILES),
+            me.pos.y.saturating_add(BIM_AOI_LEAVE_TILES),
+        );
+        let mut next_known = BTreeSet::new();
+        let mut packets: Vec<ServerPacket> = Vec::new();
+        for (serial, footprint) in self
             .world
-            .structures()
-            .iter()
-            .filter(|s| facet.is_none_or(|f| s.facet == f))
-            .map(|s| ServerPacket::BimStructures(structure_snapshot_message(s)))
-            .collect();
+            .structure_footprints_in_rect(me.facet, leave_rect)
+        {
+            let was_known = known.contains(&serial);
+            let radius = if was_known {
+                BIM_AOI_LEAVE_TILES
+            } else {
+                BIM_AOI_ENTER_TILES
+            };
+            if !footprint_within_tiles(footprint, me.pos, radius) {
+                continue;
+            }
+            next_known.insert(serial);
+            if !was_known && let Some(structure) = self.world.structure(serial) {
+                packets.push(ServerPacket::BimStructures(structure_snapshot_message(
+                    &structure,
+                )));
+                if let Some(stairs) = structure_stairs_message(&structure) {
+                    packets.push(ServerPacket::BimStructures(stairs));
+                }
+                if let Some(atmo) = structure_atmosphere_message(&structure) {
+                    packets.push(ServerPacket::BimStructures(atmo));
+                }
+            }
+        }
+        for &removed in known.difference(&next_known) {
+            packets.push(ServerPacket::BimStructures(
+                BimStructureMessage::StructureRemoved { serial: removed },
+            ));
+        }
+        if let Some(state) = self.sessions.get_mut(&session) {
+            state.known_bim_structures = next_known;
+        }
         for packet in packets {
             self.send_packet(session, packet).await;
         }
     }
 
-    /// Broadcasts a `0xBF 0x4E5B` delta to every connected session that negotiated
-    /// `bim_structures`.
-    pub(crate) async fn broadcast_bim_message(&mut self, message: BimStructureMessage) {
+    /// Initial BIM-lite sync when a session negotiates `Capabilities::BIM_STRUCTURES`.
+    pub(crate) async fn send_structures_for_session(&mut self, session: SessionId) {
+        self.sync_session_bim_aoi(session).await;
+    }
+
+    /// Broadcasts a `0xBF 0x4E5B` delta only to sessions currently watching `structure` in AOI.
+    pub(crate) async fn broadcast_bim_for_structure(
+        &mut self,
+        structure: Serial,
+        message: BimStructureMessage,
+    ) {
+        let sessions: Vec<SessionId> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| {
+                s.capabilities.contains(Capabilities::BIM_STRUCTURES)
+                    && s.known_bim_structures.contains(&structure)
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        for session in sessions {
+            self.send_packet(session, ServerPacket::BimStructures(message.clone()))
+                .await;
+        }
+    }
+
+    /// Per-tick AOI sync and active smoke/heat streaming for `BIM_STRUCTURES`-capable sessions.
+    /// Returns immediately with zero work when no capable session is connected.
+    pub(crate) async fn sync_bim_sessions(&mut self) {
         let sessions: Vec<SessionId> = self
             .sessions
             .iter()
             .filter(|(_, s)| s.capabilities.contains(Capabilities::BIM_STRUCTURES))
             .map(|(&id, _)| id)
             .collect();
+        if sessions.is_empty() {
+            return;
+        }
         for session in sessions {
-            self.send_packet(session, ServerPacket::BimStructures(message.clone()))
-                .await;
+            self.sync_session_bim_aoi(session).await;
+        }
+        if self.world.has_active_atmosphere() {
+            let active_serials = self.world.active_atmosphere_structure_serials();
+            for serial in active_serials {
+                let any_watcher = self.sessions.values().any(|s| {
+                    s.capabilities.contains(Capabilities::BIM_STRUCTURES)
+                        && s.known_bim_structures.contains(&serial)
+                });
+                if !any_watcher {
+                    continue;
+                }
+                if let Some(structure) = self.world.structure(serial)
+                    && let Some(msg) = structure_atmosphere_message(&structure)
+                {
+                    self.broadcast_bim_for_structure(serial, msg).await;
+                }
+            }
         }
     }
 
@@ -451,6 +796,9 @@ impl ShardState {
         }
         if self.world.has_active_atmosphere() {
             let _ = self.apply_command(GameCommand::StepStructureAtmosphere);
+            for (mobile, damage) in self.world.structure_atmosphere_hazards() {
+                let _ = self.apply_command(GameCommand::ApplyAtmosphereHazard { mobile, damage });
+            }
         }
         if self.world.air_is_unsettled() {
             let _ = self.apply_command(GameCommand::SettleAir);

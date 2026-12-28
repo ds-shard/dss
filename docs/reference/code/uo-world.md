@@ -94,6 +94,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`plaza.rs`](../../../crates/uo-world/src/plaza.rs) | Rafdonia's Dimensional Plaza ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2, §6, §7 fronts 6 and 7): the Labyrinth's portals, the townsfolk who serve explorers, and the forge of the town. |
 | [`poison.rs`](../../../crates/uo-world/src/poison.rs) | Poison ([RFC-0029](../../rfcs/0029-poison-and-paralysis.md)): a poisoned mobile loses hits in pulses until the poison wears off. |
 | [`portals.rs`](../../../crates/uo-world/src/portals.rs) | The Labyrinth on the shard ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2): a new cycle opens on the plaza whenever none is running, a player who steps onto an open portal goes down to the first floor, or from there to the second (`floor2.rs`), and the players a floor's expulsion sends back are shown arriving. Every change is a logged command (`StartLabyrinthCycle`, `StandDescent`, `StandAscent`, `EnterPortal`, `ExpelFloor`); the planners keep nothing. |
+| [`rafdonia_structures.rs`](../../../crates/uo-world/src/rafdonia_structures.rs) | Migration bridge from Rafdonia's procedural `Building` (`RFC-0040 §4`) to live BIM-lite `StructurePlan` entities (`RFC-0065` Cycle 8 / Option 2). |
 | [`reference/guide.rs`](../../../crates/uo-world/src/reference/guide.rs) | The player's guide: what is said, bought, made and worn, and how one stays alive. |
 | [`reference/mod.rs`](../../../crates/uo-world/src/reference/mod.rs) | The game described by itself: the pages of `docs/reference/` that `cargo xtask docs` writes ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md)), in Portuguese, the language of the shard. |
 | [`reference/secrets.rs`](../../../crates/uo-world/src/reference/secrets.rs) | What the game leaves to find out: essences, creatures and metal. For who makes the game. |
@@ -751,6 +752,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `ARRIVAL_DRAWS` | `32` | How many tiles are tried for one the player can stand on. |
 | `ARRIVAL_NODES` | `400` | Most tiles looked at for a walk from an arrival to the middle of it. |
 
+### `rafdonia_structures.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `ASM_EXT_STONE_WALL` | `1` | Assembly IDs matching `blueprints/projection.toml`. |
+| `ASM_INT_TIMBER_PARTITION` | `2` |  |
+
 ### `reference/guide.rs`
 
 | Number | Value | What it is |
@@ -923,6 +931,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `PORTAL_OPEN_SOUND` | `0x00EA` | Sound effects when a BIM-lite door or shutter swings open or shut. |
 | `PORTAL_CLOSE_SOUND` | `0x00F1` |  |
+| `BIM_AOI_ENTER_TILES` | `36` | AOI radius (in tiles from building footprint) at which a building enters a client's stream. |
+| `BIM_AOI_LEAVE_TILES` | `BIM_AOI_ENTER_TILES + 8` | Hysteresis radius (in tiles) beyond which a streamed building is evicted (`StructureRemoved`). |
 
 ### `taming.rs`
 

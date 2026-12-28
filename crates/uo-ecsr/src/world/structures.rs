@@ -1,16 +1,17 @@
 //! Buildings of rooms in the world (RFC-0065 §4): raising one from its compiled plan, working its
 //! doors, breaking its walls, and what its graph of rooms and portals lets through.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use uo_types::TileRect;
 
 use super::*;
 use crate::components::{
     AirtightDirty, BlueprintKey, BoundarySegment, BoundedBy, CellAtmosphere, Connects, Enclosure,
-    HostedIn, PartOfStructure, Permeability, PlannedPortal, SpaceCell, Structure, StructureCell,
-    StructurePlan, StructurePortal, StructureRoot, StructureStair, StructureWall, TILE_Q,
-    WallPortal, WallPortalKind, WallPortalState,
+    HEAT_HAZARD_MILLI_C, HostedIn, PartOfStructure, Permeability, PlannedPortal,
+    SMOKE_HAZARD_THRESHOLD, SpaceCell, Structure, StructureCell, StructurePlan, StructurePortal,
+    StructureRoot, StructureStair, StructureWall, Supports, TILE_Q, WallPortal, WallPortalKind,
+    WallPortalState,
 };
 
 /// No plan reaches farther from its origin than this, in quanta: past any facet, and far from
@@ -20,6 +21,11 @@ const REACH_Q: i32 = 1 << 16;
 const BREACH_Q: (u16, u16) = (4, 6);
 /// How high the hole reaches, in millimetres.
 const BREACH_HEAD_MM: u16 = 2_000;
+
+mod index;
+
+pub(crate) use index::SharedStructureIndex;
+pub(super) use index::observe_structures;
 
 /// Registers how the relations of a building are stored. A building's parts lie together; the
 /// graph between them splits no table.
@@ -31,6 +37,67 @@ pub(super) fn register_components(world: &World) {
         .add(flecs::Exclusive)
         .add(flecs::DontFragment);
     world.component::<Connects>().add(flecs::DontFragment);
+    world.component::<Supports>().add(flecs::DontFragment);
+}
+
+/// Returns `true` when two axis-aligned walls lie on the same grid line and overlap over a
+/// non-empty span (used to wire `(lower_wall, Supports, upper_wall)` across adjacent storeys).
+const fn walls_colinear_overlap(a: &BoundarySegment, b: &BoundarySegment) -> bool {
+    let a_horiz = a.p0_q[1] == a.p1_q[1];
+    let b_horiz = b.p0_q[1] == b.p1_q[1];
+    if a_horiz && b_horiz && a.p0_q[1] == b.p0_q[1] {
+        let a_lo = if a.p0_q[0] < a.p1_q[0] {
+            a.p0_q[0]
+        } else {
+            a.p1_q[0]
+        };
+        let a_hi = if a.p0_q[0] > a.p1_q[0] {
+            a.p0_q[0]
+        } else {
+            a.p1_q[0]
+        };
+        let b_lo = if b.p0_q[0] < b.p1_q[0] {
+            b.p0_q[0]
+        } else {
+            b.p1_q[0]
+        };
+        let b_hi = if b.p0_q[0] > b.p1_q[0] {
+            b.p0_q[0]
+        } else {
+            b.p1_q[0]
+        };
+        let lo = if a_lo > b_lo { a_lo } else { b_lo };
+        let hi = if a_hi < b_hi { a_hi } else { b_hi };
+        return hi > lo;
+    }
+    let a_vert = a.p0_q[0] == a.p1_q[0];
+    let b_vert = b.p0_q[0] == b.p1_q[0];
+    if a_vert && b_vert && a.p0_q[0] == b.p0_q[0] {
+        let a_lo = if a.p0_q[1] < a.p1_q[1] {
+            a.p0_q[1]
+        } else {
+            a.p1_q[1]
+        };
+        let a_hi = if a.p0_q[1] > a.p1_q[1] {
+            a.p0_q[1]
+        } else {
+            a.p1_q[1]
+        };
+        let b_lo = if b.p0_q[1] < b.p1_q[1] {
+            b.p0_q[1]
+        } else {
+            b.p1_q[1]
+        };
+        let b_hi = if b.p0_q[1] > b.p1_q[1] {
+            b.p0_q[1]
+        } else {
+            b.p1_q[1]
+        };
+        let lo = if a_lo > b_lo { a_lo } else { b_lo };
+        let hi = if a_hi < b_hi { a_hi } else { b_hi };
+        return hi > lo;
+    }
+    false
 }
 
 /// The plan turned and moved to where it goes up.
@@ -98,9 +165,26 @@ impl EcsrWorld {
         self.relate(building, id, RelationKind::InFacet, ground);
 
         let mut walls = Vec::with_capacity(plan.walls.len());
+        let mut wall_records = Vec::with_capacity(plan.walls.len());
         for (planned, wall) in plan.walls.iter().zip(placed.walls) {
             let part = SnapshotComponent::BoundarySegment(wall);
-            walls.push(self.build(id, Some(planned.key), part)?.1);
+            let (wall_serial, wall_id) = self.build(id, Some(planned.key), part)?;
+            walls.push(wall_id);
+            wall_records.push((wall_serial, wall_id, wall));
+        }
+        // Wire `(lower_wall, Supports, upper_wall)` for colinear load-bearing walls on adjacent storeys.
+        for &(lo_serial, lo_id, lo_wall) in &wall_records {
+            if !lo_wall.load_bearing {
+                continue;
+            }
+            for &(_, hi_id, hi_wall) in &wall_records {
+                if hi_wall.load_bearing
+                    && hi_wall.level == lo_wall.level.saturating_add(1)
+                    && walls_colinear_overlap(&lo_wall, &hi_wall)
+                {
+                    self.relate(lo_serial, lo_id, RelationKind::Supports, hi_id);
+                }
+            }
         }
         let mut cells = Vec::with_capacity(plan.cells.len());
         for (nth, (planned, cell)) in plan.cells.iter().zip(placed.cells).enumerate() {
@@ -258,7 +342,46 @@ impl EcsrWorld {
             let dirty = SnapshotComponent::AirtightDirty(AirtightDirty);
             self.set_component(serial, cell, dirty);
         }
+        if it.load_bearing {
+            self.cascade_support_damage(wall);
+        }
         Ok(breach.map(|(serial, _)| serial))
+    }
+
+    /// Propagates structural collapse damage upward along Flecs `(lower, Supports, upper)` edges
+    /// when a load-bearing wall loses its integrity.
+    fn cascade_support_damage(&mut self, failed_wall: Serial) {
+        let mut queue = VecDeque::new();
+        let mut visited = BTreeSet::new();
+        visited.insert(failed_wall);
+        for upper in self.targets(failed_wall, RelationKind::Supports) {
+            if visited.insert(upper) {
+                queue.push_back(upper);
+            }
+        }
+        while let Some(upper) = queue.pop_front() {
+            let Ok(upper_id) = self.lookup_id(upper) else {
+                continue;
+            };
+            let Some(seg) = self
+                .world
+                .entity_from_id(upper_id)
+                .try_get::<&BoundarySegment>(|w| *w)
+            else {
+                continue;
+            };
+            if seg.hp == 0 {
+                continue;
+            }
+            let collapse_damage = (seg.max_hp / 2).max(1);
+            let _ = self.strike_wall(upper, collapse_damage);
+        }
+    }
+
+    /// Returns upper-storey wall serials supported by `wall` via Flecs [`Supports`].
+    #[must_use]
+    pub fn supported_walls(&self, wall: Serial) -> Vec<Serial> {
+        self.targets(wall, RelationKind::Supports)
     }
 
     /// Restores `amount` hit points to `wall`, up to its `max_hp`. When a wall that had been
@@ -415,6 +538,191 @@ impl EcsrWorld {
         Ok(())
     }
 
+    /// Computes deterministic environmental hazard damage (`(mobile_serial, damage_hits)`) for
+    /// living mobiles currently standing inside a BIM-lite cell with hazardous smoke or heat.
+    /// Resolves the owning building serial of any structure part (`SpaceCell`, `BoundarySegment`,
+    /// `WallPortal`, or `VerticalLink`) in O(1) via Flecs `PartOfStructure` relation lookup.
+    #[must_use]
+    pub fn structure_serial_of_part(&self, part: Serial) -> Option<Serial> {
+        let id = self.lookup_id(part).ok()?;
+        let building = self
+            .world
+            .entity_from_id(id)
+            .target(PartOfStructure::id(), 0)?;
+        building.try_get::<&SerialComponent>(|s| s.0)
+    }
+
+    /// Returns sorted `(serial, footprint)` pairs of buildings on `facet` overlapping `rect`,
+    /// answered by the observer-maintained spatial index without hydrating any building.
+    #[must_use]
+    pub fn structure_footprints_in_rect(
+        &self,
+        facet: Facet,
+        rect: TileRect,
+    ) -> Vec<(Serial, TileRect)> {
+        self.structure_index.footprints_in_rect(facet, rect)
+    }
+
+    /// Returns sorted serials of buildings on `facet` overlapping `rect`, answered by the
+    /// observer-maintained spatial index without hydrating any building.
+    #[must_use]
+    pub fn structure_serials_in_rect(&self, facet: Facet, rect: TileRect) -> Vec<Serial> {
+        self.structure_index.serials_in_rect(facet, rect)
+    }
+
+    /// Returns sorted serials of only those buildings that currently have at least one room with
+    /// an active [`CellAtmosphere`], derived from the sparse cached `active_atmospheres` query
+    /// and O(1) `PartOfStructure` target lookups.
+    #[must_use]
+    pub fn active_atmosphere_structure_serials(&self) -> Vec<Serial> {
+        let mut active_cells = Vec::new();
+        self.queries
+            .active_atmospheres
+            .each(|serial| active_cells.push(serial.0));
+        let mut structures = BTreeSet::new();
+        for cell in active_cells {
+            if let Some(building) = self.structure_serial_of_part(cell) {
+                structures.insert(building);
+            }
+        }
+        structures.into_iter().collect()
+    }
+
+    /// Returns `(structure_serial, cell_serial)` for the room `mobile` currently stands in,
+    /// answered in O(1) by the Flecs observer-maintained occupancy cache.
+    #[must_use]
+    pub fn mobile_cell(&self, mobile: Serial) -> Option<(Serial, Serial)> {
+        self.structure_index.mobile_cell(mobile)
+    }
+
+    /// Returns sorted mobile serials currently standing inside `cell`, answered in O(1) by the
+    /// Flecs observer-maintained occupancy cache.
+    #[must_use]
+    pub fn mobiles_in_cell(&self, cell: Serial) -> Vec<Serial> {
+        self.structure_index.mobiles_in_cell(cell)
+    }
+
+    /// Computes smoke/heat damage per tick for a cell atmosphere, or `0` when below thresholds.
+    #[must_use]
+    pub(crate) fn atmosphere_hazard_damage(atmo: CellAtmosphere) -> u16 {
+        let smoke_dmg = if atmo.smoke >= SMOKE_HAZARD_THRESHOLD {
+            (atmo.smoke / SMOKE_HAZARD_THRESHOLD).min(10)
+        } else {
+            0
+        };
+        let heat_dmg = if atmo.heat_milli_c >= HEAT_HAZARD_MILLI_C {
+            u32::try_from((atmo.heat_milli_c - 55_000) / 20_000)
+                .unwrap_or(0)
+                .min(15)
+        } else {
+            0
+        };
+        u16::try_from(smoke_dmg.saturating_add(heat_dmg)).unwrap_or(u16::MAX)
+    }
+
+    /// Returns an empty list immediately when no structure has an active atmosphere.
+    /// Reads only active `CellAtmosphere` rooms and their O(1) observer-tracked mobile occupants.
+    #[must_use]
+    pub fn structure_atmosphere_hazards(&self) -> Vec<(Serial, u16)> {
+        if !self.has_active_atmosphere() {
+            return Vec::new();
+        }
+        let mut active_cells = Vec::new();
+        self.queries
+            .active_atmospheres
+            .each(|serial| active_cells.push(serial.0));
+        let mut hazards_by_mobile: BTreeMap<Serial, u16> = BTreeMap::new();
+        for cell_serial in active_cells {
+            let Ok(cell_id) = self.lookup_id(cell_serial) else {
+                continue;
+            };
+            let Some(atmo) = self
+                .world
+                .entity_from_id(cell_id)
+                .try_get::<&CellAtmosphere>(|a| *a)
+            else {
+                continue;
+            };
+            let damage = Self::atmosphere_hazard_damage(atmo);
+            if damage == 0 {
+                continue;
+            }
+            for mobile in self.structure_index.mobiles_in_cell(cell_serial) {
+                let Ok(vitals) = self.vitals_of(mobile) else {
+                    continue;
+                };
+                if vitals.hits == 0 {
+                    continue;
+                }
+                hazards_by_mobile.entry(mobile).or_insert(damage);
+            }
+        }
+        hazards_by_mobile.into_iter().collect()
+    }
+
+    /// Applies deterministic environmental smoke/heat damage to `mobile`'s [`Vitals`], clamping
+    /// `hits` at `0` and returning the updated hit points.
+    pub fn apply_atmosphere_hazard_damage(
+        &mut self,
+        mobile: Serial,
+        damage: u16,
+    ) -> Result<u16, EcsrError> {
+        let id = self.lookup_id(mobile)?;
+        let mut vitals = self.vitals_of(mobile)?;
+        if vitals.hits == 0 || damage == 0 {
+            return Ok(vitals.hits);
+        }
+        vitals.hits = vitals.hits.saturating_sub(damage);
+        self.set_component(mobile, id, SnapshotComponent::Vitals(vitals));
+        Ok(vitals.hits)
+    }
+
+    /// 3D pathfinding helper: returns `(target_cell_serial, target_center_pos)` for every
+    /// [`VerticalLink`](crate::VerticalLink) stair reachable from the room containing `pos` on
+    /// `facet`.
+    #[must_use]
+    pub fn structure_stairs_at(&self, facet: Facet, pos: Point3D) -> Vec<(Serial, Point3D)> {
+        let mut targets = Vec::new();
+        let point_rect = TileRect::new(pos.x, pos.y, pos.x, pos.y);
+        for serial in self.structure_index.serials_in_rect(facet, point_rect) {
+            let Some(s) = self.structure(serial) else {
+                continue;
+            };
+            let Some(here) = s.cell_at(pos) else {
+                continue;
+            };
+            for stair in &s.stairs {
+                let other = if stair.cells.len() == 2 {
+                    if stair.cells[0] == here.serial {
+                        Some(stair.cells[1])
+                    } else if stair.cells[1] == here.serial {
+                        Some(stair.cells[0])
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(target_serial) = other
+                    && let Some(target_cell) = s.cells.iter().find(|c| c.serial == target_serial)
+                {
+                    let cx_q = (i64::from(target_cell.cell.min_q[0])
+                        + i64::from(target_cell.cell.max_q[0]))
+                        / 2;
+                    let cy_q = (i64::from(target_cell.cell.min_q[1])
+                        + i64::from(target_cell.cell.max_q[1]))
+                        / 2;
+                    let tx = u16::try_from(cx_q.div_euclid(i64::from(TILE_Q))).unwrap_or(pos.x);
+                    let ty = u16::try_from(cy_q.div_euclid(i64::from(TILE_Q))).unwrap_or(pos.y);
+                    let tz = i8::try_from(target_cell.cell.floor_z_mm / 100).unwrap_or(pos.z);
+                    targets.push((target_serial, Point3D::new(tx, ty, tz)));
+                }
+            }
+        }
+        targets.sort_unstable_by_key(|&(serial, _)| serial);
+        targets
+    }
+
     /// Whether any building of rooms stands in the world.
     #[must_use]
     pub fn has_structures(&self) -> bool {
@@ -562,19 +870,14 @@ impl EcsrWorld {
     /// Buildings on `facet` whose footprint (with a 1-tile margin for perimeter walls) overlaps the
     /// bounding box of `a` and `b`, sorted by serial.
     fn structures_near(&self, facet: Facet, a: Point3D, b: Point3D) -> Vec<Structure> {
-        let query = TileRect::new(a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y));
-        let mut serials = Vec::new();
-        self.queries
-            .structures
-            .each_entity(|entity, (serial, root)| {
-                if self.facet_of_entity(entity.id()) == Some(facet)
-                    && overlap(expand_one_tile(root.footprint), query)
-                {
-                    serials.push(serial.0);
-                }
-            });
-        serials.sort_unstable();
-        serials
+        let query = expand_one_tile(TileRect::new(
+            a.x.min(b.x),
+            a.y.min(b.y),
+            a.x.max(b.x),
+            a.y.max(b.y),
+        ));
+        self.structure_index
+            .serials_in_rect(facet, query)
             .into_iter()
             .filter_map(|serial| self.structure(serial))
             .collect()

@@ -828,6 +828,9 @@ impl ShardState {
                 return;
             }
         }
+        if !paperdoll && self.use_wall_portal_by_serial(session, serial).await {
+            return;
+        }
         let target = if paperdoll {
             match self.session_to_serial.get(&session) {
                 Some(&own) => own,

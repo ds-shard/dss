@@ -732,6 +732,7 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
                 "uo-world",
                 "dss-bim-compiler",
                 "uo-ecsr",
+                "uo-data",
             ][..],
         ),
     ]);

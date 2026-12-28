@@ -237,11 +237,13 @@ pub enum RelationKind {
     HostedIn,
     /// `DontFragment` tag relation `(portal, Connects, cell)` (RFC-0065 §4).
     Connects,
+    /// `DontFragment` tag relation `(lower_wall, Supports, upper_wall)` (RFC-0065 §4).
+    Supports,
 }
 
 impl RelationKind {
     /// Every relationship kind, in canonical order.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::InFacet,
         Self::ContainedIn,
         Self::EquippedBy,
@@ -274,6 +276,7 @@ impl RelationKind {
         Self::BoundedBy,
         Self::HostedIn,
         Self::Connects,
+        Self::Supports,
     ];
 
     /// Whether this relation carries a [`RelationData`] payload.
@@ -347,6 +350,7 @@ impl RelationKind {
             Self::BoundedBy => "BoundedBy",
             Self::HostedIn => "HostedIn",
             Self::Connects => "Connects",
+            Self::Supports => "Supports",
         }
     }
 

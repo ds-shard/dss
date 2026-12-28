@@ -14,9 +14,10 @@ use std::time::Instant;
 
 use dss_bim_compiler::{Blueprint, Library, snapshot};
 use serde::{Deserialize, Serialize};
+use uo_data::rafdonia::RafdoniaTerrain;
 use uo_ecsr::GameCommand;
 use uo_types::{Facet, Point3D};
-use uo_world::{HeadlessShard, ShardConfig, raise_building};
+use uo_world::{HeadlessShard, ShardConfig, convert_rafdonia_building, raise_building};
 
 use crate::procstat::ProcReader;
 
@@ -37,6 +38,9 @@ pub struct BimScaleOptions {
     pub active_fires: usize,
     /// Number of ticks sampled for both idle and active phases.
     pub ticks: usize,
+    /// When `Some(seed)`, converts and raises real procedural Rafdonia city buildings instead of
+    /// tiling the `blueprints/buildings/` catalog (RFC-0065 Cycle 8).
+    pub rafdonia_seed: Option<u64>,
 }
 
 impl Default for BimScaleOptions {
@@ -46,6 +50,7 @@ impl Default for BimScaleOptions {
             buildings: 1_900,
             active_fires: 20,
             ticks: 100,
+            rafdonia_seed: None,
         }
     }
 }
@@ -207,7 +212,11 @@ fn compile_catalog(blueprints_dir: &Path) -> Result<Vec<(String, Vec<u8>)>, Stri
 /// # Errors
 /// Blueprint compilation, temporary DB creation, or shard command application fails.
 pub fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, String> {
-    let catalog = compile_catalog(&options.blueprints_dir)?;
+    let catalog = if options.rafdonia_seed.is_none() {
+        compile_catalog(&options.blueprints_dir)?
+    } else {
+        Vec::new()
+    };
     let mut proc_reader = ProcReader::new(std::process::id());
     let rss_before_kib = proc_reader
         .as_mut()
@@ -227,9 +236,6 @@ pub fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, String
     };
     let mut shard = HeadlessShard::open(config).map_err(|e| format!("creating shard: {e:?}"))?;
 
-    // Lay buildings out on a non-overlapping grid across Trammel (spacing 24 tiles).
-    let cols = 50usize;
-    let spacing = 24u16;
     let raise_start = Instant::now();
     let mut raised_serials = Vec::with_capacity(options.buildings);
     let mut total_cells = 0usize;
@@ -237,25 +243,56 @@ pub fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, String
     let mut total_portals = 0usize;
     let mut total_stairs = 0usize;
 
-    for idx in 0..options.buildings {
-        let (_, bytes) = &catalog[idx % catalog.len()];
-        let col = (idx % cols) as u16;
-        let row = (idx / cols) as u16;
-        let origin = Point3D::new(200 + col * spacing, 200 + row * spacing, 0);
-        let rotation = (idx % 4) as u8;
-        let cmd = raise_building(bytes, Facet::Trammel, origin, rotation)
-            .map_err(|e| format!("raise_building #{idx}: {e}"))?;
-        let serial = shard
-            .apply_command(cmd)
-            .map_err(|e| format!("apply_command #{idx}: {e:?}"))?
-            .ok_or_else(|| format!("raise_building #{idx} returned no serial"))?;
-        if let Some(s) = shard.world().structure(serial) {
-            total_cells += s.cells.len();
-            total_walls += s.walls.len();
-            total_portals += s.portals.len();
-            total_stairs += s.stairs.len();
+    if let Some(seed) = options.rafdonia_seed {
+        let terrain = RafdoniaTerrain::new(seed, 6_144, 4_096)
+            .map_err(|e| format!("building Rafdonia terrain: {e}"))?;
+        let city_buildings = terrain.buildings();
+        let cap = options.buildings.min(city_buildings.len());
+        for (idx, bldg) in city_buildings.iter().take(cap).enumerate() {
+            let Some(converted) = convert_rafdonia_building(idx, bldg) else {
+                continue;
+            };
+            let origin = converted.origin;
+            let cmd = GameCommand::RaiseStructure {
+                facet: Facet::Trammel,
+                origin,
+                rotation: 0,
+                plan: converted.plan,
+            };
+            if let Ok(Some(serial)) = shard.apply_command(cmd) {
+                if let Some(s) = shard.world().structure(serial) {
+                    total_cells += s.cells.len();
+                    total_walls += s.walls.len();
+                    total_portals += s.portals.len();
+                    total_stairs += s.stairs.len();
+                }
+                raised_serials.push((serial, origin));
+            }
         }
-        raised_serials.push((serial, origin));
+    } else {
+        // Lay buildings out on a non-overlapping grid across Trammel (spacing 24 tiles).
+        let cols = 50usize;
+        let spacing = 24u16;
+        for idx in 0..options.buildings {
+            let (_, bytes) = &catalog[idx % catalog.len()];
+            let col = (idx % cols) as u16;
+            let row = (idx / cols) as u16;
+            let origin = Point3D::new(200 + col * spacing, 200 + row * spacing, 0);
+            let rotation = (idx % 4) as u8;
+            let cmd = raise_building(bytes, Facet::Trammel, origin, rotation)
+                .map_err(|e| format!("raise_building #{idx}: {e}"))?;
+            let serial = shard
+                .apply_command(cmd)
+                .map_err(|e| format!("apply_command #{idx}: {e:?}"))?
+                .ok_or_else(|| format!("raise_building #{idx} returned no serial"))?;
+            if let Some(s) = shard.world().structure(serial) {
+                total_cells += s.cells.len();
+                total_walls += s.walls.len();
+                total_portals += s.portals.len();
+                total_stairs += s.stairs.len();
+            }
+            raised_serials.push((serial, origin));
+        }
     }
     let raise_elapsed_ms = u64::try_from(raise_start.elapsed().as_millis()).unwrap_or(u64::MAX);
 
@@ -331,7 +368,7 @@ pub fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, String
         && active_tick_us.p99 <= BUDGET_ACTIVE_TICK_P99_US;
 
     Ok(BimScaleReport {
-        buildings: options.buildings,
+        buildings: raised_serials.len(),
         total_cells,
         total_walls,
         total_portals,
@@ -362,6 +399,7 @@ mod tests {
             buildings: 10,
             active_fires: 2,
             ticks: 10,
+            rafdonia_seed: None,
         })?;
         assert_eq!(report.buildings, 10);
         assert!(report.total_cells >= 20);

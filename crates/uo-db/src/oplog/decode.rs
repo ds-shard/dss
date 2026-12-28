@@ -1021,7 +1021,8 @@ pub(super) fn decode_command(
         | CommandKind::RepairWall
         | CommandKind::DemolishStructure
         | CommandKind::InjectCellAtmosphere
-        | CommandKind::StepStructureAtmosphere => structures::decode(kind, payload, context)?,
+        | CommandKind::StepStructureAtmosphere
+        | CommandKind::ApplyAtmosphereHazard => structures::decode(kind, payload, context)?,
         CommandKind::Tell => tales::decode(kind, payload, context)?,
         CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })

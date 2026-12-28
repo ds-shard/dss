@@ -266,16 +266,20 @@ impl ShardState {
         self.run_windows().await;
         self.run_tooltips().await;
         self.metrics.lap("sky", &mut lap);
-        self.run_structures();
+        if !self.structures_booted {
+            self.raise_configured_structures();
+        }
         self.run_chemistry().await;
         self.run_marks().await;
         self.metrics.lap("chemistry", &mut lap);
         self.run_minds().await;
         self.metrics.lap("minds", &mut lap);
-        // The systems plan for the tick their commands are applied at (`CommandRules::tick`).
+        // The systems plan for the tick their commands are applied at (`CommandRules::tick`),
+        // including BIM-lite SettleAir, StepStructureAtmosphere and ApplyAtmosphereHazard.
         self.world.progress(self.tick.saturating_add(1), dt_secs);
         self.metrics.lap("progress", &mut lap);
         self.run_planned().await;
+        self.sync_bim_sessions().await;
         self.metrics.lap("planned", &mut lap);
         self.run_filling().await;
         self.metrics.lap("filling", &mut lap);
