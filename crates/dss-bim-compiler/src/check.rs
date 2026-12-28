@@ -1,10 +1,10 @@
-//! The guards that look at one building (RFC-0065 §6): airtight, walkable, reachable, carried and
-//! drawable. The first two of the eight are the compiler's own work, and the last is
-//! [`crate::suite`]'s, since it takes two compilations.
+//! The guards that look at one building (RFC-0065 §6): on the whole-tile grid, airtight, walkable,
+//! reachable, carried and drawable. The first two of the nine are the compiler's own work, and the
+//! last is [`crate::suite`]'s, since it takes two compilations.
 
 use std::collections::BTreeMap;
 
-use crate::building::{Building, Cell, Enclosure, Portal, PortalKind, QUANTUM_MM, Wall};
+use crate::building::{Building, Cell, Enclosure, Portal, PortalKind, QUANTUM_MM, TILE_Q, Wall};
 use crate::catalog::{Junction, Projection};
 use crate::finding::{Finding, Guard};
 
@@ -23,12 +23,81 @@ pub(crate) fn building(
     span_of: &dyn Fn(u16) -> Option<i64>,
     findings: &mut Vec<Finding>,
 ) {
+    tile_grid(it, findings);
     airtight(it, findings);
     clearance(it, findings);
     reachability(it, findings);
     portals_apart(it, findings);
     support(it, span_of, findings);
     junctions(it, projection, findings);
+}
+
+/// Everything the static map paints must sit on whole tiles: cells and walls on tile
+/// boundaries, and every portal a whole number of tiles wide starting on one (issue #523).
+fn tile_grid(it: &Building, findings: &mut Vec<Finding>) {
+    let aligned = |q: i32| q.rem_euclid(TILE_Q) == 0;
+    let tile_mm = i64::from(TILE_Q) * QUANTUM_MM;
+    for cell in &it.cells {
+        for (axis, value) in [
+            ("x", cell.min_q[0]),
+            ("x", cell.max_q[0]),
+            ("y", cell.min_q[1]),
+            ("y", cell.max_q[1]),
+        ] {
+            if !aligned(value) {
+                let why = format!(
+                    "the {axis} boundary at {value} Q is off the tile grid: static tiles are \
+                     {TILE_Q} Q ({tile_mm} mm) wide"
+                );
+                findings.push(Finding::new(
+                    Guard::TileGrid,
+                    format!("cell/{}", cell.id),
+                    why,
+                ));
+            }
+        }
+    }
+    for wall in &it.walls {
+        for value in [wall.p0_q[0], wall.p0_q[1], wall.p1_q[0], wall.p1_q[1]] {
+            if !aligned(value) {
+                let why = format!(
+                    "ends at {value} Q, off the tile grid: static walls are {TILE_Q} Q \
+                     ({tile_mm} mm) wide"
+                );
+                findings.push(Finding::new(Guard::TileGrid, wall.path(), why));
+                break;
+            }
+        }
+    }
+    for portal in &it.portals {
+        let place = format!("portal/{}", portal.id);
+        let width = i32::from(portal.width_q);
+        if !aligned(width) {
+            let why = format!(
+                "{} Q wide ({} mm): a door, archway or window takes whole tiles, a multiple of \
+                 {TILE_Q} Q ({tile_mm} mm)",
+                portal.width_q,
+                i64::from(portal.width_q) * QUANTUM_MM
+            );
+            findings.push(Finding::new(Guard::TileGrid, place.clone(), why));
+        }
+        if let Some(wall) = it.walls.get(usize::from(portal.wall)) {
+            let wall_start = if wall.along_x() {
+                wall.p0_q[0]
+            } else {
+                wall.p0_q[1]
+            };
+            let start = wall_start + i32::from(portal.offset_q);
+            if !aligned(start) {
+                let why = format!(
+                    "starts at {start} Q ({} mm) from the building origin: it must begin on a \
+                     tile edge, a multiple of {TILE_Q} Q ({tile_mm} mm)",
+                    i64::from(start) * QUANTUM_MM
+                );
+                findings.push(Finding::new(Guard::TileGrid, place, why));
+            }
+        }
+    }
 }
 
 /// The walls round the cell at `nth`.

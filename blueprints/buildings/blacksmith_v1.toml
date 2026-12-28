@@ -6,10 +6,10 @@ tile_mm = 1000
 base_material_profile = "medieval_stone_timber"
 
 [params]
-forge_width_q = { type = "int", default = 20, min = 16, max = 24 }
-store_width_q = { type = "int", default = 14, min = 12, max = 18 }
-depth_q = { type = "int", default = 16, min = 12, max = 20 }
-door_width_q = { type = "int", default = 4, min = 4, max = 6 }
+forge_width_q = { type = "int", default = 20, min = 16, max = 24, step = 4 }
+store_width_q = { type = "int", default = 16, min = 12, max = 20, step = 4 }
+depth_q = { type = "int", default = 16, min = 16, max = 20, step = 4 }
+door_width_q = { type = "int", default = 4, min = 4, max = 8, step = 4 }
 story_clear_mm = { type = "int", default = 3500, step = 500 }
 
 [derived]
@@ -94,7 +94,7 @@ kind = "door"
 level = 0
 between = ["forge", "storeroom"]
 on_axis = "x:B"
-offset_q = 3
+offset_q = 4
 width_q = "door_width_q"
 sill_mm = 0
 head_mm = 2100

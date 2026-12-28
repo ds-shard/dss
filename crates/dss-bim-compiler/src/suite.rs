@@ -171,7 +171,7 @@ pub fn check(library: &Library, text: &str) -> Result<Vec<Found>, String> {
         let compiled = library.compile(&source, &params, 0)?;
         let again = library.compile(&other, &params, 0)?;
         let mut findings = compiled.findings.clone();
-        findings.extend(differs(&compiled, &again));
+        findings.extend(differs(&compiled, &again, library));
         for finding in findings {
             // The numbers change with the parameters: once is enough for a guard and a place.
             if seen.insert((finding.guard, finding.place.clone())) {
@@ -183,18 +183,20 @@ pub fn check(library: &Library, text: &str) -> Result<Vec<Found>, String> {
 }
 
 /// What two compilations of one blueprint do not agree on.
-fn differs(a: &Compiled, b: &Compiled) -> Option<Finding> {
+fn differs(a: &Compiled, b: &Compiled, library: &Library) -> Option<Finding> {
     let bytes = |it: &Compiled| {
         let building = it.building.as_ref();
         let plan = draw(building, &it.findings);
         let snapshot = building.map(encode).unwrap_or_default();
-        (blake3::hash(&snapshot), blake3::hash(plan.as_bytes()))
+        let map = building.and_then(|it| crate::map::project(it, &library.projection).ok());
+        (blake3::hash(&snapshot), blake3::hash(plan.as_bytes()), map)
     };
-    let ((snapshot, plan), (again, plan_again)) = (bytes(a), bytes(b));
-    let what = match (snapshot == again, plan == plan_again) {
-        (true, true) => return None,
-        (false, _) => ".dssbim",
-        (true, false) => "plan",
+    let ((snapshot, plan, map), (again, plan_again, map_again)) = (bytes(a), bytes(b));
+    let what = match (snapshot == again, plan == plan_again, map == map_again) {
+        (true, true, true) => return None,
+        (false, _, _) => ".dssbim",
+        (true, false, _) => "plan",
+        (true, true, false) => "map",
     };
     let why = format!("its tables in another order give another {what}");
     Some(Finding::new(Guard::HermeticDeterminism, "blueprint", why))

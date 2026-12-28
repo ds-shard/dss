@@ -15,6 +15,7 @@ mod check;
 mod compile;
 pub mod expr;
 pub mod finding;
+pub mod map;
 pub mod plan;
 mod resolve;
 pub mod snapshot;
@@ -24,8 +25,12 @@ pub mod suite;
 pub use building::{
     Building, Cell, Enclosure, Portal, PortalKind, PortalState, StairLink, Transmission, Wall,
 };
-pub use catalog::{Profile, Projection};
+pub use catalog::{MaterialArt, Profile, Projection};
 pub use compile::{Compiled, compile, key};
 pub use finding::{Finding, Guard};
+pub use map::{
+    BuildingMap, DoorLeaf, MapError, MapSnapshotError, RoomLink, RoomLinkKind, RoomNode, StairRun,
+    StaticPiece, StepDirection,
+};
 pub use source::Blueprint;
 pub use suite::Library;

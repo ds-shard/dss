@@ -1,4 +1,5 @@
-//! `dss-bim-compile`: compiles one blueprint into its `.dssbim` and its plan (RFC-0065 §5).
+//! `dss-bim-compile`: compiles one blueprint into its `.dssbim`, its `.dssmap` and its plan
+//! (RFC-0065 §5).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -8,13 +9,14 @@ use dss_bim_compiler::snapshot::encode;
 use dss_bim_compiler::{Blueprint, Library, plan};
 
 const USAGE: &str = "usage: dss-bim-compile <blueprint.toml> [--out <file.dssbim>] \
-                     [--emit-svg <file.svg>] [--param <name>=<value>]... [--seed <n>] \
-                     [--library <blueprints dir>]";
+                     [--emit-map <file.dssmap>] [--emit-svg <file.svg>] \
+                     [--param <name>=<value>]... [--seed <n>] [--library <blueprints dir>]";
 
 #[derive(Default)]
 struct Args {
     blueprint: PathBuf,
     out: Option<PathBuf>,
+    map: Option<PathBuf>,
     svg: Option<PathBuf>,
     params: BTreeMap<String, i64>,
     seed: u64,
@@ -41,6 +43,7 @@ fn parse(mut words: impl Iterator<Item = String>) -> Result<Args, String> {
         let mut value = || words.next().ok_or(format!("{word} what? {USAGE}"));
         match word.as_str() {
             "--out" => args.out = Some(value()?.into()),
+            "--emit-map" => args.map = Some(value()?.into()),
             "--emit-svg" => args.svg = Some(value()?.into()),
             "--library" => args.library = Some(value()?.into()),
             "--seed" => args.seed = value()?.parse().map_err(|e| format!("--seed: {e}"))?,
@@ -77,7 +80,8 @@ fn run(args: &Args) -> Result<String, String> {
         Some(dir) => dir.clone(),
         None => library_of(&args.blueprint)?,
     };
-    let compiled = Library::open(&library)?.compile(&source, &args.params, args.seed)?;
+    let library = Library::open(&library)?;
+    let compiled = library.compile(&source, &args.params, args.seed)?;
     let write = |path: &Path, bytes: &[u8]| {
         std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
     };
@@ -92,6 +96,11 @@ fn run(args: &Args) -> Result<String, String> {
     })?;
     if let Some(path) = &args.out {
         write(path, &encode(&building))?;
+    }
+    if let Some(path) = &args.map {
+        let projected = dss_bim_compiler::map::project(&building, &library.projection)
+            .map_err(|e| format!("{named}: {e}"))?;
+        write(path, &dss_bim_compiler::map::encode(&projected))?;
     }
     Ok(format!(
         "{}: {} cells, {} walls, {} portals",

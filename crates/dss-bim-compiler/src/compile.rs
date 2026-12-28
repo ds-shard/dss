@@ -82,6 +82,20 @@ pub fn compile(
         assemblies: BTreeMap::new(),
     };
     let building = work.building();
+    if !projection.floors.contains_key(&profile.id) {
+        work.found(
+            Guard::ProjectionParity,
+            format!("profile/{}", profile.id),
+            "blueprints/projection.toml has no floor art for it",
+        );
+    }
+    if building.as_ref().is_some_and(|it| !it.stairs.is_empty()) && projection.stairs.is_none() {
+        work.found(
+            Guard::ProjectionParity,
+            "stairs",
+            "blueprints/projection.toml has no stair art",
+        );
+    }
     // A building with a part missing is judged once that part is there: a door that fits nowhere
     // would only make its room unreachable too.
     if let Some(building) = &building
@@ -166,6 +180,7 @@ impl Work<'_> {
         let assemblies = self.assemblies.iter();
         Some(Building {
             id: source.meta.id.clone(),
+            profile: source.meta.base_material_profile.clone(),
             seed: self.seed,
             params: self.scope.params.clone(),
             assemblies: assemblies.map(|(&n, name)| (n, name.clone())).collect(),
@@ -377,6 +392,19 @@ impl Work<'_> {
             self.found(Guard::ProjectionParity, place, why);
             return None;
         };
+        let art_ok = self
+            .projection
+            .materials
+            .get(name)
+            .is_some_and(|art| match kind {
+                AssemblyKind::Wall => art.wall().is_some(),
+                AssemblyKind::Roof => art.roof().is_some(),
+            });
+        if !art_ok {
+            let why = format!("blueprints/projection.toml has no {kind:?} art for it");
+            self.found(Guard::ProjectionParity, place, why);
+            return None;
+        }
         self.assemblies.insert(number, name.to_string());
         Some((number, it))
     }

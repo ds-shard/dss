@@ -19,14 +19,14 @@ mod export;
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
-use uo_types::{ClientVersion, Facet, Layer, Point3D};
+use uo_types::{ClientVersion, Facet, Layer, Point3D, TileRect};
 use uo_world::{
     Branch, CreatureFile, CreatureSpawn, GuardedArea, ItemPlacement, ItemType, Landing, MAX_WARES,
     MetricsLine, MindsConfig, NpcRole, NpcSpawn, Purchase, Retention, RuleKey, Season, SeedAccount,
-    ShardConfig, ShardMetrics, SkyConfig, TimelineStart, Ware, WornLook, add_account, branches,
-    default_outfit, is_shards_own_type, is_valid_prefab_name, lay_map_edits, open_rafdonia,
-    replay_op_log, replay_op_log_from, required_rule_key, reset_password, spawn_shard,
-    world_at_tick,
+    ShardConfig, ShardMetrics, SkyConfig, StructurePlacement, TimelineStart, Ware, WornLook,
+    add_account, branches, default_outfit, is_shards_own_type, is_valid_prefab_name, lay_map_edits,
+    open_rafdonia, replay_op_log, replay_op_log_from, required_rule_key, reset_password,
+    spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -95,6 +95,12 @@ struct FileConfig {
     npc_spawns: Vec<NpcSpawn>,
     /// `[minds]`: which NPCs think, and what may be spent on it (RFC-0018).
     minds: Option<MindsFile>,
+    /// `[[structures]]`: compiled buildings raised at boot (RFC-0065 §4).
+    #[serde(default)]
+    structures: Vec<StructureFile>,
+    /// `structures`, checked by [`FileConfig::parse`].
+    #[serde(skip)]
+    structure_placements: Vec<StructurePlacement>,
     /// `[test]`: makes this a test shard (dss-client `testers/README.md`).
     test: Option<TestFile>,
     /// The season every facet shows (RFC-0024 §2): `"summer"` by default.
@@ -322,6 +328,89 @@ impl GroundItems {
             .collect::<Result<_, _>>()?;
         Ok(Self { types, placements })
     }
+}
+
+/// One `[[structures]]` table: a building placed on the map at boot (RFC-0065 §4).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StructureFile {
+    /// Blueprint TOML (`blueprints/buildings/<id>.toml`), compiled with its default parameters.
+    blueprint: Option<PathBuf>,
+    /// Compiled `.dssbim` bytes, instead of `blueprint`.
+    file: Option<PathBuf>,
+    /// Map id (`0` Felucca to `5` Ter Mur).
+    #[serde(default)]
+    facet: u8,
+    x: u16,
+    y: u16,
+    /// Elevation of the plan's origin.
+    #[serde(default)]
+    z: i8,
+    /// Quarter turns clockwise about the origin (`0..=3`).
+    #[serde(default)]
+    rotation: u8,
+    /// Seed for a blueprint's derived parameters (default `0`).
+    #[serde(default)]
+    seed: u64,
+}
+
+impl StructureFile {
+    fn into_placement(
+        self,
+        base_dir: &Path,
+    ) -> Result<(StructurePlacement, String, TileRect), String> {
+        let (source, bytes) = match (self.blueprint, self.file) {
+            (Some(path), None) => {
+                let path = base_dir.join(path);
+                let bytes = uo_world::compile_blueprint(&path, self.seed)
+                    .map_err(|err| format!("structures: {err}"))?;
+                (path, bytes)
+            }
+            (None, Some(path)) => {
+                let path = base_dir.join(path);
+                let bytes = fs::read(&path)
+                    .map_err(|err| format!("structures: {}: {err}", path.display()))?;
+                (path, bytes)
+            }
+            (Some(_), Some(_)) => {
+                return Err("structures: give either `blueprint` or `file`, not both".to_owned());
+            }
+            (None, None) => {
+                return Err("structures: give a `blueprint` TOML or a compiled `file`".to_owned());
+            }
+        };
+        let facet = Facet::from_id(self.facet)
+            .ok_or_else(|| format!("structures: unknown facet {}", self.facet))?;
+        if self.rotation > 3 {
+            return Err(format!(
+                "structures: rotation {}: give 0 to 3 quarter turns",
+                self.rotation
+            ));
+        }
+        let name = uo_world::structure_name(&bytes).unwrap_or_else(|| source.display().to_string());
+        let origin = Point3D::new(self.x, self.y, self.z);
+        let footprint =
+            uo_world::structure_footprint(&bytes, origin, self.rotation).map_err(|err| {
+                format!(
+                    "structures: {name} at ({}, {}) on {facet:?} does not fit: {err}",
+                    self.x, self.y
+                )
+            })?;
+        let (width, height) = facet.dimensions();
+        if footprint.max_x >= width || footprint.max_y >= height {
+            return Err(format!(
+                "structures: {name} at ({}, {}) on {facet:?} does not fit: its footprint is \
+                 ({}, {})..=({}, {}), and {facet:?} is {width}x{height} tiles",
+                self.x, self.y, footprint.min_x, footprint.min_y, footprint.max_x, footprint.max_y
+            ));
+        }
+        let placement = StructurePlacement::from_bytes(bytes, facet, origin, self.rotation);
+        Ok((placement, name, footprint))
+    }
+}
+
+const fn footprints_overlap(a: TileRect, b: TileRect) -> bool {
+    a.min_x <= b.max_x && b.min_x <= a.max_x && a.min_y <= b.max_y && b.min_y <= a.max_y
 }
 
 /// One `[[guarded]]` table: a rectangle where guards answer a call (RFC-0027).
@@ -615,6 +704,22 @@ impl FileConfig {
             .into_iter()
             .map(GuardedFile::into_area)
             .collect::<Result<_, _>>()?;
+        let mut placements = Vec::new();
+        let mut placed: Vec<(String, Facet, TileRect)> = Vec::new();
+        for file in std::mem::take(&mut cfg.structures) {
+            let (placement, name, footprint) = file.into_placement(base_dir)?;
+            if let Some((other, ..)) = placed.iter().find(|(_, facet, rect)| {
+                *facet == placement.facet && footprints_overlap(*rect, footprint)
+            }) {
+                return Err(format!(
+                    "structures: {name} at ({}, {}) on {:?} overlaps {other}",
+                    placement.origin.x, placement.origin.y, placement.facet
+                ));
+            }
+            placed.push((name, placement.facet, footprint));
+            placements.push(placement);
+        }
+        cfg.structure_placements = placements;
         cfg.npc_spawns = std::mem::take(&mut cfg.npcs)
             .into_iter()
             .map(NpcFile::into_spawn)
@@ -738,6 +843,8 @@ struct CliOptions {
     creatures: Vec<CreatureSpawn>,
     /// Item types and ground item placements (RFC-0021).
     ground_items: GroundItems,
+    /// Compiled buildings raised at boot (RFC-0065).
+    structures: Vec<StructurePlacement>,
     /// Where guards answer a call (RFC-0027).
     guarded: Vec<GuardedArea>,
     /// People at their posts (RFC-0026).
@@ -940,6 +1047,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         atlas: file.atlas,
         creatures: file.creature_spawns,
         ground_items: file.ground_items,
+        structures: file.structure_placements,
         guarded: file.guarded_areas,
         npcs: file.npc_spawns,
         minds: file.minds_config,
@@ -1160,6 +1268,7 @@ async fn main() -> ExitCode {
     config.creatures = opts.creatures;
     config.item_types = opts.ground_items.types;
     config.items = opts.ground_items.placements;
+    config.structures = opts.structures;
     config.guarded = opts.guarded;
     config.npcs = opts.npcs;
     config.minds = opts.minds;

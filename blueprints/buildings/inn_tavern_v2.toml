@@ -6,10 +6,10 @@ tile_mm = 1000
 base_material_profile = "medieval_stone_timber"
 
 [params]
-taproom_width_q = { type = "int", default = 20, min = 16, max = 24 }
-kitchen_width_q = { type = "int", default = 14, min = 12, max = 18 }
-depth_q = { type = "int", default = 16, min = 12, max = 20 }
-door_width_q = { type = "int", default = 4, min = 4, max = 6 }
+taproom_width_q = { type = "int", default = 32, min = 32, max = 40, step = 4 }
+kitchen_width_q = { type = "int", default = 16, min = 12, max = 20, step = 4 }
+depth_q = { type = "int", default = 16, min = 16, max = 20, step = 4 }
+door_width_q = { type = "int", default = 4, min = 4, max = 8, step = 4 }
 story_clear_mm = { type = "int", default = 3000, step = 500 }
 
 [derived]
@@ -124,7 +124,7 @@ level = 0
 between = ["exterior", "taproom"]
 on_axis = "y:2"
 offset_q = 4
-width_q = 6
+width_q = 4
 sill_mm = 1000
 head_mm = 2000
 default_state = "shuttered_open"
@@ -136,7 +136,7 @@ kind = "door"
 level = 0
 between = ["taproom", "kitchen"]
 on_axis = "x:B"
-offset_q = 3
+offset_q = 4
 width_q = "door_width_q"
 sill_mm = 0
 head_mm = 2100
@@ -149,7 +149,7 @@ kind = "door"
 level = 1
 between = ["landing", "guest_room"]
 on_axis = "x:B"
-offset_q = 3
+offset_q = 4
 width_q = "door_width_q"
 sill_mm = 0
 head_mm = 2100

@@ -708,6 +708,73 @@ fn fire_spreads_smoke_and_heat_ignites_timber_and_spares_stone() {
 }
 
 #[test]
+fn a_two_storey_house_only_bars_the_storey_the_step_is_on() {
+    let ground = room("ground", 1, [0, 0], [16, 16]);
+    let mut upper = room("upper", 2, [0, 0], [16, 16]);
+    upper.cell.level = 1;
+    upper.cell.floor_z_mm = 3_500;
+    let mut front = door("front", 5, 0, 4);
+    front.portal.state = WallPortalState::Open;
+    let mut north_lower = wall(10, [0, 0], [16, 0], &[0]);
+    north_lower.wall.level = 0;
+    let mut north_upper = wall(11, [0, 0], [16, 0], &[1]);
+    north_upper.wall.level = 1;
+    let plan = StructurePlan {
+        blueprint: "two_storey".to_owned(),
+        blueprint_hash: [3; 32],
+        cells: vec![ground, upper],
+        walls: vec![north_lower, north_upper],
+        portals: vec![front],
+        stairs: vec![crate::components::PlannedStair {
+            key: 20,
+            name: "stair".to_owned(),
+            from_cell: 0,
+            to_cell: 1,
+            link: crate::VerticalLink {
+                width_q: 4,
+                clear_height_mm: 3_000,
+                through: Permeability::CLEAR,
+            },
+        }],
+    };
+    let mut world = EcsrWorld::new();
+    let at = Point3D::new(100, 100, 0);
+    let serial = world.raise_structure(LAND, at, 0, &plan).expect("house");
+    let built = read(&world, serial);
+
+    // The open ground-floor door lets a step and sight through; the solid upper wall on the
+    // same edge is on another storey and does not bar the ground floor.
+    let outside = Point3D::new(101, 99, 0);
+    let inside = Point3D::new(101, 100, 0);
+    assert!(!built.blocks_step(outside, inside, false));
+    assert_eq!(built.sight_between(outside, inside), 1_000);
+    assert!(built.portal_between(outside, inside).is_some());
+
+    // On the upper storey that wall has no portal and blocks both.
+    let upper_out = Point3D::new(101, 99, 35);
+    let upper_in = Point3D::new(101, 100, 35);
+    assert!(built.blocks_step(upper_out, upper_in, false));
+    assert_eq!(built.sight_between(upper_out, upper_in), 0);
+    assert!(built.portal_between(upper_out, upper_in).is_none());
+
+    // A building standing on high ground keeps its storeys and stair target relative to Z=40.
+    let high_at = Point3D::new(120, 120, 40);
+    let high = world
+        .raise_structure(LAND, high_at, 0, &plan)
+        .expect("high");
+    let high_built = read(&world, high);
+    let ground_pos = Point3D::new(122, 122, 40);
+    assert_eq!(
+        high_built.cell_at(ground_pos).expect("ground").cell.level,
+        0
+    );
+    let stairs = world.structure_stairs_at(LAND, ground_pos);
+    assert_eq!(stairs.len(), 1);
+    assert_eq!(stairs[0].0, cell(&high_built, "upper"));
+    assert_eq!(stairs[0].1, Point3D::new(122, 122, 75));
+}
+
+#[test]
 fn small_smoke_and_heat_settle_back_to_ambient_and_detach_component() {
     let (mut world, building) = raised(0);
     let hall = cell(&read(&world, building), "hall");

@@ -671,6 +671,7 @@ No file cites it.
 
 [Mapas Declarativos, Síntese Determinística e Regeneração Procedural (pt-BR)](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md)
 
+- [`crates/dss-bim-compiler/src/catalog.rs`](../../../crates/dss-bim-compiler/src/catalog.rs)
 - [`crates/uo-data/src/atlas.rs`](../../../crates/uo-data/src/atlas.rs)
 - [`crates/uo-data/src/dungeon/interiors.rs`](../../../crates/uo-data/src/dungeon/interiors.rs)
 - [`crates/uo-data/src/dungeon/manifest.rs`](../../../crates/uo-data/src/dungeon/manifest.rs)
@@ -1013,6 +1014,7 @@ No file cites it.
 - [`crates/dss-bim-compiler/src/finding.rs`](../../../crates/dss-bim-compiler/src/finding.rs)
 - [`crates/dss-bim-compiler/src/lib.rs`](../../../crates/dss-bim-compiler/src/lib.rs)
 - [`crates/dss-bim-compiler/src/main.rs`](../../../crates/dss-bim-compiler/src/main.rs)
+- [`crates/dss-bim-compiler/src/map.rs`](../../../crates/dss-bim-compiler/src/map.rs)
 - [`crates/dss-bim-compiler/src/plan.rs`](../../../crates/dss-bim-compiler/src/plan.rs)
 - [`crates/dss-bim-compiler/src/resolve.rs`](../../../crates/dss-bim-compiler/src/resolve.rs)
 - [`crates/dss-bim-compiler/src/snapshot.rs`](../../../crates/dss-bim-compiler/src/snapshot.rs)
@@ -1033,6 +1035,7 @@ No file cites it.
 - [`crates/uo-ecsr/src/world/systems.rs`](../../../crates/uo-ecsr/src/world/systems.rs)
 - [`crates/uo-protocol/src/bim_structures.rs`](../../../crates/uo-protocol/src/bim_structures.rs)
 - [`crates/uo-protocol/src/packets.rs`](../../../crates/uo-protocol/src/packets.rs)
+- [`crates/uo-server/src/main.rs`](../../../crates/uo-server/src/main.rs)
 - [`crates/uo-types/src/capabilities.rs`](../../../crates/uo-types/src/capabilities.rs)
 - [`crates/uo-types/src/packet_table.rs`](../../../crates/uo-types/src/packet_table.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)

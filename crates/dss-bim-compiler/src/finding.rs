@@ -1,4 +1,4 @@
-//! What the eight guards of RFC-0065 §6 find.
+//! What the nine guards of RFC-0065 §6 find.
 
 use std::fmt;
 
@@ -9,6 +9,8 @@ pub enum Guard {
     DagIntegrity,
     /// Everything lies on the grid of 250 mm, and heights on the one of 500 mm.
     QuantizationContract,
+    /// Every opening and room lies on the whole-tile grid the statics are painted on.
+    TileGrid,
     /// An indoor cell is walled all round and covered.
     CellAirtightness,
     /// One fits through what one is meant to walk through.
@@ -25,9 +27,10 @@ pub enum Guard {
 
 impl Guard {
     /// Every guard, in the order of the RFC.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::DagIntegrity,
         Self::QuantizationContract,
+        Self::TileGrid,
         Self::CellAirtightness,
         Self::NavigationClearance,
         Self::Reachability,
@@ -42,6 +45,7 @@ impl Guard {
         match self {
             Self::DagIntegrity => "bim::dag_integrity",
             Self::QuantizationContract => "bim::quantization_contract",
+            Self::TileGrid => "bim::tile_grid",
             Self::CellAirtightness => "bim::cell_airtightness",
             Self::NavigationClearance => "bim::navigation_clearance",
             Self::Reachability => "bim::reachability",

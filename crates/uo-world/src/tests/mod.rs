@@ -4,6 +4,7 @@
 mod alchemy;
 mod alloys;
 mod bearings;
+mod bim_map;
 mod body_scale;
 mod breaches;
 mod chemistry;

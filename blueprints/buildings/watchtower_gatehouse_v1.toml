@@ -6,10 +6,10 @@ tile_mm = 1000
 base_material_profile = "medieval_stone_timber"
 
 [params]
-porch_width_q = { type = "int", default = 10, min = 8, max = 14 }
-guardroom_width_q = { type = "int", default = 16, min = 12, max = 20 }
-depth_q = { type = "int", default = 14, min = 12, max = 18 }
-door_width_q = { type = "int", default = 4, min = 4, max = 6 }
+porch_width_q = { type = "int", default = 12, min = 8, max = 16, step = 4 }
+guardroom_width_q = { type = "int", default = 16, min = 12, max = 20, step = 4 }
+depth_q = { type = "int", default = 16, min = 16, max = 20, step = 4 }
+door_width_q = { type = "int", default = 4, min = 4, max = 8, step = 4 }
 story_clear_mm = { type = "int", default = 3000, step = 500 }
 
 [derived]
@@ -82,8 +82,8 @@ kind = "archway"
 level = 0
 between = ["exterior", "porch"]
 on_axis = "x:A"
-offset_q = 3
-width_q = 6
+offset_q = 4
+width_q = 4
 sill_mm = 0
 head_mm = 2400
 default_state = "open"
@@ -94,7 +94,7 @@ kind = "door"
 level = 0
 between = ["porch", "guardroom"]
 on_axis = "x:B"
-offset_q = 3
+offset_q = 4
 width_q = "door_width_q"
 sill_mm = 0
 head_mm = 2100

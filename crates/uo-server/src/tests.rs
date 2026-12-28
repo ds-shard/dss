@@ -277,9 +277,11 @@ fn the_example_config_parses() -> Result<(), String> {
     let lines = example
         .lines()
         .map(|line| line.strip_prefix("#: ").unwrap_or(line));
-    let file = FileConfig::parse(&lines.collect::<Vec<_>>().join("\n"), Path::new("."))?;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let file = FileConfig::parse(&lines.collect::<Vec<_>>().join("\n"), &root)?;
     let made = |rule: &CreatureSpawn| rule.stats.is_some();
     assert!(!file.creature_spawns.is_empty() && file.creature_spawns.iter().all(made));
+    assert_eq!(file.structure_placements.len(), 1);
     assert!(!file.guarded_areas.is_empty());
     assert!(!file.ground_items.placements.is_empty());
     assert!(
@@ -310,6 +312,107 @@ fn the_example_config_parses() -> Result<(), String> {
         "every ware is an item type the example defines"
     );
     assert!(!vendor.buys.is_empty(), "the example vendor buys too");
+    Ok(())
+}
+
+/// Cycle 17: `[[structures]]` compiles a blueprint and positions it, and refuses with a clear
+/// reason what does not fit or overlaps.
+#[test]
+fn structures_are_placed_from_blueprints_and_refused_when_they_do_not_fit() -> Result<(), String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tavern = root.join("blueprints/buildings/inn_tavern_v2.toml");
+    let cottage = root.join("blueprints/buildings/stone_cottage_v1.toml");
+    let config = |cottage_x: u16, tavern_x: u16| {
+        format!(
+            "[[structures]]\nblueprint = \"{c}\"\nfacet = 0\nx = {cottage_x}\ny = 1000\nz = 0\n\
+             rotation = 0\n\
+             [[structures]]\nblueprint = \"{t}\"\nfacet = 0\nx = {tavern_x}\ny = 1000\nz = 0\n\
+             rotation = 0\n",
+            c = cottage.display(),
+            t = tavern.display()
+        )
+    };
+    let file = FileConfig::parse(&config(1000, 1020), Path::new("."))?;
+    let opts = resolve(args(&[])?, file);
+    assert_eq!(opts.structures.len(), 2);
+    assert_eq!(opts.structures[0].origin, Point3D::new(1000, 1000, 0));
+    assert_eq!(opts.structures[1].origin, Point3D::new(1020, 1000, 0));
+
+    // A building whose footprint runs past the map is refused with the blueprint, place and size.
+    let why = FileConfig::parse(&config(7164, 1000), Path::new("."))
+        .err()
+        .unwrap_or_default();
+    assert!(
+        why.contains("stone_cottage_v1") && why.contains("does not fit"),
+        "{why}"
+    );
+    // Two configured buildings may not share tiles.
+    let why = FileConfig::parse(&config(1000, 1004), Path::new("."))
+        .err()
+        .unwrap_or_default();
+    assert!(why.contains("overlaps"), "{why}");
+    // A rotation outside 0..=3, an unknown facet and giving both sources are refused.
+    for (text, expected) in [
+        (
+            format!(
+                "[[structures]]\nblueprint = \"{}\"\nx = 1000\ny = 1000\nrotation = 4\n",
+                cottage.display()
+            ),
+            "rotation 4",
+        ),
+        (
+            format!(
+                "[[structures]]\nblueprint = \"{}\"\nfacet = 9\nx = 1000\ny = 1000\n",
+                cottage.display()
+            ),
+            "unknown facet 9",
+        ),
+        (
+            "[[structures]]\nx = 1000\ny = 1000\n".to_owned(),
+            "give a `blueprint`",
+        ),
+        (
+            format!(
+                "[[structures]]\nblueprint = \"{c}\"\nfile = \"{c}\"\nx = 1000\ny = 1000\n",
+                c = cottage.display()
+            ),
+            "not both",
+        ),
+    ] {
+        let why = FileConfig::parse(&text, Path::new("."))
+            .err()
+            .unwrap_or_default();
+        assert!(why.contains(expected), "{expected:?}: {why}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn structures_from_the_config_file_raise_on_a_shard() -> Result<(), String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cottage = root.join("blueprints/buildings/stone_cottage_v1.toml");
+    let tavern = root.join("blueprints/buildings/inn_tavern_v2.toml");
+    let text = format!(
+        "[[structures]]\nblueprint = \"{}\"\nx = 1000\ny = 1000\n\
+         [[structures]]\nblueprint = \"{}\"\nx = 1020\ny = 1000\n",
+        cottage.display(),
+        tavern.display()
+    );
+    let opts = resolve(args(&[])?, FileConfig::parse(&text, Path::new("."))?);
+    let config = ShardConfig {
+        structures: opts.structures,
+        ..ShardConfig::default()
+    };
+    let mut shard = uo_world::HeadlessShard::open(config).map_err(|err| err.to_string())?;
+    shard.step_default_tick().await;
+    let mut names: Vec<_> = shard
+        .world()
+        .structures()
+        .into_iter()
+        .map(|structure| structure.blueprint)
+        .collect();
+    names.sort();
+    assert_eq!(names, ["inn_tavern_v2", "stone_cottage_v1"]);
     Ok(())
 }
 
