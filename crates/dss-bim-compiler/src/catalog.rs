@@ -125,11 +125,11 @@ impl Projection {
 }
 
 fn version(found: u32) -> Result<(), SourceError> {
-    if found == SCHEMA_VERSION {
+    if (1..=SCHEMA_VERSION).contains(&found) {
         Ok(())
     } else {
         fail(format!(
-            "schema_version {found}: this compiler reads {SCHEMA_VERSION}"
+            "schema_version {found}: this compiler reads 1..={SCHEMA_VERSION}"
         ))
     }
 }
