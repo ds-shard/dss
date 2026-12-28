@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1000 -1000 21000 6390" font-family="sans-serif" font-size="260">
+<rect x="-1000" y="-1000" width="21000" height="6390" fill="#fff"/>
+<g transform="translate(0, 0)">
+<text x="-750" y="-480" fill="#333" font-weight="bold">Level 0</text>
+<rect x="5000" y="0" width="3500" height="4000" fill="#f4efe4"/>
+<text x="6750" y="2000" text-anchor="middle">kitchen</text>
+<text x="6750" y="2390" text-anchor="middle" fill="#666">14.00 m²</text>
+<rect x="0" y="0" width="5000" height="4000" fill="#f4efe4"/>
+<text x="2500" y="2000" text-anchor="middle">taproom</text>
+<text x="2500" y="2390" text-anchor="middle" fill="#666">20.00 m²</text>
+<rect x="-125" y="-125" width="250" height="4250" fill="#333"/>
+<rect x="-125" y="-125" width="5250" height="250" fill="#333"/>
+<rect x="-125" y="3875" width="5250" height="250" fill="#333"/>
+<rect x="4940" y="0" width="120" height="4000" fill="#8a6d3b"/>
+<rect x="4875" y="-125" width="3750" height="250" fill="#333"/>
+<rect x="4875" y="3875" width="3750" height="250" fill="#333"/>
+<rect x="8375" y="-125" width="250" height="4250" fill="#333"/>
+<rect x="4940" y="750" width="120" height="1000" fill="#fff" stroke="#06c" stroke-width="20"/>
+<path d="M5000 1750A1000 1000 0 0 0 6000 750" fill="none" stroke="#06c" stroke-width="15" stroke-dasharray="60 40"/>
+<path d="M5000 750L6000 750" stroke="#06c" stroke-width="50"/>
+<!-- portal/kitchen_door: taproom to kitchen -->
+<rect x="1000" y="3875" width="1500" height="250" fill="#fff" stroke="#06c" stroke-width="20"/>
+<path d="M1000 4000L2500 4000" stroke="#06c" stroke-width="30"/>
+<!-- portal/taproom_window: exterior to taproom -->
+<rect x="1000" y="-125" width="1000" height="250" fill="#fff" stroke="#06c" stroke-width="20"/>
+<path d="M2000 0A1000 1000 0 0 1 1000 1000" fill="none" stroke="#06c" stroke-width="15" stroke-dasharray="60 40"/>
+<path d="M1000 0L2000 0" stroke="#06c" stroke-width="50"/>
+<!-- portal/tavern_front_door: exterior to taproom -->
+<text x="2500" y="520" text-anchor="middle" fill="#06c">▲ inn_stair</text>
+</g>
+<g transform="translate(10500, 0)">
+<text x="-750" y="-480" fill="#333" font-weight="bold">Level 1</text>
+<rect x="5000" y="0" width="3500" height="4000" fill="#f4efe4"/>
+<text x="6750" y="2000" text-anchor="middle">guest_room</text>
+<text x="6750" y="2390" text-anchor="middle" fill="#666">14.00 m²</text>
+<rect x="0" y="0" width="5000" height="4000" fill="#f4efe4"/>
+<text x="2500" y="2000" text-anchor="middle">landing</text>
+<text x="2500" y="2390" text-anchor="middle" fill="#666">20.00 m²</text>
+<rect x="-125" y="-125" width="250" height="4250" fill="#333"/>
+<rect x="-125" y="-125" width="5250" height="250" fill="#333"/>
+<rect x="-125" y="3875" width="5250" height="250" fill="#333"/>
+<rect x="4940" y="0" width="120" height="4000" fill="#8a6d3b"/>
+<rect x="4875" y="-125" width="3750" height="250" fill="#333"/>
+<rect x="4875" y="3875" width="3750" height="250" fill="#333"/>
+<rect x="8375" y="-125" width="250" height="4250" fill="#333"/>
+<rect x="4940" y="750" width="120" height="1000" fill="#fff" stroke="#06c" stroke-width="20"/>
+<path d="M5000 1750A1000 1000 0 0 0 6000 750" fill="none" stroke="#06c" stroke-width="15" stroke-dasharray="60 40"/>
+<path d="M5000 750L5000 1750" stroke="#06c" stroke-width="50"/>
+<!-- portal/guest_room_door: landing to guest_room -->
+<rect x="6000" y="-125" width="1000" height="250" fill="#fff" stroke="#06c" stroke-width="20"/>
+<path d="M6000 0L7000 0" stroke="#06c" stroke-width="30"/>
+<!-- portal/guest_window: exterior to guest_room -->
+<text x="2500" y="520" text-anchor="middle" fill="#06c">▼ inn_stair</text>
+</g>
+<text x="-750" y="5000">inn_tavern_v2</text>
+</svg>

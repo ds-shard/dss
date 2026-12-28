@@ -5,6 +5,7 @@
 //! `uo-bench compare` turns the reports of two revisions into a Markdown table.
 //! `cargo xtask perf` builds both revisions and alternates their runs.
 
+pub mod bim_scale;
 pub mod bot;
 pub mod compare;
 mod hunt;
@@ -13,6 +14,7 @@ pub mod report;
 pub mod run;
 pub mod scenario;
 
+pub use bim_scale::{BimScaleOptions, BimScaleReport, run_bim_scale};
 pub use compare::{CompareOptions, markdown};
 pub use report::RunReport;
 pub use run::{RunOptions, run};

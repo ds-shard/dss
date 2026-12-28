@@ -1,0 +1,115 @@
+[meta]
+id = "blacksmith_v1"
+schema_version = 1
+authoring_quantum_mm = 250
+tile_mm = 1000
+base_material_profile = "medieval_stone_timber"
+
+[params]
+forge_width_q = { type = "int", default = 20, min = 16, max = 24 }
+store_width_q = { type = "int", default = 14, min = 12, max = 18 }
+depth_q = { type = "int", default = 16, min = 12, max = 20 }
+door_width_q = { type = "int", default = 4, min = 4, max = 6 }
+story_clear_mm = { type = "int", default = 3500, step = 500 }
+
+[derived]
+total_width_q = "forge_width_q + store_width_q"
+
+[assemblies.ext_stone_wall]
+kind = "wall"
+thickness_mm = 250
+max_hp = 2400
+opacity = 1.0
+sound_attenuation_db = 38
+thermal_r = 1.8
+flammability = 0.0
+load_bearing = true
+
+[assemblies.int_timber_partition]
+kind = "wall"
+thickness_mm = 120
+max_hp = 600
+opacity = 1.0
+sound_attenuation_db = 18
+thermal_r = 0.7
+flammability = 0.65
+load_bearing = false
+
+[assemblies.timber_roof]
+kind = "roof"
+thickness_mm = 200
+max_hp = 900
+opacity = 1.0
+sound_attenuation_db = 22
+thermal_r = 1.5
+flammability = 0.70
+max_clear_span_q = 24
+
+[grids]
+x = { A = "0", B = "forge_width_q", C = "total_width_q" }
+y = { "1" = "0", "2" = "depth_q" }
+
+[[levels]]
+index = 0
+floor_z_mm = 0
+clear_height_mm = "story_clear_mm"
+slab_thickness_mm = 200
+default_exterior_wall = "ext_stone_wall"
+default_interior_wall = "int_timber_partition"
+default_cover = "timber_roof"
+
+[[cells]]
+id = "forge"
+level = 0
+x = ["A", "B"]
+y = ["1", "2"]
+enclosure = "semi_open"
+playable = true
+tags = ["craft", "forge", "hearth_capable"]
+
+[[cells]]
+id = "storeroom"
+level = 0
+x = ["B", "C"]
+y = ["1", "2"]
+enclosure = "indoor"
+playable = true
+tags = ["storage", "anvil_stock"]
+
+[[portals]]
+id = "forge_arch"
+kind = "archway"
+level = 0
+between = ["exterior", "forge"]
+on_axis = "y:1"
+offset_q = 4
+width_q = 8
+sill_mm = 0
+head_mm = 2500
+default_state = "open"
+
+[[portals]]
+id = "storeroom_door"
+kind = "door"
+level = 0
+between = ["forge", "storeroom"]
+on_axis = "x:B"
+offset_q = 3
+width_q = "door_width_q"
+sill_mm = 0
+head_mm = 2100
+default_state = "closed"
+material = "oak_heavy"
+
+[[portals]]
+id = "storeroom_window"
+kind = "window"
+level = 0
+between = ["exterior", "storeroom"]
+on_axis = "y:1"
+offset_q = 4
+width_q = 4
+sill_mm = 1100
+head_mm = 2100
+default_state = "shuttered_closed"
+material = "shutter_wood"
