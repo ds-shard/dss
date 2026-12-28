@@ -22,6 +22,7 @@ Entity-Component-System-Relationship ("Not-a-Tree") RPG world backed by Flecs v4
 | [`spatial.rs`](../../../crates/uo-ecsr/src/spatial.rs) | 16x16-tile spatial grid: the index behind range and area-of-interest queries. |
 | [`tales.rs`](../../../crates/uo-ecsr/src/tales.rs) | Tales ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7): what people say, kept apart from what happened. A tale is an entity that names no deed, so nothing can check it; what a listener makes of one follows from whose word it goes back to. |
 | [`visibility.rs`](../../../crates/uo-ecsr/src/visibility.rs) | Per-session known-set differ used to drive area-of-interest updates. |
+| [`world/atmosphere.rs`](../../../crates/uo-ecsr/src/world/atmosphere.rs) | Smoke, heat and fire in the rooms of a building ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4): injecting them, spreading them through portals and walls, settling back to ambient air, and flammable walls catching fire. |
 | [`world/barriers.rs`](../../../crates/uo-ecsr/src/world/barriers.rs) | What stands in the way ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1): fallen rock, a barricade. Each piece is an item on a tile of its own, made of something, so whatever breaks matter clears the way (`EcsrWorld::apply_stimulus`). |
 | [`world/body_scale.rs`](../../../crates/uo-ecsr/src/world/body_scale.rs) | Body scale and narrow-passage rules ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §1, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md)). |
 | [`world/characters.rs`](../../../crates/uo-ecsr/src/world/characters.rs) | Player characters ([RFC-0012](../../rfcs/0012-accounts-and-characters.md)): spawning, logging in and out, deleting. |
@@ -136,6 +137,15 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `CONVICTION` | `3` | From here on a listener holds a tale for true (`crate::EcsrWorld::conviction`). |
 | `TALES_TO_DOUBT` | `2` | Whoever backs this many tales a listener turned against has no word left with it. |
 
+### `world/atmosphere.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `DRAUGHT_DM` | `5` | How far air moves through a clear hole in one step of `Structure::spread_gas`, in decimetres. |
+| `MIN_HEAT_MILLI_C` | `-50_000` | Lower bound on simulated room temperature (`-50.000 °C`). |
+| `MAX_HEAT_MILLI_C` | `1_000_000` | Upper bound on simulated room temperature (`1_000.000 °C`). |
+| `FIRE_HEAT_CAP_MILLI_C` | `600_000` | Temperature cap reached by self-sustaining wall combustion (`600.000 °C`). |
+
 ### `world/essences.rs`
 
 | Number | Value | What it is |
@@ -201,7 +211,3 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `REACH_Q` | `1 << 16` | No plan reaches farther from its origin than this, in quanta: past any facet, and far from where whole numbers run out. |
 | `BREACH_Q` | `(4, 6)` | The narrowest and the widest hole a broken wall gets, in quanta. |
 | `BREACH_HEAD_MM` | `2_000` | How high the hole reaches, in millimetres. |
-| `DRAUGHT_DM` | `5` | How far air moves through a clear hole in one step of `Structure::spread_gas`, in decimetres. |
-| `MIN_HEAT_MILLI_C` | `-50_000` | Lower bound on simulated room temperature (`-50.000 °C`). |
-| `MAX_HEAT_MILLI_C` | `1_000_000` | Upper bound on simulated room temperature (`1_000.000 °C`). |
-| `FIRE_HEAT_CAP_MILLI_C` | `600_000` | Temperature cap reached by self-sustaining wall combustion (`600.000 °C`). |

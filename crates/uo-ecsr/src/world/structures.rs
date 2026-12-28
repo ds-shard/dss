@@ -21,14 +21,6 @@ const REACH_Q: i32 = 1 << 16;
 const BREACH_Q: (u16, u16) = (4, 6);
 /// How high the hole reaches, in millimetres.
 const BREACH_HEAD_MM: u16 = 2_000;
-/// How far air moves through a clear hole in one step of [`Structure::spread_gas`], in decimetres.
-const DRAUGHT_DM: u64 = 5;
-/// Lower bound on simulated room temperature (`-50.000 °C`).
-const MIN_HEAT_MILLI_C: i32 = -50_000;
-/// Upper bound on simulated room temperature (`1_000.000 °C`).
-const MAX_HEAT_MILLI_C: i32 = 1_000_000;
-/// Temperature cap reached by self-sustaining wall combustion (`600.000 °C`).
-const FIRE_HEAT_CAP_MILLI_C: i32 = 600_000;
 
 /// Registers how the relations of a building are stored. A building's parts lie together; the
 /// graph between them splits no table.
@@ -1007,12 +999,12 @@ impl EcsrWorld {
 }
 
 /// One way for something to go from room to room, or outside.
-struct Link {
+pub(super) struct Link {
     /// One cell or two: with one, outside is on the other side.
-    cells: [Option<Serial>; 2],
-    through: Permeability,
+    pub(super) cells: [Option<Serial>; 2],
+    pub(super) through: Permeability,
     /// In square decimetres.
-    area: u64,
+    pub(super) area: u64,
 }
 
 impl Structure {
@@ -1162,7 +1154,7 @@ impl Structure {
     }
 
     /// Every way through it: its portals as they stand, and its walls for what they let through.
-    fn links(&self) -> impl Iterator<Item = Link> {
+    pub(super) fn links(&self) -> impl Iterator<Item = Link> {
         let ends = |cells: &[Serial]| [cells.first().copied(), cells.get(1).copied()];
         let portals = self.portals.iter().map(move |it| {
             let height = u64::from(it.portal.head_mm.saturating_sub(it.portal.sill_mm));
@@ -1219,142 +1211,8 @@ impl Structure {
         u16::try_from(left).unwrap_or(1_000)
     }
 
-    /// Smoke or gas goes one step on through whatever lets it: `amount` holds how much there is in
-    /// each cell, in any unit. Between two rooms none is lost; what goes outside, or to a yard, is
-    /// gone.
-    ///
-    /// The ways are taken one after another in the order of [`Self::portals`] and then
-    /// [`Self::walls`], so the same building always gives the same numbers.
-    pub fn spread_gas(&self, amount: &mut BTreeMap<Serial, u64>) {
-        let volumes: BTreeMap<_, _> = self
-            .cells
-            .iter()
-            .filter(|it| it.cell.enclosure != Enclosure::Outdoor)
-            .map(|it| (it.serial, u64::from(it.cell.volume_dm3.max(1))))
-            .collect();
-        for link in self.links() {
-            let [a, b] = link
-                .cells
-                .map(|it| it.and_then(|it| Some((it, *volumes.get(&it)?))));
-            let air = link.area * DRAUGHT_DM * u64::from(link.through.gas) / 1_000;
-            // At most half of the smaller room: two rooms even out and never change places.
-            let smaller = [a, b].into_iter().flatten().map(|(_, volume)| volume).min();
-            let air = air.min(smaller.unwrap_or_default() / 2);
-            let mut leaves = |it: Option<(Serial, u64)>| {
-                let Some((cell, volume)) = it else { return 0 };
-                let here = amount.entry(cell).or_default();
-                let gone = u128::from(*here) * u128::from(air) / u128::from(volume);
-                // Under half of what there is.
-                let gone = u64::try_from(gone).unwrap_or(*here);
-                *here -= gone;
-                gone
-            };
-            let (from_a, from_b) = (leaves(a), leaves(b));
-            for (cell, comes) in [(a, from_b), (b, from_a)] {
-                if let Some((cell, _)) = cell {
-                    let here = amount.entry(cell).or_default();
-                    *here = here.saturating_add(comes);
-                }
-            }
-        }
-        // A SemiOpen cell (such as a porch) also vents directly to outside across any unwalled
-        // stretch of its perimeter.
-        for cell in &self.cells {
-            if cell.cell.enclosure != Enclosure::SemiOpen {
-                continue;
-            }
-            let open_q = self.unwalled_perimeter_q(cell);
-            if open_q == 0 {
-                continue;
-            }
-            let Some(&volume) = volumes.get(&cell.serial) else {
-                continue;
-            };
-            let area = area_dm2(open_q, u64::from(cell.cell.clear_height_mm));
-            let air = (area * DRAUGHT_DM).min(volume / 2);
-            let here = amount.entry(cell.serial).or_default();
-            let gone = u128::from(*here) * u128::from(air) / u128::from(volume);
-            let gone = u64::try_from(gone).unwrap_or(*here);
-            *here -= gone;
-        }
-    }
-
-    /// One step of thermal conduction between rooms and outside, in millidegrees Celsius,
-    /// weighted by each link's `through.heat` per mille and area. Whole numbers only, deterministic
-    /// link order matching [`Self::spread_gas`].
-    pub fn spread_heat(&self, heat_milli_c: &mut BTreeMap<Serial, i32>) {
-        let volumes: BTreeMap<_, _> = self
-            .cells
-            .iter()
-            .filter(|it| it.cell.enclosure != Enclosure::Outdoor)
-            .map(|it| (it.serial, u64::from(it.cell.volume_dm3.max(1))))
-            .collect();
-        for link in self.links() {
-            let [a, b] = link
-                .cells
-                .map(|it| it.and_then(|it| Some((it, *volumes.get(&it)?))));
-            let cond = link.area * DRAUGHT_DM * u64::from(link.through.heat) / 1_000;
-            if cond == 0 {
-                continue;
-            }
-            match (a, b) {
-                (Some((ca, va)), Some((cb, vb))) => {
-                    let ta = *heat_milli_c.entry(ca).or_insert(AMBIENT_HEAT_MILLI_C);
-                    let tb = *heat_milli_c.entry(cb).or_insert(AMBIENT_HEAT_MILLI_C);
-                    let diff = i64::from(ta) - i64::from(tb);
-                    if diff == 0 {
-                        continue;
-                    }
-                    let smaller = va.min(vb).max(1);
-                    let flow = cond.min(smaller / 4);
-                    let delta =
-                        i32::try_from(i128::from(diff) * i128::from(flow) / i128::from(smaller))
-                            .unwrap_or(0);
-                    *heat_milli_c.entry(ca).or_insert(AMBIENT_HEAT_MILLI_C) -= delta;
-                    *heat_milli_c.entry(cb).or_insert(AMBIENT_HEAT_MILLI_C) += delta;
-                }
-                (Some((cell, vol)), None) | (None, Some((cell, vol))) => {
-                    let t = *heat_milli_c.entry(cell).or_insert(AMBIENT_HEAT_MILLI_C);
-                    let diff = i64::from(t) - i64::from(AMBIENT_HEAT_MILLI_C);
-                    if diff == 0 {
-                        continue;
-                    }
-                    let flow = cond.min(vol / 4);
-                    let delta =
-                        i32::try_from(i128::from(diff) * i128::from(flow) / i128::from(vol))
-                            .unwrap_or(0);
-                    *heat_milli_c.entry(cell).or_insert(AMBIENT_HEAT_MILLI_C) -= delta;
-                }
-                (None, None) => {}
-            }
-        }
-        for cell in &self.cells {
-            if cell.cell.enclosure != Enclosure::SemiOpen {
-                continue;
-            }
-            let open_q = self.unwalled_perimeter_q(cell);
-            if open_q == 0 {
-                continue;
-            }
-            let Some(&vol) = volumes.get(&cell.serial) else {
-                continue;
-            };
-            let area = area_dm2(open_q, u64::from(cell.cell.clear_height_mm));
-            let flow = (area * DRAUGHT_DM).min(vol / 4);
-            let t = *heat_milli_c
-                .entry(cell.serial)
-                .or_insert(AMBIENT_HEAT_MILLI_C);
-            let diff = i64::from(t) - i64::from(AMBIENT_HEAT_MILLI_C);
-            let delta =
-                i32::try_from(i128::from(diff) * i128::from(flow) / i128::from(vol)).unwrap_or(0);
-            *heat_milli_c
-                .entry(cell.serial)
-                .or_insert(AMBIENT_HEAT_MILLI_C) -= delta;
-        }
-    }
-
     /// Quanta of `cell`'s perimeter that have no wall along them.
-    fn unwalled_perimeter_q(&self, cell: &StructureCell) -> u16 {
+    pub(super) fn unwalled_perimeter_q(&self, cell: &StructureCell) -> u16 {
         let round =
             2 * (cell.cell.max_q[0] - cell.cell.min_q[0] + cell.cell.max_q[1] - cell.cell.min_q[1]);
         let walled: i32 = self
@@ -1423,12 +1281,12 @@ impl Structure {
     }
 }
 
-fn refused(why: String) -> EcsrError {
+pub(super) fn refused(why: String) -> EcsrError {
     EcsrError::Structure(why)
 }
 
 /// In square decimetres, as smoke needs it.
-fn area_dm2(width_q: u16, height_mm: u64) -> u64 {
+pub(super) fn area_dm2(width_q: u16, height_mm: u64) -> u64 {
     u64::from(width_q) * 250 * height_mm / 10_000
 }
 
