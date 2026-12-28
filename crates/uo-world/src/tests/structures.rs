@@ -1162,3 +1162,98 @@ async fn rafdonia_bim_structures_boot_hook_raises_city_idempotently() -> Result<
     assert_eq!(shard.world().structures().len(), count_first);
     Ok(())
 }
+
+#[tokio::test]
+async fn flecs_observer_structure_index_and_part_lookup_track_raise_and_demolish()
+-> Result<(), String> {
+    let mut shard = shard(None)?;
+    let serial = raise(&mut shard)?;
+    let house = read(&shard, serial)?;
+    let fp = house.root.footprint;
+
+    // Observer automatically indexed the raised building footprint on Trammel.
+    assert_eq!(
+        shard.world().structure_serials_in_rect(Facet::Trammel, fp),
+        vec![serial]
+    );
+    assert!(
+        shard
+            .world()
+            .structure_serials_in_rect(Facet::Felucca, fp)
+            .is_empty()
+    );
+
+    // O(1) Flecs PartOfStructure target resolution works for cells, walls, and portals.
+    let hall = house.cell("hall").ok_or("hall")?.serial;
+    let wall = house.walls.first().ok_or("wall")?.serial;
+    let door = house.portal("front_door").ok_or("front_door")?.serial;
+    assert_eq!(shard.world().structure_serial_of_part(hall), Some(serial));
+    assert_eq!(shard.world().structure_serial_of_part(wall), Some(serial));
+    assert_eq!(shard.world().structure_serial_of_part(door), Some(serial));
+
+    // Demolishing removes the building from the spatial index automatically.
+    shard
+        .apply_command(GameCommand::DemolishStructure { structure: serial })
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(
+        shard
+            .world()
+            .structure_serials_in_rect(Facet::Trammel, fp)
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn atmosphere_hazard_damage_replays_cleanly_from_oplog() -> Result<(), String> {
+    let (dir, path) = temp_db("structures-hazard-replay")?;
+    let mut shard = shard(Some(path))?;
+    let serial = raise(&mut shard)?;
+    let house = read(&shard, serial)?;
+    let hall = house.cell("hall").ok_or("hall")?.serial;
+    let inside = Point3D::new(AT.x + 1, AT.y + 1, 0);
+
+    let victim = shard
+        .apply_command(GameCommand::SpawnCreature {
+            name: "Smoke Victim".to_owned(),
+            key: None,
+            body: 0x0190,
+            hue: 0,
+            facet: Facet::Trammel,
+            at: inside,
+            home: inside,
+            range: 0,
+            temper: Temper::Timid,
+            stats: None,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("victim")?;
+    let hits_before = shard
+        .world()
+        .vitals_of(victim)
+        .map_err(|e| format!("{e:?}"))?
+        .hits;
+
+    shard
+        .apply_command(GameCommand::InjectCellAtmosphere {
+            cell: hall,
+            smoke_delta: 20_000,
+            heat_delta_milli_c: 150_000,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    shard.step_default_tick().await;
+
+    let hits_after = shard
+        .world()
+        .vitals_of(victim)
+        .map_err(|e| format!("{e:?}"))?
+        .hits;
+    assert!(hits_after < hits_before);
+
+    // Full op-log replay (including ApplyAtmosphereHazard CommandKind 388) matches live world.
+    let commands = floor1::replays(&shard.state)?;
+    assert!(commands >= 4, "{commands}");
+    drop(shard);
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}

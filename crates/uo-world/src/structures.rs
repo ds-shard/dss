@@ -409,16 +409,11 @@ impl ShardState {
         {
             return false;
         }
-        if let Some(structure) = self
-            .world
-            .structures()
-            .into_iter()
-            .find(|s| s.portals.iter().any(|p| p.serial == portal))
-        {
+        if let Some(structure_serial) = self.world.structure_serial_of_part(portal) {
             self.broadcast_bim_for_structure(
-                structure.serial,
+                structure_serial,
                 BimStructureMessage::PortalState {
-                    structure: structure.serial,
+                    structure: structure_serial,
                     portal,
                     state: wire_portal_state(next),
                 },
@@ -473,9 +468,8 @@ impl ShardState {
             Ok(breach_serial) => {
                 if let Some(structure) = self
                     .world
-                    .structures()
-                    .into_iter()
-                    .find(|s| s.walls.iter().any(|w| w.serial == wall.serial))
+                    .structure_serial_of_part(wall.serial)
+                    .and_then(|s| self.world.structure(s))
                 {
                     let wall_hp = structure
                         .walls
@@ -532,11 +526,9 @@ impl ShardState {
         let Some(wall) = self.world.structure_wall_between(me.facet, me.pos, ahead) else {
             return false;
         };
-        let breaches_before: BTreeSet<Serial> = self
-            .world
-            .structures()
-            .into_iter()
-            .find(|s| s.walls.iter().any(|w| w.serial == wall.serial))
+        let structure_serial = self.world.structure_serial_of_part(wall.serial);
+        let breaches_before: BTreeSet<Serial> = structure_serial
+            .and_then(|s| self.world.structure(s))
             .map(|s| {
                 s.portals
                     .iter()
@@ -552,12 +544,7 @@ impl ShardState {
             })
             .is_ok()
         {
-            if let Some(structure) = self
-                .world
-                .structures()
-                .into_iter()
-                .find(|s| s.walls.iter().any(|w| w.serial == wall.serial))
-            {
+            if let Some(structure) = structure_serial.and_then(|s| self.world.structure(s)) {
                 let wall_hp = structure
                     .walls
                     .iter()
@@ -610,23 +597,29 @@ impl ShardState {
             return;
         };
 
+        let leave_rect = TileRect::new(
+            me.pos.x.saturating_sub(BIM_AOI_LEAVE_TILES),
+            me.pos.y.saturating_sub(BIM_AOI_LEAVE_TILES),
+            me.pos.x.saturating_add(BIM_AOI_LEAVE_TILES),
+            me.pos.y.saturating_add(BIM_AOI_LEAVE_TILES),
+        );
         let mut next_known = BTreeSet::new();
         let mut packets: Vec<ServerPacket> = Vec::new();
-        for structure in self.world.structures() {
-            if structure.facet != me.facet {
-                continue;
-            }
-            let was_known = known.contains(&structure.serial);
+        for (serial, footprint) in self
+            .world
+            .structure_footprints_in_rect(me.facet, leave_rect)
+        {
+            let was_known = known.contains(&serial);
             let radius = if was_known {
                 BIM_AOI_LEAVE_TILES
             } else {
                 BIM_AOI_ENTER_TILES
             };
-            if !footprint_within_tiles(structure.root.footprint, me.pos, radius) {
+            if !footprint_within_tiles(footprint, me.pos, radius) {
                 continue;
             }
-            next_known.insert(structure.serial);
-            if !was_known {
+            next_known.insert(serial);
+            if !was_known && let Some(structure) = self.world.structure(serial) {
                 packets.push(ServerPacket::BimStructures(structure_snapshot_message(
                     &structure,
                 )));
@@ -693,14 +686,20 @@ impl ShardState {
             self.sync_session_bim_aoi(session).await;
         }
         if self.world.has_active_atmosphere() {
-            let updates: Vec<(Serial, BimStructureMessage)> = self
-                .world
-                .structures()
-                .iter()
-                .filter_map(|s| structure_atmosphere_message(s).map(|msg| (s.serial, msg)))
-                .collect();
-            for (serial, msg) in updates {
-                self.broadcast_bim_for_structure(serial, msg).await;
+            let active_serials = self.world.active_atmosphere_structure_serials();
+            for serial in active_serials {
+                let any_watcher = self.sessions.values().any(|s| {
+                    s.capabilities.contains(Capabilities::BIM_STRUCTURES)
+                        && s.known_bim_structures.contains(&serial)
+                });
+                if !any_watcher {
+                    continue;
+                }
+                if let Some(structure) = self.world.structure(serial)
+                    && let Some(msg) = structure_atmosphere_message(&structure)
+                {
+                    self.broadcast_bim_for_structure(serial, msg).await;
+                }
             }
         }
     }
@@ -715,7 +714,7 @@ impl ShardState {
         if self.world.has_active_atmosphere() {
             let _ = self.apply_command(GameCommand::StepStructureAtmosphere);
             for (mobile, damage) in self.world.structure_atmosphere_hazards() {
-                let _ = self.world.apply_atmosphere_hazard_damage(mobile, damage);
+                let _ = self.apply_command(GameCommand::ApplyAtmosphereHazard { mobile, damage });
             }
         }
         if self.world.air_is_unsettled() {

@@ -1,7 +1,9 @@
 //! Buildings of rooms in the world (RFC-0065 §4): raising one from its compiled plan, working its
 //! doors, breaking its walls, and what its graph of rooms and portals lets through.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use uo_types::TileRect;
 
@@ -29,6 +31,197 @@ const MIN_HEAT_MILLI_C: i32 = -50_000;
 const MAX_HEAT_MILLI_C: i32 = 1_000_000;
 /// Temperature cap reached by self-sustaining wall combustion (`600.000 °C`).
 const FIRE_HEAT_CAP_MILLI_C: i32 = 600_000;
+
+/// Chunk shift (`2^5 = 32` tiles) for the observer-maintained BIM-lite footprint index.
+const STRUCTURE_CHUNK_SHIFT: u16 = 5;
+
+#[derive(Debug, Default)]
+struct StructureSpatialIndex {
+    entries: BTreeMap<Serial, (Facet, TileRect)>,
+    chunks: BTreeMap<(Facet, u16, u16), BTreeSet<Serial>>,
+}
+
+impl StructureSpatialIndex {
+    fn upsert(&mut self, serial: Serial, facet: Facet, footprint: TileRect) {
+        if let Some(&(old_facet, old_rect)) = self.entries.get(&serial) {
+            if old_facet == facet && old_rect == footprint {
+                return;
+            }
+            self.unlink_chunks(serial, old_facet, old_rect);
+        }
+        self.entries.insert(serial, (facet, footprint));
+        let (cx0, cy0, cx1, cy1) = Self::chunk_bounds(footprint);
+        for cy in cy0..=cy1 {
+            for cx in cx0..=cx1 {
+                self.chunks
+                    .entry((facet, cx, cy))
+                    .or_default()
+                    .insert(serial);
+            }
+        }
+    }
+
+    fn remove(&mut self, serial: Serial) {
+        if let Some((old_facet, old_rect)) = self.entries.remove(&serial) {
+            self.unlink_chunks(serial, old_facet, old_rect);
+        }
+    }
+
+    fn unlink_chunks(&mut self, serial: Serial, facet: Facet, rect: TileRect) {
+        let (cx0, cy0, cx1, cy1) = Self::chunk_bounds(rect);
+        for cy in cy0..=cy1 {
+            for cx in cx0..=cx1 {
+                let key = (facet, cx, cy);
+                let remove_bucket = if let Some(bucket) = self.chunks.get_mut(&key) {
+                    bucket.remove(&serial);
+                    bucket.is_empty()
+                } else {
+                    false
+                };
+                if remove_bucket {
+                    self.chunks.remove(&key);
+                }
+            }
+        }
+    }
+
+    fn footprints_in_rect(&self, facet: Facet, query: TileRect) -> Vec<(Serial, TileRect)> {
+        let (cx0, cy0, cx1, cy1) = Self::chunk_bounds(query);
+        let mut seen = BTreeSet::new();
+        for cy in cy0..=cy1 {
+            for cx in cx0..=cx1 {
+                if let Some(bucket) = self.chunks.get(&(facet, cx, cy)) {
+                    for &serial in bucket {
+                        seen.insert(serial);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(seen.len());
+        for serial in seen {
+            if let Some(&(f, rect)) = self.entries.get(&serial)
+                && f == facet
+                && overlap(rect, query)
+            {
+                out.push((serial, rect));
+            }
+        }
+        out
+    }
+
+    const fn chunk_bounds(rect: TileRect) -> (u16, u16, u16, u16) {
+        (
+            rect.min_x >> STRUCTURE_CHUNK_SHIFT,
+            rect.min_y >> STRUCTURE_CHUNK_SHIFT,
+            rect.max_x >> STRUCTURE_CHUNK_SHIFT,
+            rect.max_y >> STRUCTURE_CHUNK_SHIFT,
+        )
+    }
+}
+
+/// Shared handle to the observer-maintained BIM-lite footprint spatial index.
+#[derive(Debug, Default)]
+pub(crate) struct SharedStructureIndex(Rc<RefCell<StructureSpatialIndex>>);
+
+impl SharedStructureIndex {
+    pub(crate) fn new() -> Self {
+        Self(Rc::new(RefCell::new(StructureSpatialIndex::default())))
+    }
+
+    pub(crate) fn share(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+
+    pub(crate) fn upsert(&self, serial: Serial, facet: Facet, footprint: TileRect) {
+        self.0.borrow_mut().upsert(serial, facet, footprint);
+    }
+
+    pub(crate) fn remove(&self, serial: Serial) {
+        self.0.borrow_mut().remove(serial);
+    }
+
+    pub(crate) fn footprints_in_rect(
+        &self,
+        facet: Facet,
+        query: TileRect,
+    ) -> Vec<(Serial, TileRect)> {
+        self.0.borrow().footprints_in_rect(facet, query)
+    }
+
+    pub(crate) fn serials_in_rect(&self, facet: Facet, query: TileRect) -> Vec<Serial> {
+        self.footprints_in_rect(facet, query)
+            .into_iter()
+            .map(|(serial, _)| serial)
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StructureGone {
+    Nothing,
+    Root,
+    Facet,
+}
+
+/// Registers Flecs observers that keep `index` in sync with `StructureRoot` and `(InFacet, _)`
+/// across direct mutations, `apply_fact`, snapshots, and op-log replay (RFC-0033 §4.2 / RFC-0065).
+pub(super) fn observe_structures(
+    world: &World,
+    index: &SharedStructureIndex,
+    facets: &BTreeMap<Facet, Entity>,
+) {
+    let facets: Rc<[(Entity, Facet)]> = facets.iter().map(|(&facet, &id)| (id, facet)).collect();
+    let watch = |gone: StructureGone| {
+        let index = index.share();
+        let facets = Rc::clone(&facets);
+        move |view: EntityView<'_>, (): ()| sync_structure_index(&index, view, &facets, gone)
+    };
+
+    world
+        .observer::<flecs::OnSet, ()>()
+        .with(StructureRoot::id())
+        .each_entity(watch(StructureGone::Nothing));
+    world
+        .observer::<flecs::OnRemove, ()>()
+        .with(StructureRoot::id())
+        .each_entity(watch(StructureGone::Root));
+    world
+        .observer::<flecs::OnAdd, ()>()
+        .with((InFacet::id(), flecs::Wildcard::ID))
+        .each_entity(watch(StructureGone::Nothing));
+    world
+        .observer::<flecs::OnRemove, ()>()
+        .with((InFacet::id(), flecs::Wildcard::ID))
+        .each_entity(watch(StructureGone::Facet));
+}
+
+fn sync_structure_index(
+    index: &SharedStructureIndex,
+    view: EntityView<'_>,
+    facets: &[(Entity, Facet)],
+    gone: StructureGone,
+) {
+    let Some(serial) = view.try_get::<&SerialComponent>(|s| s.0) else {
+        return;
+    };
+    let footprint = if gone == StructureGone::Root {
+        None
+    } else {
+        view.try_get::<&StructureRoot>(|r| r.footprint)
+    };
+    let facet = if gone == StructureGone::Facet {
+        None
+    } else {
+        facets
+            .iter()
+            .find(|&&(fid, _)| view.has((InFacet::id(), fid)))
+            .map(|&(_, f)| f)
+    };
+    match (facet, footprint) {
+        (Some(facet), Some(footprint)) => index.upsert(serial, facet, footprint),
+        _ => index.remove(serial),
+    }
+}
 
 /// Registers how the relations of a building are stored. A building's parts lie together; the
 /// graph between them splits no table.
@@ -426,69 +619,122 @@ impl EcsrWorld {
 
     /// Computes deterministic environmental hazard damage (`(mobile_serial, damage_hits)`) for
     /// living mobiles currently standing inside a BIM-lite cell with hazardous smoke or heat.
+    /// Resolves the owning building serial of any structure part (`SpaceCell`, `BoundarySegment`,
+    /// `WallPortal`, or `VerticalLink`) in O(1) via Flecs `PartOfStructure` relation lookup.
+    #[must_use]
+    pub fn structure_serial_of_part(&self, part: Serial) -> Option<Serial> {
+        let id = self.lookup_id(part).ok()?;
+        let building = self
+            .world
+            .entity_from_id(id)
+            .target(PartOfStructure::id(), 0)?;
+        building.try_get::<&SerialComponent>(|s| s.0)
+    }
+
+    /// Returns sorted `(serial, footprint)` pairs of buildings on `facet` overlapping `rect`,
+    /// answered by the observer-maintained spatial index without hydrating any building.
+    #[must_use]
+    pub fn structure_footprints_in_rect(
+        &self,
+        facet: Facet,
+        rect: TileRect,
+    ) -> Vec<(Serial, TileRect)> {
+        self.structure_index.footprints_in_rect(facet, rect)
+    }
+
+    /// Returns sorted serials of buildings on `facet` overlapping `rect`, answered by the
+    /// observer-maintained spatial index without hydrating any building.
+    #[must_use]
+    pub fn structure_serials_in_rect(&self, facet: Facet, rect: TileRect) -> Vec<Serial> {
+        self.structure_index.serials_in_rect(facet, rect)
+    }
+
+    /// Returns sorted serials of only those buildings that currently have at least one room with
+    /// an active [`CellAtmosphere`], derived from the sparse cached `active_atmospheres` query
+    /// and O(1) `PartOfStructure` target lookups.
+    #[must_use]
+    pub fn active_atmosphere_structure_serials(&self) -> Vec<Serial> {
+        let mut active_cells = Vec::new();
+        self.queries
+            .active_atmospheres
+            .each(|serial| active_cells.push(serial.0));
+        let mut structures = BTreeSet::new();
+        for cell in active_cells {
+            if let Some(building) = self.structure_serial_of_part(cell) {
+                structures.insert(building);
+            }
+        }
+        structures.into_iter().collect()
+    }
+
     /// Returns an empty list immediately when no structure has an active atmosphere.
+    /// Queries only buildings with active `CellAtmosphere` rooms and only mobiles inside their
+    /// local [`SpatialGrid`] bounds.
     #[must_use]
     pub fn structure_atmosphere_hazards(&self) -> Vec<(Serial, u16)> {
         if !self.has_active_atmosphere() {
             return Vec::new();
         }
-        let mut active_structures = Vec::new();
-        self.queries
-            .structures
-            .each_entity(|_entity, (serial, _root)| {
-                if let Some(s) = self.structure(serial.0)
-                    && s.cells.iter().any(|c| {
-                        c.atmosphere.smoke >= SMOKE_HAZARD_THRESHOLD
-                            || c.atmosphere.heat_milli_c >= HEAT_HAZARD_MILLI_C
-                    })
-                {
-                    active_structures.push(s);
+        let mut hazards_by_mobile: BTreeMap<Serial, u16> = BTreeMap::new();
+        for building_serial in self.active_atmosphere_structure_serials() {
+            let Some(s) = self.structure(building_serial) else {
+                continue;
+            };
+            if !s.cells.iter().any(|c| {
+                c.atmosphere.smoke >= SMOKE_HAZARD_THRESHOLD
+                    || c.atmosphere.heat_milli_c >= HEAT_HAZARD_MILLI_C
+            }) {
+                continue;
+            }
+            let fp = s.root.footprint;
+            let cx =
+                u16::try_from((u32::from(fp.min_x) + u32::from(fp.max_x)) / 2).unwrap_or(fp.min_x);
+            let cy =
+                u16::try_from((u32::from(fp.min_y) + u32::from(fp.max_y)) / 2).unwrap_or(fp.min_y);
+            let half_x = fp.max_x.saturating_sub(fp.min_x) / 2 + 1;
+            let half_y = fp.max_y.saturating_sub(fp.min_y) / 2 + 1;
+            let radius = half_x.max(half_y);
+            let center = Point3D::new(cx, cy, s.root.origin.z);
+            for mobile in self.grid.mobiles_in_range(s.facet, center, radius) {
+                if hazards_by_mobile.contains_key(&mobile) {
+                    continue;
                 }
-            });
-        if active_structures.is_empty() {
-            return Vec::new();
-        }
-        let mut hazards = Vec::new();
-        self.queries
-            .mobile_vitals
-            .each_entity(|entity, (serial, vitals)| {
+                let Ok(vitals) = self.vitals_of(mobile) else {
+                    continue;
+                };
                 if vitals.hits == 0 {
-                    return;
+                    continue;
                 }
-                let id = entity.id();
-                let Some(facet) = self.facet_of_entity(id) else {
-                    return;
+                let Ok(id) = self.lookup_id(mobile) else {
+                    continue;
                 };
-                let Some(pos) = entity.try_get::<&Position>(|p| p.0) else {
-                    return;
+                let Some(pos) = self.world.entity_from_id(id).try_get::<&Position>(|p| p.0) else {
+                    continue;
                 };
-                for s in &active_structures {
-                    if s.facet != facet || !s.root.footprint.contains(pos.x, pos.y) {
-                        continue;
-                    }
-                    if let Some(cell) = s.cell_at(pos) {
-                        let smoke_dmg = if cell.atmosphere.smoke >= SMOKE_HAZARD_THRESHOLD {
-                            (cell.atmosphere.smoke / SMOKE_HAZARD_THRESHOLD).min(10)
-                        } else {
-                            0
-                        };
-                        let heat_dmg = if cell.atmosphere.heat_milli_c >= HEAT_HAZARD_MILLI_C {
-                            u32::try_from((cell.atmosphere.heat_milli_c - 55_000) / 20_000)
-                                .unwrap_or(0)
-                                .min(15)
-                        } else {
-                            0
-                        };
-                        let total = smoke_dmg.saturating_add(heat_dmg);
-                        if total > 0 {
-                            hazards.push((serial.0, u16::try_from(total).unwrap_or(u16::MAX)));
-                        }
-                    }
-                    break;
+                if !fp.contains(pos.x, pos.y) {
+                    continue;
                 }
-            });
-        hazards.sort_unstable_by_key(|&(serial, _)| serial);
-        hazards
+                if let Some(cell) = s.cell_at(pos) {
+                    let smoke_dmg = if cell.atmosphere.smoke >= SMOKE_HAZARD_THRESHOLD {
+                        (cell.atmosphere.smoke / SMOKE_HAZARD_THRESHOLD).min(10)
+                    } else {
+                        0
+                    };
+                    let heat_dmg = if cell.atmosphere.heat_milli_c >= HEAT_HAZARD_MILLI_C {
+                        u32::try_from((cell.atmosphere.heat_milli_c - 55_000) / 20_000)
+                            .unwrap_or(0)
+                            .min(15)
+                    } else {
+                        0
+                    };
+                    let total = smoke_dmg.saturating_add(heat_dmg);
+                    if total > 0 {
+                        hazards_by_mobile.insert(mobile, u16::try_from(total).unwrap_or(u16::MAX));
+                    }
+                }
+            }
+        }
+        hazards_by_mobile.into_iter().collect()
     }
 
     /// Applies deterministic environmental smoke/heat damage to `mobile`'s [`Vitals`], clamping
@@ -510,49 +756,42 @@ impl EcsrWorld {
     #[must_use]
     pub fn structure_stairs_at(&self, facet: Facet, pos: Point3D) -> Vec<(Serial, Point3D)> {
         let mut targets = Vec::new();
-        self.queries
-            .structures
-            .each_entity(|entity, (serial, root)| {
-                if self.facet_of_entity(entity.id()) != Some(facet)
-                    || !root.footprint.contains(pos.x, pos.y)
-                {
-                    return;
-                }
-                let Some(s) = self.structure(serial.0) else {
-                    return;
-                };
-                let Some(here) = s.cell_at(pos) else {
-                    return;
-                };
-                for stair in &s.stairs {
-                    let other = if stair.cells.len() == 2 {
-                        if stair.cells[0] == here.serial {
-                            Some(stair.cells[1])
-                        } else if stair.cells[1] == here.serial {
-                            Some(stair.cells[0])
-                        } else {
-                            None
-                        }
+        let point_rect = TileRect::new(pos.x, pos.y, pos.x, pos.y);
+        for serial in self.structure_index.serials_in_rect(facet, point_rect) {
+            let Some(s) = self.structure(serial) else {
+                continue;
+            };
+            let Some(here) = s.cell_at(pos) else {
+                continue;
+            };
+            for stair in &s.stairs {
+                let other = if stair.cells.len() == 2 {
+                    if stair.cells[0] == here.serial {
+                        Some(stair.cells[1])
+                    } else if stair.cells[1] == here.serial {
+                        Some(stair.cells[0])
                     } else {
                         None
-                    };
-                    if let Some(target_serial) = other
-                        && let Some(target_cell) =
-                            s.cells.iter().find(|c| c.serial == target_serial)
-                    {
-                        let cx_q = (i64::from(target_cell.cell.min_q[0])
-                            + i64::from(target_cell.cell.max_q[0]))
-                            / 2;
-                        let cy_q = (i64::from(target_cell.cell.min_q[1])
-                            + i64::from(target_cell.cell.max_q[1]))
-                            / 2;
-                        let tx = u16::try_from(cx_q.div_euclid(i64::from(TILE_Q))).unwrap_or(pos.x);
-                        let ty = u16::try_from(cy_q.div_euclid(i64::from(TILE_Q))).unwrap_or(pos.y);
-                        let tz = i8::try_from(target_cell.cell.floor_z_mm / 100).unwrap_or(pos.z);
-                        targets.push((target_serial, Point3D::new(tx, ty, tz)));
                     }
+                } else {
+                    None
+                };
+                if let Some(target_serial) = other
+                    && let Some(target_cell) = s.cells.iter().find(|c| c.serial == target_serial)
+                {
+                    let cx_q = (i64::from(target_cell.cell.min_q[0])
+                        + i64::from(target_cell.cell.max_q[0]))
+                        / 2;
+                    let cy_q = (i64::from(target_cell.cell.min_q[1])
+                        + i64::from(target_cell.cell.max_q[1]))
+                        / 2;
+                    let tx = u16::try_from(cx_q.div_euclid(i64::from(TILE_Q))).unwrap_or(pos.x);
+                    let ty = u16::try_from(cy_q.div_euclid(i64::from(TILE_Q))).unwrap_or(pos.y);
+                    let tz = i8::try_from(target_cell.cell.floor_z_mm / 100).unwrap_or(pos.z);
+                    targets.push((target_serial, Point3D::new(tx, ty, tz)));
                 }
-            });
+            }
+        }
         targets.sort_unstable_by_key(|&(serial, _)| serial);
         targets
     }
@@ -865,19 +1104,14 @@ impl EcsrWorld {
     /// Buildings on `facet` whose footprint (with a 1-tile margin for perimeter walls) overlaps the
     /// bounding box of `a` and `b`, sorted by serial.
     fn structures_near(&self, facet: Facet, a: Point3D, b: Point3D) -> Vec<Structure> {
-        let query = TileRect::new(a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y));
-        let mut serials = Vec::new();
-        self.queries
-            .structures
-            .each_entity(|entity, (serial, root)| {
-                if self.facet_of_entity(entity.id()) == Some(facet)
-                    && overlap(expand_one_tile(root.footprint), query)
-                {
-                    serials.push(serial.0);
-                }
-            });
-        serials.sort_unstable();
-        serials
+        let query = expand_one_tile(TileRect::new(
+            a.x.min(b.x),
+            a.y.min(b.y),
+            a.x.max(b.x),
+            a.y.max(b.y),
+        ));
+        self.structure_index
+            .serials_in_rect(facet, query)
             .into_iter()
             .filter_map(|serial| self.structure(serial))
             .collect()

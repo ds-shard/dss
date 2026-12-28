@@ -158,6 +158,7 @@ What may change the world, each logged with its outcome. In [`crates/uo-ecsr/src
 | `DemolishStructure` | Demolishes a building of rooms and every cell, wall and portal belonging to it (`CommandKind = 385`, [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
 | `InjectCellAtmosphere` | Adds smoke and/or heat to a building's `SpaceCell` (`CommandKind = 386`, [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
 | `StepStructureAtmosphere` | Advances smoke diffusion, thermal conduction, cooling and flammable wall ignition across every building with an active `CellAtmosphere` (`CommandKind = 387`, [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
+| `ApplyAtmosphereHazard` | Applies deterministic environmental smoke/heat damage to `mobile`'s `Vitals` (`CommandKind = 388`, [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
 | `Tell` | `teller` says something of somebody to `hearers`, and stands by it as `stance` (`CommandKind = 360`, [RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7). With no hearers it gives its word and has told nobody yet, as a witness does. Yields the tale. |
 | `PerformAction` | Performs a universal physical verb (`Throw`, `Shove`, `Scrutinize`) (`CommandKind = 351`, [RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §3). |
 | `LiftItem` | A mobile lifts an item onto its cursor (`0x07`). |

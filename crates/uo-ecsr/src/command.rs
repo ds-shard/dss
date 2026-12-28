@@ -1391,6 +1391,14 @@ pub enum GameCommand {
     /// Advances smoke diffusion, thermal conduction, cooling and flammable wall ignition across
     /// every building with an active [`CellAtmosphere`] (`CommandKind = 387`, RFC-0065 §4).
     StepStructureAtmosphere,
+    /// Applies deterministic environmental smoke/heat damage to `mobile`'s [`Vitals`]
+    /// (`CommandKind = 388`, RFC-0065 §4).
+    ApplyAtmosphereHazard {
+        /// Affected mobile serial.
+        mobile: Serial,
+        /// Hit points deducted (clamped at zero).
+        damage: u16,
+    },
     /// `teller` says something of somebody to `hearers`, and stands by it as `stance`
     /// (`CommandKind = 360`, RFC-0038 §7). With no hearers it gives its word and has told nobody
     /// yet, as a witness does. Yields the tale.
@@ -1683,6 +1691,7 @@ impl GameCommand {
             | Self::DemolishStructure { .. }
             | Self::InjectCellAtmosphere { .. }
             | Self::StepStructureAtmosphere
+            | Self::ApplyAtmosphereHazard { .. }
             | Self::SetRuleKey { .. }
             | Self::DefineEssence { .. }
             | Self::DefineMagicStone { .. }

@@ -205,3 +205,4 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `MIN_HEAT_MILLI_C` | `-50_000` | Lower bound on simulated room temperature (`-50.000 °C`). |
 | `MAX_HEAT_MILLI_C` | `1_000_000` | Upper bound on simulated room temperature (`1_000.000 °C`). |
 | `FIRE_HEAT_CAP_MILLI_C` | `600_000` | Temperature cap reached by self-sustaining wall combustion (`600.000 °C`). |
+| `STRUCTURE_CHUNK_SHIFT` | `5` | Chunk shift (`2^5 = 32` tiles) for the observer-maintained BIM-lite footprint index. |

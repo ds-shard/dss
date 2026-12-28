@@ -202,6 +202,7 @@ impl EcsrWorld {
             grid.remove(serial);
             grid.bar(serial, None);
         });
+        self.structure_index.remove(serial);
         Ok(())
     }
 

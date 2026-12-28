@@ -557,6 +557,7 @@ No file cites it.
 - [`crates/uo-ecsr/src/world/observers.rs`](../../../crates/uo-ecsr/src/world/observers.rs)
 - [`crates/uo-ecsr/src/world/queries.rs`](../../../crates/uo-ecsr/src/world/queries.rs)
 - [`crates/uo-ecsr/src/world/rests.rs`](../../../crates/uo-ecsr/src/world/rests.rs)
+- [`crates/uo-ecsr/src/world/structures.rs`](../../../crates/uo-ecsr/src/world/structures.rs)
 - [`crates/uo-ecsr/src/world/systems.rs`](../../../crates/uo-ecsr/src/world/systems.rs)
 - [`crates/uo-ecsr/src/world/taxes.rs`](../../../crates/uo-ecsr/src/world/taxes.rs)
 - [`crates/uo-protocol/src/packets.rs`](../../../crates/uo-protocol/src/packets.rs)

@@ -330,6 +330,10 @@ fn actor_is_the_mobile_that_acts() {
             heat_delta_milli_c: 100_000,
         },
         GameCommand::StepStructureAtmosphere,
+        GameCommand::ApplyAtmosphereHazard {
+            mobile: biter,
+            damage: 4,
+        },
         GameCommand::ExpelFloor {
             facet: Facet::Trammel,
             to_facet: Facet::Felucca,
