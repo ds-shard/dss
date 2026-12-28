@@ -10,8 +10,8 @@ use toml::Spanned;
 
 use crate::building::{Enclosure, PortalKind, PortalState, QUANTUM_MM, TILE_MM};
 
-/// The version of the schema this compiler reads.
-pub const SCHEMA_VERSION: u32 = 1;
+/// The highest schema version this compiler reads (v1 single-storey, v2 multi-storey + stairs).
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// How many cells, and how many portals, a blueprint may have.
 const MAX_THINGS: usize = 512;
@@ -36,6 +36,8 @@ pub struct Blueprint {
     pub(crate) cells: Vec<CellSource>,
     #[serde(default)]
     pub(crate) portals: Vec<PortalSource>,
+    #[serde(default)]
+    pub(crate) stairs: Vec<StairSource>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -177,6 +179,17 @@ pub(crate) struct PortalSource {
     pub(crate) material: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StairSource {
+    pub(crate) id: String,
+    pub(crate) from_cell: String,
+    pub(crate) to_cell: String,
+    pub(crate) width_q: Quantity,
+    #[serde(default)]
+    pub(crate) clear_height_mm: Option<Quantity>,
+}
+
 impl Blueprint {
     /// Reads a blueprint.
     ///
@@ -191,9 +204,9 @@ impl Blueprint {
             tile_mm,
             base_material_profile,
         } = &it.meta;
-        if *schema_version != SCHEMA_VERSION {
+        if !(1..=SCHEMA_VERSION).contains(schema_version) {
             return fail(format!(
-                "schema_version {schema_version}: this compiler reads {SCHEMA_VERSION}"
+                "schema_version {schema_version}: this compiler reads 1..={SCHEMA_VERSION}"
             ));
         }
         if (*authoring_quantum_mm, *tile_mm) != (QUANTUM_MM, TILE_MM) {
@@ -205,8 +218,17 @@ impl Blueprint {
         for id in [id, base_material_profile] {
             named(id)?;
         }
-        if it.levels.len() != 1 {
-            return fail("a building has one storey, for now: one `[[levels]]`");
+        if it.levels.is_empty() {
+            return fail("a building needs at least one `[[levels]]`");
+        }
+        if *schema_version < 2 && (it.levels.len() > 1 || !it.stairs.is_empty()) {
+            return fail("multiple `[[levels]]` or `[[stairs]]` require `schema_version = 2`");
+        }
+        let mut level_indices = BTreeSet::new();
+        for level in &it.levels {
+            if !level_indices.insert(level.index) {
+                return fail(format!("there are two storeys with index {}", level.index));
+            }
         }
         let cells = it.cells.iter().map(|cell| (&cell.id, cell.level));
         let portals = it.portals.iter().map(|it| (&it.id, it.level));
@@ -220,9 +242,25 @@ impl Blueprint {
                 if !taken.insert(id) {
                     return fail(format!("there are two `{id}`"));
                 }
-                if level != it.levels[0].index {
+                if !level_indices.contains(&level) {
                     return fail(format!("`{id}` is on storey {level}, which there is not"));
                 }
+            }
+        }
+        if it.stairs.len() > MAX_THINGS {
+            return fail(format!("{} stairs: {MAX_THINGS} at most", it.stairs.len()));
+        }
+        let mut stair_ids = BTreeSet::new();
+        for stair in &it.stairs {
+            named(&stair.id)?;
+            if !stair_ids.insert(&stair.id) {
+                return fail(format!("there are two `{}`", stair.id));
+            }
+            if stair.from_cell == stair.to_cell {
+                return fail(format!(
+                    "stair `{}` joins `{}` to itself",
+                    stair.id, stair.from_cell
+                ));
             }
         }
         for (name, assembly) in &mut it.assemblies {

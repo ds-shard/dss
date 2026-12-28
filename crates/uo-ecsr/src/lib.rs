@@ -36,13 +36,13 @@ pub use components::{
     MagicStone, MarkKind, MaterialProps, MaterialState, MemberOf, MiasmaProtection, Mind, MindTier,
     MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, NarrowPassage, OPINION_MAX, OPINION_MIN,
     Opening, Opinion, Owes, POISON_LEVEL_MAX, PartOfStructure, Permadead, Permeability, PetOrder,
-    PlannedCell, PlannedPortal, PlannedWall, PlayerCharacter, Poisoned, PortalGate, PortalKind,
-    Position, RED_CLOSES_TICKS, RED_OPENS_TICKS, REPAIR_PER_STONE, RiddenBy, RuleKey,
+    PlannedCell, PlannedPortal, PlannedStair, PlannedWall, PlayerCharacter, Poisoned, PortalGate,
+    PortalKind, Position, RED_CLOSES_TICKS, RED_OPENS_TICKS, REPAIR_PER_STONE, RiddenBy, RuleKey,
     SerialComponent, SkillValue, Skills, Space, SpaceCell, SpeciesKills, StabledBy, StatLocks,
     Stats, StimulusKind, Structure, StructureCell, StructurePlan, StructurePortal, StructureRoot,
-    StructureWall, TILE_Q, Targeting, Temper, TerrainMark, TradesWith, Vitals, WallPortal,
-    WallPortalKind, WallPortalState, WarMode, Weight, WildName, grade_rank, mount_item, repair_fee,
-    soul_power_for_level, temple_fee, xp_for_level,
+    StructureStair, StructureWall, TILE_Q, Targeting, Temper, TerrainMark, TradesWith,
+    VerticalLink, Vitals, WallPortal, WallPortalKind, WallPortalState, WarMode, Weight, WildName,
+    grade_rank, mount_item, repair_fee, soul_power_for_level, temple_fee, xp_for_level,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{

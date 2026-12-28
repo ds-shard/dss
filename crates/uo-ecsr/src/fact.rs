@@ -139,11 +139,13 @@ pub enum ComponentKind {
     AirtightDirty,
     /// Live smoke and heat inside a room (RFC-0065 §4).
     CellAtmosphere,
+    /// A vertical stairwell link between adjacent storeys (RFC-0065 §4).
+    VerticalLink,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 63] = [
+    pub const ALL: [Self; 64] = [
         Self::Name,
         Self::RuleKey,
         Self::Position,
@@ -207,6 +209,7 @@ impl ComponentKind {
         Self::WallPortal,
         Self::AirtightDirty,
         Self::CellAtmosphere,
+        Self::VerticalLink,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -276,6 +279,7 @@ impl ComponentKind {
             Self::WallPortal => "WallPortal",
             Self::AirtightDirty => "AirtightDirty",
             Self::CellAtmosphere => "CellAtmosphere",
+            Self::VerticalLink => "VerticalLink",
         }
     }
 
@@ -425,6 +429,7 @@ impl SnapshotComponent {
             Self::WallPortal(_) => ComponentKind::WallPortal,
             Self::AirtightDirty(_) => ComponentKind::AirtightDirty,
             Self::CellAtmosphere(_) => ComponentKind::CellAtmosphere,
+            Self::VerticalLink(_) => ComponentKind::VerticalLink,
         }
     }
 }

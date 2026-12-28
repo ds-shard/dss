@@ -59,7 +59,7 @@ use rule_keys::RuleKeyJson;
 pub(crate) use rule_keys::parse as parse_rule_key;
 use structures::{
     AirtightDirtyJson, BlueprintKeyJson, BoundarySegmentJson, CellAtmosphereJson, SpaceCellJson,
-    StructureRootJson, WallPortalJson,
+    StructureRootJson, VerticalLinkJson, WallPortalJson,
 };
 use tales::TaleJson;
 
@@ -1385,6 +1385,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::WallPortal(v) => encode::<WallPortalJson>(v),
         SnapshotComponent::AirtightDirty(v) => encode::<AirtightDirtyJson>(v),
         SnapshotComponent::CellAtmosphere(v) => encode::<CellAtmosphereJson>(v),
+        SnapshotComponent::VerticalLink(v) => encode::<VerticalLinkJson>(v),
     }
 }
 
@@ -1470,6 +1471,9 @@ pub(crate) fn decode_component(
         }
         "CellAtmosphere" => {
             decode::<CellAtmosphereJson>(json, context).map(SnapshotComponent::CellAtmosphere)
+        }
+        "VerticalLink" => {
+            decode::<VerticalLinkJson>(json, context).map(SnapshotComponent::VerticalLink)
         }
         "MiasmaProtection" => {
             decode::<MiasmaProtectionJson>(json, context).map(SnapshotComponent::MiasmaProtection)

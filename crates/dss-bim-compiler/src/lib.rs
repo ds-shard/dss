@@ -22,7 +22,7 @@ pub mod source;
 pub mod suite;
 
 pub use building::{
-    Building, Cell, Enclosure, Portal, PortalKind, PortalState, Transmission, Wall,
+    Building, Cell, Enclosure, Portal, PortalKind, PortalState, StairLink, Transmission, Wall,
 };
 pub use catalog::{Profile, Projection};
 pub use compile::{Compiled, compile, key};

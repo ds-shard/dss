@@ -5,12 +5,12 @@
 use thiserror::Error;
 
 use crate::building::{
-    Building, Cell, Enclosure, Portal, PortalKind, PortalState, Transmission, Wall,
+    Building, Cell, Enclosure, Portal, PortalKind, PortalState, StairLink, Transmission, Wall,
 };
 
 const MAGIC: &[u8; 6] = b"DSSBIM";
-/// The version of the format. A change to what follows is a new one.
-const VERSION: u16 = 1;
+/// The current version of the format (v2 adds vertical `stairs` links).
+pub const VERSION: u16 = 2;
 const HASH: usize = 32;
 
 /// Why bytes are no building.
@@ -98,6 +98,15 @@ pub fn encode(it: &Building) -> Vec<u8> {
         out.through(portal.leaf);
         out.text(&portal.material);
     });
+    out.list(&it.stairs, |out, stair| {
+        out.text(&stair.id);
+        out.bytes(&stair.key.to_le_bytes());
+        out.bytes(&stair.from_cell.to_le_bytes());
+        out.bytes(&stair.to_cell.to_le_bytes());
+        out.bytes(&stair.width_q.to_le_bytes());
+        out.bytes(&stair.clear_height_mm.to_le_bytes());
+        out.through(stair.through);
+    });
     let hash = blake3::hash(&out.0);
     out.bytes(hash.as_bytes());
     out.0
@@ -108,22 +117,26 @@ pub fn encode(it: &Building) -> Vec<u8> {
 /// # Errors
 /// The bytes are no `.dssbim`, or not whole.
 pub fn hash(bytes: &[u8]) -> Result<[u8; HASH], SnapshotError> {
-    whole(bytes).map(|(_, hash)| hash)
+    whole(bytes).map(|(_, _, hash)| hash)
 }
 
-/// What comes before the hash, once it is that hash's, and the hash.
-fn whole(bytes: &[u8]) -> Result<(&[u8], [u8; HASH]), SnapshotError> {
+/// What comes before the hash, its format version, and the hash.
+fn whole(bytes: &[u8]) -> Result<(u16, &[u8], [u8; HASH]), SnapshotError> {
     let (rest, hash) = bytes
         .split_last_chunk::<HASH>()
         .ok_or(SnapshotError::Format)?;
-    let content = rest
-        .strip_prefix(MAGIC)
-        .and_then(|rest| rest.strip_prefix(&VERSION.to_le_bytes()))
+    let after_magic = rest.strip_prefix(MAGIC).ok_or(SnapshotError::Format)?;
+    let (ver_bytes, content) = after_magic
+        .split_first_chunk::<2>()
         .ok_or(SnapshotError::Format)?;
+    let version = u16::from_le_bytes(*ver_bytes);
+    if !(1..=VERSION).contains(&version) {
+        return Err(SnapshotError::Format);
+    }
     if blake3::hash(rest).as_bytes() != hash {
         return Err(SnapshotError::Damaged);
     }
-    Ok((content, *hash))
+    Ok((version, content, *hash))
 }
 
 /// The building `bytes` are of.
@@ -131,7 +144,7 @@ fn whole(bytes: &[u8]) -> Result<(&[u8], [u8; HASH]), SnapshotError> {
 /// # Errors
 /// The bytes are no `.dssbim`, not whole, or say what no building is.
 pub fn decode(bytes: &[u8]) -> Result<Building, SnapshotError> {
-    let (content, _) = whole(bytes)?;
+    let (version, content, _) = whole(bytes)?;
     let mut from = In(content);
     let it = Building {
         id: from.text()?,
@@ -203,6 +216,21 @@ pub fn decode(bytes: &[u8]) -> Result<Building, SnapshotError> {
                 material: from.text()?,
             })
         })?,
+        stairs: if version >= 2 {
+            from.list(|from| {
+                Ok(StairLink {
+                    id: from.text()?,
+                    key: u64::from_le_bytes(from.array()?),
+                    from_cell: from.u16()?,
+                    to_cell: from.u16()?,
+                    width_q: from.u16()?,
+                    clear_height_mm: from.u32()?,
+                    through: from.through()?,
+                })
+            })?
+        } else {
+            Vec::new()
+        },
     };
     if !from.0.is_empty() {
         return Err(SnapshotError::Content("something is left over"));
@@ -211,7 +239,13 @@ pub fn decode(bytes: &[u8]) -> Result<Building, SnapshotError> {
     let sides = it.walls.iter().flat_map(|wall| &wall.sides);
     let ends = it.portals.iter().flat_map(|portal| &portal.sides);
     let hosted = |portal: &Portal| usize::from(portal.wall) < it.walls.len();
-    if !sides.chain(ends).all(cell) || !it.portals.iter().all(hosted) {
+    let stair_ok = |s: &StairLink| {
+        usize::from(s.from_cell) < it.cells.len() && usize::from(s.to_cell) < it.cells.len()
+    };
+    if !sides.chain(ends).all(cell)
+        || !it.portals.iter().all(hosted)
+        || !it.stairs.iter().all(stair_ok)
+    {
         return Err(SnapshotError::Content(
             "a part of it joins what is not there",
         ));

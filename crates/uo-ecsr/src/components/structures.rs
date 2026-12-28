@@ -330,6 +330,17 @@ pub struct HostedIn;
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct Connects;
 
+/// A vertical stairwell joining two cells on adjacent storeys (RFC-0065 §4).
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct VerticalLink {
+    /// Clear width of the stairwell, in quanta.
+    pub width_q: u16,
+    /// Clear headroom over the stair, in millimetres.
+    pub clear_height_mm: u32,
+    /// What passes between the two storeys through the stairwell, per mille.
+    pub through: Permeability,
+}
+
 /// A cell of a [`StructurePlan`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PlannedCell {
@@ -365,6 +376,21 @@ pub struct PlannedPortal {
     pub portal: WallPortal,
 }
 
+/// A vertical stair link of a [`StructurePlan`].
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PlannedStair {
+    /// Its [`BlueprintKey`].
+    pub key: u64,
+    /// Its id in the blueprint.
+    pub name: String,
+    /// The lower cell, by its place in [`StructurePlan::cells`].
+    pub from_cell: u16,
+    /// The upper cell, by its place in [`StructurePlan::cells`].
+    pub to_cell: u16,
+    /// The vertical link properties.
+    pub link: VerticalLink,
+}
+
 /// A compiled building, as a command carries it to the world.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct StructurePlan {
@@ -378,6 +404,8 @@ pub struct StructurePlan {
     pub walls: Vec<PlannedWall>,
     /// The ways through them.
     pub portals: Vec<PlannedPortal>,
+    /// Vertical stair links between storeys.
+    pub stairs: Vec<PlannedStair>,
 }
 
 /// A cell of a [`Structure`].
@@ -421,6 +449,19 @@ pub struct StructurePortal {
     pub cells: Vec<Serial>,
 }
 
+/// A vertical stair link of a [`Structure`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StructureStair {
+    /// Its serial.
+    pub serial: Serial,
+    /// Its id in the blueprint.
+    pub name: String,
+    /// The vertical link properties.
+    pub link: VerticalLink,
+    /// The two cells it joins, by serial.
+    pub cells: Vec<Serial>,
+}
+
 /// A building read out of the world, each kind of part by serial.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Structure {
@@ -438,4 +479,6 @@ pub struct Structure {
     pub walls: Vec<StructureWall>,
     /// Its portals.
     pub portals: Vec<StructurePortal>,
+    /// Its vertical stair links.
+    pub stairs: Vec<StructureStair>,
 }

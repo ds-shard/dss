@@ -2,15 +2,16 @@
 
 use serde::{Deserialize, Serialize};
 use uo_ecsr::{
-    GameCommand, PlannedCell, PlannedPortal, PlannedWall, StructurePlan, WallPortalState,
+    GameCommand, PlannedCell, PlannedPortal, PlannedStair, PlannedWall, StructurePlan,
+    WallPortalState,
 };
 use uo_types::{Facet, Point3D};
 
 use super::{CommandKind, CommandRecord, OpContext, kind::parse_result, parse_payload};
 use crate::error::DbError;
 use crate::mapping::structures::{
-    BoundarySegmentJson, SpaceCellJson, WallPortalJson, code, hash_text, key_text, parse_hash,
-    parse_key,
+    BoundarySegmentJson, SpaceCellJson, VerticalLinkJson, WallPortalJson, code, hash_text,
+    key_text, parse_hash, parse_key,
 };
 use crate::mapping::{ComponentJson, parse_serial};
 
@@ -39,6 +40,16 @@ struct PortalJson {
     portal: WallPortalJson,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StairJson {
+    key: String,
+    name: String,
+    from_cell: u16,
+    to_cell: u16,
+    link: VerticalLinkJson,
+}
+
 /// `{"facet": 1, "origin": [10, 20, 0], "rotation": 0, "blueprint": "cottage", "blueprint_hash":
 /// "ab…", "cells": […], "walls": […], "portals": […], "result": "ok"}`: a part is its key, its
 /// name and the same JSON as its component's, measured from the origin; a wall counts the cells it
@@ -54,6 +65,8 @@ struct RaiseStructureJson {
     cells: Vec<CellJson>,
     walls: Vec<WallJson>,
     portals: Vec<PortalJson>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    stairs: Vec<StairJson>,
     result: String,
 }
 
@@ -138,6 +151,13 @@ pub(super) fn encode(command: &GameCommand, result: String) -> Result<Vec<u8>, s
                 wall: it.wall,
                 portal: WallPortalJson::from_domain(&it.portal),
             });
+            let stairs = plan.stairs.iter().map(|it| StairJson {
+                key: key_text(it.key),
+                name: it.name.clone(),
+                from_cell: it.from_cell,
+                to_cell: it.to_cell,
+                link: VerticalLinkJson::from_domain(&it.link),
+            });
             serde_json::to_vec(&RaiseStructureJson {
                 facet: facet.id(),
                 origin: (origin.x, origin.y, origin.z),
@@ -147,6 +167,7 @@ pub(super) fn encode(command: &GameCommand, result: String) -> Result<Vec<u8>, s
                 cells: cells.collect(),
                 walls: walls.collect(),
                 portals: portals.collect(),
+                stairs: stairs.collect(),
                 result,
             })
         }
@@ -297,12 +318,23 @@ fn plan(json: &mut RaiseStructureJson, place: &str) -> Result<StructurePlan, DbE
     };
     let cells = json.cells.drain(..).map(cell);
     let walls = json.walls.drain(..).map(wall);
+    let stair = |it: StairJson| {
+        Ok(PlannedStair {
+            key: parse_key(&it.key, place)?,
+            name: it.name,
+            from_cell: it.from_cell,
+            to_cell: it.to_cell,
+            link: it.link.into_domain(place)?,
+        })
+    };
     let portals = json.portals.drain(..).map(portal);
+    let stairs = json.stairs.drain(..).map(stair);
     Ok(StructurePlan {
         blueprint: core::mem::take(&mut json.blueprint),
         blueprint_hash: parse_hash(&json.blueprint_hash, place)?,
         cells: cells.collect::<Result<_, DbError>>()?,
         walls: walls.collect::<Result<_, DbError>>()?,
         portals: portals.collect::<Result<_, DbError>>()?,
+        stairs: stairs.collect::<Result<_, DbError>>()?,
     })
 }

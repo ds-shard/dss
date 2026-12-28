@@ -12,9 +12,17 @@ const MARGIN: i64 = 1_000;
 /// The height of a line of text.
 const LINE: i64 = 260;
 
-/// Draws `building` with `findings` under it. With no building there is still what was found.
+/// Draws `building` with `findings` under it. Multi-storey buildings are laid out side by side
+/// per storey with stair markers (`▲` up / `▼` down); single-storey buildings keep the exact
+/// canonical layout.
 #[must_use]
 pub fn draw(building: Option<&Building>, findings: &[Finding]) -> String {
+    if let Some(it) = building {
+        let levels: std::collections::BTreeSet<i16> = it.cells.iter().map(|c| c.level).collect();
+        if levels.len() > 1 {
+            return draw_multi_storey(it, &levels, findings);
+        }
+    }
     let (low, high) = building.map_or(([0; 2], [0; 2]), Building::bounds_q);
     let mm = |q: i32| i64::from(q) * QUANTUM_MM;
     let (x, y) = (mm(low[0]) - MARGIN, mm(low[1]) - MARGIN);
@@ -176,6 +184,90 @@ fn portal_shape(it: &Building, wall: &Wall, portal: &Portal, wrong: bool) -> Str
         it.side_name(portal.sides[1])
     );
     shape
+}
+
+fn draw_multi_storey(
+    it: &Building,
+    levels: &std::collections::BTreeSet<i16>,
+    findings: &[Finding],
+) -> String {
+    let (low, high) = it.bounds_q();
+    let mm = |q: i32| i64::from(q) * QUANTUM_MM;
+    let panel_w = mm(high[0]) - mm(low[0]) + 2 * MARGIN;
+    let (x, y) = (mm(low[0]) - MARGIN, mm(low[1]) - MARGIN);
+    let said = findings.iter().map(|f| f.to_string().chars().count());
+    let said = i64::try_from(said.max().unwrap_or(0)).unwrap_or(0) * 150 + 500;
+    let wide = (panel_w * i64::try_from(levels.len()).unwrap_or(1)).max(said);
+    let lines = i64::try_from(findings.len()).unwrap_or(0) + 1;
+    let tall = mm(high[1]) - mm(low[1]) + 2 * MARGIN + lines * LINE * 3 / 2;
+    let mut out = String::new();
+    let mut line = |text: std::fmt::Arguments<'_>| {
+        let _ = writeln!(out, "{text}");
+    };
+    line(format_args!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{x} {y} {wide} {tall}\" \
+         font-family=\"sans-serif\" font-size=\"{LINE}\">"
+    ));
+    line(format_args!(
+        "<rect x=\"{x}\" y=\"{y}\" width=\"{wide}\" height=\"{tall}\" fill=\"#fff\"/>"
+    ));
+    for (idx, &lvl) in levels.iter().enumerate() {
+        let dx = panel_w * i64::try_from(idx).unwrap_or(0);
+        line(format_args!("<g transform=\"translate({dx}, 0)\">"));
+        line(format_args!(
+            "<text x=\"{}\" y=\"{}\" fill=\"#333\" font-weight=\"bold\">Level {lvl}</text>",
+            x + 250,
+            y + LINE * 2
+        ));
+        for cell in it.cells.iter().filter(|c| c.level == lvl) {
+            let wrong = concerns(findings, &format!("cell/{}", cell.id));
+            line(format_args!("{}", cell_shape(cell, wrong)));
+        }
+        for wall in it.walls.iter().filter(|w| w.level == lvl) {
+            line(format_args!("{}", wall_shape(wall)));
+        }
+        for portal in &it.portals {
+            if let Some(wall) = it.walls.get(usize::from(portal.wall))
+                && wall.level == lvl
+            {
+                let wrong = concerns(findings, &format!("portal/{}", portal.id));
+                line(format_args!("{}", portal_shape(it, wall, portal, wrong)));
+            }
+        }
+        for stair in &it.stairs {
+            let wrong = concerns(findings, &format!("stair/{}", stair.id));
+            let ink = if wrong { "#c00" } else { "#06c" };
+            for (cell_idx, arrow) in [(stair.from_cell, "▲"), (stair.to_cell, "▼")] {
+                if let Some(cell) = it.cells.get(usize::from(cell_idx))
+                    && cell.level == lvl
+                {
+                    let cx = (mm(cell.min_q[0]) + mm(cell.max_q[0])) / 2;
+                    let cy = mm(cell.min_q[1]) + LINE * 2;
+                    line(format_args!(
+                        "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"middle\" fill=\"{ink}\">{arrow} {}</text>",
+                        escaped(&stair.id)
+                    ));
+                }
+            }
+        }
+        line(format_args!("</g>"));
+    }
+    let foot = mm(high[1]) + MARGIN;
+    line(format_args!(
+        "<text x=\"{}\" y=\"{foot}\">{}</text>",
+        x + 250,
+        escaped(&it.id)
+    ));
+    for (finding, nth) in findings.iter().zip(1_i64..) {
+        line(format_args!(
+            "<text x=\"{}\" y=\"{}\" fill=\"#c00\">{}</text>",
+            x + 250,
+            foot + nth * LINE * 3 / 2,
+            escaped(&finding.to_string())
+        ));
+    }
+    line(format_args!("</svg>"));
+    out
 }
 
 fn escaped(text: &str) -> String {

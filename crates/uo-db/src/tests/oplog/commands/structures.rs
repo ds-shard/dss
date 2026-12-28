@@ -69,6 +69,7 @@ fn hut() -> StructurePlan {
                 },
             },
         }],
+        stairs: Vec::new(),
     }
 }
 

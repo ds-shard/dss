@@ -265,6 +265,7 @@ fn every_component_variant_keeps_its_pinned_json_shape() {
             "WallPortal",
             "AirtightDirty",
             "CellAtmosphere",
+            "VerticalLink",
             "PetOrder",
             "WildName",
             "RuleKey",

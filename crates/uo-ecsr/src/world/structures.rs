@@ -10,7 +10,8 @@ use crate::components::{
     AMBIENT_HEAT_MILLI_C, AirtightDirty, BlueprintKey, BoundarySegment, BoundedBy, CellAtmosphere,
     Connects, Enclosure, HostedIn, IGNITION_HEAT_MILLI_C, PartOfStructure, Permeability,
     PlannedPortal, SpaceCell, Structure, StructureCell, StructurePlan, StructurePortal,
-    StructureRoot, StructureWall, TILE_Q, WallPortal, WallPortalKind, WallPortalState,
+    StructureRoot, StructureStair, StructureWall, TILE_Q, WallPortal, WallPortalKind,
+    WallPortalState,
 };
 
 /// No plan reaches farther from its origin than this, in quanta: past any facet, and far from
@@ -133,6 +134,16 @@ impl EcsrWorld {
             for &cell in plan.walls.get(wall).iter().flat_map(|it| &it.cells) {
                 if let Some(&cell) = cells.get(usize::from(cell)) {
                     self.relate(serial, portal, RelationKind::Connects, cell);
+                }
+            }
+        }
+        for planned in &plan.stairs {
+            let part = SnapshotComponent::VerticalLink(planned.link);
+            let (serial, stair) = self.build(id, Some(planned.key), part)?;
+            self.name_part(serial, stair, &planned.name);
+            for cell_idx in [planned.from_cell, planned.to_cell] {
+                if let Some(&cell) = cells.get(usize::from(cell_idx)) {
+                    self.relate(serial, stair, RelationKind::Connects, cell);
                 }
             }
         }
@@ -321,6 +332,9 @@ impl EcsrWorld {
         let Some(built) = self.structure(structure) else {
             return Err(refused(format!("{structure} is no building")));
         };
+        for stair in built.stairs {
+            self.despawn(stair.serial)?;
+        }
         for portal in built.portals {
             self.despawn(portal.serial)?;
         }
@@ -815,6 +829,22 @@ impl EcsrWorld {
             })
         });
         let portals = portals.collect();
+
+        let mut stairs = Vec::new();
+        self.queries.stairs_of.each(id, |(serial, link)| {
+            stairs.push((serial.0, *link));
+        });
+        stairs.sort_unstable_by_key(|&(serial, _)| serial);
+        let stairs = stairs
+            .into_iter()
+            .map(|(serial, link)| StructureStair {
+                serial,
+                name: name(serial),
+                link,
+                cells: self.targets(serial, RelationKind::Connects),
+            })
+            .collect();
+
         Some(Structure {
             serial,
             blueprint: name(serial),
@@ -823,6 +853,7 @@ impl EcsrWorld {
             cells,
             walls,
             portals,
+            stairs,
         })
     }
 
@@ -864,16 +895,33 @@ impl Structure {
         self.portals.iter().find(|it| it.name == name)
     }
 
-    /// The room covering the centre of tile `pos`, if any.
+    /// The room covering the centre of tile `pos`, preferring the storey whose floor-to-ceiling
+    /// span contains `pos.z` (1 UO Z unit = 100 mm).
     #[must_use]
     pub fn cell_at(&self, pos: Point3D) -> Option<&StructureCell> {
         let [qx, qy] = tile_center_q(pos);
-        self.cells.iter().find(|it| {
-            i64::from(it.cell.min_q[0]) <= qx
-                && qx < i64::from(it.cell.max_q[0])
-                && i64::from(it.cell.min_q[1]) <= qy
-                && qy < i64::from(it.cell.max_q[1])
-        })
+        let z_mm = i32::from(pos.z) * 100;
+        let matching: Vec<&StructureCell> = self
+            .cells
+            .iter()
+            .filter(|it| {
+                i64::from(it.cell.min_q[0]) <= qx
+                    && qx < i64::from(it.cell.max_q[0])
+                    && i64::from(it.cell.min_q[1]) <= qy
+                    && qy < i64::from(it.cell.max_q[1])
+            })
+            .collect();
+        matching
+            .iter()
+            .copied()
+            .find(|it| {
+                let top = it
+                    .cell
+                    .floor_z_mm
+                    .saturating_add(i32::try_from(it.cell.clear_height_mm).unwrap_or(i32::MAX));
+                it.cell.floor_z_mm <= z_mm && z_mm < top
+            })
+            .or_else(|| matching.first().copied())
     }
 
     /// The portal of this building crossed by the segment from `from` to `to`, if any.
@@ -999,7 +1047,12 @@ impl Structure {
                 it.wall.height_mm.into(),
             ),
         });
-        portals.chain(walls)
+        let stairs = self.stairs.iter().map(move |it| Link {
+            cells: ends(&it.cells),
+            through: it.link.through,
+            area: area_dm2(it.link.width_q, u64::from(it.link.clear_height_mm)),
+        });
+        portals.chain(walls).chain(stairs)
     }
 
     /// What is left in `to` of the reach of a sound made in `from`, per mille, by the best way
@@ -1614,6 +1667,7 @@ mod tests {
                 wall(5, [32, 0], [32, 16], &[1]),
             ],
             portals: vec![door("front", 6, 0, 2), door("inner", 7, 1, 2)],
+            stairs: Vec::new(),
         }
     }
 
@@ -1940,6 +1994,7 @@ mod tests {
             cells: vec![porch],
             walls: vec![wall(2, [0, 0], [16, 0], &[0])],
             portals: vec![],
+            stairs: Vec::new(),
         };
         let mut world = EcsrWorld::new();
         let serial = world

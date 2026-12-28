@@ -20,7 +20,7 @@ use crate::components::{
     Downed, Epitaph, EquipSlot, EquippedBy, EssenceDrop, FloorRule, GrappledBy, HeldBy, InnRest,
     ItemTag, LabyrinthCycle, MaterialState, Mind, MirrorSpirit, MobileTag, NarrowPassage, Opening,
     PartOfStructure, PlayerCharacter, Poisoned, PortalGate, Position, SerialComponent, Space,
-    SpaceCell, StructureRoot, Targeting, TerrainMark, Vitals, WallPortal,
+    SpaceCell, StructureRoot, Targeting, TerrainMark, VerticalLink, Vitals, WallPortal,
 };
 use crate::tales::{Holding, Tale};
 use flecs_ecs::prelude::*;
@@ -96,6 +96,7 @@ pub(crate) struct CachedQueries {
     pub(crate) cells_of: Related<(&'static SerialComponent, &'static SpaceCell)>,
     pub(crate) walls_of: Related<(&'static SerialComponent, &'static BoundarySegment)>,
     pub(crate) portals_of: Related<(&'static SerialComponent, &'static WallPortal)>,
+    pub(crate) stairs_of: Related<(&'static SerialComponent, &'static VerticalLink)>,
     /// The rooms whose walls changed (RFC-0065 §4): every tick asks.
     pub(crate) dirty_cells: Serials,
     /// Rooms with active smoke or non-ambient heat (RFC-0065 §4): every tick asks.
@@ -182,6 +183,7 @@ impl CachedQueries {
             cells_of: related::<(&SerialComponent, &SpaceCell)>(world, PartOfStructure::id()),
             walls_of: related::<(&SerialComponent, &BoundarySegment)>(world, PartOfStructure::id()),
             portals_of: related::<(&SerialComponent, &WallPortal)>(world, PartOfStructure::id()),
+            stairs_of: related::<(&SerialComponent, &VerticalLink)>(world, PartOfStructure::id()),
             dirty_cells: world
                 .query::<&SerialComponent>()
                 .with(AirtightDirty::id())
