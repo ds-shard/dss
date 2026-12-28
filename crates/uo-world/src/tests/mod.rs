@@ -20,6 +20,7 @@ mod expedition;
 mod explorers;
 mod expulsion;
 mod feats;
+mod field_of_view;
 mod filling;
 mod floor1;
 mod floor1_fights;

@@ -103,6 +103,8 @@ struct FileConfig {
     light: Option<u8>,
     /// Whether rain and snow fall (RFC-0024 §3): yes unless `false`.
     weather: Option<bool>,
+    /// Whether a player sees only whom it looks at or is close to (RFC-0066): no unless `true`.
+    field_of_view: Option<bool>,
     /// `minds`, checked by [`FileConfig::parse`]. On a `[test]` shard nobody thinks unless it
     /// says who.
     #[serde(skip)]
@@ -746,6 +748,8 @@ struct CliOptions {
     test_accounts: Option<Vec<SeedAccount>>,
     /// The season and light (RFC-0024 §2).
     sky: SkyConfig,
+    /// Whether a player sees only whom it looks at or is close to (RFC-0066).
+    field_of_view: bool,
     /// Whether the tester's box lies by the birth tile.
     tester_box: bool,
     /// Whether the townsfolk of the plaza leave their posts by the hour.
@@ -940,6 +944,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         npcs: file.npc_spawns,
         minds: file.minds_config,
         sky: file.sky,
+        field_of_view: file.field_of_view.unwrap_or(false),
         // A test shard lays no box unless it asks, so testers find only what is theirs.
         tester_box: file.tester_box.unwrap_or(file.test.is_none()),
         // Its testers go to each post whatever the hour.
@@ -1159,6 +1164,7 @@ async fn main() -> ExitCode {
     config.npcs = opts.npcs;
     config.minds = opts.minds;
     config.sky = opts.sky;
+    config.field_of_view = opts.field_of_view;
     config.keep_posts = !opts.routines;
     config.live_map = opts.live_map;
     config.atlas = opts.atlas;

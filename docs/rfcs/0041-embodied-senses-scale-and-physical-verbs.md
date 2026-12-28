@@ -4,6 +4,8 @@
 
 * **Amends:** [RFC-0014](0014-mobiles-in-view.md) §1 e §2 (quem está longe, no escuro, chega como silhueta), [RFC-0016](0016-names-paperdolls-status.md) §2 e §3 (a silhueta não tem nome nem paperdoll)
 
+* **Amended by:** [RFC-0066](0066-field-of-view.md) (§2: com `field_of_view` ligado, quem não é visto não chega nem como silhueta)
+
 * **Owner:** `uo-types`, `uo-protocol`, `uo-ecsr`, `uo-world`, `dss-client`
 
 * **Depends on:** RFC-0001 (ECSR), RFC-0004 (projeção cliente/servidor), RFC-0008 (op-log e replay), RFC-0017 (cliente do shard e capacidades), RFC-0018 (mentes e `ObservationDigest`), RFC-0033 (Rafdonia e Labirinto), RFC-0040 (`NarrowPassage` declarativo)
@@ -41,6 +43,8 @@ Este documento fixa três contratos transversais entre servidor (`ds-shard/dss`)
   * Magia: entra com as escolas de magia, que ainda não existem.
 
 ### 2. Sentidos Autoritativos (`Senses`, `NoiseImpulse`, `SensoryCondition`)
+
+> Alterada pela [RFC-0066](0066-field-of-view.md): antes da nitidez vem a pergunta se a pessoa é vista, pelo cone, pela distância e pelo que está no meio.
 
 O servidor é a única fonte de verdade do que cada ator (jogador ou mente IA) percebe:
 

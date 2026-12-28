@@ -435,6 +435,7 @@ impl ShardState {
                         .await;
                 }
             }
+            self.look_again(me.facet, me.pos).await;
         }
         true
     }

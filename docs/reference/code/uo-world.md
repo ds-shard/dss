@@ -45,6 +45,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`exchange.rs`](../../../crates/uo-world/src/exchange.rs) | Rafdonia's Exchange House NPC ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.1, §7 front 6): converts `MagicStone` stacks in a speaker's backpack into gold coins through logged `GameCommand::Sell` commands. |
 | [`fauna.rs`](../../../crates/uo-world/src/fauna.rs) | The tamable fauna of Rafdonia's wild ring ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1, Phase 2): herds of horses, llamas and forest ostards to tame and ride ([RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md)), and pack horses and pack llamas, beasts of burden for the stones and the loot an explorer brings back. |
 | [`feats.rs`](../../../crates/uo-world/src/feats.rs) | Experience ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.1): the first kill of each species and feats. A level gives a place for one more essence and more soul power (`uo_ecsr::xp_for_level`). |
+| [`field_of_view.rs`](../../../crates/uo-world/src/field_of_view.rs) | Whom a player sees by where it looks and by what stands between ([RFC-0066](../../rfcs/0066-field-of-view.md)). |
 | [`fight_numbers.rs`](../../../crates/uo-world/src/fight_numbers.rs) | The numbers of how creatures fight ([RFC-0051](../../rfcs/0051-threat-and-how-creatures-fight.md)), all in this one file. |
 | [`filling.rs`](../../../crates/uo-world/src/filling.rs) | Views being filled ([RFC-0021](../../rfcs/0021-items-on-the-ground.md) §5). What lies on the ground around a player goes to its client at most `ITEMS_PER_TICK` items a tick, nearest first: `uo-net` cuts a client with more packets waiting than its queue holds, and nothing limits how many items lie in one place. Never saved or logged. |
 | [`floor1.rs`](../../../crates/uo-world/src/floor1.rs) | The Labyrinth's first floor ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2–3, §7): its creatures, the essence kind each leaves, the magic stones in their corpses, and the resonance drop curve `P(n) = p0 × (1 + n / K)`. |
@@ -349,6 +350,14 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `UNFALLEN_CYCLES` | `3` | Cycles in a row with no fall that make a feat, and as many more the next. |
 | `SLAYER_KILLS` | `10` | The kills of one species that make a feat are this, then ten times that, and so on. |
+
+### `field_of_view.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `CONE_COS2` | `95` | How wide one sees: 144 degrees, Project Zomboid's for a rested person by day. As the squared cosine of half of it, per mille, for the simulation has only integers. |
+| `NEAR_TWICE` | `7` | Twice how far, in tiles, one notices somebody whatever way one looks: 3.5 tiles. |
+| `NEAR_TWICE_KEPT` | `9` | `NEAR_TWICE` for somebody already on the screen, who has to go a tile further to leave it: whoever paces along the edge does not blink. |
 
 ### `fight_numbers.rs`
 

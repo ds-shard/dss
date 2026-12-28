@@ -467,6 +467,15 @@ fn season_and_light_are_checked() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn everyone_in_view_is_seen_unless_the_config_says_so() -> Result<(), String> {
+    for (text, on) in [("", false), ("field_of_view = true\n", true)] {
+        let file = FileConfig::parse(text, Path::new("."))?;
+        assert_eq!(resolve(args(&[])?, file).field_of_view, on, "{text}");
+    }
+    Ok(())
+}
+
 /// Clients are sent the land they do not have, unless told otherwise.
 #[test]
 fn a_shard_with_land_of_its_own_sends_it() -> Result<(), String> {

@@ -283,6 +283,7 @@ Each leaf uses the same fields:
 ### 7.2 View range and who sees whom
 
 - **Now:** `DEFAULT_AOI_RANGE` (18) for mobiles and ground items alike. `sees`: the living see a ghost only in war mode (it manifests); ghosts see everyone. `sessions_seeing` and `sessions_near` pick the receivers of each broadcast.
+- **Since the snapshot:** far off in the dark somebody is a shape (RFC-0041 §2, `senses.rs`). With `field_of_view` on (off by default), a player is shown only whom it looks at or is close to, with nothing in the way (RFC-0066, `field_of_view.rs`).
 - **Gaps:** no LOS, no hiding or stealth, no light, no view extension (`view_ext` capability not used). `VisibilityTracker` (`visibility.rs`) exists but the shard computes view changes itself from before/after sets.
 - **To decide:** larger item and light ranges (uohd sends items from 32 tiles); stealth and detection; whether minds and creatures perceive through the same rules as players.
 

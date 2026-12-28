@@ -198,7 +198,7 @@ impl ShardState {
             }
             claimed = true;
             if let Ok(it) = self.world.mobile_snapshot(pet) {
-                for session in self.sessions_seeing(&it) {
+                for session in self.sessions_that_could_see(&it) {
                     self.send_mobile_incoming(session, pet).await;
                 }
             }

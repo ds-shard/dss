@@ -675,12 +675,13 @@ impl ShardState {
             .collect()
     }
 
-    /// Whether `viewer`, near `doer`, sees it: it is not hidden and nothing is in the way.
+    /// Whether `viewer`, near `doer`, can see it: it is not hidden and nothing is in the way. Where
+    /// it looks is for `makes_out` to say: a victim knows who struck it from behind.
     pub(crate) fn watches(&self, viewer: Serial, doer: Serial) -> bool {
         let terrain = self.config.terrain.as_deref();
         self.world
             .mobile_snapshot(doer)
-            .is_ok_and(|doer| self.sees(viewer, &doer))
+            .is_ok_and(|doer| self.could_see(viewer, &doer))
             && in_sight(&self.world, terrain, viewer, doer).is_ok()
     }
 
