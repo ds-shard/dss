@@ -103,7 +103,7 @@ struct FileConfig {
     light: Option<u8>,
     /// Whether rain and snow fall (RFC-0024 §3): yes unless `false`.
     weather: Option<bool>,
-    /// Whether a player sees only whom it looks at or is close to (RFC-0066): no unless `true`.
+    /// Whether a player sees only whom it looks at or is close to (RFC-0066): yes unless `false`.
     field_of_view: Option<bool>,
     /// `minds`, checked by [`FileConfig::parse`]. On a `[test]` shard nobody thinks unless it
     /// says who.
@@ -944,7 +944,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         npcs: file.npc_spawns,
         minds: file.minds_config,
         sky: file.sky,
-        field_of_view: file.field_of_view.unwrap_or(false),
+        field_of_view: file.field_of_view.unwrap_or(true),
         // A test shard lays no box unless it asks, so testers find only what is theirs.
         tester_box: file.tester_box.unwrap_or(file.test.is_none()),
         // Its testers go to each post whatever the hour.

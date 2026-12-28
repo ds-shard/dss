@@ -12,7 +12,7 @@ fn test_state(db: Option<WorldDb>) -> (ShardState, mpsc::Receiver<NetCommand>) {
     let (world, tick) = build_world(db.as_mut(), None, None).expect("build world");
     let (tx, rx) = mpsc::channel(256);
     let state = ShardState::new(
-        ShardConfig::default(),
+        all_in_sight(),
         SocketAddr::from(([127, 0, 0, 1], 2593)),
         Ipv4Addr::LOCALHOST,
         tx,
@@ -427,7 +427,7 @@ pub(super) fn terrain_test_state() -> (ShardState, mpsc::Receiver<NetCommand>) {
     let (tx, rx) = mpsc::channel(256);
     let config = ShardConfig {
         terrain: Some(terrain),
-        ..ShardConfig::default()
+        ..all_in_sight()
     };
     let state = ShardState::new(
         config,

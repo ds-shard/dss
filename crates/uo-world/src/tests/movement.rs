@@ -97,6 +97,8 @@ async fn walking_out_of_view_and_back_removes_and_shows_both() -> Result<(), Str
     let (dir, path) = temp_db("view")?;
     let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
     cfg.db_path = Some(path);
+    // How far one sees, and not where one looks.
+    cfg.field_of_view = false;
     let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
     let (mut alice_reader, alice) = login_entry(
         shard.local_addr,

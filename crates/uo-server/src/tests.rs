@@ -468,8 +468,8 @@ fn season_and_light_are_checked() -> Result<(), String> {
 }
 
 #[test]
-fn everyone_in_view_is_seen_unless_the_config_says_so() -> Result<(), String> {
-    for (text, on) in [("", false), ("field_of_view = true\n", true)] {
+fn a_player_sees_where_it_looks_unless_the_config_says_otherwise() -> Result<(), String> {
+    for (text, on) in [("", true), ("field_of_view = false\n", false)] {
         let file = FileConfig::parse(text, Path::new("."))?;
         assert_eq!(resolve(args(&[])?, file).field_of_view, on, "{text}");
     }

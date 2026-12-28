@@ -165,9 +165,13 @@ impl ShardState {
         }
         let viewer = self.session_to_serial.get(&session).copied();
         let eyes = viewer.and_then(|viewer| self.eyes_of(viewer));
-        eyes.map_or(Sight::Kept, |eyes| {
-            self.glance(session, &eyes, mobile.serial, mobile.pos)
-        })
+        // One's own body never comes into sight: its client has had it since the login.
+        match eyes {
+            Some(eyes) if eyes.viewer != mobile.serial => {
+                self.glance(session, &eyes, mobile.serial, mobile.pos)
+            }
+            _ => Sight::Kept,
+        }
     }
 
     /// [`Self::look`] with the `eyes` of the player of `session`, at `target`, which stands at

@@ -216,8 +216,7 @@ impl ShardState {
         }
         for &other in saw.difference(&sees) {
             if Some(other) != own {
-                self.send_packet(other, ServerPacket::RemoveEntity { serial: mobile })
-                    .await;
+                self.take_out_of_view(other, mobile).await;
             }
         }
     }
@@ -396,16 +395,13 @@ impl ShardState {
 
     /// Sends `0x1D` for `serial` to every player who has it in view. Call it while the mobile is
     /// still where they see it, before it leaves the world.
-    pub(crate) async fn remove_from_others_view(&self, serial: Serial) {
+    pub(crate) async fn remove_from_others_view(&mut self, serial: Serial) {
         let Ok(snapshot) = self.world.mobile_snapshot(serial) else {
             return;
         };
         for other in self.others_in_view(&snapshot) {
-            if let Some(&other_session) = self.serial_to_session.get(&other)
-                && self.is_shown(other, serial)
-            {
-                self.send_packet(other_session, ServerPacket::RemoveEntity { serial })
-                    .await;
+            if let Some(&other_session) = self.serial_to_session.get(&other) {
+                self.take_out_of_view(other_session, serial).await;
             }
         }
     }

@@ -51,7 +51,7 @@ pub(super) fn law_shard(
             sells: Vec::new(),
             buys: Vec::new(),
         }],
-        ..ShardConfig::default()
+        ..all_in_sight()
     };
     let state = ShardState::new(
         config,

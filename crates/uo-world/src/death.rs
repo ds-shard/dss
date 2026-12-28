@@ -150,8 +150,7 @@ impl ShardState {
         self.combat.corpse_fell(corpse, self.tick);
         let Ok(ghost) = self.world.mobile_snapshot(mobile) else {
             for session in viewers {
-                self.send_packet(session, ServerPacket::RemoveEntity { serial: mobile })
-                    .await;
+                self.take_out_of_view(session, mobile).await;
             }
             return;
         };
@@ -171,8 +170,7 @@ impl ShardState {
             if sees_ghost {
                 self.send_mobile_incoming(session, mobile).await;
             } else {
-                self.send_packet(session, ServerPacket::RemoveEntity { serial: mobile })
-                    .await;
+                self.take_out_of_view(session, mobile).await;
             }
         }
         self.reshow_ghosts_to(&ghost).await;

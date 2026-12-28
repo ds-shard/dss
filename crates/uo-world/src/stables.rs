@@ -11,7 +11,7 @@
 
 use uo_ecsr::GameCommand;
 use uo_net::SessionId;
-use uo_protocol::{RenameRequest, ServerPacket, TargetFlags};
+use uo_protocol::{RenameRequest, TargetFlags};
 use uo_types::Serial;
 
 use crate::npcs::{self, NpcRole};
@@ -152,8 +152,7 @@ impl ShardState {
             return refusal("You can't stable that!");
         }
         for session in viewers {
-            self.send_packet(session, ServerPacket::RemoveEntity { serial: pet })
-                .await;
+            self.take_out_of_view(session, pet).await;
         }
         self.show_stones_paid(master, &stones).await;
         "Very well, thy pet is stabled. Thou mayst recover it by saying 'claim' to me.".to_string()

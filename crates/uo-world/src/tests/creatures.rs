@@ -43,6 +43,8 @@ async fn creatures_appear_in_view_and_wander_around_the_blocked_tile() -> Result
     cfg.terrain = Some(tiny_terrain()?);
     cfg.spawn = (Facet::Felucca, Point3D::new(10, 10, 25));
     cfg.tick_interval = Duration::from_millis(5);
+    // It follows all three as they wander about it, behind its back too.
+    cfg.field_of_view = false;
     cfg.creatures = vec![CreatureSpawn {
         name: "a rabbit".to_string(),
         key: RuleKey::of("rabbit"),

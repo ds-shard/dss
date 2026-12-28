@@ -79,9 +79,11 @@ O que deixa passar **parte** da vista não esconde: encurta a nitidez, como já 
 
 Isso serve a qualquer cliente: são os pacotes de sempre.
 
-### 5. Desligado por padrão
+### 5. Ligado por padrão
 
-`ShardConfig::field_of_view` é `false`, e `field_of_view = true` no `uo-server.toml` liga. Desligado, o shard manda o mesmo de antes. Ele só deve virar o padrão depois de medido entre paredes (§ Rollout) e jogado.
+`ShardConfig::field_of_view` é `true`, e `field_of_view = false` no `uo-server.toml` desliga. Desligado, o shard manda o mesmo de antes.
+
+O dono decidiu em 2026-12-28 que a regra entra ligada, antes de medido o custo entre paredes (§ Rollout 3). Se ele pesar numa cidade cheia, a chave desliga sem mudar mais nada.
 
 ### 6. O que o cliente desenha
 
@@ -123,7 +125,7 @@ Um cliente sem a capacidade joga do mesmo jeito, sem o chão escuro.
 | 120 jogadores: thread do mundo | 12% de um núcleo | 26% de um núcleo |
 | 120 jogadores: dados por jogador | 5,7 KiB/s | 4,1 KiB/s |
 
-Nenhum tick passou dos 50 ms. Entre as paredes de uma cidade **não foi medido**: os cenários que a usam pedem os arquivos do jogo.
+Nenhum tick passou dos 50 ms. Entre as paredes de uma cidade **não foi medido**. O cenário com paredes, `floor1-nests`, dispensa os arquivos do jogo, mas nesta medição nenhum robô deu um passo na praça dele, com a regra ligada ou desligada.
 
 ## Limites conhecidos
 
@@ -135,9 +137,9 @@ Nenhum tick passou dos 50 ms. Entre as paredes de uma cidade **não foi medido**
 
 ## Rollout
 
-1. **Servidor, desligado por padrão:** cone, percepção, paredes, voz e som. Feito.
+1. **Servidor, ligado por padrão:** cone, percepção, paredes, voz e som. Feito.
 2. **Cliente:** §6, com o chão escurecido e o aparecer e sumir aos poucos. Feito, visto com arte provisória; falta ver com a arte do jogo.
-3. **Medir** entre paredes, com os arquivos do jogo: o cenário `town` da RFC-0022 com a chave ligada.
+3. **Medir** entre paredes, com a chave ligada e desligada: `floor1-nests` da RFC-0022 e uma multidão na cidade. Falta.
 4. **Memória do lugar explorado:** por personagem, no cliente primeiro, depois no mundo, com os mapas da Cartografia.
 5. **Mentes e criaturas** pela mesma regra.
 6. **O que muda a visão:** escuro, cansaço, raça, essência e perícia sobre os dois números do §2. A fumaça e o prédio que acorda entram com a parte da RFC-0065 que os traz.

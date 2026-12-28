@@ -114,7 +114,8 @@ pub struct ShardConfig {
     /// The season and light the shard shows (RFC-0024 §2): summer and the clock by default.
     pub sky: SkyConfig,
     /// Whether a player sees only whom it looks at, or is close to, with nothing in the way
-    /// (`field_of_view.rs`, RFC-0066). `false` by default: it sees everyone in its view range.
+    /// (`field_of_view.rs`, RFC-0066). `true` by default; without it, it sees everyone in its
+    /// view range.
     pub field_of_view: bool,
     /// Where the tester's box lies, a test aid: a box of bags with tools, resources, weapons,
     /// armor, bandages, potions, food and gold, with an anvil and a forge beside it, kept full
@@ -233,7 +234,7 @@ impl Default for ShardConfig {
             keep_posts: false,
             seed_accounts: Vec::new(),
             sky: SkyConfig::default(),
-            field_of_view: false,
+            field_of_view: true,
             tester_box: None,
             explorers: false,
             labyrinth: None,

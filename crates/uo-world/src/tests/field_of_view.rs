@@ -310,3 +310,31 @@ async fn only_a_client_that_draws_it_is_told_how_one_sees() -> Result<(), String
     }
     Ok(())
 }
+
+/// Its client has its own body since the login, so it hears of what changes on it and is never
+/// shown it as somebody who arrives.
+#[tokio::test]
+async fn ones_own_body_never_comes_into_sight() -> Result<(), String> {
+    let (mut state, mut rx, ann, _) = ann_looks_east().await?;
+    let me = state.world.mobile_snapshot(ann);
+    let me = me.map_err(|e| e.to_string())?;
+    state.show_moving(ANN, ann, &me).await;
+    assert_eq!(told(&sent(&mut rx), ann), [Told::Moves]);
+    Ok(())
+}
+
+/// Whoever dies, goes to the stable or leaves the shard is taken off the screen once, and only off
+/// a screen it was on.
+#[tokio::test]
+async fn whoever_leaves_the_world_leaves_the_screen_it_was_on() -> Result<(), String> {
+    let (mut state, mut rx, _, bob) = ann_looks_east().await?;
+    for (at, left) in [((5, 0), vec![Told::Gone]), ((-10, 0), vec![])] {
+        put(&mut state, bob, at).await?;
+        sent(&mut rx);
+        for left in [left, vec![]] {
+            state.remove_from_others_view(bob).await;
+            assert_eq!(told(&sent(&mut rx), bob), left, "{at:?}");
+        }
+    }
+    Ok(())
+}

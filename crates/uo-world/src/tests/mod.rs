@@ -796,6 +796,15 @@ async fn system_text(reader: &mut GameReader, text: &str) -> Result<(), String> 
     found.map_err(|_| format!("no \"{text}\""))?
 }
 
+/// The default rules, but that a player sees all around it and through walls (RFC-0066): for a
+/// scene set by hand, whose players nobody turns to what the test is about.
+fn all_in_sight() -> ShardConfig {
+    ShardConfig {
+        field_of_view: false,
+        ..ShardConfig::default()
+    }
+}
+
 /// A shard with a deed at each of `spots` (offsets from spawn), Alice logged in first and Bob
 /// second. Returns the deeds' serials in `spots` order, and Bob's serial with what Bob wears,
 /// as Alice saw it on arrival.
