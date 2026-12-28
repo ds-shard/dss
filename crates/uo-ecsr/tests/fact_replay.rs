@@ -2394,6 +2394,25 @@ fn check_step(
 }
 
 #[test]
+fn structure_atmosphere_replays() {
+    let mut w = EcsrWorld::new();
+    let building = w
+        .raise_structure(Facet::Felucca, Point3D::new(100, 100, 0), 0, &cottage())
+        .expect("building");
+    let cell = w.structure(building).expect("structure").cells[0].serial;
+    let start = w.snapshot();
+    w.set_fact_recording(true);
+    let mut facts = Vec::new();
+
+    w.inject_cell_atmosphere(cell, 100, 10_000)
+        .expect("inject atmosphere");
+    check_step(&mut w, &start, &mut facts, "inject_cell_atmosphere");
+
+    w.step_structure_atmosphere().expect("step atmosphere");
+    check_step(&mut w, &start, &mut facts, "step_structure_atmosphere");
+}
+
+#[test]
 fn mobiles_vitals_notoriety_and_equip_replay() {
     use uo_ecsr::Vitals;
     use uo_types::Notoriety;

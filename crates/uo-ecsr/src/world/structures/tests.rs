@@ -1,7 +1,7 @@
 //! Tests for buildings of rooms, walls, portals, atmosphere and multi-storey stairs.
 
 use super::*;
-use crate::components::{PlannedCell, PlannedWall};
+use crate::components::{AMBIENT_HEAT_MILLI_C, PlannedCell, PlannedWall};
 
 const LAND: Facet = Facet::Trammel;
 const LEAF: Permeability = Permeability {

@@ -1024,6 +1024,7 @@ No file cites it.
 - [`crates/uo-ecsr/src/components/structures.rs`](../../../crates/uo-ecsr/src/components/structures.rs)
 - [`crates/uo-ecsr/src/fact.rs`](../../../crates/uo-ecsr/src/fact.rs)
 - [`crates/uo-ecsr/src/snapshot.rs`](../../../crates/uo-ecsr/src/snapshot.rs)
+- [`crates/uo-ecsr/src/world/atmosphere.rs`](../../../crates/uo-ecsr/src/world/atmosphere.rs)
 - [`crates/uo-ecsr/src/world/mod.rs`](../../../crates/uo-ecsr/src/world/mod.rs)
 - [`crates/uo-ecsr/src/world/queries.rs`](../../../crates/uo-ecsr/src/world/queries.rs)
 - [`crates/uo-ecsr/src/world/structures.rs`](../../../crates/uo-ecsr/src/world/structures.rs)

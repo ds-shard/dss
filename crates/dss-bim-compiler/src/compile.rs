@@ -398,7 +398,9 @@ impl Work<'_> {
                 edges.entry((cell.level, false, x1, y)).or_default()[0] = nth;
             }
         }
-        let mut runs: Vec<((i16, bool, i32, i32), i32, Sides)> = Vec::new();
+        /// One straight wall run: `((level, along_x, line, at), end, sides)`.
+        type WallRun = ((i16, bool, i32, i32), i32, Sides);
+        let mut runs: Vec<WallRun> = Vec::new();
         for ((lvl, along_x, line, at), sides) in edges {
             match runs.last_mut() {
                 Some(((lv, a, l, _), end, s))

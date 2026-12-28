@@ -1379,7 +1379,7 @@ pub enum GameCommand {
         /// Which building.
         structure: Serial,
     },
-    /// Adds smoke and/or heat to a building's [`SpaceCell`] (`CommandKind = 386`, RFC-0065 §4).
+    /// Adds smoke and/or heat to a building's [`SpaceCell`](crate::SpaceCell) (`CommandKind = 386`, RFC-0065 §4).
     InjectCellAtmosphere {
         /// Which room.
         cell: Serial,
@@ -1389,7 +1389,7 @@ pub enum GameCommand {
         heat_delta_milli_c: i32,
     },
     /// Advances smoke diffusion, thermal conduction, cooling and flammable wall ignition across
-    /// every building with an active [`CellAtmosphere`] (`CommandKind = 387`, RFC-0065 §4).
+    /// every building with an active [`CellAtmosphere`](crate::CellAtmosphere) (`CommandKind = 387`, RFC-0065 §4).
     StepStructureAtmosphere,
     /// Applies deterministic environmental smoke/heat damage to `mobile`'s [`Vitals`]
     /// (`CommandKind = 388`, RFC-0065 §4).

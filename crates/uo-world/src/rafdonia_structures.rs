@@ -72,7 +72,7 @@ fn plan_fingerprint(
     counts: [usize; 4],
 ) -> [u8; 32] {
     let mut out = [0u8; 32];
-    for (chunk_idx, chunk) in out.chunks_exact_mut(8).enumerate() {
+    for (chunk_idx, chunk) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
         let seed = part_key(
             building_index,
             0xF0u8.wrapping_add(chunk_idx as u8),
@@ -80,7 +80,7 @@ fn plan_fingerprint(
                 ^ (u32::from(bounds.0) << 16)
                 ^ u32::from(bounds.1),
         );
-        chunk.copy_from_slice(&seed.to_le_bytes());
+        *chunk = seed.to_le_bytes();
     }
     out
 }

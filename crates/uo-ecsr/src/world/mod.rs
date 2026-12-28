@@ -1,5 +1,6 @@
 //! Flecs v4 world wrapper implementing Not-a-Tree relational RPG operations and Serial indexing.
 
+mod atmosphere;
 mod barriers;
 mod body_scale;
 mod characters;
