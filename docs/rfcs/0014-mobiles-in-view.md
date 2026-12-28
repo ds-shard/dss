@@ -1,7 +1,7 @@
 # RFC-0014: Mobiles in View and What They Wear
 
 - **Status:** Accepted (2026-12-11)
-- **Amended by:** [RFC-0023](0023-combat-and-death.md) §6 (invariant 2: the living see a ghost only while it is in war mode), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §2 (§1 and §2: who is far off in the dark comes as a black shape without clothes, and comes again when it is made out)
+- **Amended by:** [RFC-0023](0023-combat-and-death.md) §6 (invariant 2: the living see a ghost only while it is in war mode), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §2 (§1 and §2: who is far off in the dark comes as a black shape without clothes, and comes again when it is made out), [RFC-0066](0066-field-of-view.md) (§2 and invariant 1: with `field_of_view` on, being in range is not enough to be shown)
 - **Owner:** `uo-world` (view enter and leave), `uo-protocol` (`0x78`)
 - **Depends on:** RFC-0013 (character creation), RFC-0012 (accounts and characters)
 
@@ -20,6 +20,8 @@ Characters have worn hair and clothes since RFC-0013, but only their owner saw t
 ### 2. Who sees whom
 
 > Amended by [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §2: seeing has a sharp range inside the view range, and it shrinks in the dark. Beyond it a mobile is sent as a shape, and who crosses the line is sent again (`0x78`).
+>
+> Amended by [RFC-0066](0066-field-of-view.md), for a shard with `field_of_view` on: of those in the view range, a player is shown only whom it looks at or is close to, with nothing in the way.
 
 The view range is `DEFAULT_AOI_RANGE` (18 tiles, Chebyshev), the same for both sides, so seeing is mutual.
 

@@ -126,7 +126,7 @@ pub(super) async fn plaza()
     let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
     let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
     let (tx, rx) = mpsc::channel(65_536);
-    let mut config = ShardConfig::default();
+    let mut config = all_in_sight();
     let (facet, at) = config.spawn;
     config.explorers = true;
     config.labyrinth = Some(LabyrinthPlaza {

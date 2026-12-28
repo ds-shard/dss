@@ -354,6 +354,7 @@ No file cites it.
 - [`crates/uo-world/src/creature_file.rs`](../../../crates/uo-world/src/creature_file.rs)
 - [`crates/uo-world/src/creatures.rs`](../../../crates/uo-world/src/creatures.rs)
 - [`crates/uo-world/src/death.rs`](../../../crates/uo-world/src/death.rs)
+- [`crates/uo-world/src/field_of_view.rs`](../../../crates/uo-world/src/field_of_view.rs)
 - [`crates/uo-world/src/loot.rs`](../../../crates/uo-world/src/loot.rs)
 - [`crates/uo-world/src/packets_out.rs`](../../../crates/uo-world/src/packets_out.rs)
 - [`crates/uo-world/src/regen.rs`](../../../crates/uo-world/src/regen.rs)
@@ -1035,8 +1036,21 @@ No file cites it.
 - [`crates/uo-types/src/capabilities.rs`](../../../crates/uo-types/src/capabilities.rs)
 - [`crates/uo-types/src/packet_table.rs`](../../../crates/uo-types/src/packet_table.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
+- [`crates/uo-world/src/field_of_view.rs`](../../../crates/uo-world/src/field_of_view.rs)
 - [`crates/uo-world/src/headless.rs`](../../../crates/uo-world/src/headless.rs)
 - [`crates/uo-world/src/rafdonia_structures.rs`](../../../crates/uo-world/src/rafdonia_structures.rs)
 - [`crates/uo-world/src/state.rs`](../../../crates/uo-world/src/state.rs)
 - [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)
 - [`xtask/src/bim.rs`](../../../xtask/src/bim.rs)
+
+## RFC-0066
+
+[Campo de Visão: Só se Vê para Onde se Olha (pt-BR)](../../rfcs/0066-field-of-view.md)
+
+- [`crates/uo-protocol/src/packets.rs`](../../../crates/uo-protocol/src/packets.rs)
+- [`crates/uo-protocol/src/shard_ext.rs`](../../../crates/uo-protocol/src/shard_ext.rs)
+- [`crates/uo-server/src/main.rs`](../../../crates/uo-server/src/main.rs)
+- [`crates/uo-types/src/capabilities.rs`](../../../crates/uo-types/src/capabilities.rs)
+- [`crates/uo-types/src/packet_table.rs`](../../../crates/uo-types/src/packet_table.rs)
+- [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
+- [`crates/uo-world/src/field_of_view.rs`](../../../crates/uo-world/src/field_of_view.rs)

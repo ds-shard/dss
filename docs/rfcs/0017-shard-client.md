@@ -79,6 +79,8 @@ RFC-0010 §2 introduced a capability bitset sent after `0x91`. This RFC names th
 | 8 | `body_scale` | Draws mobiles at the scale the shard sends in `0xBF` `0x4E55` (RFC-0041 §1) |
 | 9 | `miasma_grey` | Draws the world without colour while the shard says so in `0xBF` `0x4E56` (below) |
 | 10 | `menu_text` | Draws context menus whose entries are words, `0xBF` `0x4E5A` (RFC-0010 §3) |
+| 11 | `bim_structures` | Draws the buildings the shard sends in `0xBF` `0x4E5B` (RFC-0065 §5) |
+| 12 | `field_of_view` | Darkens what its player does not see, by the `0xBF` `0x4E5C` the shard sends (RFC-0066 §6) |
 
 The server records the announced bits on the session, clamps every limit for missing bits, and logs the set once per login. It answers with the announced bits it uses, so a shard that has not built a feature yet leaves that bit off and the client keeps the vanilla behaviour for it.
 

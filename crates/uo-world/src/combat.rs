@@ -925,7 +925,8 @@ impl ShardState {
                 .is_ok()
                 && let Ok(after) = self.world.mobile_snapshot(serial)
             {
-                let sees: BTreeSet<SessionId> = self.sessions_seeing(&after).into_iter().collect();
+                let could_see = self.sessions_that_could_see(&after);
+                let sees: BTreeSet<SessionId> = could_see.into_iter().collect();
                 for &other in sees.iter().filter(|&&other| other != session) {
                     if saw.contains(&other) {
                         let Some(&viewer) = self.session_to_serial.get(&other) else {

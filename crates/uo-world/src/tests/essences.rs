@@ -380,7 +380,7 @@ async fn duel(
     let mut state = ShardState::new(
         ShardConfig {
             explorers: true,
-            ..ShardConfig::default()
+            ..all_in_sight()
         },
         SocketAddr::from(([127, 0, 0, 1], 2593)),
         Ipv4Addr::LOCALHOST,

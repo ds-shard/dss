@@ -30,7 +30,9 @@ use crate::live_map::{self, LiveMap, MapHashes};
 use crate::party::{self, PARTY_SUBCOMMAND, PartyRequest};
 use crate::pet_names::{RenameRequest, decode_rename, encode_rename};
 use crate::properties::{self, Properties};
-use crate::shard_ext::{self, encode_body_scale, encode_capabilities, encode_miasma_grey};
+use crate::shard_ext::{
+    self, encode_body_scale, encode_capabilities, encode_field_of_view, encode_miasma_grey,
+};
 use crate::skills_ext::{
     SkillsExtClient, SkillsExtServer, encode_skills_ext_client, encode_skills_ext_server,
 };
@@ -974,6 +976,15 @@ pub enum ServerPacket {
     MiasmaGrey {
         /// `1` on the wire in the grey, `0` out of it.
         grey: bool,
+    },
+    /// `0xBF` sub `0x4E5C` (8 bytes): how a client's player sees (RFC-0066 §6). Sent only to
+    /// sessions that negotiated [`Capabilities::FIELD_OF_VIEW`], by a shard that hides whom a
+    /// player does not see.
+    FieldOfView {
+        /// How wide it sees, in degrees; `360` is all around and `0` takes the rule off.
+        cone: u16,
+        /// How far it notices what is around it, in half tiles.
+        near: u8,
     },
     /// `0xBF` sub `0x4E5B` (dynamic): BIM-lite structure snapshot or live delta (RFC-0065 §5).
     BimStructures(BimStructureMessage),
@@ -2271,6 +2282,7 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
         ServerPacket::CapabilitiesAccepted { accepted } => encode_capabilities(*accepted),
         ServerPacket::BodyScale { serial, scale_pct } => encode_body_scale(*serial, *scale_pct),
         ServerPacket::MiasmaGrey { grey } => encode_miasma_grey(*grey),
+        ServerPacket::FieldOfView { cone, near } => encode_field_of_view(*cone, *near),
         ServerPacket::BimStructures(msg) => encode_bim_structures(msg),
         ServerPacket::Ui(update) => ui_tree::encode_update(update),
         ServerPacket::Menu(menu) => context_menu::encode_classic(menu),

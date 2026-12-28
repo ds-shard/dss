@@ -11,7 +11,7 @@ async fn swings_miss_flinch_and_sound_by_body() -> Result<(), String> {
     let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
     let (tx, mut rx) = mpsc::channel(4_096);
     let mut state = ShardState::new(
-        ShardConfig::default(),
+        all_in_sight(),
         SocketAddr::from(([127, 0, 0, 1], 2593)),
         Ipv4Addr::LOCALHOST,
         tx,

@@ -43,6 +43,7 @@ mod essences;
 mod exchange;
 mod fauna;
 mod feats;
+mod field_of_view;
 mod fight_numbers;
 mod filling;
 mod floor1;

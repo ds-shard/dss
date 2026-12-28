@@ -8,7 +8,7 @@ async fn a_master_mounts_its_horse_by_double_click_and_gets_off_again() -> Resul
     let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
     let (tx, mut rx) = mpsc::channel(65_536);
     let mut state = ShardState::new(
-        ShardConfig::default(),
+        all_in_sight(),
         SocketAddr::from(([127, 0, 0, 1], 2593)),
         Ipv4Addr::LOCALHOST,
         tx,

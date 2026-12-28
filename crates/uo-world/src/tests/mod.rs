@@ -20,6 +20,7 @@ mod expedition;
 mod explorers;
 mod expulsion;
 mod feats;
+mod field_of_view;
 mod filling;
 mod floor1;
 mod floor1_fights;
@@ -793,6 +794,15 @@ async fn system_text(reader: &mut GameReader, text: &str) -> Result<(), String> 
     })
     .await;
     found.map_err(|_| format!("no \"{text}\""))?
+}
+
+/// The default rules, but that a player sees all around it and through walls (RFC-0066): for a
+/// scene set by hand, whose players nobody turns to what the test is about.
+fn all_in_sight() -> ShardConfig {
+    ShardConfig {
+        field_of_view: false,
+        ..ShardConfig::default()
+    }
 }
 
 /// A shard with a deed at each of `spots` (offsets from spawn), Alice logged in first and Bob
