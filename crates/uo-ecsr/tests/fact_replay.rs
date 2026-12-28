@@ -2396,6 +2396,15 @@ fn check_step(
 #[test]
 fn structure_atmosphere_replays() {
     let mut w = EcsrWorld::new();
+    let ann = w
+        .spawn_mobile(
+            "Ann",
+            Some("Human"),
+            Facet::Felucca,
+            Point3D::new(100, 100, 0),
+            None,
+        )
+        .expect("ann");
     let building = w
         .raise_structure(Facet::Felucca, Point3D::new(100, 100, 0), 0, &cottage())
         .expect("building");
@@ -2407,6 +2416,10 @@ fn structure_atmosphere_replays() {
     w.inject_cell_atmosphere(cell, 100, 10_000)
         .expect("inject atmosphere");
     check_step(&mut w, &start, &mut facts, "inject_cell_atmosphere");
+
+    w.apply_atmosphere_hazard_damage(ann, 5)
+        .expect("apply hazard damage");
+    check_step(&mut w, &start, &mut facts, "apply_atmosphere_hazard_damage");
 
     w.step_structure_atmosphere().expect("step atmosphere");
     check_step(&mut w, &start, &mut facts, "step_structure_atmosphere");
