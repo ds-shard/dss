@@ -18,7 +18,8 @@ mod text_commands;
 mod ui_tree;
 
 pub use bim_structures::{
-    BimCell, BimEnclosure, BimPortal, BimPortalKind, BimPortalState, BimStructureMessage, BimWall,
+    BimCell, BimCellAtmosphere, BimEnclosure, BimPortal, BimPortalKind, BimPortalState, BimStair,
+    BimStructureMessage, BimWall,
 };
 pub use codec::{PacketReader, PacketWriter, ProtocolError};
 pub use context_menu::{ClassicMenu, Hint, Menu, MenuEntry, TextMenu};

@@ -895,3 +895,83 @@ async fn rafdonia_city_buildings_convert_and_raise_with_vertical_propagation() -
     assert!(upper_cell.atmosphere.heat_milli_c > AMBIENT_HEAT_MILLI_C);
     Ok(())
 }
+
+#[tokio::test]
+async fn smoke_and_heat_in_burning_room_damage_mobile_vitals_and_stairs_resolve_3d_target()
+-> Result<(), String> {
+    let blueprints = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blueprints");
+    let library = Library::open(&blueprints)?;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../dss-bim-compiler/tests/fixtures/two_storey_house_v2.toml");
+    let source = std::fs::read_to_string(fixture).map_err(|err| err.to_string())?;
+    let parsed = Blueprint::parse(&source).map_err(|err| err.to_string())?;
+    let compiled = library.compile(&parsed, &BTreeMap::new(), 19)?;
+    let building = compiled
+        .building
+        .ok_or("two-storey house failed to compile")?;
+    let bytes = snapshot::encode(&building);
+
+    let mut shard = shard(None)?;
+    let origin = Point3D::new(1_300, 1_300, 0);
+    let command = raise_building(&bytes, Facet::Trammel, origin, 0).map_err(|e| e.to_string())?;
+    let serial = shard
+        .apply_command(command)
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("raised two-storey house")?;
+
+    let built = read(&shard, serial)?;
+    let hall = built.cell("hall").ok_or("hall")?.serial;
+    let upper = built.cell("upper_hall").ok_or("upper_hall")?.serial;
+    let inside_pos = Point3D::new(origin.x + 2, origin.y + 2, 0);
+
+    // 3D stair pathfinding helper resolves the upper storey cell & elevation (3500 mm -> Z=35).
+    let stairs = shard
+        .world()
+        .structure_stairs_at(Facet::Trammel, inside_pos);
+    assert_eq!(stairs.len(), 1);
+    assert_eq!(stairs[0].0, upper);
+    assert_eq!(stairs[0].1.z, 35);
+
+    // Spawn a player/mobile standing inside the hall and verify hazard damage from smoke + heat.
+    let mobile = shard
+        .apply_command(GameCommand::SpawnCreature {
+            name: "Fire Tester".to_owned(),
+            key: None,
+            body: 0x0190,
+            hue: 0x03EA,
+            facet: Facet::Trammel,
+            at: inside_pos,
+            home: inside_pos,
+            range: 0,
+            temper: uo_ecsr::Temper::Timid,
+            stats: None,
+        })
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("spawned mobile")?;
+    let hits_before = shard
+        .world()
+        .vitals_of(mobile)
+        .map_err(|err| format!("{err:?}"))?
+        .hits;
+    assert!(hits_before > 0);
+
+    shard
+        .apply_command(GameCommand::InjectCellAtmosphere {
+            cell: hall,
+            smoke_delta: 20_000,
+            heat_delta_milli_c: 150_000,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    shard.run_structures();
+
+    let hits_after = shard
+        .world()
+        .vitals_of(mobile)
+        .map_err(|err| format!("{err:?}"))?
+        .hits;
+    assert!(
+        hits_after < hits_before,
+        "expected smoke+heat hazard to reduce mobile hits ({hits_before} -> {hits_after})"
+    );
+    Ok(())
+}

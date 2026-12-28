@@ -103,6 +103,7 @@ fn cottage() -> StructurePlan {
             wall(4, [16, 0], [16, 16], &[0, 1]),
         ],
         portals: vec![door(5, 0), door(6, 1)],
+        stairs: Vec::new(),
     }
 }
 

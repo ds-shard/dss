@@ -8,10 +8,10 @@ use uo_types::TileRect;
 use super::*;
 use crate::components::{
     AMBIENT_HEAT_MILLI_C, AirtightDirty, BlueprintKey, BoundarySegment, BoundedBy, CellAtmosphere,
-    Connects, Enclosure, HostedIn, IGNITION_HEAT_MILLI_C, PartOfStructure, Permeability,
-    PlannedPortal, SpaceCell, Structure, StructureCell, StructurePlan, StructurePortal,
-    StructureRoot, StructureStair, StructureWall, TILE_Q, WallPortal, WallPortalKind,
-    WallPortalState,
+    Connects, Enclosure, HEAT_HAZARD_MILLI_C, HostedIn, IGNITION_HEAT_MILLI_C, PartOfStructure,
+    Permeability, PlannedPortal, SMOKE_HAZARD_THRESHOLD, SpaceCell, Structure, StructureCell,
+    StructurePlan, StructurePortal, StructureRoot, StructureStair, StructureWall, TILE_Q,
+    WallPortal, WallPortalKind, WallPortalState,
 };
 
 /// No plan reaches farther from its origin than this, in quanta: past any facet, and far from
@@ -422,6 +422,139 @@ impl EcsrWorld {
             }
         }
         Ok(())
+    }
+
+    /// Computes deterministic environmental hazard damage (`(mobile_serial, damage_hits)`) for
+    /// living mobiles currently standing inside a BIM-lite cell with hazardous smoke or heat.
+    /// Returns an empty list immediately when no structure has an active atmosphere.
+    #[must_use]
+    pub fn structure_atmosphere_hazards(&self) -> Vec<(Serial, u16)> {
+        if !self.has_active_atmosphere() {
+            return Vec::new();
+        }
+        let mut active_structures = Vec::new();
+        self.queries
+            .structures
+            .each_entity(|_entity, (serial, _root)| {
+                if let Some(s) = self.structure(serial.0)
+                    && s.cells.iter().any(|c| {
+                        c.atmosphere.smoke >= SMOKE_HAZARD_THRESHOLD
+                            || c.atmosphere.heat_milli_c >= HEAT_HAZARD_MILLI_C
+                    })
+                {
+                    active_structures.push(s);
+                }
+            });
+        if active_structures.is_empty() {
+            return Vec::new();
+        }
+        let mut hazards = Vec::new();
+        self.queries
+            .mobile_vitals
+            .each_entity(|entity, (serial, vitals)| {
+                if vitals.hits == 0 {
+                    return;
+                }
+                let id = entity.id();
+                let Some(facet) = self.facet_of_entity(id) else {
+                    return;
+                };
+                let Some(pos) = entity.try_get::<&Position>(|p| p.0) else {
+                    return;
+                };
+                for s in &active_structures {
+                    if s.facet != facet || !s.root.footprint.contains(pos.x, pos.y) {
+                        continue;
+                    }
+                    if let Some(cell) = s.cell_at(pos) {
+                        let smoke_dmg = if cell.atmosphere.smoke >= SMOKE_HAZARD_THRESHOLD {
+                            (cell.atmosphere.smoke / SMOKE_HAZARD_THRESHOLD).min(10)
+                        } else {
+                            0
+                        };
+                        let heat_dmg = if cell.atmosphere.heat_milli_c >= HEAT_HAZARD_MILLI_C {
+                            u32::try_from((cell.atmosphere.heat_milli_c - 55_000) / 20_000)
+                                .unwrap_or(0)
+                                .min(15)
+                        } else {
+                            0
+                        };
+                        let total = smoke_dmg.saturating_add(heat_dmg);
+                        if total > 0 {
+                            hazards.push((serial.0, u16::try_from(total).unwrap_or(u16::MAX)));
+                        }
+                    }
+                    break;
+                }
+            });
+        hazards.sort_unstable_by_key(|&(serial, _)| serial);
+        hazards
+    }
+
+    /// Applies deterministic environmental smoke/heat damage to `mobile`'s [`Vitals`], clamping
+    /// `hits` at `0` and returning the updated hit points.
+    pub fn apply_atmosphere_hazard_damage(
+        &mut self,
+        mobile: Serial,
+        damage: u16,
+    ) -> Result<u16, EcsrError> {
+        let id = self.lookup_id(mobile)?;
+        let mut vitals = self.vitals_of(mobile)?;
+        vitals.hits = vitals.hits.saturating_sub(damage);
+        self.set_component(mobile, id, SnapshotComponent::Vitals(vitals));
+        Ok(vitals.hits)
+    }
+
+    /// 3D pathfinding helper: returns `(target_cell_serial, target_center_pos)` for every
+    /// [`VerticalLink`] stair reachable from the room containing `pos` on `facet`.
+    #[must_use]
+    pub fn structure_stairs_at(&self, facet: Facet, pos: Point3D) -> Vec<(Serial, Point3D)> {
+        let mut targets = Vec::new();
+        self.queries
+            .structures
+            .each_entity(|entity, (serial, root)| {
+                if self.facet_of_entity(entity.id()) != Some(facet)
+                    || !root.footprint.contains(pos.x, pos.y)
+                {
+                    return;
+                }
+                let Some(s) = self.structure(serial.0) else {
+                    return;
+                };
+                let Some(here) = s.cell_at(pos) else {
+                    return;
+                };
+                for stair in &s.stairs {
+                    let other = if stair.cells.len() == 2 {
+                        if stair.cells[0] == here.serial {
+                            Some(stair.cells[1])
+                        } else if stair.cells[1] == here.serial {
+                            Some(stair.cells[0])
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(target_serial) = other
+                        && let Some(target_cell) =
+                            s.cells.iter().find(|c| c.serial == target_serial)
+                    {
+                        let cx_q = (i64::from(target_cell.cell.min_q[0])
+                            + i64::from(target_cell.cell.max_q[0]))
+                            / 2;
+                        let cy_q = (i64::from(target_cell.cell.min_q[1])
+                            + i64::from(target_cell.cell.max_q[1]))
+                            / 2;
+                        let tx = u16::try_from(cx_q.div_euclid(i64::from(TILE_Q))).unwrap_or(pos.x);
+                        let ty = u16::try_from(cy_q.div_euclid(i64::from(TILE_Q))).unwrap_or(pos.y);
+                        let tz = i8::try_from(target_cell.cell.floor_z_mm / 100).unwrap_or(pos.z);
+                        targets.push((target_serial, Point3D::new(tx, ty, tz)));
+                    }
+                }
+            });
+        targets.sort_unstable_by_key(|&(serial, _)| serial);
+        targets
     }
 
     /// Whether any room currently holds active smoke or non-ambient heat.

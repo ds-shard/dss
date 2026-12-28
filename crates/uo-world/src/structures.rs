@@ -451,6 +451,9 @@ impl ShardState {
         }
         if self.world.has_active_atmosphere() {
             let _ = self.apply_command(GameCommand::StepStructureAtmosphere);
+            for (mobile, damage) in self.world.structure_atmosphere_hazards() {
+                let _ = self.world.apply_atmosphere_hazard_damage(mobile, damage);
+            }
         }
         if self.world.air_is_unsettled() {
             let _ = self.apply_command(GameCommand::SettleAir);

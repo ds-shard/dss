@@ -15,6 +15,12 @@ pub const TILE_Q: i32 = 4;
 pub const AMBIENT_HEAT_MILLI_C: i32 = 20_000;
 /// Room temperature at which flammable walls begin to char and burn (`250.000 °C`).
 pub const IGNITION_HEAT_MILLI_C: i32 = 250_000;
+
+/// Smoke concentration at or above which living mobiles suffer suffocation damage (RFC-0065 Cycle 9).
+pub const SMOKE_HAZARD_THRESHOLD: u32 = 5_000;
+
+/// Room temperature (`65.0 °C`) at or above which living mobiles suffer heat damage (RFC-0065 Cycle 9).
+pub const HEAT_HAZARD_MILLI_C: i32 = 65_000;
 /// The narrowest and the lowest way through that a person fits.
 const PASSABLE: (u16, u16) = (4, 1_800);
 

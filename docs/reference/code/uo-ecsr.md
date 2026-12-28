@@ -108,6 +108,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `TILE_Q` | `4` | Quanta along the side of a tile. |
 | `AMBIENT_HEAT_MILLI_C` | `20_000` | Ambient indoor air temperature in millidegrees Celsius (`20.000 °C`). |
 | `IGNITION_HEAT_MILLI_C` | `250_000` | Room temperature at which flammable walls begin to char and burn (`250.000 °C`). |
+| `SMOKE_HAZARD_THRESHOLD` | `5_000` | Smoke concentration at or above which living mobiles suffer suffocation damage ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) Cycle 9). |
+| `HEAT_HAZARD_MILLI_C` | `65_000` | Room temperature (`65.0 °C`) at or above which living mobiles suffer heat damage ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) Cycle 9). |
 | `PASSABLE` | `(4, 1_800)` | The narrowest and the lowest way through that a person fits. |
 
 ### `snapshot.rs`
