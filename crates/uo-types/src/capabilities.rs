@@ -38,9 +38,11 @@ impl Capabilities {
     pub const MIASMA_GREY: Self = Self(1 << 9);
     /// Bit 10: draws context menus whose entries are words, `0xBF 0x4E5A` (RFC-0010 §3).
     pub const MENU_TEXT: Self = Self(1 << 10);
+    /// Bit 11: draws parametric BIM-lite buildings and live deltas, `0xBF 0x4E5B` (RFC-0065 §5).
+    pub const BIM_STRUCTURES: Self = Self(1 << 11);
 
     /// Every named bit with its RFC-0017 §3 name, in bit order.
-    pub const NAMED: [(Self, &'static str); 11] = [
+    pub const NAMED: [(Self, &'static str); 12] = [
         (Self::UI_TREE, "ui_tree"),
         (Self::MAP_DEFS, "map_defs"),
         (Self::PATCHES, "patches"),
@@ -52,6 +54,7 @@ impl Capabilities {
         (Self::BODY_SCALE, "body_scale"),
         (Self::MIASMA_GREY, "miasma_grey"),
         (Self::MENU_TEXT, "menu_text"),
+        (Self::BIM_STRUCTURES, "bim_structures"),
     ];
 
     /// Raw bits.

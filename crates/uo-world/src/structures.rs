@@ -7,11 +7,15 @@ use dss_bim_compiler::{
 };
 use uo_ecsr::{
     BoundarySegment, Enclosure, GameCommand, Permeability, PlannedCell, PlannedPortal, PlannedWall,
-    SpaceCell, StructurePlan, WallPortal, WallPortalKind, WallPortalState,
+    SpaceCell, Structure, StructurePlan, StructurePortal, WallPortal, WallPortalKind,
+    WallPortalState,
 };
 use uo_net::SessionId;
-use uo_protocol::ServerPacket;
-use uo_types::{Facet, Point3D, Serial};
+use uo_protocol::{
+    BimCell, BimEnclosure, BimPortal, BimPortalKind, BimPortalState, BimStructureMessage, BimWall,
+    ServerPacket,
+};
+use uo_types::{Capabilities, Facet, Point3D, Serial};
 
 use crate::DEFAULT_AOI_RANGE;
 use crate::state::ShardState;
@@ -19,6 +23,89 @@ use crate::state::ShardState;
 /// Sound effects when a BIM-lite door or shutter swings open or shut.
 const PORTAL_OPEN_SOUND: u16 = 0x00EA;
 const PORTAL_CLOSE_SOUND: u16 = 0x00F1;
+
+const fn wire_enclosure(enclosure: Enclosure) -> BimEnclosure {
+    match enclosure {
+        Enclosure::Indoor => BimEnclosure::Indoor,
+        Enclosure::SemiOpen => BimEnclosure::SemiOpen,
+        Enclosure::Outdoor => BimEnclosure::Outdoor,
+    }
+}
+
+const fn wire_portal_kind(kind: WallPortalKind) -> BimPortalKind {
+    match kind {
+        WallPortalKind::Door => BimPortalKind::Door,
+        WallPortalKind::Window => BimPortalKind::Window,
+        WallPortalKind::Archway => BimPortalKind::Archway,
+        WallPortalKind::Breach => BimPortalKind::Breach,
+    }
+}
+
+const fn wire_portal_state(state: WallPortalState) -> BimPortalState {
+    match state {
+        WallPortalState::Open => BimPortalState::Open,
+        WallPortalState::Closed => BimPortalState::Closed,
+        WallPortalState::Locked => BimPortalState::Locked,
+        WallPortalState::Barricaded => BimPortalState::Barricaded,
+        WallPortalState::Destroyed => BimPortalState::Destroyed,
+    }
+}
+
+fn wire_portal(portal: &StructurePortal) -> BimPortal {
+    BimPortal {
+        serial: portal.serial,
+        wall: portal.wall,
+        offset_q: portal.portal.offset_q,
+        width_q: portal.portal.width_q,
+        sill_mm: portal.portal.sill_mm,
+        head_mm: portal.portal.head_mm,
+        kind: wire_portal_kind(portal.portal.kind),
+        state: wire_portal_state(portal.portal.state),
+    }
+}
+
+/// Converts a live [`Structure`] into its `0xBF 0x4E5B` [`BimStructureMessage::Snapshot`].
+#[must_use]
+pub(crate) fn structure_snapshot_message(structure: &Structure) -> BimStructureMessage {
+    BimStructureMessage::Snapshot {
+        serial: structure.serial,
+        facet: structure.facet.id(),
+        origin_x: structure.root.origin.x,
+        origin_y: structure.root.origin.y,
+        origin_z: structure.root.origin.z,
+        rotation: structure.root.rotation,
+        cells: structure
+            .cells
+            .iter()
+            .map(|it| BimCell {
+                serial: it.serial,
+                level: it.cell.level,
+                min_q: it.cell.min_q,
+                max_q: it.cell.max_q,
+                floor_z_mm: it.cell.floor_z_mm,
+                enclosure: wire_enclosure(it.cell.enclosure),
+                playable: it.cell.playable,
+                cutaway_group: it.cell.cutaway_group,
+            })
+            .collect(),
+        walls: structure
+            .walls
+            .iter()
+            .map(|it| BimWall {
+                serial: it.serial,
+                level: it.wall.level,
+                p0_q: it.wall.p0_q,
+                p1_q: it.wall.p1_q,
+                thickness_mm: it.wall.thickness_mm,
+                height_mm: it.wall.height_mm,
+                assembly: it.wall.assembly,
+                hp: it.wall.hp,
+                max_hp: it.wall.max_hp,
+            })
+            .collect(),
+        portals: structure.portals.iter().map(wire_portal).collect(),
+    }
+}
 
 /// The command that raises the building in the `.dssbim` bytes `compiled` on `facet`, its origin
 /// at the north-west corner of the tile `origin` and turned `rotation` quarters clockwise. The
@@ -197,6 +284,19 @@ impl ShardState {
         {
             return false;
         }
+        if let Some(structure) = self
+            .world
+            .structures()
+            .into_iter()
+            .find(|s| s.portals.iter().any(|p| p.serial == portal))
+        {
+            self.broadcast_bim_message(BimStructureMessage::PortalState {
+                structure: structure.serial,
+                portal,
+                state: wire_portal_state(next),
+            })
+            .await;
+        }
         let sound = if next == WallPortalState::Open {
             PORTAL_OPEN_SOUND
         } else {
@@ -285,6 +385,48 @@ impl ShardState {
             true
         } else {
             false
+        }
+    }
+
+    /// Sends snapshots of all buildings on `session`'s current facet (or every building if the
+    /// session has not yet entered the world) when the client negotiated `bim_structures`.
+    pub(crate) async fn send_structures_for_session(&mut self, session: SessionId) {
+        let capable = self
+            .sessions
+            .get(&session)
+            .is_some_and(|s| s.capabilities.contains(Capabilities::BIM_STRUCTURES));
+        if !capable {
+            return;
+        }
+        let facet = self
+            .session_to_serial
+            .get(&session)
+            .and_then(|&serial| self.world.mobile_snapshot(serial).ok())
+            .map(|snap| snap.facet);
+        let packets: Vec<ServerPacket> = self
+            .world
+            .structures()
+            .iter()
+            .filter(|s| facet.is_none_or(|f| s.facet == f))
+            .map(|s| ServerPacket::BimStructures(structure_snapshot_message(s)))
+            .collect();
+        for packet in packets {
+            self.send_packet(session, packet).await;
+        }
+    }
+
+    /// Broadcasts a `0xBF 0x4E5B` delta to every connected session that negotiated
+    /// `bim_structures`.
+    pub(crate) async fn broadcast_bim_message(&mut self, message: BimStructureMessage) {
+        let sessions: Vec<SessionId> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.capabilities.contains(Capabilities::BIM_STRUCTURES))
+            .map(|(&id, _)| id)
+            .collect();
+        for session in sessions {
+            self.send_packet(session, ServerPacket::BimStructures(message.clone()))
+                .await;
         }
     }
 

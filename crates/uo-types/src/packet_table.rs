@@ -98,6 +98,23 @@ pub const UI_EVENT_SUBCOMMAND: u16 = 0x4E59;
 /// [`crate::Capabilities::MENU_TEXT`]). Its length varies.
 pub const TEXT_MENU_SUBCOMMAND: u16 = 0x4E5A;
 
+/// `0xBF` General Information subcommand carrying parametric BIM-lite structure snapshots and
+/// live deltas, server to client (`0x4E5B`; RFC-0065 §5, gated behind
+/// [`crate::Capabilities::BIM_STRUCTURES`]). Its length varies.
+pub const BIM_STRUCTURES_SUBCOMMAND: u16 = 0x4E5B;
+
+/// Maximum cells allowed in one `0xBF 0x4E5B` structure snapshot.
+pub const BIM_MAX_CELLS: usize = 256;
+
+/// Maximum walls allowed in one `0xBF 0x4E5B` structure snapshot.
+pub const BIM_MAX_WALLS: usize = 512;
+
+/// Maximum portals allowed in one `0xBF 0x4E5B` structure snapshot.
+pub const BIM_MAX_PORTALS: usize = 512;
+
+/// Maximum removed breach serials allowed in one `0xBF 0x4E5B` wall-repaired delta.
+pub const BIM_MAX_REMOVED_BREACHES: usize = 64;
+
 /// Complete 256-entry UO packet length table calibrated for a specific client version.
 #[derive(Debug, Clone)]
 pub struct PacketLengthTable {

@@ -2,6 +2,7 @@
 //!
 //! All wire layouts are verified against ClassicUO and ModernUO (see `docs/rfcs/0002-uo-network-protocol-quirks.md`).
 
+mod bim_structures;
 pub mod codec;
 mod context_menu;
 mod effects;
@@ -16,6 +17,9 @@ mod skills_ext;
 mod text_commands;
 mod ui_tree;
 
+pub use bim_structures::{
+    BimCell, BimEnclosure, BimPortal, BimPortalKind, BimPortalState, BimStructureMessage, BimWall,
+};
 pub use codec::{PacketReader, PacketWriter, ProtocolError};
 pub use context_menu::{ClassicMenu, Hint, Menu, MenuEntry, TextMenu};
 pub use effects::{EffectKind, VisualEffect};

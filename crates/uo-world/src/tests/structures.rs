@@ -598,3 +598,18 @@ async fn player_and_npc_operate_wall_portals_and_strike_or_repair_walls_ahead() 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn cottage_snapshot_roundtrips_over_0xbf_4e5b_protocol() -> Result<(), String> {
+    let mut shard = shard(None)?;
+    let serial = raise(&mut shard)?;
+    let house = read(&shard, serial)?;
+    let msg = crate::structures::structure_snapshot_message(&house);
+    let packet = uo_protocol::ServerPacket::BimStructures(msg);
+    let wire = uo_protocol::encode_server_packet(&packet).map_err(|err| err.to_string())?;
+    let decoded =
+        uo_protocol::decode_server_packet(&wire, uo_types::ClientVersion::DEFAULT_CLASSIC_UO)
+            .map_err(|err| err.to_string())?;
+    assert_eq!(decoded, packet);
+    Ok(())
+}

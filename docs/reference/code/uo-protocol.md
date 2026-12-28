@@ -10,6 +10,7 @@ Safe, bounds-checked Ultima Online binary packet codec.
 
 | File | What it is |
 | --- | --- |
+| [`bim_structures.rs`](../../../crates/uo-protocol/src/bim_structures.rs) | Parametric BIM-lite building snapshots and deltas over `0xBF 0x4E5B` ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §5). |
 | [`codec.rs`](../../../crates/uo-protocol/src/codec.rs) | Safe big-endian / mixed-endian binary reader and writer for UO packets. |
 | [`context_menu.rs`](../../../crates/uo-protocol/src/context_menu.rs) | Context menus ([RFC-0010](../../rfcs/0010-server-driven-ui-and-client-fork.md) §3): the client asks what may be done with what its player points at, the server lists it, and the client says what was picked. All of it rides in `0xBF`. |
 | [`effects.rs`](../../../crates/uo-protocol/src/effects.rs) | Visual effect wire packets: `0x70` (28 bytes) and `0xC0` (36 bytes, hued/render mode). |
@@ -28,6 +29,16 @@ Safe, bounds-checked Ultima Online binary packet codec.
 ## Numbers
 
 The constants of each file, as it writes them. To change one, change it there. A tick is a twentieth of a second.
+
+### `bim_structures.rs`
+
+| Number | Value |
+| --- | --- |
+| `KIND_SNAPSHOT` | `0x01` |
+| `KIND_PORTAL_STATE` | `0x02` |
+| `KIND_WALL_BREACH` | `0x03` |
+| `KIND_WALL_REPAIRED` | `0x04` |
+| `KIND_STRUCTURE_REMOVED` | `0x05` |
 
 ### `context_menu.rs`
 
