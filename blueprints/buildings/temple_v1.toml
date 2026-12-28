@@ -6,10 +6,10 @@ tile_mm = 1000
 base_material_profile = "medieval_stone_timber"
 
 [params]
-portico_width_q = { type = "int", default = 10, min = 8, max = 12 }
-nave_width_q = { type = "int", default = 20, min = 16, max = 24 }
-sanctum_width_q = { type = "int", default = 14, min = 12, max = 18 }
-depth_q = { type = "int", default = 18, min = 14, max = 22 }
+portico_width_q = { type = "int", default = 12, min = 8, max = 16, step = 4 }
+nave_width_q = { type = "int", default = 20, min = 16, max = 24, step = 4 }
+sanctum_width_q = { type = "int", default = 16, min = 12, max = 20, step = 4 }
+depth_q = { type = "int", default = 16, min = 16, max = 24, step = 4 }
 story_clear_mm = { type = "int", default = 4000, step = 500 }
 
 [derived]
@@ -93,7 +93,7 @@ level = 0
 between = ["exterior", "portico"]
 on_axis = "x:A"
 offset_q = 4
-width_q = 6
+width_q = 4
 sill_mm = 0
 head_mm = 3000
 default_state = "open"
@@ -105,7 +105,7 @@ level = 0
 between = ["portico", "nave"]
 on_axis = "x:B"
 offset_q = 4
-width_q = 6
+width_q = 4
 sill_mm = 0
 head_mm = 2600
 default_state = "closed"
@@ -118,7 +118,7 @@ level = 0
 between = ["nave", "sanctum"]
 on_axis = "x:C"
 offset_q = 4
-width_q = 6
+width_q = 4
 sill_mm = 0
 head_mm = 2600
 default_state = "open"
@@ -129,7 +129,7 @@ kind = "window"
 level = 0
 between = ["exterior", "nave"]
 on_axis = "y:1"
-offset_q = 6
+offset_q = 4
 width_q = 4
 sill_mm = 1500
 head_mm = 3000
@@ -142,7 +142,7 @@ kind = "window"
 level = 0
 between = ["exterior", "nave"]
 on_axis = "y:2"
-offset_q = 6
+offset_q = 4
 width_q = 4
 sill_mm = 1500
 head_mm = 3000

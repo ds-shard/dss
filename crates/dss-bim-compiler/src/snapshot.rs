@@ -9,8 +9,9 @@ use crate::building::{
 };
 
 const MAGIC: &[u8; 6] = b"DSSBIM";
-/// The current version of the format (v2 adds vertical `stairs` links).
-pub const VERSION: u16 = 2;
+/// The current version of the format (v2 adds vertical `stairs` links; v3 adds the material
+/// profile whose floor art the compiler uses when projecting the building onto the map).
+pub const VERSION: u16 = 3;
 const HASH: usize = 32;
 
 /// Why bytes are no building.
@@ -33,6 +34,7 @@ pub fn encode(it: &Building) -> Vec<u8> {
     let mut out = Out(MAGIC.to_vec());
     out.bytes(&VERSION.to_le_bytes());
     out.text(&it.id);
+    out.text(&it.profile);
     out.bytes(&it.seed.to_le_bytes());
     out.list(&it.params, |out, (name, value)| {
         out.text(name);
@@ -146,8 +148,15 @@ fn whole(bytes: &[u8]) -> Result<(u16, &[u8], [u8; HASH]), SnapshotError> {
 pub fn decode(bytes: &[u8]) -> Result<Building, SnapshotError> {
     let (version, content, _) = whole(bytes)?;
     let mut from = In(content);
+    let id = from.text()?;
+    let profile = if version >= 3 {
+        from.text()?
+    } else {
+        String::new()
+    };
     let it = Building {
-        id: from.text()?,
+        id,
+        profile,
         seed: u64::from_le_bytes(from.array()?),
         params: from.list(|from| Ok((from.text()?, i64::from_le_bytes(from.array()?))))?,
         assemblies: from.list(|from| Ok((from.u16()?, from.text()?)))?,

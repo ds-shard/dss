@@ -204,6 +204,8 @@ pub struct StairLink {
 pub struct Building {
     /// The blueprint's id.
     pub id: String,
+    /// The material profile its walls, leaves and floors use.
+    pub profile: String,
     /// What its keys were made with.
     pub seed: u64,
     /// The parameters it was compiled for.

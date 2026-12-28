@@ -72,10 +72,12 @@ A chave de cada parte é o começo do BLAKE3 de `(blueprint, semente, caminho)`:
 ### 5. O compilador
 
 ```sh
-cargo run -p dss-bim-compiler -- blueprints/buildings/stone_cottage_v1.toml --out cottage.dssbim --emit-svg cottage.svg
+cargo run -p dss-bim-compiler -- blueprints/buildings/stone_cottage_v1.toml --out cottage.dssbim --emit-map cottage.dssmap --emit-svg cottage.svg
 ```
 
 `--param nome=valor` e `--seed n` dão outra casa do mesmo blueprint.
+
+O mesmo `Blueprint` compilado vira também o mapa estático: `map::project` (e `--emit-map`) lê a planta e a tabela de arte de `blueprints/projection.toml` (`[materials]`, `[floors]` e `[stairs]`) e produz o `.dssmap`, com os statics clássicos (piso, parede, telhado e degraus), as folhas de porta como objetos e o grafo de cômodos (células, vãos e escadas) com o lugar de cada peça. A projeção é determinística e recusa plano fora da grade de tiles inteiros.
 
 ### 6. Os guards
 
@@ -85,6 +87,7 @@ cargo run -p dss-bim-compiler -- blueprints/buildings/stone_cottage_v1.toml --ou
 | :--- | :--- |
 | `bim::dag_integrity` | parâmetro sem valor, conta que dá volta |
 | `bim::quantization_contract` | medida fora da grade |
+| `bim::tile_grid` | parede, cômodo ou vão fora da grade de tiles inteiros (`TILE_Q = 4 Q`); portas, arcos e janelas precisam de largura múltipla de 4 Q e início em borda de tile (`início da parede + offset_q` múltiplo de 4 Q), com a medida atual e a regra na mensagem |
 | `bim::cell_airtightness` | cômodo fechado sem parede em toda a volta ou sem cobertura |
 | `bim::navigation_clearance` | passagem com menos de 800 mm livres de largura ou 2.000 mm de altura |
 | `bim::reachability` | cômodo jogável a que não se chega de fora |
@@ -92,7 +95,7 @@ cargo run -p dss-bim-compiler -- blueprints/buildings/stone_cottage_v1.toml --ou
 | `bim::projection_parity` | camada ou encontro de paredes que o cliente não sabe desenhar |
 | `bim::hermetic_determinism` | dois resultados do mesmo blueprint, ou um SVG que não é o dele |
 
-O exemplo errado (`tests/fixtures/sealed_room_and_narrow_door.toml`) tem um quarto lacrado e uma porta estreita, e um teste exige que os guards o acusem.
+O exemplo errado (`tests/fixtures/sealed_room_and_narrow_door.toml`) tem um quarto lacrado e uma porta estreita, e um teste exige que os guards o acusem. Os fixtures `tests/fixtures/door_one_and_half_tiles.toml` e `tests/fixtures/door_off_tile_start.toml` exercitam o `bim::tile_grid`: porta de 1,5 m (6 Q) e porta desalinhada (início em 3 Q) são recusadas com a medida e a regra (`issue #523`).
 
 ### 7. O que a v1 prova
 
@@ -100,9 +103,9 @@ Um teste num shard headless compila `stone_cottage_v1`, ergue o chalé, faz baru
 
 | Entre o salão e o quarto | Som que resta (por mil) | Fumaça que chegou |
 | :--- | ---: | ---: |
-| Porta fechada | 200 | 14.499 |
-| Porta aberta | 1.000 | 203.170 |
-| Porta fechada e brecha na divisória | 1.000 | 249.429 |
+| Porta fechada | 200 | 15.684 |
+| Porta aberta | 1.000 | 225.914 |
+| Porta fechada e brecha na divisória | 1.000 | 282.935 |
 
 Depois ele abre a parede de fora, vê os dois cômodos virarem `SemiOpen` no tick seguinte e repete o op-log inteiro, que dá o mesmo mundo.
 
@@ -159,6 +162,13 @@ Com a conclusão dos Ciclos 1–6 (ciclo de vida completo `380..=387`, colisão,
      - Tick ativo (20 prédios em incêndio simultâneo) **p99 <= 5.000 µs**.
    - **Mantém Opção 1 (híbrido)** caso qualquer meta estoure, usando `Structure` nos edifícios canônicos e marcos interativos enquanto `BuildingPlan` permanece na malha procedural de Rafdonia até otimizações de arquétipo/compartilhamento de componentes.
 3. **Catálogo canônico inicial (5 blueprints validados por `cargo xtask guards`):** `stone_cottage_v1`, `blacksmith_v1`, `inn_tavern_v2` (2 pavimentos), `temple_v1` e `watchtower_gatehouse_v1` (alpendre `SemiOpen`).
+
+
+### Emenda 2 (Ciclo 16) — o compilador gera mapa e statics
+
+A mesma planta compilada produz o que se vê, o que barra e o que se simula. `map::project` gera statics clássicos (piso, paredes, cobertura e escadas) a partir da tabela de material para arte em `blueprints/projection.toml`, as folhas de porta em objetos (uma por tile inteiro do vão) e o grafo de cômodos em tiles, incluindo o lugar das escadas. Um prédio dorme como mapa e statics; desperta no BIM vivo só quando fogo, fumaça ou som pedem.
+
+Em statics toda parede ocupa um tile inteiro e todo vão tem largura de tiles inteiros: portas, arcos e janelas exigem `width_q` múltiplo de `TILE_Q` e início (`p0` da parede + `offset_q`) múltiplo de `TILE_Q`, verificado por `bim::tile_grid`. Os cinco blueprints do catálogo foram medidos de novo na grade de tiles e os SVGs regenerados. Pelas regras de passo do jogo, um teste vai da rua a cada cômodo de cada andar dos cinco blueprints com o chão em Z 0, 10 e 40.
 
 ## Invariants
 

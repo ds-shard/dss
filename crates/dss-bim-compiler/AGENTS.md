@@ -10,14 +10,14 @@
 2. **Two quanta.** Plan: `QUANTUM_MM` (250 mm, a quarter of a tile). Floors and clear heights: steps of `LEVEL_STEP_MM` (500 mm). Both live in `building.rs` and nowhere else.
 3. **A wall is never written, only a cell.** Walls are the edges of cells: one wall for each run of edges between the same two cells. A portal names the two cells it joins and an axis, never a coordinate.
 4. **Wrong is a `Finding`, unreadable is a `SourceError`.** What does not parse stops at once. What parses and is no good building gives findings, each with the guard, the place and the reason, in order; the plan is still drawn.
-5. **`.dssbim` ends in the BLAKE3 of all before it**, and that hash names the building. A change of layout raises `VERSION` in `snapshot.rs`. `decode` trusts nothing, not even a snapshot whose hash is right.
+5. **`.dssbim` ends in the BLAKE3 of all before it**, and that hash names the building. A change of layout raises `VERSION` in `snapshot.rs`. `decode` trusts nothing, not even a snapshot whose hash is right. `.dssmap` (`map::encode`/`decode`) does the same for the projected statics, doors and room graph.
 6. **Keys** are the first 8 bytes of BLAKE3 over blueprint id, seed and canonical path (`cell/<id>`, `wall/<level>/<ends>`, `portal/<id>`), each with its length first.
-7. **One storey for now.** `source.rs` refuses more than one `[[levels]]`; stairs, slabs that rest on walls and `VerticalLink` come with the second.
+7. **Whole-tile static grid.** `bim::tile_grid` refuses cells, walls and portals off the `TILE_Q` grid; every door, archway and window is a whole number of tiles wide and starts on a tile edge (`p0` + `offset_q`). `map::project` paints the same plan into classic statics, door leaves and the room graph from the material table (`[materials]`, `[floors]`, `[stairs]`) in `blueprints/projection.toml`; it never reads a clock or a float.
 
 ## Working on a blueprint
 
 ```sh
-cargo run -p dss-bim-compiler -- blueprints/buildings/<id>.toml --emit-svg blueprints/buildings/<id>.svg
+cargo run -p dss-bim-compiler -- blueprints/buildings/<id>.toml --emit-map /tmp/<id>.dssmap --emit-svg blueprints/buildings/<id>.svg
 cargo xtask guards
 ```
 
