@@ -267,6 +267,7 @@ impl ShardState {
         self.run_tooltips().await;
         self.metrics.lap("sky", &mut lap);
         self.run_structures();
+        self.sync_bim_sessions().await;
         self.run_chemistry().await;
         self.run_marks().await;
         self.metrics.lap("chemistry", &mut lap);

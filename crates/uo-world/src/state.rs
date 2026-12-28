@@ -132,6 +132,8 @@ pub(crate) struct SessionState {
     /// The things whose tooltip this client asked for last, the newest at the end, each with the
     /// version it was sent (RFC-0010 §3).
     pub(crate) tooltips: Vec<(Serial, u32)>,
+    /// BIM-lite buildings currently streamed to this session over `0xBF 0x4E5B` (RFC-0065 §5).
+    pub(crate) known_bim_structures: BTreeSet<Serial>,
 }
 
 impl Default for SessionState {
@@ -159,6 +161,7 @@ impl Default for SessionState {
             told_too_big: false,
             windows: BTreeMap::new(),
             tooltips: Vec::new(),
+            known_bim_structures: BTreeSet::new(),
         }
     }
 }

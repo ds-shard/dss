@@ -975,3 +975,190 @@ async fn smoke_and_heat_in_burning_room_damage_mobile_vitals_and_stairs_resolve_
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn stairs_and_atmosphere_messages_roundtrip_over_0xbf_4e5b() -> Result<(), String> {
+    let blueprints = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blueprints");
+    let library = Library::open(&blueprints)?;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../dss-bim-compiler/tests/fixtures/two_storey_house_v2.toml");
+    let source = std::fs::read_to_string(fixture).map_err(|err| err.to_string())?;
+    let parsed = Blueprint::parse(&source).map_err(|err| err.to_string())?;
+    let compiled = library.compile(&parsed, &BTreeMap::new(), 23)?;
+    let building = compiled
+        .building
+        .ok_or("two-storey house failed to compile")?;
+    let bytes = snapshot::encode(&building);
+
+    let mut shard = shard(None)?;
+    let serial = shard
+        .apply_command(
+            raise_building(&bytes, Facet::Trammel, Point3D::new(1_400, 1_400, 0), 0)
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("raised two-storey house")?;
+
+    let house = read(&shard, serial)?;
+    assert!(
+        crate::structures::structure_atmosphere_message(&house).is_none(),
+        "quiet rooms emit no CellAtmosphere packet"
+    );
+    let stairs_msg = crate::structures::structure_stairs_message(&house)
+        .ok_or("expected StairsSync for multi-storey house")?;
+    let stairs_pkt = uo_protocol::ServerPacket::BimStructures(stairs_msg);
+    let wire = uo_protocol::encode_server_packet(&stairs_pkt).map_err(|e| e.to_string())?;
+    let decoded =
+        uo_protocol::decode_server_packet(&wire, uo_types::ClientVersion::DEFAULT_CLASSIC_UO)
+            .map_err(|e| e.to_string())?;
+    assert_eq!(decoded, stairs_pkt);
+
+    let hall = house.cell("hall").ok_or("hall")?.serial;
+    shard
+        .apply_command(GameCommand::InjectCellAtmosphere {
+            cell: hall,
+            smoke_delta: 8_500,
+            heat_delta_milli_c: 95_000,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    let hot_house = read(&shard, serial)?;
+    let atmo_msg = crate::structures::structure_atmosphere_message(&hot_house)
+        .ok_or("expected CellAtmosphere after smoke/heat injection")?;
+    let atmo_pkt = uo_protocol::ServerPacket::BimStructures(atmo_msg);
+    let wire = uo_protocol::encode_server_packet(&atmo_pkt).map_err(|e| e.to_string())?;
+    let decoded =
+        uo_protocol::decode_server_packet(&wire, uo_types::ClientVersion::DEFAULT_CLASSIC_UO)
+            .map_err(|e| e.to_string())?;
+    assert_eq!(decoded, atmo_pkt);
+    Ok(())
+}
+
+#[tokio::test]
+async fn bim_aoi_streaming_tracks_enter_hysteresis_and_leave() -> Result<(), String> {
+    let mut shard = shard(None)?;
+    let house_serial = raise(&mut shard)?;
+
+    let ann = shard
+        .apply_command(GameCommand::EnterWorld {
+            name: "Ann".to_owned(),
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("ann")?;
+    let session = SessionId(77);
+    let mut sess_state = crate::state::SessionState::default();
+    sess_state.capabilities = uo_types::Capabilities::BIM_STRUCTURES;
+    shard.state.sessions.insert(session, sess_state);
+    shard.state.session_to_serial.insert(session, ann);
+    shard.state.serial_to_session.insert(ann, session);
+
+    // 1. Start far away (100 tiles): structure must not enter known_bim_structures.
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(AT.x + 100, AT.y, 0),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    shard.state.sync_bim_sessions().await;
+    assert!(
+        !shard
+            .state
+            .sessions
+            .get(&session)
+            .ok_or("session")?
+            .known_bim_structures
+            .contains(&house_serial)
+    );
+
+    // 2. Move within BIM_AOI_ENTER_TILES (36 tiles): enters known set.
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(AT.x + 20, AT.y, 0),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    shard.state.sync_bim_sessions().await;
+    assert!(
+        shard
+            .state
+            .sessions
+            .get(&session)
+            .ok_or("session")?
+            .known_bim_structures
+            .contains(&house_serial)
+    );
+
+    // 3. Step into hysteresis band (40 tiles from east edge -> <= 44): stays streamed.
+    let east = read(&shard, house_serial)?.root.footprint.max_x;
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(east + 40, AT.y, 0),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    shard.state.sync_bim_sessions().await;
+    assert!(
+        shard
+            .state
+            .sessions
+            .get(&session)
+            .ok_or("session")?
+            .known_bim_structures
+            .contains(&house_serial),
+        "hysteresis band should retain streamed structure"
+    );
+
+    // 4. Move beyond BIM_AOI_LEAVE_TILES (> 44 tiles): evicted from known set.
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(east + 55, AT.y, 0),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    shard.state.sync_bim_sessions().await;
+    assert!(
+        !shard
+            .state
+            .sessions
+            .get(&session)
+            .ok_or("session")?
+            .known_bim_structures
+            .contains(&house_serial),
+        "leaving hysteresis radius should evict structure"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn rafdonia_bim_structures_boot_hook_raises_city_idempotently() -> Result<(), String> {
+    let terrain = uo_data::rafdonia::RafdoniaTerrain::new(0, 6_144, 4_096)
+        .map_err(|e| format!("rafdonia terrain: {e}"))?;
+    let config = ShardConfig {
+        rafdonia: Some(std::sync::Arc::new(terrain)),
+        rafdonia_bim_structures: true,
+        ..ShardConfig::default()
+    };
+    let mut shard = HeadlessShard::open(config).map_err(|e| e.to_string())?;
+    shard.state.raise_configured_structures();
+    let count_first = shard.world().structures().len();
+    assert!(
+        count_first >= 50,
+        "expected Rafdonia city buildings raised at boot, got {count_first}"
+    );
+    assert!(
+        shard
+            .world()
+            .structures()
+            .iter()
+            .all(|s| s.facet == Facet::Felucca),
+        "Rafdonia buildings should be raised on Felucca (facet 0)"
+    );
+
+    // Second boot call must be completely idempotent.
+    shard.state.raise_configured_structures();
+    assert_eq!(shard.world().structures().len(), count_first);
+    Ok(())
+}

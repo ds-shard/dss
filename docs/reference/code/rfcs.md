@@ -1033,5 +1033,6 @@ No file cites it.
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
 - [`crates/uo-world/src/headless.rs`](../../../crates/uo-world/src/headless.rs)
 - [`crates/uo-world/src/rafdonia_structures.rs`](../../../crates/uo-world/src/rafdonia_structures.rs)
+- [`crates/uo-world/src/state.rs`](../../../crates/uo-world/src/state.rs)
 - [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)
 - [`xtask/src/bim.rs`](../../../xtask/src/bim.rs)

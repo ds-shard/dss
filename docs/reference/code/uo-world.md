@@ -931,6 +931,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `PORTAL_OPEN_SOUND` | `0x00EA` | Sound effects when a BIM-lite door or shutter swings open or shut. |
 | `PORTAL_CLOSE_SOUND` | `0x00F1` |  |
+| `BIM_AOI_ENTER_TILES` | `36` | AOI radius (in tiles from building footprint) at which a building enters a client's stream. |
+| `BIM_AOI_LEAVE_TILES` | `BIM_AOI_ENTER_TILES + 8` | Hysteresis radius (in tiles) beyond which a streamed building is evicted (`StructureRemoved`). |
 
 ### `taming.rs`
 
