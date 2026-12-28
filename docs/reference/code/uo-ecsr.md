@@ -106,6 +106,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `TILE_Q` | `4` | Quanta along the side of a tile. |
+| `AMBIENT_HEAT_MILLI_C` | `20_000` | Ambient indoor air temperature in millidegrees Celsius (`20.000 °C`). |
+| `IGNITION_HEAT_MILLI_C` | `250_000` | Room temperature at which flammable walls begin to char and burn (`250.000 °C`). |
 | `PASSABLE` | `(4, 1_800)` | The narrowest and the lowest way through that a person fits. |
 
 ### `snapshot.rs`
@@ -198,3 +200,6 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `BREACH_Q` | `(4, 6)` | The narrowest and the widest hole a broken wall gets, in quanta. |
 | `BREACH_HEAD_MM` | `2_000` | How high the hole reaches, in millimetres. |
 | `DRAUGHT_DM` | `5` | How far air moves through a clear hole in one step of `Structure::spread_gas`, in decimetres. |
+| `MIN_HEAT_MILLI_C` | `-50_000` | Lower bound on simulated room temperature (`-50.000 °C`). |
+| `MAX_HEAT_MILLI_C` | `1_000_000` | Upper bound on simulated room temperature (`1_000.000 °C`). |
+| `FIRE_HEAT_CAP_MILLI_C` | `600_000` | Temperature cap reached by self-sustaining wall combustion (`600.000 °C`). |
