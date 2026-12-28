@@ -7,8 +7,8 @@ use uo_types::TileRect;
 
 use super::*;
 use crate::components::{
-    AirtightDirty, BlueprintKey, BoundarySegment, BoundedBy, Connects, Enclosure, HostedIn,
-    PartOfStructure, Permeability, PlannedPortal, SpaceCell, Structure, StructureCell,
+    AirtightDirty, BlueprintKey, BoundarySegment, BoundedBy, CellAtmosphere, Connects, Enclosure,
+    HostedIn, PartOfStructure, Permeability, PlannedPortal, SpaceCell, Structure, StructureCell,
     StructurePlan, StructurePortal, StructureRoot, StructureWall, TILE_Q, WallPortal,
     WallPortalKind, WallPortalState,
 };
@@ -20,8 +20,6 @@ const REACH_Q: i32 = 1 << 16;
 const BREACH_Q: (u16, u16) = (4, 6);
 /// How high the hole reaches, in millimetres.
 const BREACH_HEAD_MM: u16 = 2_000;
-/// How far air moves through a clear hole in one step of [`Structure::spread_gas`], in decimetres.
-const DRAUGHT_DM: u64 = 5;
 
 /// Registers how the relations of a building are stored. A building's parts lie together; the
 /// graph between them splits no table.
@@ -603,13 +601,23 @@ impl EcsrWorld {
                 bounds.entry(wall).or_default().push(cell);
             }
         }
-        let cells = cells.into_iter().map(|(serial, cell)| StructureCell {
-            serial,
-            name: name(serial),
-            cell,
-            dirty: self
-                .lookup_id(serial)
-                .is_ok_and(|id| self.world.entity_from_id(id).has(AirtightDirty::id())),
+        let cells = cells.into_iter().map(|(serial, cell)| {
+            let id = self.lookup_id(serial).ok();
+            let dirty = id.is_some_and(|id| self.world.entity_from_id(id).has(AirtightDirty::id()));
+            let atmosphere = id
+                .and_then(|id| {
+                    self.world
+                        .entity_from_id(id)
+                        .try_get::<&CellAtmosphere>(|it| *it)
+                })
+                .unwrap_or_default();
+            StructureCell {
+                serial,
+                name: name(serial),
+                cell,
+                dirty,
+                atmosphere,
+            }
         });
         let cells = cells.collect();
 
@@ -666,12 +674,12 @@ impl EcsrWorld {
 }
 
 /// One way for something to go from room to room, or outside.
-struct Link {
+pub(super) struct Link {
     /// One cell or two: with one, outside is on the other side.
-    cells: [Option<Serial>; 2],
-    through: Permeability,
+    pub(super) cells: [Option<Serial>; 2],
+    pub(super) through: Permeability,
     /// In square decimetres.
-    area: u64,
+    pub(super) area: u64,
 }
 
 impl Structure {
@@ -804,7 +812,7 @@ impl Structure {
     }
 
     /// Every way through it: its portals as they stand, and its walls for what they let through.
-    fn links(&self) -> impl Iterator<Item = Link> {
+    pub(super) fn links(&self) -> impl Iterator<Item = Link> {
         let ends = |cells: &[Serial]| [cells.first().copied(), cells.get(1).copied()];
         let portals = self.portals.iter().map(move |it| {
             let height = u64::from(it.portal.head_mm.saturating_sub(it.portal.sill_mm));
@@ -856,68 +864,8 @@ impl Structure {
         u16::try_from(left).unwrap_or(1_000)
     }
 
-    /// Smoke or gas goes one step on through whatever lets it: `amount` holds how much there is in
-    /// each cell, in any unit. Between two rooms none is lost; what goes outside, or to a yard, is
-    /// gone.
-    ///
-    /// The ways are taken one after another in the order of [`Self::portals`] and then
-    /// [`Self::walls`], so the same building always gives the same numbers.
-    pub fn spread_gas(&self, amount: &mut BTreeMap<Serial, u64>) {
-        let volumes: BTreeMap<_, _> = self
-            .cells
-            .iter()
-            .filter(|it| it.cell.enclosure != Enclosure::Outdoor)
-            .map(|it| (it.serial, u64::from(it.cell.volume_dm3.max(1))))
-            .collect();
-        for link in self.links() {
-            let [a, b] = link
-                .cells
-                .map(|it| it.and_then(|it| Some((it, *volumes.get(&it)?))));
-            let air = link.area * DRAUGHT_DM * u64::from(link.through.gas) / 1_000;
-            // At most half of the smaller room: two rooms even out and never change places.
-            let smaller = [a, b].into_iter().flatten().map(|(_, volume)| volume).min();
-            let air = air.min(smaller.unwrap_or_default() / 2);
-            let mut leaves = |it: Option<(Serial, u64)>| {
-                let Some((cell, volume)) = it else { return 0 };
-                let here = amount.entry(cell).or_default();
-                let gone = u128::from(*here) * u128::from(air) / u128::from(volume);
-                // Under half of what there is.
-                let gone = u64::try_from(gone).unwrap_or(*here);
-                *here -= gone;
-                gone
-            };
-            let (from_a, from_b) = (leaves(a), leaves(b));
-            for (cell, comes) in [(a, from_b), (b, from_a)] {
-                if let Some((cell, _)) = cell {
-                    let here = amount.entry(cell).or_default();
-                    *here = here.saturating_add(comes);
-                }
-            }
-        }
-        // A SemiOpen cell (such as a porch) also vents directly to outside across any unwalled
-        // stretch of its perimeter.
-        for cell in &self.cells {
-            if cell.cell.enclosure != Enclosure::SemiOpen {
-                continue;
-            }
-            let open_q = self.unwalled_perimeter_q(cell);
-            if open_q == 0 {
-                continue;
-            }
-            let Some(&volume) = volumes.get(&cell.serial) else {
-                continue;
-            };
-            let area = area_dm2(open_q, u64::from(cell.cell.clear_height_mm));
-            let air = (area * DRAUGHT_DM).min(volume / 2);
-            let here = amount.entry(cell.serial).or_default();
-            let gone = u128::from(*here) * u128::from(air) / u128::from(volume);
-            let gone = u64::try_from(gone).unwrap_or(*here);
-            *here -= gone;
-        }
-    }
-
     /// Quanta of `cell`'s perimeter that have no wall along them.
-    fn unwalled_perimeter_q(&self, cell: &StructureCell) -> u16 {
+    pub(super) fn unwalled_perimeter_q(&self, cell: &StructureCell) -> u16 {
         let round =
             2 * (cell.cell.max_q[0] - cell.cell.min_q[0] + cell.cell.max_q[1] - cell.cell.min_q[1]);
         let walled: i32 = self
@@ -986,12 +934,12 @@ impl Structure {
     }
 }
 
-fn refused(why: String) -> EcsrError {
+pub(super) fn refused(why: String) -> EcsrError {
     EcsrError::Structure(why)
 }
 
 /// In square decimetres, as smoke needs it.
-fn area_dm2(width_q: u16, height_mm: u64) -> u64 {
+pub(super) fn area_dm2(width_q: u16, height_mm: u64) -> u64 {
     u64::from(width_q) * 250 * height_mm / 10_000
 }
 
@@ -1286,7 +1234,7 @@ fn place(origin: Point3D, rotation: u8, plan: &StructurePlan) -> Result<Placed, 
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::components::{PlannedCell, PlannedWall};
+    use crate::components::{AMBIENT_HEAT_MILLI_C, PlannedCell, PlannedWall};
 
     const LAND: Facet = Facet::Trammel;
     const LEAF: Permeability = Permeability {
@@ -1915,6 +1863,99 @@ mod tests {
         assert_eq!(
             world.structure_sound_between(LAND, in_door, in_bed),
             Some(200)
+        );
+    }
+
+    #[test]
+    fn fire_spreads_smoke_and_heat_ignites_timber_and_spares_stone() {
+        let mut plan = house();
+        // Make interior partition flammable timber (hp 600, flammability 650) and exterior walls
+        // non-flammable stone (hp 2400, flammability 0).
+        for w in &mut plan.walls {
+            if w.cells.len() == 2 {
+                w.wall.hp = 600;
+                w.wall.max_hp = 600;
+                w.wall.flammability = 650;
+                w.wall.through.heat = 200;
+            } else {
+                w.wall.hp = 2_400;
+                w.wall.max_hp = 2_400;
+                w.wall.flammability = 0;
+                w.wall.through.heat = 50;
+            }
+        }
+        let mut world = EcsrWorld::new();
+        let building = world
+            .raise_structure(Facet::Trammel, Point3D::new(100, 100, 0), 0, &plan)
+            .expect("raised");
+        assert!(!world.has_active_atmosphere());
+        assert!(world.step_structure_atmosphere().is_err());
+
+        let before = read(&world, building);
+        let hall = cell(&before, "hall");
+        let bedroom = cell(&before, "bedroom");
+        world
+            .inject_cell_atmosphere(hall, 20_000, 400_000)
+            .expect("injected fire");
+        assert!(world.has_active_atmosphere());
+
+        for _ in 0..12 {
+            if !world.has_active_atmosphere() {
+                break;
+            }
+            world.step_structure_atmosphere().expect("step");
+        }
+
+        let after = read(&world, building);
+        let partition = after
+            .walls
+            .iter()
+            .find(|w| w.cells.len() == 2)
+            .expect("partition");
+        assert_eq!(
+            partition.wall.hp, 0,
+            "flammable timber partition burns through"
+        );
+        assert!(
+            after
+                .portals
+                .iter()
+                .any(|p| p.wall == partition.serial && p.portal.kind == WallPortalKind::Breach),
+            "burned partition opens a breach"
+        );
+        for ext in after.walls.iter().filter(|w| w.cells.len() == 1) {
+            assert_eq!(ext.wall.hp, 2_400, "non-flammable stone wall is spared");
+        }
+        let bed_atmo = after
+            .cells
+            .iter()
+            .find(|c| c.serial == bedroom)
+            .expect("bedroom")
+            .atmosphere;
+        assert!(bed_atmo.smoke > 0, "smoke reached bedroom");
+        assert!(
+            bed_atmo.heat_milli_c > AMBIENT_HEAT_MILLI_C,
+            "heat reached bedroom"
+        );
+    }
+
+    #[test]
+    fn small_smoke_and_heat_settle_back_to_ambient_and_detach_component() {
+        let (mut world, building) = raised(0);
+        let hall = cell(&read(&world, building), "hall");
+        world
+            .inject_cell_atmosphere(hall, 5, 1_500)
+            .expect("small puff");
+        assert!(world.has_active_atmosphere());
+        for _ in 0..20 {
+            if !world.has_active_atmosphere() {
+                break;
+            }
+            world.step_structure_atmosphere().expect("step");
+        }
+        assert!(
+            !world.has_active_atmosphere(),
+            "quiet rooms detach CellAtmosphere so idle ticks do zero writes"
         );
     }
 }

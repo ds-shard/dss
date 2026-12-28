@@ -99,6 +99,21 @@ struct DemolishStructureJson {
     result: String,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InjectCellAtmosphereJson {
+    cell: String,
+    smoke_delta: u32,
+    heat_delta_milli_c: i32,
+    result: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StepStructureAtmosphereJson {
+    result: String,
+}
+
 pub(super) fn encode(command: &GameCommand, result: String) -> Result<Vec<u8>, serde_json::Error> {
     match command {
         GameCommand::RaiseStructure {
@@ -156,6 +171,19 @@ pub(super) fn encode(command: &GameCommand, result: String) -> Result<Vec<u8>, s
                 structure: structure.to_string(),
                 result,
             })
+        }
+        GameCommand::InjectCellAtmosphere {
+            cell,
+            smoke_delta,
+            heat_delta_milli_c,
+        } => serde_json::to_vec(&InjectCellAtmosphereJson {
+            cell: cell.to_string(),
+            smoke_delta: *smoke_delta,
+            heat_delta_milli_c: *heat_delta_milli_c,
+            result,
+        }),
+        GameCommand::StepStructureAtmosphere => {
+            serde_json::to_vec(&StepStructureAtmosphereJson { result })
         }
         _ => Err(serde::ser::Error::custom("not a command on a building")),
     }
@@ -216,6 +244,22 @@ pub(super) fn decode(
             let structure =
                 parse_serial(&json.structure, &place).map_err(|err| context.wrap(err))?;
             (GameCommand::DemolishStructure { structure }, json.result)
+        }
+        CommandKind::InjectCellAtmosphere => {
+            let json: InjectCellAtmosphereJson = parse_payload(payload, context)?;
+            let cell = parse_serial(&json.cell, &place).map_err(|err| context.wrap(err))?;
+            (
+                GameCommand::InjectCellAtmosphere {
+                    cell,
+                    smoke_delta: json.smoke_delta,
+                    heat_delta_milli_c: json.heat_delta_milli_c,
+                },
+                json.result,
+            )
+        }
+        CommandKind::StepStructureAtmosphere => {
+            let json: StepStructureAtmosphereJson = parse_payload(payload, context)?;
+            (GameCommand::StepStructureAtmosphere, json.result)
         }
         other => {
             return Err(context.error(format_args!("{other:?} is not a command on a building")));

@@ -8,7 +8,7 @@
 
 use uo_types::{Facet, Point3D};
 
-use uo_ecsr::MobileSnapshot;
+use uo_ecsr::{EcsrWorld, Enclosure, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::Serial;
@@ -82,6 +82,33 @@ pub(crate) fn at(tick: u64, facet: Facet, pos: Point3D) -> Option<Weather> {
             (sx..sx + STORM_SIZE).contains(&x) && (sy..sy + STORM_SIZE).contains(&y)
         })
         .map(|dice| dice.weather())
+}
+
+/// Effective weather felt at `pos` on `facet` at `tick`, taking BIM-lite [`Enclosure`] into
+/// account: intact `Indoor` rooms keep storms out, `SemiOpen` rooms (porches or breached rooms)
+/// let reduced rain/cold in, and `Outdoor` cells or open ground feel the full storm.
+pub(crate) fn effective_at(
+    world: &EcsrWorld,
+    tick: u64,
+    facet: Facet,
+    pos: Point3D,
+) -> Option<Weather> {
+    let raw = at(tick, facet, pos)?;
+    match world.structure_cell_at(facet, pos) {
+        Some((_, cell)) => match cell.cell.enclosure {
+            Enclosure::Indoor => None,
+            Enclosure::SemiOpen => Some(Weather {
+                density: if raw.density == 0 {
+                    0
+                } else {
+                    (raw.density / 2).max(1)
+                },
+                ..raw
+            }),
+            Enclosure::Outdoor => Some(raw),
+        },
+        None => Some(raw),
+    }
 }
 
 /// One storm's draws for the cycle that holds a step (a [`STAGE_TICKS`] count).
@@ -200,7 +227,7 @@ impl ShardState {
     /// under none and its client last got some.
     pub(crate) async fn send_weather(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
         let now = if self.config.sky.weather {
-            at(self.tick, snapshot.facet, snapshot.pos)
+            effective_at(&self.world, self.tick, snapshot.facet, snapshot.pos)
         } else {
             None
         };

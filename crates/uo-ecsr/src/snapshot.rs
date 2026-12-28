@@ -11,13 +11,13 @@ use uo_types::{Facet, Serial};
 
 use crate::components::{
     AbsorbedEssence, AirtightDirty, Amount, AuthoritySeal, Barrier, BlueprintKey, Body, BodyScale,
-    BoundarySegment, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature, Crisis,
-    CycleEntry, Dead, Door, Downed, Epitaph, EquipSlot, EssenceDrop, EssenceProps, ExecuteCooldown,
-    ExplorerProgress, Facing, FloorRule, FragmentStone, Hidden, Hue, Hunger, InnRest,
-    LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState, MiasmaProtection, Mind,
-    MirrorSpirit, Murders, Name, NarrowPassage, Opening, Permadead, PetOrder, PlayerCharacter,
-    Poisoned, PortalGate, Position, RuleKey, Skills, Space, SpaceCell, StatLocks, Stats,
-    StructureRoot, TerrainMark, Vitals, WallPortal, WarMode, Weight, WildName,
+    BoundarySegment, CellAtmosphere, ChronicleEntry, ClaimRecord, Collective, CollectiveRole,
+    Creature, Crisis, CycleEntry, Dead, Door, Downed, Epitaph, EquipSlot, EssenceDrop,
+    EssenceProps, ExecuteCooldown, ExplorerProgress, Facing, FloorRule, FragmentStone, Hidden, Hue,
+    Hunger, InnRest, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState,
+    MiasmaProtection, Mind, MirrorSpirit, Murders, Name, NarrowPassage, Opening, Permadead,
+    PetOrder, PlayerCharacter, Poisoned, PortalGate, Position, RuleKey, Skills, Space, SpaceCell,
+    StatLocks, Stats, StructureRoot, TerrainMark, Vitals, WallPortal, WarMode, Weight, WildName,
 };
 use crate::tales::{Holding, Tale};
 
@@ -151,6 +151,8 @@ pub enum SnapshotComponent {
     WallPortal(WallPortal),
     /// A room whose walls changed (RFC-0065 §4).
     AirtightDirty(AirtightDirty),
+    /// Live smoke and heat inside a room (RFC-0065 §4).
+    CellAtmosphere(CellAtmosphere),
 }
 
 impl SnapshotComponent {

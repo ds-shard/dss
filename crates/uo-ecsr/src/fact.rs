@@ -137,11 +137,13 @@ pub enum ComponentKind {
     WallPortal,
     /// A room whose walls changed (RFC-0065 §4).
     AirtightDirty,
+    /// Live smoke and heat inside a room (RFC-0065 §4).
+    CellAtmosphere,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 62] = [
+    pub const ALL: [Self; 63] = [
         Self::Name,
         Self::RuleKey,
         Self::Position,
@@ -204,6 +206,7 @@ impl ComponentKind {
         Self::BoundarySegment,
         Self::WallPortal,
         Self::AirtightDirty,
+        Self::CellAtmosphere,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -272,6 +275,7 @@ impl ComponentKind {
             Self::BoundarySegment => "BoundarySegment",
             Self::WallPortal => "WallPortal",
             Self::AirtightDirty => "AirtightDirty",
+            Self::CellAtmosphere => "CellAtmosphere",
         }
     }
 
@@ -420,6 +424,7 @@ impl SnapshotComponent {
             Self::BoundarySegment(_) => ComponentKind::BoundarySegment,
             Self::WallPortal(_) => ComponentKind::WallPortal,
             Self::AirtightDirty(_) => ComponentKind::AirtightDirty,
+            Self::CellAtmosphere(_) => ComponentKind::CellAtmosphere,
         }
     }
 }

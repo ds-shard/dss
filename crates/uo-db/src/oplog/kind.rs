@@ -140,6 +140,8 @@ pub(crate) enum CommandKind {
     SettleAir = 383,
     RepairWall = 384,
     DemolishStructure = 385,
+    InjectCellAtmosphere = 386,
+    StepStructureAtmosphere = 387,
 }
 
 impl CommandKind {
@@ -276,6 +278,8 @@ impl CommandKind {
             GameCommand::SettleAir => Self::SettleAir,
             GameCommand::RepairWall { .. } => Self::RepairWall,
             GameCommand::DemolishStructure { .. } => Self::DemolishStructure,
+            GameCommand::InjectCellAtmosphere { .. } => Self::InjectCellAtmosphere,
+            GameCommand::StepStructureAtmosphere => Self::StepStructureAtmosphere,
             GameCommand::PerformAction { .. } => Self::PerformAction,
         }
     }
@@ -416,6 +420,8 @@ impl CommandKind {
             383 => Self::SettleAir,
             384 => Self::RepairWall,
             385 => Self::DemolishStructure,
+            386 => Self::InjectCellAtmosphere,
+            387 => Self::StepStructureAtmosphere,
             _ => return None,
         })
     }

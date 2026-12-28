@@ -476,6 +476,18 @@ pub(crate) fn execute(
             .demolish_structure(*structure)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::InjectCellAtmosphere {
+            cell,
+            smoke_delta,
+            heat_delta_milli_c,
+        } => world
+            .inject_cell_atmosphere(*cell, *smoke_delta, *heat_delta_milli_c)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::StepStructureAtmosphere => world
+            .step_structure_atmosphere()
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::Tell {
             teller,
             hearers,

@@ -11,6 +11,10 @@ use uo_types::{Facet, Point3D, Serial, TileRect};
 
 /// Quanta along the side of a tile.
 pub const TILE_Q: i32 = 4;
+/// Ambient indoor air temperature in millidegrees Celsius (`20.000 °C`).
+pub const AMBIENT_HEAT_MILLI_C: i32 = 20_000;
+/// Room temperature at which flammable walls begin to char and burn (`250.000 °C`).
+pub const IGNITION_HEAT_MILLI_C: i32 = 250_000;
 /// The narrowest and the lowest way through that a person fits.
 const PASSABLE: (u16, u16) = (4, 1_800);
 
@@ -283,6 +287,33 @@ impl WallPortal {
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct AirtightDirty;
 
+/// Live smoke and heat inside a [`SpaceCell`] (RFC-0065 §4). Absent on quiet rooms at ambient
+/// temperature with no smoke so idle buildings take zero tick writes.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellAtmosphere {
+    /// Smoke concentration in whole-number units (`0` = clear air).
+    pub smoke: u32,
+    /// Air temperature in millidegrees Celsius (`20_000` = `20.000 °C`).
+    pub heat_milli_c: i32,
+}
+
+impl Default for CellAtmosphere {
+    fn default() -> Self {
+        Self {
+            smoke: 0,
+            heat_milli_c: AMBIENT_HEAT_MILLI_C,
+        }
+    }
+}
+
+impl CellAtmosphere {
+    /// Whether the room is back at clear ambient air (`smoke == 0` and `20.000 °C`).
+    #[must_use]
+    pub const fn is_ambient(self) -> bool {
+        self.smoke == 0 && self.heat_milli_c == AMBIENT_HEAT_MILLI_C
+    }
+}
+
 /// `(cell | wall | portal, PartOfStructure, building)`.
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct PartOfStructure;
@@ -360,6 +391,8 @@ pub struct StructureCell {
     pub cell: SpaceCell,
     /// Whether [`AirtightDirty`] is on it.
     pub dirty: bool,
+    /// Live smoke and heat in the cell (defaults to clear ambient air when absent).
+    pub atmosphere: CellAtmosphere,
 }
 
 /// A wall of a [`Structure`].
