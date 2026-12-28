@@ -11,7 +11,7 @@ use super::{DISTRICT_COUNT, Zone};
 use crate::error::DataError;
 
 /// A tile of the walled core, from its north-west corner.
-pub(super) type Tile = (i32, i32);
+pub(crate) type Tile = (i32, i32);
 
 /// What a tile of a district is set aside for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,11 +46,11 @@ struct DistrictOutline {
 }
 
 /// A canal or a street: a line some tiles wide.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Course {
-    pub(super) width: i32,
-    pub(super) line: Vec<Tile>,
+pub(crate) struct Course {
+    pub(crate) width: i32,
+    pub(crate) line: Vec<Tile>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -300,7 +300,7 @@ impl Grid {
 }
 
 /// Every tile whose middle lies in the outline.
-pub(super) fn fill(outline: &[Tile], mut set: impl FnMut(Tile)) {
+pub(crate) fn fill(outline: &[Tile], mut set: impl FnMut(Tile)) {
     let rows = outline.iter().map(|&(_, y)| y);
     let (Some(first), Some(last)) = (rows.clone().min(), rows.max()) else {
         return;
@@ -325,7 +325,7 @@ pub(super) fn fill(outline: &[Tile], mut set: impl FnMut(Tile)) {
 }
 
 /// Every tile within half the width of the line.
-pub(super) fn stroke(course: &Course, mut set: impl FnMut(Tile)) {
+pub(crate) fn stroke(course: &Course, mut set: impl FnMut(Tile)) {
     let width = i64::from(course.width);
     for leg in course.line.windows(2) {
         let ((ax, ay), (bx, by)) = (leg[0], leg[1]);

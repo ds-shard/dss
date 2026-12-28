@@ -1040,3 +1040,14 @@ No file cites it.
 - [`crates/uo-world/src/state.rs`](../../../crates/uo-world/src/state.rs)
 - [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)
 - [`xtask/src/bim.rs`](../../../xtask/src/bim.rs)
+
+## RFC-0067
+
+[Uma Linguagem para Prédios, Andares e Paisagem (pt-BR)](../../rfcs/0067-one-language-for-places.md)
+
+- [`crates/uo-data/src/places/building.rs`](../../../crates/uo-data/src/places/building.rs)
+- [`crates/uo-data/src/places/floor.rs`](../../../crates/uo-data/src/places/floor.rs)
+- [`crates/uo-data/src/places/landscape.rs`](../../../crates/uo-data/src/places/landscape.rs)
+- [`crates/uo-data/src/places/meaning.rs`](../../../crates/uo-data/src/places/meaning.rs)
+- [`crates/uo-data/src/places/mod.rs`](../../../crates/uo-data/src/places/mod.rs)
+- [`crates/uo-data/src/rafdonia/city/drawn.rs`](../../../crates/uo-data/src/rafdonia/city/drawn.rs)

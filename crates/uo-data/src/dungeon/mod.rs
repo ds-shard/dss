@@ -31,3 +31,8 @@ pub use synth::{
     Corridor, CycleEchoSummary, Fall, ResolvedOpening, SYNTH_SCHEMA_VERSION, SynthError,
     SynthesizedDungeon, synthesize,
 };
+
+/// Whether one steps from one space right into the other. Neither is of no size.
+pub(crate) fn touch(a: &SpaceSpec, b: &SpaceSpec) -> bool {
+    heights::steps_apart(a, b) == 1
+}

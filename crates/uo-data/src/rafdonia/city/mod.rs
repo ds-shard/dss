@@ -29,6 +29,7 @@ use crate::statics::StaticTile;
 pub(crate) use self::art::{is_set_down, is_underfoot, piece as city_piece, stair_of, wall_of};
 pub use self::building::{BuildingKind, Fixture};
 use self::canvas::{Area, Canvas, Ground, Piece, Tile};
+pub(crate) use self::drawn::check_drawing;
 use self::layout::{Plan, Site};
 use self::manifest::{CityManifest, Program};
 pub use self::people::Person;

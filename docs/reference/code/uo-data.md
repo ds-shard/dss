@@ -35,6 +35,11 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 | [`overlay.rs`](../../../crates/uo-data/src/overlay.rs) | Copy-on-write terrain edits that shadow a base `TerrainSource` without mutating it. |
 | [`path.rs`](../../../crates/uo-data/src/path.rs) | Path finding: the walk a mobile can take from one tile to another, by the same rules as a single step (`ClientData::resolve_step`). |
 | [`physics.rs`](../../../crates/uo-data/src/physics.rs) | Movement physics: the Z a mobile lands on when it steps, and whether it fits there. |
+| [`places/building.rs`](../../../crates/uo-data/src/places/building.rs) | Building documents ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §3): a drawing a storey, a letter a tile. |
+| [`places/floor.rs`](../../../crates/uo-data/src/places/floor.rs) | Floor documents ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §5): the spaces of a floor of the labyrinth that stay where they are, and the ways between them. |
+| [`places/landscape.rs`](../../../crates/uo-data/src/places/landscape.rs) | Landscape documents ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §6): hills, waters, grounds, ways, regions and the buildings put there, each a line some tiles wide or an outline. The coast, the woods and the rocks are the seed's. |
+| [`places/meaning.rs`](../../../crates/uo-data/src/places/meaning.rs) | The hash of what a document says, whatever way it is written ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §8). |
+| [`places/mod.rs`](../../../crates/uo-data/src/places/mod.rs) | One language for buildings, dungeon floors and landscape, and the one reader of it ([RFC-0067](../../rfcs/0067-one-language-for-places.md)). |
 | [`procgen.rs`](../../../crates/uo-data/src/procgen.rs) | Reference procedural generator: seeded fractal value noise turned into UO land and statics. |
 | [`rafdonia/bridges.rs`](../../../crates/uo-data/src/rafdonia/bridges.rs) | Bridge planning: where each deck crosses the water, decided once when the generator is built. |
 | [`rafdonia/chart.rs`](../../../crates/uo-data/src/rafdonia/chart.rs) | `data/rafdonia/chart.toml`: the ground plan of the city, traced over the plan of Recife of 1906 ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4), and the grid it is worked out into. |
@@ -220,6 +225,19 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `WALK_BLOCK` | `1` | The object occupies space a mobile cannot share. |
 | `WALK_SURFACE` | `2` | The object can be stood on at full height. |
 | `WALK_BRIDGE` | `4` | The object can be stood on at half its height (stairs, raised floors). |
+
+### `places/landscape.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `WIDEST` | `80` | The widest a line may be. |
+| `HIGHEST` | `60` | The highest a hill may be. |
+
+### `places/mod.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `FORMAT` | `1` | The format of the documents this reader knows. |
 
 ### `procgen.rs`
 

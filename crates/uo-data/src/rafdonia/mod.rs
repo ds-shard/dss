@@ -38,12 +38,13 @@ use crate::procgen::{FractalConfig, FractalTerrain, WATER_Z, hash};
 use crate::statics::StaticTile;
 use crate::terrain::{BlockPos, TerrainSource, block_out_of_range, validate_dimensions};
 
-pub(crate) use self::city::city_piece;
+pub(crate) use self::chart::{Course, fill, stroke};
 pub use self::city::{
     Beyond, Building, BuildingKind, BuildingPlan, Filling, Fixture, Leaf, Person, Place, PlaceKind,
     Room, RoomUse, STOREY, Stairs, Wall, WallOpening, WallSide,
 };
 use self::city::{City, Land};
+pub(crate) use self::city::{check_drawing, city_piece};
 use self::city::{is_set_down, is_underfoot, stair_of, wall_of};
 use self::core::Core;
 use self::wilds::{FREE, Lie, Wilds};

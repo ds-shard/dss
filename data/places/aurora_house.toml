@@ -1,0 +1,53 @@
+# A building (RFC-0067 §3). Until cycle 18 the city still puts up the one of the same name in
+# `data/rafdonia/city.toml`, and a test holds the two to the same rooms and furniture. The
+# district it stands in is not here: a landscape puts a building in its place.
+
+[document]
+format = 1
+kind = "building"
+id = "aurora_house"
+name = "Sobrado da Aurora"
+
+[building]
+use = "house"
+walls = "plaster"
+roof = "tile"
+
+# From the ground up, a letter a tile, with the door to the street at the bottom. `#` is a wall,
+# `+` a door, `>` stairs up to the right, `:` no floor, over the stairs; the furniture is that of
+# `city.toml`. A plan may also have `=`, a window, and `/`, an arch.
+[[storeys]]
+spaces = { 1 = "hall", 2 = "study", 3 = "kitchen" }
+plan = """
+###############
+#k.k.k#o..s.gx#
+#.....#.......#
+#..2..#...3...#
+#w....#....t..#
+#c....#....q..#
+###+######+####
+#f...........n#
+#......q......#
+#..1...t......#
+#......q.....p#
+#n...>>>>....u#
+##+############
+"""
+
+[[storeys]]
+spaces = { 1 = "hall", 2 = "bedroom", 3 = "bedroom" }
+plan = """
+###############
+#B...a#b..b..d#
+#.....#.......#
+#..2..#...3...#
+#d....#......c#
+#u....#......a#
+###+######+####
+#k...........y#
+#.............#
+#..1.......t.l#
+#.........q...#
+#n....:::.....#
+###############
+"""

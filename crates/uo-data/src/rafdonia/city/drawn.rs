@@ -14,6 +14,7 @@ use super::building::{BuildingKind, HALL, WING};
 use super::canvas::{Side, Tile, moved};
 use super::plan::RoomUse;
 use super::upstairs::Flight;
+use crate::places::{self, Building};
 
 /// A building as `city.toml` has it.
 #[derive(Debug, Clone, Deserialize)]
@@ -42,7 +43,7 @@ struct Sheet {
 
 /// A storey read: every tile is counted from the north-west corner of the drawing, whose first
 /// column and first row are the walls outside the rooms.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Storey {
     /// The room of every tile of the building, walls of the south and east sides included.
     pub(super) rooms: Vec<(Tile, u32)>,
@@ -56,7 +57,7 @@ pub(super) struct Storey {
 }
 
 /// A drawing turned to look at one side.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Turned {
     pub(super) name: String,
     pub(super) storeys: Vec<Storey>,
@@ -184,6 +185,22 @@ impl Grid {
 }
 
 impl Drawing {
+    /// What the document of a building draws (RFC-0067), for a district to put up.
+    pub(super) fn of(name: &str, building: &Building, district: u8) -> Self {
+        let sheet = |storey: &places::Storey| Sheet {
+            rooms: storey.spaces.clone(),
+            plan: storey.plain(),
+        };
+        Self {
+            name: name.to_string(),
+            kind: building.usage,
+            district,
+            walls: Some(building.walls.clone()),
+            roof: Some(building.roof.clone()),
+            storeys: building.storeys.iter().map(sheet).collect(),
+        }
+    }
+
     /// The walls it asks for.
     pub(super) fn wall(&self) -> Option<&'static WallSet> {
         let name = self.walls.as_ref()?;
@@ -266,6 +283,26 @@ impl Drawing {
         }
         Ok(read)
     }
+}
+
+/// Checks the document of a building by the rules of a drawing, whichever way it looks.
+///
+/// # Errors
+/// What makes no sense in it, and where.
+pub(crate) fn check_drawing(building: &Building) -> Result<(), String> {
+    if let Some(name) = &building.inner_walls
+        && !art::WALLS.iter().any(|set| set.name == name)
+    {
+        return Err(format!("nothing is built of {name}"));
+    }
+    let drawing = Drawing::of("", building, 1);
+    // As it was drawn first, so that what is wrong is told of the drawing as it is read.
+    drawing.turned(Side::South)?;
+    for side in [Side::West, Side::North, Side::East] {
+        let read = drawing.turned(side);
+        read.map_err(|why| format!("turned to the {side:?}: {why}"))?;
+    }
+    Ok(())
 }
 
 /// A storey being read.

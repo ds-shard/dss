@@ -58,7 +58,7 @@ pub(super) struct Lie {
     pub(super) ease: i32,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Hill {
     height: i32,
@@ -66,14 +66,14 @@ struct Hill {
     line: Vec<Tile>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Patch {
     outline: Vec<Tile>,
 }
 
 /// The whole file.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WildsMap {
     hills: Vec<Hill>,
@@ -284,6 +284,7 @@ fn distance_to(line: &[Tile], (x, y): Tile) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::places::{self, Body, GroundKind, Place, Places, Shape, WaterKind, WayKind};
 
     #[test]
     fn the_hills_close_the_plain_and_the_rivers_cut_them() -> Result<(), DataError> {
@@ -298,6 +299,55 @@ mod tests {
         let ford =
             (1200..1260).any(|x| wilds.land(x, 390) == Land::Road && wilds.lie(x, 390).ease == 0);
         assert!(ford);
+        Ok(())
+    }
+
+    /// `data/places/rafdonia_island.toml` (RFC-0067) is the same land, line by line. When the
+    /// island is grown from it, this file and this test go.
+    #[test]
+    fn the_document_of_the_island_is_the_same_land() -> Result<(), Box<dyn std::error::Error>> {
+        let places = Places::embedded()?;
+        let island = places.get("rafdonia_island").map(Place::body);
+        let Some(Body::Landscape(island)) = island else {
+            return Err("no landscape is the island".into());
+        };
+        assert_eq!(island.size, [SIDE; 2]);
+        let band = |shape: &Shape| match shape {
+            Shape::Band(it) => Some(it.course()),
+            Shape::Patch(_) => None,
+        };
+        let patch = |shape: &Shape| match shape {
+            Shape::Patch(it) => Some(Patch {
+                outline: it.clone(),
+            }),
+            Shape::Band(_) => None,
+        };
+        let waters = |kind| island.waters.iter().filter(move |it| it.kind == kind);
+        let grounds = |kind| island.grounds.iter().filter(move |it| it.kind == kind);
+        let hill = |it: &places::Hill| Hill {
+            height: it.height,
+            width: it.width,
+            line: it.line.clone(),
+        };
+        let mut roads = island.ways.iter().filter(|it| it.kind == WayKind::Road);
+        let courses = |all: &mut dyn Iterator<Item = &Shape>| all.filter_map(band).collect();
+        let patches = |all: &mut dyn Iterator<Item = &Shape>| all.filter_map(patch).collect();
+        let same = WildsMap {
+            hills: island.hills.iter().map(hill).collect(),
+            rivers: courses(&mut waters(WaterKind::River).map(|it| &it.shape)),
+            basins: patches(&mut waters(WaterKind::Basin).map(|it| &it.shape)),
+            mangroves: patches(&mut grounds(GroundKind::Mangrove).map(|it| &it.shape)),
+            sands: patches(&mut grounds(GroundKind::Sand).map(|it| &it.shape)),
+            reefs: courses(&mut grounds(GroundKind::Reef).map(|it| &it.shape)),
+            roads: courses(&mut roads.by_ref().map(|it| &it.shape)),
+        };
+        assert_eq!(same, toml::from_str(WILDS)?);
+        // And nothing in the document was left out of the comparison.
+        assert_eq!(island.waters.len(), same.rivers.len() + same.basins.len());
+        let grounds = same.mangroves.len() + same.sands.len() + same.reefs.len();
+        assert_eq!(island.grounds.len(), grounds);
+        assert_eq!(island.ways.len(), same.roads.len());
+        assert!(island.regions.is_empty() && island.buildings.is_empty());
         Ok(())
     }
 

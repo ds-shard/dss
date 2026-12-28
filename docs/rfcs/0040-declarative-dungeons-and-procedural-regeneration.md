@@ -4,7 +4,7 @@
 
 * **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente; os distritos da cidade também saem de um manifesto), [RFC-0027](0027-notoriety-and-guards.md) §3 (quebrar a parede de um prédio é crime)
 
-* **Amended by:** [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §1 (a Caverna de Cristal tem 2048×2048 tiles, não 512×512)
+* **Amended by:** [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §1 (a Caverna de Cristal tem 2048×2048 tiles, não 512×512), [RFC-0067](0067-one-language-for-places.md) §1 e §4 (a forma dos arquivos de andar, de cidade e de paisagem)
 
 * **Owner:** `uo-data` (manifesto TOML, síntese determinística, validação BFS/walk-Z/LOS, cidade e atlas), `uo-ecsr` e `uo-world` (resumo de ciclo do op-log, regeneração cíclica e orgânica)
 
@@ -23,6 +23,8 @@ A solução adotada é deslocar a ênfase de **geração procedural pura** para 
 O pipeline de mapas e andares segue **3 estágios distintos**:
 
 ### 1. Manifesto Declarativo BIM-lite (TOML em `data/floors/`)
+
+> Emendada por [RFC-0067](0067-one-language-for-places.md) §5: o arquivo de andar passa à linguagem comum, e a `Opening` daqui se chama passagem (`passages`).
 
 Em vez de pintar "tiles burros" por ID gráfico, o manifesto segue uma filosofia **BIM-lite** semântica (sem o peso de IFC/Revit): o designer (humano ou agente `role:design`) declara espaços, fronteiras e aberturas com propriedades materiais e relações, editável e revisável em PR:
 
@@ -116,6 +118,8 @@ A linguagem declarativa de dungeons e sua síntese comportam-se como uma **funç
 * **Regeneração orgânica contínua (Ilha de Rafdonia e Andares 6+):** a malha de terreno base é fixa após o boot inicial. A regeneração roda continuamente via `Cell`/`Biome`/`TerrainMark` (RFC-0009) e `chemistry.rs`: clareiras queimadas voltam a virar mata, o perímetro cinza de `WitchMiasma` avança se o círculo da cidade enfraquecer e recua quando alimentado por Pedras Mágicas, e jazidas/fauna se recompõem ecologicamente (ou colapsam sob caça predatória).
 
 ### 4. A cidade de Rafdonia (2026-12-26)
+
+> Emendada por [RFC-0067](0067-one-language-for-places.md) §3 e §6: os prédios desenhados, o traçado e a ilha passam à linguagem comum. O que sai deles não muda.
 
 Pedido da dona do shard: lojas, casas, prédios públicos, praças, jardins e detalhes, "não apenas grandes caixas e corredores ligando". Os distritos eram só calçamento; agora saem do mesmo processo dos andares: arquivos que gente edita e uma síntese pura da semente.
 

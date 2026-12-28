@@ -1,6 +1,7 @@
 # RFC-0065: Edificações Paramétricas BIM-Lite (`dss-bim`) (pt-BR)
 
 - **Status:** Proposed (2026-12-27)
+- **Amended by:** [RFC-0067](0067-one-language-for-places.md) §1, §2, §3, §8, "A decisão que fica para o dono" e a Emenda 1 (o prédio intacto é mapa; o vivo só sobe quando algo acontece; o blueprint paramétrico sai)
 - **Owner:** `dss-bim-compiler` (blueprint, `.dssbim`, planta em SVG, os oito guards), `uo-ecsr` (componentes, relações, propagação), `uo-db` (comandos 380–389), `uo-world` (carregador e tick), `blueprints/` (os dados)
 - **Depends on:** [RFC-0001](0001-ecsr-not-a-tree-architecture.md) (relações, não árvore), [RFC-0008](0008-op-log-ledger.md) (comandos, fatos, replay), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) (planta dos andares e dos prédios da cidade), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) (som por mil, verbos físicos)
 
@@ -20,9 +21,13 @@ Falta uma fonte única da verdade para um prédio que:
 
 ### 1. Dois passos: compilar fora, hidratar dentro
 
+> Emendada por [RFC-0067](0067-one-language-for-places.md) §7: a planta vira mapa ao erguer o prédio. As entidades do §4 só sobem enquanto há fogo ou fumaça nele.
+
 `dss-bim-compile` lê um blueprint em TOML e produz um `.dssbim`: células, paredes e portais já resolvidos, em bytes que terminam no BLAKE3 de tudo o que veio antes. O servidor nunca lê o TOML. `uo_world::raise_building` transforma os bytes no comando `RaiseStructure`, que leva a planta inteira. O replay não precisa do blueprint nem do `.dssbim`.
 
 ### 2. A grade
+
+> Emendada por [RFC-0067](0067-one-language-for-places.md) §2 e §3: a planta passa a tile inteiro, e todo pavimento tem 20 de Z.
 
 - **Planta:** `Q` = 250 mm, um quarto de tile, em `i32`.
 - **Pisos e pés-direitos:** passos de 500 mm.
@@ -30,6 +35,8 @@ Falta uma fonte única da verdade para um prédio que:
 - **Só inteiros.** O que passa por uma parede ou folha é **por mil**, como o som da RFC-0041 §2, e não `f32`: o replay da RFC-0008 compara o mundo bit a bit. Os decimais do TOML são lidos do texto para milésimos, sem passar por ponto flutuante. Decibéis viram fator de alcance por uma tabela.
 
 ### 3. O blueprint
+
+> Emendada por [RFC-0067](0067-one-language-for-places.md) §3: um prédio é um desenho de uma letra por tile, sem fórmulas.
 
 `blueprints/buildings/<id>.toml` tem parâmetros com faixa, valores derivados deles, eixos, camadas construtivas, um pavimento, células e portais. Um portal diz **que duas células ele liga e em que eixo**, nunca uma coordenada solta. `blueprints/profiles/` tem as folhas de cada perfil de material, e `blueprints/projection.toml` diz o que o cliente sabe desenhar. O SVG ao lado de cada blueprint é gerado e vai no repositório, para a revisão ver a planta.
 
@@ -101,6 +108,8 @@ Depois ele abre a parede de fora, vê os dois cômodos virarem `SemiOpen` no tic
 
 ### 8. O que a v1 ainda não faz
 
+> Corrigida em 2026-12-28 pela [RFC-0067](0067-one-language-for-places.md): esta lista é de antes dos Ciclos 1 a 13. Desde então as paredes barram passo e vista, o cliente recebe o prédio, há segundo pavimento e incêndio, e o `uo-world` ergue prédios ao ligar. O `uo-server` ainda não passa essa configuração, então nenhum servidor de verdade tem um prédio destes. A ação de conserto ainda não chega ao jogador.
+
 - **Nenhum shard ergue um prédio sozinho.** Só o comando 380 o faz, e hoje só os testes o mandam.
 - **As paredes ainda não barram passo nem vista**, e nada vai ao cliente: faltam tiles, arte e pacotes. O jogador ainda não vê estes prédios.
 - **Um pavimento.** `VerticalLink`, `Supports`, `StairLink` e lajes que se apoiam em paredes vêm com o segundo.
@@ -108,6 +117,8 @@ Depois ele abre a parede de fora, vê os dois cômodos virarem `SemiOpen` no tic
 - **Conserto e demolição (Ciclo 1):** `RepairWall` (384) e `DemolishStructure` (385) já existem no ECSR e no op-log; falta expor a ação de reparo/demolição ao jogador e aos NPCs pedreiros.
 
 ## A decisão que fica para o dono: dois modelos de prédio
+
+> Decidido em 2026-12-28: [RFC-0067](0067-one-language-for-places.md). Uma linguagem só para tudo, com o prédio intacto como mapa e o vivo só quando algo acontece.
 
 A RFC-0040 §4 já dá planta e porta aos prédios da cidade, e esta RFC dá outras às edificações de blueprint. Os dois modelos dizem coisas parecidas:
 
@@ -131,6 +142,8 @@ Na v1 eles **não se encontram**: nenhum prédio da cidade é uma `Structure`, e
 A proposta é a 1 enquanto nenhum prédio de blueprint vai para o mapa, e escolher entre a 2 e a 3 antes que o primeiro vá. O modelo da cidade já traz as escadas, os moradores e as paredes que quebram, que entraram juntos no PR #500. Nada na v1 impede nenhuma das três.
 
 ### Emenda 1 (Ciclo 7) — Decisão Formal para Rafdonia e Critérios de Escala
+
+> Substituída pela [RFC-0067](0067-one-language-for-places.md). A medida, feita fora da `metis`, reprova a Opção 2 em memória e no tick com incêndio. A "paridade funcional superior" do item 1 não se confirmou: faltam a parede que quebra tile a tile, os pedreiros, a porta que fecha sozinha e a escada que se sobe andando.
 
 Com a conclusão dos Ciclos 1–6 (ciclo de vida completo `380..=387`, colisão, LOS, som vivo, boot declarativo, protocolo `0xBF 0x4E5B` + projeção no `dss-client`, atmosfera/incêndio/clima e multi-pavimento v2 com `VerticalLink` e guarda vertical `Supports`), a decisão fica formalizada da seguinte forma:
 
