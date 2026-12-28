@@ -4,12 +4,13 @@
 //! assistants frame them like any other `0xBF` and skip unknown subcommands.
 
 use uo_types::packet_table::{
-    BODY_SCALE_PAYLOAD_LENGTH, BODY_SCALE_SUBCOMMAND, CAPABILITIES_PAYLOAD_LENGTH,
-    CAPABILITIES_SUBCOMMAND, MIASMA_GREY_PAYLOAD_LENGTH, MIASMA_GREY_SUBCOMMAND,
-    SKILLS_EXT_SUBCOMMAND,
+    BIM_STRUCTURES_SUBCOMMAND, BODY_SCALE_PAYLOAD_LENGTH, BODY_SCALE_SUBCOMMAND,
+    CAPABILITIES_PAYLOAD_LENGTH, CAPABILITIES_SUBCOMMAND, MIASMA_GREY_PAYLOAD_LENGTH,
+    MIASMA_GREY_SUBCOMMAND, SKILLS_EXT_SUBCOMMAND,
 };
 use uo_types::{BODY_SCALE_MAX, BODY_SCALE_MIN, Capabilities, Serial};
 
+use crate::bim_structures::read_bim_structures;
 use crate::codec::{PacketReader, PacketWriter, ProtocolError};
 use crate::skills_ext::{read_skills_ext_client, read_skills_ext_server};
 use crate::{ClientPacket, ServerPacket};
@@ -49,6 +50,9 @@ pub(crate) fn decode_server_0xbf(
             grey: read_miasma_grey(len, r)?,
         })),
         SKILLS_EXT_SUBCOMMAND => Ok(Some(ServerPacket::SkillsExt(read_skills_ext_server(
+            len, r,
+        )?))),
+        BIM_STRUCTURES_SUBCOMMAND => Ok(Some(ServerPacket::BimStructures(read_bim_structures(
             len, r,
         )?))),
         _ => Ok(None),

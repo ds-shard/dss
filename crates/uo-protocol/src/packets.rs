@@ -19,6 +19,7 @@ use uo_types::{
     Stat,
 };
 
+use crate::bim_structures::{BimStructureMessage, encode_bim_structures};
 use crate::context_menu::{self, ClassicMenu, TextMenu};
 use crate::effects::{
     VisualEffect, decode_graphical_effect, decode_hued_effect, encode_graphical_effect,
@@ -974,6 +975,8 @@ pub enum ServerPacket {
         /// `1` on the wire in the grey, `0` out of it.
         grey: bool,
     },
+    /// `0xBF` sub `0x4E5B` (dynamic): BIM-lite structure snapshot or live delta (RFC-0065 §5).
+    BimStructures(BimStructureMessage),
     /// `0xBF` sub [`UI_UPDATE_SUBCOMMAND`] (dynamic): a window opens, changes or closes. Sent only
     /// to sessions that negotiated [`Capabilities::UI_TREE`].
     Ui(UiUpdate),
@@ -2268,6 +2271,7 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
         ServerPacket::CapabilitiesAccepted { accepted } => encode_capabilities(*accepted),
         ServerPacket::BodyScale { serial, scale_pct } => encode_body_scale(*serial, *scale_pct),
         ServerPacket::MiasmaGrey { grey } => encode_miasma_grey(*grey),
+        ServerPacket::BimStructures(msg) => encode_bim_structures(msg),
         ServerPacket::Ui(update) => ui_tree::encode_update(update),
         ServerPacket::Menu(menu) => context_menu::encode_classic(menu),
         ServerPacket::TextMenu(menu) => context_menu::encode_text(menu),

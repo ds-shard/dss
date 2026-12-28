@@ -74,6 +74,11 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `UI_UPDATE_SUBCOMMAND` | `0x4E58` | `0xBF` General Information subcommand by which the shard opens, changes and closes windows on a client (`0x4E58`, "NX"; [RFC-0010](../../rfcs/0010-server-driven-ui-and-client-fork.md) §2). Its length varies. |
 | `UI_EVENT_SUBCOMMAND` | `0x4E59` | `0xBF` General Information subcommand by which a client tells what its player did with such a window (`0x4E59`, "NY"; [RFC-0010](../../rfcs/0010-server-driven-ui-and-client-fork.md) §2). Its length varies. |
 | `TEXT_MENU_SUBCOMMAND` | `0x4E5A` | `0xBF` General Information subcommand that lists what may be done with something in the shard's own words, server to client (`0x4E5A`, "NZ"; [RFC-0010](../../rfcs/0010-server-driven-ui-and-client-fork.md) §3, gated behind `crate::Capabilities::MENU_TEXT`). Its length varies. |
+| `BIM_STRUCTURES_SUBCOMMAND` | `0x4E5B` | `0xBF` General Information subcommand carrying parametric BIM-lite structure snapshots and live deltas, server to client (`0x4E5B`; [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §5, gated behind `crate::Capabilities::BIM_STRUCTURES`). Its length varies. |
+| `BIM_MAX_CELLS` | `256` | Maximum cells allowed in one `0xBF 0x4E5B` structure snapshot. |
+| `BIM_MAX_WALLS` | `512` | Maximum walls allowed in one `0xBF 0x4E5B` structure snapshot. |
+| `BIM_MAX_PORTALS` | `512` | Maximum portals allowed in one `0xBF 0x4E5B` structure snapshot. |
+| `BIM_MAX_REMOVED_BREACHES` | `64` | Maximum removed breach serials allowed in one `0xBF 0x4E5B` wall-repaired delta. |
 
 ### `skill_ids.rs`
 
