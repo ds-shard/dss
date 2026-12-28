@@ -1286,10 +1286,12 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 name = "uo-bench"
 version = "0.1.0"
 dependencies = [
+ "dss-bim-compiler",
  "serde",
  "serde_json",
  "tokio",
  "toml",
+ "uo-ecsr",
  "uo-protocol",
  "uo-smoke",
  "uo-types",
