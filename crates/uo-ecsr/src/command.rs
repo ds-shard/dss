@@ -1379,6 +1379,18 @@ pub enum GameCommand {
         /// Which building.
         structure: Serial,
     },
+    /// Adds smoke and/or heat to a building's [`SpaceCell`] (`CommandKind = 386`, RFC-0065 §4).
+    InjectCellAtmosphere {
+        /// Which room.
+        cell: Serial,
+        /// Smoke units to add.
+        smoke_delta: u32,
+        /// Temperature change in millidegrees Celsius (positive heats, negative cools).
+        heat_delta_milli_c: i32,
+    },
+    /// Advances smoke diffusion, thermal conduction, cooling and flammable wall ignition across
+    /// every building with an active [`CellAtmosphere`] (`CommandKind = 387`, RFC-0065 §4).
+    StepStructureAtmosphere,
     /// `teller` says something of somebody to `hearers`, and stands by it as `stance`
     /// (`CommandKind = 360`, RFC-0038 §7). With no hearers it gives its word and has told nobody
     /// yet, as a witness does. Yields the tale.
@@ -1669,6 +1681,8 @@ impl GameCommand {
             | Self::SettleAir
             | Self::RepairWall { .. }
             | Self::DemolishStructure { .. }
+            | Self::InjectCellAtmosphere { .. }
+            | Self::StepStructureAtmosphere
             | Self::SetRuleKey { .. }
             | Self::DefineEssence { .. }
             | Self::DefineMagicStone { .. }

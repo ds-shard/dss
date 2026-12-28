@@ -3,8 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 use uo_ecsr::{
-    AirtightDirty, BlueprintKey, BoundarySegment, Enclosure, Permeability, SpaceCell,
-    StructureRoot, WallPortal, WallPortalKind, WallPortalState,
+    AirtightDirty, BlueprintKey, BoundarySegment, CellAtmosphere, Enclosure, Permeability,
+    SpaceCell, StructureRoot, WallPortal, WallPortalKind, WallPortalState,
 };
 use uo_types::{Point3D, TileRect};
 
@@ -83,6 +83,14 @@ pub(crate) struct WallPortalJson {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AirtightDirtyJson {}
+
+/// `{"smoke": 1200, "heat_milli_c": 85000}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CellAtmosphereJson {
+    smoke: u32,
+    heat_milli_c: i32,
+}
 
 /// A blueprint's hash as 64 hexadecimal digits.
 pub(crate) fn hash_text(hash: &[u8; 32]) -> String {
@@ -294,6 +302,24 @@ impl ComponentJson for AirtightDirtyJson {
     }
 }
 
+impl ComponentJson for CellAtmosphereJson {
+    type Domain = CellAtmosphere;
+
+    fn from_domain(value: &CellAtmosphere) -> Self {
+        Self {
+            smoke: value.smoke,
+            heat_milli_c: value.heat_milli_c,
+        }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<CellAtmosphere, DbError> {
+        Ok(CellAtmosphere {
+            smoke: self.smoke,
+            heat_milli_c: self.heat_milli_c,
+        })
+    }
+}
+
 #[cfg(test)]
 pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
     use uo_ecsr::SnapshotComponent as Stored;
@@ -353,6 +379,13 @@ pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
             r#"{"offset_q":4,"width_q":4,"sill_mm":0,"head_mm":2100,"kind":"breach","state":"open","leaf":[1000,1000,1000,1000]}"#,
         ),
         (Stored::AirtightDirty(AirtightDirty), "{}"),
+        (
+            Stored::CellAtmosphere(CellAtmosphere {
+                smoke: 1_200,
+                heat_milli_c: 85_000,
+            }),
+            r#"{"smoke":1200,"heat_milli_c":85000}"#,
+        ),
     ];
     let cell = |enclosure| {
         Stored::SpaceCell(SpaceCell {

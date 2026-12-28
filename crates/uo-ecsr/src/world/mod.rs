@@ -710,7 +710,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 42] = [
+const INSTANCE_ONLY: [ComponentKind; 43] = [
     ComponentKind::RuleKey,
     ComponentKind::Position,
     ComponentKind::EquipSlot,
@@ -753,6 +753,7 @@ const INSTANCE_ONLY: [ComponentKind; 42] = [
     ComponentKind::BoundarySegment,
     ComponentKind::WallPortal,
     ComponentKind::AirtightDirty,
+    ComponentKind::CellAtmosphere,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021), and the grade of a magic

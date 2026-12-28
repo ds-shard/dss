@@ -4,7 +4,9 @@
 use std::path::Path;
 
 use dss_bim_compiler::{Blueprint, Library, snapshot};
-use uo_ecsr::{Enclosure, Structure, StructureCell, WallPortalKind, WallPortalState};
+use uo_ecsr::{
+    AMBIENT_HEAT_MILLI_C, Enclosure, Structure, StructureCell, WallPortalKind, WallPortalState,
+};
 
 use super::*;
 use uo_net::SessionId;
@@ -611,5 +613,149 @@ async fn cottage_snapshot_roundtrips_over_0xbf_4e5b_protocol() -> Result<(), Str
         uo_protocol::decode_server_packet(&wire, uo_types::ClientVersion::DEFAULT_CLASSIC_UO)
             .map_err(|err| err.to_string())?;
     assert_eq!(decoded, packet);
+    Ok(())
+}
+
+#[tokio::test]
+async fn hall_fire_spreads_to_bedroom_breaches_timber_and_spares_stone() -> Result<(), String> {
+    let mut shard = shard(None)?;
+    let serial = raise(&mut shard)?;
+    let before = read(&shard, serial)?;
+    let hall = before.cell("hall").ok_or("hall")?.serial;
+    let bedroom = before.cell("bedroom").ok_or("bedroom")?.serial;
+
+    assert!(
+        !shard.world().has_active_atmosphere(),
+        "fresh building starts quiet with zero tick writes"
+    );
+
+    shard
+        .apply_command(GameCommand::InjectCellAtmosphere {
+            cell: hall,
+            smoke_delta: 20_000,
+            heat_delta_milli_c: 400_000,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    assert!(shard.world().has_active_atmosphere());
+
+    for _ in 0..12 {
+        shard.state.run_structures();
+    }
+
+    let after = read(&shard, serial)?;
+    let timber = after
+        .walls
+        .iter()
+        .find(|w| w.wall.flammability > 0)
+        .ok_or("int_timber_partition")?;
+    assert_eq!(timber.wall.hp, 0, "int_timber_partition burns through");
+    assert!(
+        after
+            .portals
+            .iter()
+            .any(|p| p.wall == timber.serial && p.portal.kind == WallPortalKind::Breach),
+        "burned timber partition leaves a breach"
+    );
+
+    let stone_walls: Vec<_> = after
+        .walls
+        .iter()
+        .filter(|w| w.wall.flammability == 0)
+        .collect();
+    assert!(!stone_walls.is_empty());
+    for stone in stone_walls {
+        assert_eq!(
+            stone.wall.hp, stone.wall.max_hp,
+            "ext_stone_wall resists fire untouched"
+        );
+    }
+
+    let bed = after
+        .cells
+        .iter()
+        .find(|c| c.serial == bedroom)
+        .ok_or("bedroom")?;
+    assert!(bed.atmosphere.smoke > 0, "smoke propagated to bedroom");
+    assert!(
+        bed.atmosphere.heat_milli_c > AMBIENT_HEAT_MILLI_C,
+        "heat propagated to bedroom"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn weather_respects_enclosure_across_breach_and_repair() -> Result<(), String> {
+    let mut shard = shard(None)?;
+    let origin = Point3D::new(3_570, 2_055, 0);
+    let command =
+        raise_building(&cottage()?, Facet::Felucca, origin, 0).map_err(|err| err.to_string())?;
+    let serial = shard
+        .apply_command(command)
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("raised cottage on Felucca")?;
+
+    let hall_tile = Point3D::new(origin.x + 2, origin.y + 2, 0);
+    let rain_tick = (0_u64..6_000)
+        .map(|step| step * crate::weather::STAGE_TICKS)
+        .find(|&tick| {
+            crate::weather::at(tick, Facet::Felucca, hall_tile).is_some_and(|w| w.density > 0)
+        })
+        .ok_or("expected a storm over hall_tile")?;
+
+    let raw = crate::weather::at(rain_tick, Facet::Felucca, hall_tile).ok_or("raw weather")?;
+    assert!(
+        crate::weather::effective_at(shard.world(), rain_tick, Facet::Felucca, hall_tile).is_none(),
+        "intact Indoor hall shelters from rain"
+    );
+
+    let house = read(&shard, serial)?;
+    let hall = house.cell("hall").ok_or("hall")?.serial;
+    let ext_wall = house
+        .walls
+        .iter()
+        .find(|w| w.cells == vec![hall])
+        .ok_or("exterior hall wall")?
+        .serial;
+
+    shard
+        .apply_command(GameCommand::StrikeWall {
+            wall: ext_wall,
+            damage: 5_000,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    shard.state.run_structures();
+    assert_eq!(
+        read(&shard, serial)?
+            .cell("hall")
+            .ok_or("hall")?
+            .cell
+            .enclosure,
+        Enclosure::SemiOpen
+    );
+
+    let breached =
+        crate::weather::effective_at(shard.world(), rain_tick, Facet::Felucca, hall_tile)
+            .ok_or("rain should enter SemiOpen hall after exterior breach")?;
+    assert!(breached.density > 0 && breached.density < raw.density);
+
+    shard
+        .apply_command(GameCommand::RepairWall {
+            wall: ext_wall,
+            amount: 5_000,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    shard.state.run_structures();
+    assert_eq!(
+        read(&shard, serial)?
+            .cell("hall")
+            .ok_or("hall")?
+            .cell
+            .enclosure,
+        Enclosure::Indoor
+    );
+    assert!(
+        crate::weather::effective_at(shard.world(), rain_tick, Facet::Felucca, hall_tile).is_none(),
+        "repaired Indoor hall keeps rain out again"
+    );
     Ok(())
 }

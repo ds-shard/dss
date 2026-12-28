@@ -15,10 +15,10 @@
 //! still sorts what it collects (RFC-0008 invariant 4).
 
 use crate::components::{
-    AbsorbedEssence, AirtightDirty, Body, BoundarySegment, ChronicleEntry, ClaimRecord, Collective,
-    CollectiveMember, ContainedIn, ControlledBy, Creature, Crisis, Door, Downed, Epitaph,
-    EquipSlot, EquippedBy, EssenceDrop, FloorRule, GrappledBy, HeldBy, InnRest, ItemTag,
-    LabyrinthCycle, MaterialState, Mind, MirrorSpirit, MobileTag, NarrowPassage, Opening,
+    AbsorbedEssence, AirtightDirty, Body, BoundarySegment, CellAtmosphere, ChronicleEntry,
+    ClaimRecord, Collective, CollectiveMember, ContainedIn, ControlledBy, Creature, Crisis, Door,
+    Downed, Epitaph, EquipSlot, EquippedBy, EssenceDrop, FloorRule, GrappledBy, HeldBy, InnRest,
+    ItemTag, LabyrinthCycle, MaterialState, Mind, MirrorSpirit, MobileTag, NarrowPassage, Opening,
     PartOfStructure, PlayerCharacter, Poisoned, PortalGate, Position, SerialComponent, Space,
     SpaceCell, StructureRoot, Targeting, TerrainMark, Vitals, WallPortal,
 };
@@ -98,6 +98,8 @@ pub(crate) struct CachedQueries {
     pub(crate) portals_of: Related<(&'static SerialComponent, &'static WallPortal)>,
     /// The rooms whose walls changed (RFC-0065 §4): every tick asks.
     pub(crate) dirty_cells: Serials,
+    /// Rooms with active smoke or non-ambient heat (RFC-0065 §4): every tick asks.
+    pub(crate) active_atmospheres: Serials,
     /// The leaves of doors (RFC-0040 §1).
     pub(crate) doors: Each<Door>,
     /// Items with their graphic, for corpse decay (RFC-0023 §6): all but the thousands of doors.
@@ -183,6 +185,11 @@ impl CachedQueries {
             dirty_cells: world
                 .query::<&SerialComponent>()
                 .with(AirtightDirty::id())
+                .set_cached()
+                .build(),
+            active_atmospheres: world
+                .query::<&SerialComponent>()
+                .with(CellAtmosphere::id())
                 .set_cached()
                 .build(),
             doors: world.query().set_cached().build(),

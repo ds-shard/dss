@@ -430,11 +430,15 @@ impl ShardState {
         }
     }
 
-    /// Raises configured buildings if not yet done, and the tick after a wall was broken through
-    /// or repaired, settles how far its rooms are shut off from the weather.
+    /// Raises configured buildings if not yet done, steps active smoke/heat/fire simulation
+    /// (zero writes when all rooms are quiet), and settles enclosure after any wall breach or
+    /// repair.
     pub(crate) fn run_structures(&mut self) {
         if !self.structures_booted {
             self.raise_configured_structures();
+        }
+        if self.world.has_active_atmosphere() {
+            let _ = self.apply_command(GameCommand::StepStructureAtmosphere);
         }
         if self.world.air_is_unsettled() {
             let _ = self.apply_command(GameCommand::SettleAir);

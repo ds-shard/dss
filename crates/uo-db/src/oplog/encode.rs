@@ -789,7 +789,9 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::StrikeWall { .. }
         | GameCommand::SettleAir
         | GameCommand::RepairWall { .. }
-        | GameCommand::DemolishStructure { .. }) => super::structures::encode(command, result),
+        | GameCommand::DemolishStructure { .. }
+        | GameCommand::InjectCellAtmosphere { .. }
+        | GameCommand::StepStructureAtmosphere) => super::structures::encode(command, result),
         command @ GameCommand::Tell { .. } => super::tales::encode(command, result),
         command @ GameCommand::PerformAction { .. } => {
             super::physical_verbs::encode(command, result)

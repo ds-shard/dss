@@ -15,10 +15,11 @@ mod floor_plan;
 pub use floor_plan::{ConnectedVia, FloorPlan, Opening, Space};
 mod structures;
 pub use structures::{
-    AirtightDirty, BlueprintKey, BoundarySegment, BoundedBy, Connects, Enclosure, HostedIn,
-    PartOfStructure, Permeability, PlannedCell, PlannedPortal, PlannedWall, SpaceCell, Structure,
-    StructureCell, StructurePlan, StructurePortal, StructureRoot, StructureWall, TILE_Q,
-    WallPortal, WallPortalKind, WallPortalState,
+    AMBIENT_HEAT_MILLI_C, AirtightDirty, BlueprintKey, BoundarySegment, BoundedBy, CellAtmosphere,
+    Connects, Enclosure, HostedIn, IGNITION_HEAT_MILLI_C, PartOfStructure, Permeability,
+    PlannedCell, PlannedPortal, PlannedWall, SpaceCell, Structure, StructureCell, StructurePlan,
+    StructurePortal, StructureRoot, StructureWall, TILE_Q, WallPortal, WallPortalKind,
+    WallPortalState,
 };
 
 /// Per-mobile visual and physical scale percentage (`50..=250`, default `100`; RFC-0041 §1).

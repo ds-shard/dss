@@ -324,6 +324,12 @@ fn actor_is_the_mobile_that_acts() {
             amount: 1,
         },
         GameCommand::DemolishStructure { structure: biter },
+        GameCommand::InjectCellAtmosphere {
+            cell: biter,
+            smoke_delta: 500,
+            heat_delta_milli_c: 100_000,
+        },
+        GameCommand::StepStructureAtmosphere,
         GameCommand::ExpelFloor {
             facet: Facet::Trammel,
             to_facet: Facet::Felucca,
