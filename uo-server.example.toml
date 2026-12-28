@@ -96,6 +96,20 @@ port = 2593
 # among all of them. A test aid too: never set it on a shard people play. Off by default.
 # labyrinth_landing = [1024, 1024]
 
+# Buildings of rooms (RFC-0065) raised at boot: `[[structures]]`. Give `blueprint` (a TOML under
+# blueprints/buildings/) or `file` (compiled .dssbim), both relative to this file. `facet`
+# defaults to 0; x, y, z is the north-west corner of the plan; `rotation` turns it clockwise in
+# quarter turns (default 0), and `seed` varies a blueprint (default 0). A building whose footprint
+# leaves the map is refused when the config is read; one in the way of another building or a city
+# door is logged and skipped. The cottage and the tavern are 9 x 4 tiles.
+#: [[structures]]
+#: blueprint = "blueprints/buildings/stone_cottage_v1.toml"
+#: facet = 0
+#: x = 3580
+#: y = 2055
+#: z = 0
+#: rotation = 0
+
 # What follows adds to what the island has of its own: its townsfolk, its herds and the creatures
 # of the Labyrinth. Take the "#: " off the lines of a table to use it. The places are by the plaza
 # of the default island, which has its middle at (3579, 2060).

@@ -170,6 +170,12 @@ A mesma planta compilada produz o que se vê, o que barra e o que se simula. `ma
 
 Em statics toda parede ocupa um tile inteiro e todo vão tem largura de tiles inteiros: portas, arcos e janelas exigem `width_q` múltiplo de `TILE_Q` e início (`p0` da parede + `offset_q`) múltiplo de `TILE_Q`, verificado por `bim::tile_grid`. Os cinco blueprints do catálogo foram medidos de novo na grade de tiles e os SVGs regenerados. Pelas regras de passo do jogo, um teste vai da rua a cada cômodo de cada andar dos cinco blueprints com o chão em Z 0, 10 e 40.
 
+### Emenda 3 (Ciclo 17) — o primeiro prédio num servidor comum
+
+O `uo-server` ganha `[[structures]]` no arquivo de configuração: `blueprint` (um TOML de `blueprints/buildings/`) ou `file` (`.dssbim`), posicionado por `facet`, `x`, `y`, `z`, `rotation` e `seed`. Um prédio cujo footprint sai do mapa ou se sobrepõe a outro configurado é recusado ao ler a configuração, com o nome, o lugar e a medida do mapa; um que encontra outra construção ou porta da cidade no boot é registrado com aviso claro e não sobe.
+
+O passo, a vista e os portais agora consultam só as paredes do andar em que o jogador está, com o Z da origem somado ao piso do cômodo e à escada, então a taverna de dois andares pode ser atravessada no térreo e a escada leva ao quarto de cima e de volta. Um teste de ponta a ponta sobe o servidor com `stone_cottage_v1` e `inn_tavern_v2`, entra no chalé, sobe ao quarto da taverna e desce; a imagem de referência do cliente (`tests/visual/golden/bim_tavern_cycle17_f{0,1}.png`) confere a planta dos dois andares no mapa nativo.
+
 ## Invariants
 
 1. **O mesmo blueprint, os mesmos parâmetros e a mesma semente dão os mesmos bytes**, em qualquer máquina e em qualquer ordem das tabelas.

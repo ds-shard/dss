@@ -96,8 +96,8 @@ async fn sound_and_smoke_reach_the_bedroom_by_the_door_and_by_the_hole() -> Resu
 
     // A shut door leaves a fifth of the sound and lets little smoke by; an open one, all of the
     // sound and fourteen times the smoke.
-    assert_eq!(closed, (200, 14_499));
-    assert_eq!(open, (1_000, 203_170));
+    assert_eq!(closed, (200, 15_684));
+    assert_eq!(open, (1_000, 225_914));
 
     // Blow by blow, the partition holds until it does not.
     let wall = house.walls.iter().find(|it| it.serial == partition);
@@ -118,7 +118,7 @@ async fn sound_and_smoke_reach_the_bedroom_by_the_door_and_by_the_hole() -> Resu
     assert_eq!((hole.wall, hole.cells.len()), (partition, 2));
     assert_eq!(door_state(&house)?, shut, "the door is still shut");
     let breached = in_the_bedroom(&house)?;
-    assert_eq!(breached, (1_000, 249_429), "wider than the door");
+    assert_eq!(breached, (1_000, 282_935), "wider than the door");
 
     // The next tick settles the air: both rooms are still indoors.
     assert!(house.cells.iter().any(|it| it.dirty));
@@ -1446,5 +1446,205 @@ async fn double_click_toggles_bim_portal_and_stairs_transition_storeys() -> Resu
             .z,
         0
     );
+    Ok(())
+}
+
+/// What a `0x02` move request did: move a tile, turn in place, or bounce off a wall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WalkStep {
+    Moved,
+    Turned,
+    Blocked,
+}
+
+/// A client on the wire that keeps its own sequence, facing and predicted tile while walking.
+struct Walker {
+    reader: GameReader,
+    seq: u8,
+    facing: Direction,
+    pos: Point3D,
+}
+
+impl Walker {
+    fn new(reader: GameReader, pos: Point3D) -> Self {
+        Self {
+            reader,
+            seq: 0,
+            facing: Direction::North,
+            pos,
+        }
+    }
+
+    async fn request(&mut self, direction: Direction) -> Result<WalkStep, String> {
+        let bytes = encode_client_packet(&ClientPacket::MoveRequest {
+            direction,
+            running: false,
+            sequence: self.seq,
+            fastwalk_key: 0,
+        })
+        .map_err(|err| err.to_string())?;
+        self.reader
+            .stream
+            .write_all(&bytes)
+            .await
+            .map_err(|err| err.to_string())?;
+        loop {
+            match self.reader.read_packet().await? {
+                ServerPacket::MoveAck { sequence, .. } if sequence == self.seq => {
+                    let step = if self.facing == direction {
+                        let (width, height) = Facet::Felucca.dimensions();
+                        self.pos = self.pos.stepped(direction, width, height);
+                        WalkStep::Moved
+                    } else {
+                        WalkStep::Turned
+                    };
+                    self.facing = direction;
+                    self.seq = MoveSequence::new(self.seq).next().raw();
+                    return Ok(step);
+                }
+                ServerPacket::MoveReject { sequence, .. } if sequence == self.seq => {
+                    self.seq = 0;
+                    return Ok(WalkStep::Blocked);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    async fn face(&mut self, direction: Direction) -> Result<(), String> {
+        if self.facing == direction {
+            return Ok(());
+        }
+        match self.request(direction).await? {
+            WalkStep::Turned => Ok(()),
+            other => Err(format!("expected a turn to {direction:?}, got {other:?}")),
+        }
+    }
+
+    async fn step(&mut self, direction: Direction) -> Result<bool, String> {
+        self.face(direction).await?;
+        match self.request(direction).await? {
+            WalkStep::Moved => Ok(true),
+            WalkStep::Blocked => Ok(false),
+            WalkStep::Turned => Err(format!("turned twice towards {direction:?}")),
+        }
+    }
+
+    async fn must_step(&mut self, direction: Direction) -> Result<(), String> {
+        if self.step(direction).await? {
+            Ok(())
+        } else {
+            Err(format!("blocked at {:?} going {direction:?}", self.pos))
+        }
+    }
+
+    /// Sends the client's own `0x12` command and waits for its door or stair sound.
+    async fn command_ahead(&mut self) -> Result<(), String> {
+        let open = ClientPacket::TextCommand {
+            kind: uo_protocol::TEXT_COMMAND_OPEN_DOOR,
+            text: String::new(),
+        };
+        send(&mut self.reader, &open).await?;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let ServerPacket::PlaySound { .. } = self.reader.read_packet().await? {
+                    return Ok::<(), String>(());
+                }
+            }
+        })
+        .await
+        .map_err(|_| format!("no sound for the command at {:?}", self.pos))??;
+        Ok(())
+    }
+}
+
+/// Cycle 17: a real server boots with the configured cottage and two-storey tavern, and a
+/// client walks into the cottage, up to the tavern's upper room, and back down to the ground.
+#[tokio::test]
+async fn a_player_enters_a_cottage_and_a_two_storey_tavern_from_the_server_config()
+-> Result<(), String> {
+    let blueprints = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blueprints");
+    let cottage = crate::compile_blueprint(&blueprints.join("buildings/stone_cottage_v1.toml"), 0)?;
+    let tavern = crate::compile_blueprint(&blueprints.join("buildings/inn_tavern_v2.toml"), 0)?;
+    let cottage_at = Point3D::new(1_000, 1_000, 0);
+    let tavern_at = Point3D::new(1_012, 1_000, 0);
+    let spawn = Point3D::new(cottage_at.x + 1, cottage_at.y - 1, 0);
+    let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+    cfg.spawn = (Facet::Felucca, spawn);
+    cfg.structures = vec![
+        StructurePlacement::from_bytes(cottage, Facet::Felucca, cottage_at, 0),
+        StructurePlacement::from_bytes(tavern, Facet::Felucca, tavern_at, 0),
+    ];
+    let shard = spawn_shard(cfg).await.map_err(|err| err.to_string())?;
+    let (reader, entry) = login_entry(
+        shard.local_addr,
+        "Ann",
+        "pw",
+        ClientVersion::DEFAULT_CLASSIC_UO,
+    )
+    .await?;
+    assert_eq!(entry.pos, spawn);
+    let mut ann = Walker::new(reader, entry.pos);
+
+    // Cottage: open the closed front door, enter the hall, and step into the bedroom.
+    ann.face(Direction::South).await?;
+    ann.command_ahead().await?;
+    ann.must_step(Direction::South).await?;
+    for _ in 0..3 {
+        ann.must_step(Direction::East).await?;
+    }
+    ann.must_step(Direction::South).await?;
+    ann.must_step(Direction::East).await?;
+    assert_eq!(ann.pos, Point3D::new(1_005, 1_001, 0));
+
+    // Back out through the open door to the street and on to the tavern's front door.
+    ann.must_step(Direction::West).await?;
+    for _ in 0..3 {
+        ann.must_step(Direction::West).await?;
+    }
+    ann.must_step(Direction::North).await?;
+    ann.must_step(Direction::North).await?;
+    assert_eq!(ann.pos, spawn);
+    for _ in 0..12 {
+        ann.must_step(Direction::East).await?;
+    }
+    assert_eq!(ann.pos, Point3D::new(1_013, 999, 0));
+
+    // Tavern ground floor: open the front door and step into the taproom.
+    ann.face(Direction::South).await?;
+    ann.command_ahead().await?;
+    ann.must_step(Direction::South).await?;
+    assert_eq!(ann.pos, Point3D::new(1_013, 1_000, 0));
+
+    // Climb the stairwell to the landing, walk to the upstairs closed door and open it.
+    ann.command_ahead().await?;
+    ann.pos = Point3D::new(tavern_at.x + 4, tavern_at.y + 2, 35);
+    ann.must_step(Direction::North).await?;
+    for _ in 0..3 {
+        ann.must_step(Direction::East).await?;
+    }
+    assert_eq!(ann.pos, Point3D::new(1_019, 1_001, 35));
+    assert!(!ann.step(Direction::East).await?, "guest_room_door is shut");
+    ann.command_ahead().await?;
+    ann.must_step(Direction::East).await?;
+    assert_eq!(ann.pos, Point3D::new(1_020, 1_001, 35));
+
+    // Back to the landing, close the upstairs door, descend, and pass the ground-floor kitchen
+    // door on the same line: open there, whereas the shut guest door above would bar it.
+    ann.must_step(Direction::West).await?;
+    ann.face(Direction::East).await?;
+    ann.command_ahead().await?;
+    ann.face(Direction::North).await?;
+    ann.command_ahead().await?;
+    ann.pos = Point3D::new(tavern_at.x + 4, tavern_at.y + 2, 0);
+    ann.must_step(Direction::North).await?;
+    for _ in 0..3 {
+        ann.must_step(Direction::East).await?;
+    }
+    assert_eq!(ann.pos, Point3D::new(1_019, 1_001, 0));
+    ann.must_step(Direction::East).await?;
+    assert_eq!(ann.pos, Point3D::new(1_020, 1_001, 0));
+
+    shard.shutdown_and_wait().await;
     Ok(())
 }

@@ -1035,6 +1035,7 @@ No file cites it.
 - [`crates/uo-ecsr/src/world/systems.rs`](../../../crates/uo-ecsr/src/world/systems.rs)
 - [`crates/uo-protocol/src/bim_structures.rs`](../../../crates/uo-protocol/src/bim_structures.rs)
 - [`crates/uo-protocol/src/packets.rs`](../../../crates/uo-protocol/src/packets.rs)
+- [`crates/uo-server/src/main.rs`](../../../crates/uo-server/src/main.rs)
 - [`crates/uo-types/src/capabilities.rs`](../../../crates/uo-types/src/capabilities.rs)
 - [`crates/uo-types/src/packet_table.rs`](../../../crates/uo-types/src/packet_table.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)

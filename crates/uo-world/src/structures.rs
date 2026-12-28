@@ -1,16 +1,17 @@
 //! Buildings of rooms on the shard (RFC-0065 §4): a compiled blueprint becomes the command that
 //! raises it, and the rooms whose walls broke find out how far they are still shut off.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use dss_bim_compiler::{
-    Enclosure as BuiltEnclosure, PortalKind, PortalState, Transmission,
+    Blueprint, Enclosure as BuiltEnclosure, Library, PortalKind, PortalState, Transmission,
     snapshot::{self, SnapshotError},
 };
 use uo_ecsr::{
     BoundarySegment, Enclosure, GameCommand, Permeability, PlannedCell, PlannedPortal,
-    PlannedStair, PlannedWall, SpaceCell, Structure, StructurePlan, StructurePortal, VerticalLink,
-    WallPortal, WallPortalKind, WallPortalState,
+    PlannedStair, PlannedWall, SpaceCell, Structure, StructurePlan, StructurePortal, TILE_Q,
+    VerticalLink, WallPortal, WallPortalKind, WallPortalState,
 };
 use uo_net::SessionId;
 use uo_protocol::{
@@ -25,6 +26,79 @@ use crate::state::ShardState;
 /// Sound effects when a BIM-lite door or shutter swings open or shut.
 const PORTAL_OPEN_SOUND: u16 = 0x00EA;
 const PORTAL_CLOSE_SOUND: u16 = 0x00F1;
+
+/// Compiles a blueprint TOML file (`blueprints/buildings/<id>.toml`) with its default parameters
+/// and `seed` into `.dssbim` bytes for [`crate::StructurePlacement`]. The library is the nearest
+/// directory above the file that has a `projection.toml`.
+///
+/// # Errors
+/// The file cannot be read, has no library above it, does not parse, or its findings refuse it.
+pub fn compile_blueprint(path: &Path, seed: u64) -> Result<Vec<u8>, String> {
+    let named = path.display();
+    let text = std::fs::read_to_string(path).map_err(|err| format!("{named}: {err}"))?;
+    let source = Blueprint::parse(&text).map_err(|err| format!("{named}: {err}"))?;
+    let directory = path
+        .canonicalize()
+        .map_err(|err| format!("{named}: {err}"))?
+        .ancestors()
+        .skip(1)
+        .find(|dir| dir.join("projection.toml").is_file())
+        .ok_or_else(|| format!("{named}: no projection.toml above it"))?
+        .to_path_buf();
+    let library = Library::open(&directory)?;
+    let compiled = library.compile(&source, &BTreeMap::new(), seed)?;
+    let building = compiled.sound().map_err(|findings| {
+        let lines: Vec<_> = findings.iter().map(ToString::to_string).collect();
+        format!("{named} is wrong:\n{}", lines.join("\n"))
+    })?;
+    Ok(snapshot::encode(&building))
+}
+
+/// The tiles a compiled `.dssbim` occupies when raised at `origin`, turned `rotation` quarters
+/// clockwise.
+///
+/// # Errors
+/// The bytes are not a snapshot, the rotation is not `0..=3`, or the turned plan reaches off the
+/// map's unsigned tiles.
+pub fn structure_footprint(
+    compiled: &[u8],
+    origin: Point3D,
+    rotation: u8,
+) -> Result<TileRect, String> {
+    if rotation > 3 {
+        return Err(format!("{rotation} is no number of quarter turns"));
+    }
+    let building = snapshot::decode(compiled).map_err(|err| err.to_string())?;
+    let corner = [i32::from(origin.x) * TILE_Q, i32::from(origin.y) * TILE_Q];
+    let turn = |[x, y]: [i32; 2]| match rotation {
+        0 => [corner[0] + x, corner[1] + y],
+        1 => [corner[0] - y, corner[1] + x],
+        2 => [corner[0] - x, corner[1] - y],
+        _ => [corner[0] + y, corner[1] - x],
+    };
+    let (mut low, mut high) = ([i32::MAX; 2], [i32::MIN; 2]);
+    for cell in &building.cells {
+        let a = turn(cell.min_q);
+        let b = turn(cell.max_q);
+        let min = [a[0].min(b[0]), a[1].min(b[1])];
+        let max = [a[0].max(b[0]), a[1].max(b[1])];
+        low = [low[0].min(min[0]), low[1].min(min[1])];
+        high = [high[0].max(max[0]), high[1].max(max[1])];
+    }
+    let ([Ok(west), Ok(north)], [Ok(east), Ok(south)]) = (
+        low.map(|it| u16::try_from(it.div_euclid(TILE_Q))),
+        high.map(|it| u16::try_from((it - 1).div_euclid(TILE_Q))),
+    ) else {
+        return Err("some of it lies off the map".to_owned());
+    };
+    Ok(TileRect::new(west, north, east, south))
+}
+
+/// The id of the blueprint compiled `.dssbim` bytes came from, when they decode.
+#[must_use]
+pub fn structure_name(compiled: &[u8]) -> Option<String> {
+    snapshot::decode(compiled).ok().map(|it| it.id)
+}
 
 /// AOI radius (in tiles from building footprint) at which a building enters a client's stream.
 pub(crate) const BIM_AOI_ENTER_TILES: u16 = 36;
@@ -297,10 +371,25 @@ impl ShardState {
             let placements = self.config.structures.clone();
             let existing = self.world.structures();
             for placement in placements {
+                let name = match snapshot::decode(&placement.compiled) {
+                    Ok(building) => building.id,
+                    Err(err) => {
+                        tracing::warn!(
+                            %err,
+                            facet = ?placement.facet,
+                            x = placement.origin.x,
+                            y = placement.origin.y,
+                            z = placement.origin.z,
+                            rotation = placement.rotation,
+                            "skipping invalid configured .dssbim structure"
+                        );
+                        continue;
+                    }
+                };
                 let hash = match snapshot::hash(&placement.compiled) {
                     Ok(hash) => hash,
                     Err(err) => {
-                        tracing::warn!(%err, "skipping invalid configured .dssbim structure");
+                        tracing::warn!(%err, %name, "skipping invalid configured .dssbim structure");
                         continue;
                     }
                 };
@@ -320,12 +409,42 @@ impl ShardState {
                     placement.rotation,
                 ) {
                     Ok(command) => {
+                        if let GameCommand::RaiseStructure {
+                            facet,
+                            origin,
+                            rotation,
+                            plan,
+                        } = &command
+                            && let Err(why) =
+                                self.world.check_structure(*facet, *origin, *rotation, plan)
+                        {
+                            tracing::warn!(
+                                blueprint = %name,
+                                facet = ?placement.facet,
+                                x = placement.origin.x,
+                                y = placement.origin.y,
+                                z = placement.origin.z,
+                                rotation = placement.rotation,
+                                %why,
+                                "configured building does not fit here and was not raised"
+                            );
+                            continue;
+                        }
                         if let Err(why) = self.apply_command(command) {
-                            tracing::warn!(?why, "failed to raise configured structure at boot");
+                            tracing::warn!(
+                                blueprint = %name,
+                                facet = ?placement.facet,
+                                x = placement.origin.x,
+                                y = placement.origin.y,
+                                z = placement.origin.z,
+                                rotation = placement.rotation,
+                                ?why,
+                                "failed to raise configured structure at boot"
+                            );
                         }
                     }
                     Err(err) => {
-                        tracing::warn!(%err, "failed to decode configured structure at boot");
+                        tracing::warn!(%err, blueprint = %name, "failed to decode configured structure at boot");
                     }
                 }
             }

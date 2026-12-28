@@ -123,34 +123,10 @@ impl EcsrWorld {
         rotation: u8,
         plan: &StructurePlan,
     ) -> Result<Serial, EcsrError> {
-        check(plan).map_err(EcsrError::Structure)?;
-        let placed = place(origin, rotation, plan).map_err(EcsrError::Structure)?;
+        let placed = self.prepare_structure(facet, origin, rotation, plan)?;
         let footprint = placed.footprint;
         let far = Point3D::new(footprint.max_x, footprint.max_y, 0);
         let ground = self.facet_entity(facet, far)?;
-        let mut in_the_way = Vec::new();
-        self.queries
-            .structures
-            .each_entity(|entity, (serial, root)| {
-                if overlap(root.footprint, footprint)
-                    && self.facet_of_entity(entity.id()) == Some(facet)
-                {
-                    in_the_way.push(serial.0);
-                }
-            });
-        if let Some(other) = in_the_way.into_iter().min() {
-            let why = format!("the building {other} stands there");
-            return Err(EcsrError::Structure(why));
-        }
-        // One doorway, one state: where a leaf of the city hangs, that leaf is the door.
-        let doors = self.doors(facet);
-        if let Some((leaf, _)) = doors
-            .iter()
-            .find(|(_, door)| footprint.contains(door.at.x, door.at.y))
-        {
-            let why = format!("the door {leaf} of another building hangs there");
-            return Err(EcsrError::Structure(why));
-        }
 
         let building = self.serials.alloc_social()?;
         let id = self.spawn_social_entity(building, None);
@@ -223,6 +199,62 @@ impl EcsrWorld {
             }
         }
         Ok(building)
+    }
+
+    /// Checks that `plan` can be raised on `facet` at `origin` turned `rotation` quarters
+    /// clockwise, without changing the world. Same refusals as [`Self::raise_structure`].
+    ///
+    /// # Errors
+    /// [`EcsrError::Structure`] when the plan does not hold together, or another building or a
+    /// [`Door`] is in the way; [`EcsrError::OutOfFacet`] when some of it lies off the facet.
+    pub fn check_structure(
+        &self,
+        facet: Facet,
+        origin: Point3D,
+        rotation: u8,
+        plan: &StructurePlan,
+    ) -> Result<(), EcsrError> {
+        self.prepare_structure(facet, origin, rotation, plan)
+            .map(|_| ())
+    }
+
+    /// Validates a plan and places it, without spawning anything.
+    fn prepare_structure(
+        &self,
+        facet: Facet,
+        origin: Point3D,
+        rotation: u8,
+        plan: &StructurePlan,
+    ) -> Result<Placed, EcsrError> {
+        check(plan).map_err(EcsrError::Structure)?;
+        let placed = place(origin, rotation, plan).map_err(EcsrError::Structure)?;
+        let footprint = placed.footprint;
+        let far = Point3D::new(footprint.max_x, footprint.max_y, 0);
+        let _ = self.facet_entity(facet, far)?;
+        let mut in_the_way = Vec::new();
+        self.queries
+            .structures
+            .each_entity(|entity, (serial, root)| {
+                if overlap(root.footprint, footprint)
+                    && self.facet_of_entity(entity.id()) == Some(facet)
+                {
+                    in_the_way.push(serial.0);
+                }
+            });
+        if let Some(other) = in_the_way.into_iter().min() {
+            let why = format!("the building {other} stands there");
+            return Err(EcsrError::Structure(why));
+        }
+        // One doorway, one state: where a leaf of the city hangs, that leaf is the door.
+        let doors = self.doors(facet);
+        if let Some((leaf, _)) = doors
+            .iter()
+            .find(|(_, door)| footprint.contains(door.at.x, door.at.y))
+        {
+            let why = format!("the door {leaf} of another building hangs there");
+            return Err(EcsrError::Structure(why));
+        }
+        Ok(placed)
     }
 
     /// Spawns a part of `building`.
@@ -714,7 +746,8 @@ impl EcsrWorld {
                         / 2;
                     let tx = u16::try_from(cx_q.div_euclid(i64::from(TILE_Q))).unwrap_or(pos.x);
                     let ty = u16::try_from(cy_q.div_euclid(i64::from(TILE_Q))).unwrap_or(pos.y);
-                    let tz = i8::try_from(target_cell.cell.floor_z_mm / 100).unwrap_or(pos.z);
+                    let tz_mm = i32::from(s.root.origin.z) * 100 + target_cell.cell.floor_z_mm;
+                    let tz = i8::try_from(tz_mm / 100).unwrap_or(pos.z);
                     targets.push((target_serial, Point3D::new(tx, ty, tz)));
                 }
             }
@@ -1029,11 +1062,11 @@ impl Structure {
     }
 
     /// The room covering the centre of tile `pos`, preferring the storey whose floor-to-ceiling
-    /// span contains `pos.z` (1 UO Z unit = 100 mm).
+    /// span contains the elevation over the building's origin (1 UO Z unit = 100 mm).
     #[must_use]
     pub fn cell_at(&self, pos: Point3D) -> Option<&StructureCell> {
         let [qx, qy] = tile_center_q(pos);
-        let z_mm = i32::from(pos.z) * 100;
+        let z_mm = (i32::from(pos.z) - i32::from(self.root.origin.z)) * 100;
         let matching: Vec<&StructureCell> = self
             .cells
             .iter()
@@ -1057,6 +1090,40 @@ impl Structure {
             .or_else(|| matching.first().copied())
     }
 
+    /// The storey whose vertical span holds `pos`, with the building's origin Z taken into
+    /// account (1 UO Z unit = 100 mm). Inside a slab gap, the nearest storey wins.
+    fn storey_at(&self, pos: Point3D) -> Option<i16> {
+        let z_mm = (i32::from(pos.z) - i32::from(self.root.origin.z)) * 100;
+        let mut nearest: Option<(i32, i16)> = None;
+        for cell in &self.cells {
+            let floor = cell.cell.floor_z_mm;
+            let clear = i32::try_from(cell.cell.clear_height_mm).unwrap_or(i32::MAX);
+            let top = floor.saturating_add(clear);
+            if floor <= z_mm && z_mm < top {
+                return Some(cell.cell.level);
+            }
+            let distance = if z_mm < floor {
+                floor - z_mm
+            } else {
+                z_mm - top
+            };
+            if nearest.is_none_or(|(best, _)| distance < best) {
+                nearest = Some((distance, cell.cell.level));
+            }
+        }
+        nearest.map(|(_, level)| level)
+    }
+
+    /// Whether a wall on `wall_level` belongs to the storey of the segment `from` to `to`.
+    fn wall_on_storey(&self, wall_level: i16, from: Point3D, to: Point3D) -> bool {
+        match (self.storey_at(from), self.storey_at(to)) {
+            (Some(a), Some(b)) => wall_level == a || wall_level == b,
+            (Some(a), None) => wall_level == a,
+            (None, Some(b)) => wall_level == b,
+            (None, None) => true,
+        }
+    }
+
     /// The portal of this building crossed by the segment from `from` to `to`, if any.
     #[must_use]
     pub fn portal_between(&self, from: Point3D, to: Point3D) -> Option<&StructurePortal> {
@@ -1066,6 +1133,9 @@ impl Structure {
         let a = tile_center_q(from);
         let b = tile_center_q(to);
         for wall in &self.walls {
+            if !self.wall_on_storey(wall.wall.level, from, to) {
+                continue;
+            }
             if let WallCrossing::At {
                 offset_num,
                 offset_den,
@@ -1089,9 +1159,10 @@ impl Structure {
         }
         let a = tile_center_q(from);
         let b = tile_center_q(to);
-        self.walls
-            .iter()
-            .find(|wall| !matches!(wall_crossing(a, b, &wall.wall), WallCrossing::None))
+        self.walls.iter().find(|wall| {
+            self.wall_on_storey(wall.wall.level, from, to)
+                && !matches!(wall_crossing(a, b, &wall.wall), WallCrossing::None)
+        })
     }
 
     /// Whether any wall of this building blocks a step from `from` to `to`.
@@ -1103,6 +1174,9 @@ impl Structure {
         let a = tile_center_q(from);
         let b = tile_center_q(to);
         for wall in &self.walls {
+            if !self.wall_on_storey(wall.wall.level, from, to) {
+                continue;
+            }
             match wall_crossing(a, b, &wall.wall) {
                 WallCrossing::None => continue,
                 WallCrossing::Along => return true,
@@ -1135,6 +1209,9 @@ impl Structure {
         let b = tile_center_q(to);
         let mut left = 1_000_u32;
         for wall in &self.walls {
+            if !self.wall_on_storey(wall.wall.level, from, to) {
+                continue;
+            }
             let through = match wall_crossing(a, b, &wall.wall) {
                 WallCrossing::None => continue,
                 WallCrossing::Along => wall.wall.through.sight,
