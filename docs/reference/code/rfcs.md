@@ -709,6 +709,7 @@ No file cites it.
 - [`crates/uo-world/src/floor1.rs`](../../../crates/uo-world/src/floor1.rs)
 - [`crates/uo-world/src/miasma.rs`](../../../crates/uo-world/src/miasma.rs)
 - [`crates/uo-world/src/portals.rs`](../../../crates/uo-world/src/portals.rs)
+- [`crates/uo-world/src/rafdonia_structures.rs`](../../../crates/uo-world/src/rafdonia_structures.rs)
 - [`crates/uo-world/src/rubble.rs`](../../../crates/uo-world/src/rubble.rs)
 - [`crates/uo-world/src/townsfolk.rs`](../../../crates/uo-world/src/townsfolk.rs)
 
@@ -1031,5 +1032,6 @@ No file cites it.
 - [`crates/uo-types/src/packet_table.rs`](../../../crates/uo-types/src/packet_table.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
 - [`crates/uo-world/src/headless.rs`](../../../crates/uo-world/src/headless.rs)
+- [`crates/uo-world/src/rafdonia_structures.rs`](../../../crates/uo-world/src/rafdonia_structures.rs)
 - [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)
 - [`xtask/src/bim.rs`](../../../xtask/src/bim.rs)

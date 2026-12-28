@@ -822,3 +822,76 @@ async fn two_storey_house_propagates_sound_smoke_and_heat_across_stairs() -> Res
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn rafdonia_city_buildings_convert_and_raise_with_vertical_propagation() -> Result<(), String>
+{
+    let terrain = uo_data::rafdonia::RafdoniaTerrain::new(0, 6_144, 4_096)
+        .map_err(|e| format!("rafdonia terrain: {e}"))?;
+    let buildings = terrain.buildings();
+    assert!(
+        buildings.len() >= 100,
+        "expected Rafdonia city buildings, got {}",
+        buildings.len()
+    );
+
+    let mut city_shard = shard(None)?;
+    let report =
+        crate::raise_rafdonia_structures(&mut city_shard, buildings, Facet::Trammel, Some(40));
+    assert!(
+        report.raised >= 20,
+        "expected at least 20 raised Rafdonia buildings, got {report:?}"
+    );
+    assert!(report.total_cells >= report.raised);
+    assert!(report.total_walls >= report.raised * 4);
+
+    // Find a multi-storey Rafdonia building with stairs and verify vertical smoke/heat transfer.
+    let multi = buildings
+        .iter()
+        .enumerate()
+        .find(|(_, b)| !b.stairs.is_empty() && !b.above.is_empty())
+        .ok_or("no multi-storey building with stairs in Rafdonia")?;
+    let converted = crate::convert_rafdonia_building(multi.0, multi.1)
+        .ok_or("multi-storey Rafdonia building failed to convert")?;
+    assert!(
+        !converted.plan.stairs.is_empty(),
+        "expected VerticalLink stairs on converted multi-storey Rafdonia building"
+    );
+    let mut isolated = shard(None)?;
+    let serial = isolated
+        .apply_command(GameCommand::RaiseStructure {
+            facet: Facet::Trammel,
+            origin: converted.origin,
+            rotation: 0,
+            plan: converted.plan,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("raised multi-storey Rafdonia building")?;
+    let built = read(&isolated, serial)?;
+    let stair = built.stairs.first().ok_or("stair")?;
+    assert_eq!(stair.cells.len(), 2);
+    let (ground, upper) = (stair.cells[0], stair.cells[1]);
+    assert!(
+        built.sound_between(Some(ground), Some(upper)) >= 800,
+        "sound should propagate across Rafdonia stairwell"
+    );
+    isolated
+        .apply_command(GameCommand::InjectCellAtmosphere {
+            cell: ground,
+            smoke_delta: 12_000,
+            heat_delta_milli_c: 120_000,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    for _ in 0..4 {
+        isolated.state.run_structures();
+    }
+    let after = read(&isolated, serial)?;
+    let upper_cell = after
+        .cells
+        .iter()
+        .find(|c| c.serial == upper)
+        .ok_or("upper cell")?;
+    assert!(upper_cell.atmosphere.smoke > 0);
+    assert!(upper_cell.atmosphere.heat_milli_c > AMBIENT_HEAT_MILLI_C);
+    Ok(())
+}

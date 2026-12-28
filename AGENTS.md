@@ -44,7 +44,7 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 | `uo-world` | Deterministic shard loop bridging `NetEvent` <-> ECSR world <-> `NetCommand` (auth, login, terrain-resolved movement, speech, persistence) | `uo-types`, `uo-protocol`, `uo-net`, `uo-ecsr`, `uo-mind`, `uo-data`, `uo-db`, `dss-bim-compiler` |
 | `uo-server` | Thin CLI binary wiring config, tracing, `uo-net`, and `uo-world` | `uo-types`, `uo-net`, `uo-world` |
 | `uo-smoke` | Headless wire-protocol smoke client used in local checks and `smoke.yml`; its `WireClient` library is shared with `uo-bench` | `uo-types`, `uo-crypto`, `uo-protocol`, `uo-net`, `uo-world` |
-| `uo-bench` | Load bots, `/proc` sampling and run/compare reports for the performance pipeline (`cargo xtask perf`, `perf.yml`) | `uo-types`, `uo-protocol`, `uo-smoke`, `uo-world`, `dss-bim-compiler`, `uo-ecsr` |
+| `uo-bench` | Load bots, `/proc` sampling and run/compare reports for the performance pipeline (`cargo xtask perf`, `perf.yml`) | `uo-types`, `uo-protocol`, `uo-smoke`, `uo-world`, `dss-bim-compiler`, `uo-ecsr`, `uo-data` |
 
 ---
 

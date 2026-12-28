@@ -87,6 +87,7 @@ mod physical_verbs;
 mod plaza;
 mod poison;
 mod portals;
+mod rafdonia_structures;
 pub mod reference;
 mod regen;
 mod repairs;
@@ -162,6 +163,10 @@ pub use minds::{
 };
 pub use npcs::{NpcRole, NpcSpawn, default_outfit};
 pub use plaza::play_rafdonia_plaza;
+pub use rafdonia_structures::{
+    RafdoniaMigrationReport, RafdoniaStructure, convert_rafdonia_building,
+    raise_rafdonia_structures,
+};
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
 pub use routines::{Activity, Routine, Shift};
 pub use rule_keys::required as required_rule_key;

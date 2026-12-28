@@ -20,7 +20,7 @@ Usage:
                [--base-name <name>] [--head-name <name>] [--threshold <percent>]
                [--out <report.md>] [--fail-on-worse]
   uo-bench bim-scale [--buildings <n>] [--active-fires <n>] [--ticks <n>]
-               [--blueprints <dir>] [--out <report.json>]
+               [--blueprints <dir>] [--rafdonia <seed>] [--out <report.json>]
 
 run      starts the server, brings the scenario's bots to steady state, measures, and writes
          one report. --keep leaves the run's directory (database, server log, metrics).
@@ -146,6 +146,12 @@ fn parse(args: Vec<String>) -> Result<Cli, String> {
                     }
                     "--blueprints" => {
                         options.blueprints_dir = PathBuf::from(value(&mut args, &flag)?);
+                    }
+                    "--rafdonia" => {
+                        let seed = value(&mut args, &flag)?
+                            .parse()
+                            .map_err(|e| format!("--rafdonia: {e}"))?;
+                        options.rafdonia_seed = Some(seed);
                     }
                     "--out" => out = Some(PathBuf::from(value(&mut args, &flag)?)),
                     other => return Err(format!("unknown flag {other}")),
