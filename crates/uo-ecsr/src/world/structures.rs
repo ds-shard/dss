@@ -678,7 +678,8 @@ impl EcsrWorld {
     }
 
     /// 3D pathfinding helper: returns `(target_cell_serial, target_center_pos)` for every
-    /// [`VerticalLink`] stair reachable from the room containing `pos` on `facet`.
+    /// [`VerticalLink`](crate::VerticalLink) stair reachable from the room containing `pos` on
+    /// `facet`.
     #[must_use]
     pub fn structure_stairs_at(&self, facet: Facet, pos: Point3D) -> Vec<(Serial, Point3D)> {
         let mut targets = Vec::new();

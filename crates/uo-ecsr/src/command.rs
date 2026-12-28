@@ -1391,7 +1391,7 @@ pub enum GameCommand {
     /// Advances smoke diffusion, thermal conduction, cooling and flammable wall ignition across
     /// every building with an active [`CellAtmosphere`](crate::CellAtmosphere) (`CommandKind = 387`, RFC-0065 §4).
     StepStructureAtmosphere,
-    /// Applies deterministic environmental smoke/heat damage to `mobile`'s [`Vitals`]
+    /// Applies deterministic environmental smoke/heat damage to `mobile`'s [`Vitals`](crate::Vitals)
     /// (`CommandKind = 388`, RFC-0065 §4).
     ApplyAtmosphereHazard {
         /// Affected mobile serial.
