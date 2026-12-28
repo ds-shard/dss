@@ -194,10 +194,10 @@ fn compile_catalog(blueprints_dir: &Path) -> Result<Vec<(String, Vec<u8>)>, Stri
             .map_err(|e| format!("reading {}: {e}", path.display()))?;
         let source = Blueprint::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         let out = library.compile(&source, &BTreeMap::new(), 7)?;
-        let building = out
-            .sound()
-            .ok_or_else(|| format!("{}: blueprint is not sound", path.display()))?;
-        compiled.push((building.id.clone(), snapshot::encode(building)));
+        let building = out.sound().map_err(|findings| {
+            format!("{}: blueprint is not sound: {findings:?}", path.display())
+        })?;
+        compiled.push((building.id.clone(), snapshot::encode(&building)));
     }
     Ok(compiled)
 }
@@ -266,8 +266,8 @@ pub fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, String
     let rss_delta_kib = rss_after_kib.saturating_sub(rss_before_kib);
 
     let db_bytes = std::fs::metadata(&db_path).map_or(0, |m| m.len());
-    let snapshot_bytes = serde_json::to_vec(&shard.world().snapshot())
-        .map_or(0, |v| u64::try_from(v.len()).unwrap_or(u64::MAX));
+    let snapshot_bytes =
+        u64::try_from(format!("{:?}", shard.world().snapshot()).len()).unwrap_or(u64::MAX);
 
     // Phase 1: Idle ticks (no active atmosphere)
     let mut idle_samples = Vec::with_capacity(options.ticks);
@@ -286,7 +286,7 @@ pub fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, String
         let t0 = Instant::now();
         let _ = shard
             .world()
-            .structure_blocks_step(Facet::Trammel, from, to);
+            .structure_blocks_step(Facet::Trammel, from, to, false);
         let _ = shard
             .world()
             .structure_sight_between(Facet::Trammel, from, to);
