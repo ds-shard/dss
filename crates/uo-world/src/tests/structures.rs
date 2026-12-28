@@ -1045,8 +1045,10 @@ async fn bim_aoi_streaming_tracks_enter_hysteresis_and_leave() -> Result<(), Str
         .map_err(|e| format!("{e:?}"))?
         .ok_or("ann")?;
     let session = SessionId(77);
-    let mut sess_state = crate::state::SessionState::default();
-    sess_state.capabilities = uo_types::Capabilities::BIM_STRUCTURES;
+    let sess_state = crate::state::SessionState {
+        capabilities: uo_types::Capabilities::BIM_STRUCTURES,
+        ..Default::default()
+    };
     shard.state.sessions.insert(session, sess_state);
     shard.state.session_to_serial.insert(session, ann);
     shard.state.serial_to_session.insert(ann, session);

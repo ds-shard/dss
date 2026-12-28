@@ -331,45 +331,45 @@ impl ShardState {
             }
         }
 
-        if self.config.rafdonia_bim_structures {
-            if let Some(terrain) = self.config.rafdonia.clone() {
-                let existing = self.world.structures();
-                let mut raised: usize = 0;
-                let mut skipped: usize = 0;
-                for (idx, building) in terrain.buildings().iter().enumerate() {
-                    let Some(converted) =
-                        crate::rafdonia_structures::convert_rafdonia_building(idx, building)
-                    else {
-                        skipped += 1;
-                        continue;
-                    };
-                    let already_standing = existing.iter().any(|s| {
-                        s.facet == Facet::Felucca
-                            && s.root.origin == converted.origin
-                            && s.root.rotation == 0
-                            && s.root.blueprint_hash == converted.plan.blueprint_hash
-                    });
-                    if already_standing {
-                        continue;
-                    }
-                    let cmd = GameCommand::RaiseStructure {
-                        facet: Facet::Felucca,
-                        origin: converted.origin,
-                        rotation: 0,
-                        plan: converted.plan,
-                    };
-                    match self.apply_command(cmd) {
-                        Ok(Some(_)) => raised += 1,
-                        Ok(None) | Err(_) => skipped += 1,
-                    }
+        if self.config.rafdonia_bim_structures
+            && let Some(terrain) = self.config.rafdonia.clone()
+        {
+            let existing = self.world.structures();
+            let mut raised: usize = 0;
+            let mut skipped: usize = 0;
+            for (idx, building) in terrain.buildings().iter().enumerate() {
+                let Some(converted) =
+                    crate::rafdonia_structures::convert_rafdonia_building(idx, building)
+                else {
+                    skipped += 1;
+                    continue;
+                };
+                let already_standing = existing.iter().any(|s| {
+                    s.facet == Facet::Felucca
+                        && s.root.origin == converted.origin
+                        && s.root.rotation == 0
+                        && s.root.blueprint_hash == converted.plan.blueprint_hash
+                });
+                if already_standing {
+                    continue;
                 }
-                if raised > 0 {
-                    tracing::info!(
-                        raised,
-                        skipped,
-                        "raised Rafdonia city buildings as BIM-lite structures at boot"
-                    );
+                let cmd = GameCommand::RaiseStructure {
+                    facet: Facet::Felucca,
+                    origin: converted.origin,
+                    rotation: 0,
+                    plan: converted.plan,
+                };
+                match self.apply_command(cmd) {
+                    Ok(Some(_)) => raised += 1,
+                    Ok(None) | Err(_) => skipped += 1,
                 }
+            }
+            if raised > 0 {
+                tracing::info!(
+                    raised,
+                    skipped,
+                    "raised Rafdonia city buildings as BIM-lite structures at boot"
+                );
             }
         }
     }
