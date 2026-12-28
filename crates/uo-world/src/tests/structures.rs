@@ -822,3 +822,629 @@ async fn two_storey_house_propagates_sound_smoke_and_heat_across_stairs() -> Res
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn rafdonia_city_buildings_convert_and_raise_with_vertical_propagation() -> Result<(), String>
+{
+    let terrain = uo_data::rafdonia::RafdoniaTerrain::new(0, 6_144, 4_096)
+        .map_err(|e| format!("rafdonia terrain: {e}"))?;
+    let buildings = terrain.buildings();
+    assert!(
+        buildings.len() >= 100,
+        "expected Rafdonia city buildings, got {}",
+        buildings.len()
+    );
+
+    let mut city_shard = shard(None)?;
+    let report =
+        crate::raise_rafdonia_structures(&mut city_shard, buildings, Facet::Trammel, Some(40));
+    assert!(
+        report.raised >= 20,
+        "expected at least 20 raised Rafdonia buildings, got {report:?}"
+    );
+    assert!(report.total_cells >= report.raised);
+    assert!(report.total_walls >= report.raised * 4);
+
+    // Find a multi-storey Rafdonia building with stairs and verify vertical smoke/heat transfer.
+    let multi = buildings
+        .iter()
+        .enumerate()
+        .find(|(_, b)| !b.stairs.is_empty() && !b.above.is_empty())
+        .ok_or("no multi-storey building with stairs in Rafdonia")?;
+    let converted = crate::convert_rafdonia_building(multi.0, multi.1)
+        .ok_or("multi-storey Rafdonia building failed to convert")?;
+    assert!(
+        !converted.plan.stairs.is_empty(),
+        "expected VerticalLink stairs on converted multi-storey Rafdonia building"
+    );
+    let mut isolated = shard(None)?;
+    let serial = isolated
+        .apply_command(GameCommand::RaiseStructure {
+            facet: Facet::Trammel,
+            origin: converted.origin,
+            rotation: 0,
+            plan: converted.plan,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("raised multi-storey Rafdonia building")?;
+    let built = read(&isolated, serial)?;
+    let stair = built.stairs.first().ok_or("stair")?;
+    assert_eq!(stair.cells.len(), 2);
+    let (ground, upper) = (stair.cells[0], stair.cells[1]);
+    assert!(
+        built.sound_between(Some(ground), Some(upper)) >= 800,
+        "sound should propagate across Rafdonia stairwell"
+    );
+    isolated
+        .apply_command(GameCommand::InjectCellAtmosphere {
+            cell: ground,
+            smoke_delta: 12_000,
+            heat_delta_milli_c: 120_000,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    for _ in 0..4 {
+        isolated.state.run_structures();
+    }
+    let after = read(&isolated, serial)?;
+    let upper_cell = after
+        .cells
+        .iter()
+        .find(|c| c.serial == upper)
+        .ok_or("upper cell")?;
+    assert!(upper_cell.atmosphere.smoke > 0);
+    assert!(upper_cell.atmosphere.heat_milli_c > AMBIENT_HEAT_MILLI_C);
+    Ok(())
+}
+
+#[tokio::test]
+async fn smoke_and_heat_in_burning_room_damage_mobile_vitals_and_stairs_resolve_3d_target()
+-> Result<(), String> {
+    let blueprints = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blueprints");
+    let library = Library::open(&blueprints)?;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../dss-bim-compiler/tests/fixtures/two_storey_house_v2.toml");
+    let source = std::fs::read_to_string(fixture).map_err(|err| err.to_string())?;
+    let parsed = Blueprint::parse(&source).map_err(|err| err.to_string())?;
+    let compiled = library.compile(&parsed, &BTreeMap::new(), 19)?;
+    let building = compiled
+        .building
+        .ok_or("two-storey house failed to compile")?;
+    let bytes = snapshot::encode(&building);
+
+    let mut shard = shard(None)?;
+    let origin = Point3D::new(1_300, 1_300, 0);
+    let command = raise_building(&bytes, Facet::Trammel, origin, 0).map_err(|e| e.to_string())?;
+    let serial = shard
+        .apply_command(command)
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("raised two-storey house")?;
+
+    let built = read(&shard, serial)?;
+    let hall = built.cell("hall").ok_or("hall")?.serial;
+    let upper = built.cell("upper_hall").ok_or("upper_hall")?.serial;
+    let inside_pos = Point3D::new(origin.x + 2, origin.y + 2, 0);
+
+    // 3D stair pathfinding helper resolves the upper storey cell & elevation (3500 mm -> Z=35).
+    let stairs = shard
+        .world()
+        .structure_stairs_at(Facet::Trammel, inside_pos);
+    assert_eq!(stairs.len(), 1);
+    assert_eq!(stairs[0].0, upper);
+    assert_eq!(stairs[0].1.z, 35);
+
+    // Spawn a player/mobile standing inside the hall and verify hazard damage from smoke + heat.
+    let mobile = shard
+        .apply_command(GameCommand::SpawnCreature {
+            name: "Fire Tester".to_owned(),
+            key: None,
+            body: 0x0190,
+            hue: 0x03EA,
+            facet: Facet::Trammel,
+            at: inside_pos,
+            home: inside_pos,
+            range: 0,
+            temper: uo_ecsr::Temper::Timid,
+            stats: None,
+        })
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("spawned mobile")?;
+    let hits_before = shard
+        .world()
+        .vitals_of(mobile)
+        .map_err(|err| format!("{err:?}"))?
+        .hits;
+    assert!(hits_before > 0);
+
+    shard
+        .apply_command(GameCommand::InjectCellAtmosphere {
+            cell: hall,
+            smoke_delta: 20_000,
+            heat_delta_milli_c: 150_000,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    shard.run_structures();
+
+    let hits_after = shard
+        .world()
+        .vitals_of(mobile)
+        .map_err(|err| format!("{err:?}"))?
+        .hits;
+    assert!(
+        hits_after < hits_before,
+        "expected smoke+heat hazard to reduce mobile hits ({hits_before} -> {hits_after})"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn stairs_and_atmosphere_messages_roundtrip_over_0xbf_4e5b() -> Result<(), String> {
+    let blueprints = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blueprints");
+    let library = Library::open(&blueprints)?;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../dss-bim-compiler/tests/fixtures/two_storey_house_v2.toml");
+    let source = std::fs::read_to_string(fixture).map_err(|err| err.to_string())?;
+    let parsed = Blueprint::parse(&source).map_err(|err| err.to_string())?;
+    let compiled = library.compile(&parsed, &BTreeMap::new(), 23)?;
+    let building = compiled
+        .building
+        .ok_or("two-storey house failed to compile")?;
+    let bytes = snapshot::encode(&building);
+
+    let mut shard = shard(None)?;
+    let serial = shard
+        .apply_command(
+            raise_building(&bytes, Facet::Trammel, Point3D::new(1_400, 1_400, 0), 0)
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("raised two-storey house")?;
+
+    let house = read(&shard, serial)?;
+    assert!(
+        crate::structures::structure_atmosphere_message(&house).is_none(),
+        "quiet rooms emit no CellAtmosphere packet"
+    );
+    let stairs_msg = crate::structures::structure_stairs_message(&house)
+        .ok_or("expected StairsSync for multi-storey house")?;
+    let stairs_pkt = uo_protocol::ServerPacket::BimStructures(stairs_msg);
+    let wire = uo_protocol::encode_server_packet(&stairs_pkt).map_err(|e| e.to_string())?;
+    let decoded =
+        uo_protocol::decode_server_packet(&wire, uo_types::ClientVersion::DEFAULT_CLASSIC_UO)
+            .map_err(|e| e.to_string())?;
+    assert_eq!(decoded, stairs_pkt);
+
+    let hall = house.cell("hall").ok_or("hall")?.serial;
+    shard
+        .apply_command(GameCommand::InjectCellAtmosphere {
+            cell: hall,
+            smoke_delta: 8_500,
+            heat_delta_milli_c: 95_000,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    let hot_house = read(&shard, serial)?;
+    let atmo_msg = crate::structures::structure_atmosphere_message(&hot_house)
+        .ok_or("expected CellAtmosphere after smoke/heat injection")?;
+    let atmo_pkt = uo_protocol::ServerPacket::BimStructures(atmo_msg);
+    let wire = uo_protocol::encode_server_packet(&atmo_pkt).map_err(|e| e.to_string())?;
+    let decoded =
+        uo_protocol::decode_server_packet(&wire, uo_types::ClientVersion::DEFAULT_CLASSIC_UO)
+            .map_err(|e| e.to_string())?;
+    assert_eq!(decoded, atmo_pkt);
+    Ok(())
+}
+
+#[tokio::test]
+async fn bim_aoi_streaming_tracks_enter_hysteresis_and_leave() -> Result<(), String> {
+    let mut shard = shard(None)?;
+    let house_serial = raise(&mut shard)?;
+
+    let ann = shard
+        .apply_command(GameCommand::EnterWorld {
+            name: "Ann".to_owned(),
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("ann")?;
+    let session = SessionId(77);
+    let sess_state = crate::state::SessionState {
+        capabilities: uo_types::Capabilities::BIM_STRUCTURES,
+        ..Default::default()
+    };
+    shard.state.sessions.insert(session, sess_state);
+    shard.state.session_to_serial.insert(session, ann);
+    shard.state.serial_to_session.insert(ann, session);
+
+    // 1. Start far away (100 tiles): structure must not enter known_bim_structures.
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(AT.x + 100, AT.y, 0),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    shard.state.sync_bim_sessions().await;
+    assert!(
+        !shard
+            .state
+            .sessions
+            .get(&session)
+            .ok_or("session")?
+            .known_bim_structures
+            .contains(&house_serial)
+    );
+
+    // 2. Move within BIM_AOI_ENTER_TILES (36 tiles): enters known set.
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(AT.x + 20, AT.y, 0),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    shard.state.sync_bim_sessions().await;
+    assert!(
+        shard
+            .state
+            .sessions
+            .get(&session)
+            .ok_or("session")?
+            .known_bim_structures
+            .contains(&house_serial)
+    );
+
+    // 3. Step into hysteresis band (40 tiles from east edge -> <= 44): stays streamed.
+    let east = read(&shard, house_serial)?.root.footprint.max_x;
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(east + 40, AT.y, 0),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    shard.state.sync_bim_sessions().await;
+    assert!(
+        shard
+            .state
+            .sessions
+            .get(&session)
+            .ok_or("session")?
+            .known_bim_structures
+            .contains(&house_serial),
+        "hysteresis band should retain streamed structure"
+    );
+
+    // 4. Move beyond BIM_AOI_LEAVE_TILES (> 44 tiles): evicted from known set.
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(east + 55, AT.y, 0),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    shard.state.sync_bim_sessions().await;
+    assert!(
+        !shard
+            .state
+            .sessions
+            .get(&session)
+            .ok_or("session")?
+            .known_bim_structures
+            .contains(&house_serial),
+        "leaving hysteresis radius should evict structure"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn rafdonia_bim_structures_boot_hook_raises_city_idempotently() -> Result<(), String> {
+    let terrain = uo_data::rafdonia::RafdoniaTerrain::new(0, 6_144, 4_096)
+        .map_err(|e| format!("rafdonia terrain: {e}"))?;
+    let config = ShardConfig {
+        rafdonia: Some(std::sync::Arc::new(terrain)),
+        rafdonia_bim_structures: true,
+        ..ShardConfig::default()
+    };
+    let mut shard = HeadlessShard::open(config).map_err(|e| e.to_string())?;
+    shard.state.raise_configured_structures();
+    let count_first = shard.world().structures().len();
+    assert!(
+        count_first >= 50,
+        "expected Rafdonia city buildings raised at boot, got {count_first}"
+    );
+    assert!(
+        shard
+            .world()
+            .structures()
+            .iter()
+            .all(|s| s.facet == Facet::Felucca),
+        "Rafdonia buildings should be raised on Felucca (facet 0)"
+    );
+
+    // Second boot call must be completely idempotent.
+    shard.state.raise_configured_structures();
+    assert_eq!(shard.world().structures().len(), count_first);
+    Ok(())
+}
+
+#[tokio::test]
+async fn flecs_observer_structure_index_and_part_lookup_track_raise_and_demolish()
+-> Result<(), String> {
+    let mut shard = shard(None)?;
+    let serial = raise(&mut shard)?;
+    let house = read(&shard, serial)?;
+    let fp = house.root.footprint;
+
+    // Observer automatically indexed the raised building footprint on Trammel.
+    assert_eq!(
+        shard.world().structure_serials_in_rect(Facet::Trammel, fp),
+        vec![serial]
+    );
+    assert!(
+        shard
+            .world()
+            .structure_serials_in_rect(Facet::Felucca, fp)
+            .is_empty()
+    );
+
+    // O(1) Flecs PartOfStructure target resolution works for cells, walls, and portals.
+    let hall = house.cell("hall").ok_or("hall")?.serial;
+    let wall = house.walls.first().ok_or("wall")?.serial;
+    let door = house.portal("front_door").ok_or("front_door")?.serial;
+    assert_eq!(shard.world().structure_serial_of_part(hall), Some(serial));
+    assert_eq!(shard.world().structure_serial_of_part(wall), Some(serial));
+    assert_eq!(shard.world().structure_serial_of_part(door), Some(serial));
+
+    // Demolishing removes the building from the spatial index automatically.
+    shard
+        .apply_command(GameCommand::DemolishStructure { structure: serial })
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(
+        shard
+            .world()
+            .structure_serials_in_rect(Facet::Trammel, fp)
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn atmosphere_hazard_damage_replays_cleanly_from_oplog() -> Result<(), String> {
+    let (dir, path) = temp_db("structures-hazard-replay")?;
+    let mut shard = shard(Some(path))?;
+    let serial = raise(&mut shard)?;
+    let house = read(&shard, serial)?;
+    let hall = house.cell("hall").ok_or("hall")?.serial;
+    let inside = Point3D::new(AT.x + 1, AT.y + 1, 0);
+
+    let victim = shard
+        .apply_command(GameCommand::SpawnCreature {
+            name: "Smoke Victim".to_owned(),
+            key: None,
+            body: 0x0190,
+            hue: 0,
+            facet: Facet::Trammel,
+            at: inside,
+            home: inside,
+            range: 0,
+            temper: Temper::Timid,
+            stats: None,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("victim")?;
+    let hits_before = shard
+        .world()
+        .vitals_of(victim)
+        .map_err(|e| format!("{e:?}"))?
+        .hits;
+
+    shard
+        .apply_command(GameCommand::InjectCellAtmosphere {
+            cell: hall,
+            smoke_delta: 20_000,
+            heat_delta_milli_c: 150_000,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    shard.step_default_tick().await;
+
+    let hits_after = shard
+        .world()
+        .vitals_of(victim)
+        .map_err(|e| format!("{e:?}"))?
+        .hits;
+    assert!(hits_after < hits_before);
+
+    // Full op-log replay (including ApplyAtmosphereHazard CommandKind 388) matches live world.
+    let commands = floor1::replays(&shard.state)?;
+    assert!(commands >= 4, "{commands}");
+    drop(shard);
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn flecs_supports_relation_cascades_collapse_and_observer_tracks_mobile_cell_occupancy()
+-> Result<(), String> {
+    let blueprints = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blueprints");
+    let library = Library::open(&blueprints)?;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../dss-bim-compiler/tests/fixtures/two_storey_house_v2.toml");
+    let source = std::fs::read_to_string(fixture).map_err(|err| err.to_string())?;
+    let parsed = Blueprint::parse(&source).map_err(|err| err.to_string())?;
+    let compiled = library.compile(&parsed, &BTreeMap::new(), 31)?;
+    let building = compiled
+        .building
+        .ok_or("two-storey house failed to compile")?;
+    let bytes = snapshot::encode(&building);
+
+    let mut shard = shard(None)?;
+    let origin = Point3D::new(1_500, 1_500, 0);
+    let serial = shard
+        .apply_command(
+            raise_building(&bytes, Facet::Trammel, origin, 0).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("raised two-storey house")?;
+
+    let house = read(&shard, serial)?;
+    let hall = house.cell("hall").ok_or("hall")?.serial;
+    let upper_hall = house.cell("upper_hall").ok_or("upper_hall")?.serial;
+
+    // 1. Observer-maintained O(1) mobile room occupancy tracks ground vs upper storey vs outside.
+    let ann = shard
+        .apply_command(GameCommand::EnterWorld {
+            name: "Ann".to_owned(),
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("ann")?;
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(origin.x + 2, origin.y + 2, 0),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(shard.world().mobile_cell(ann), Some((serial, hall)));
+    assert_eq!(shard.world().mobiles_in_cell(hall), vec![ann]);
+
+    // Move to upper storey (Z=35 = 3500 mm): observer rebinds occupancy to upper_hall.
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(origin.x + 2, origin.y + 2, 35),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(shard.world().mobile_cell(ann), Some((serial, upper_hall)));
+    assert!(shard.world().mobiles_in_cell(hall).is_empty());
+    assert_eq!(shard.world().mobiles_in_cell(upper_hall), vec![ann]);
+
+    // 2. Flecs (lower_wall, Supports, upper_wall) edges exist on load-bearing walls and cascade damage.
+    let supporting = house
+        .walls
+        .iter()
+        .find(|w| w.wall.level == 0 && !shard.world().supported_walls(w.serial).is_empty())
+        .ok_or("expected load-bearing ground wall with Supports target")?;
+    let supported_serials = shard.world().supported_walls(supporting.serial);
+    let upper_before = house
+        .walls
+        .iter()
+        .find(|w| w.serial == supported_serials[0])
+        .ok_or("supported upper wall")?
+        .wall
+        .hp;
+
+    shard
+        .apply_command(GameCommand::StrikeWall {
+            wall: supporting.serial,
+            damage: supporting.wall.max_hp,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    let after = read(&shard, serial)?;
+    let upper_after = after
+        .walls
+        .iter()
+        .find(|w| w.serial == supported_serials[0])
+        .ok_or("supported upper wall after")?
+        .wall
+        .hp;
+    assert!(
+        upper_after < upper_before,
+        "breaching supporting ground wall must cascade damage to upper wall ({upper_before} -> {upper_after})"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn double_click_toggles_bim_portal_and_stairs_transition_storeys() -> Result<(), String> {
+    let blueprints = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blueprints");
+    let library = Library::open(&blueprints)?;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../dss-bim-compiler/tests/fixtures/two_storey_house_v2.toml");
+    let source = std::fs::read_to_string(fixture).map_err(|err| err.to_string())?;
+    let parsed = Blueprint::parse(&source).map_err(|err| err.to_string())?;
+    let compiled = library.compile(&parsed, &BTreeMap::new(), 41)?;
+    let building = compiled
+        .building
+        .ok_or("two-storey house failed to compile")?;
+    let bytes = snapshot::encode(&building);
+
+    let mut shard = shard(None)?;
+    let origin = Point3D::new(1_600, 1_600, 0);
+    let serial = shard
+        .apply_command(
+            raise_building(&bytes, Facet::Trammel, origin, 0).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("raised two-storey house")?;
+
+    let house = read(&shard, serial)?;
+    let hall = house.cell("hall").ok_or("hall")?.serial;
+    let upper_hall = house.cell("upper_hall").ok_or("upper_hall")?.serial;
+    let front_door = house.portal("front_door").ok_or("front_door")?.serial;
+
+    let ann = shard
+        .apply_command(GameCommand::EnterWorld {
+            name: "Ann".to_owned(),
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("ann")?;
+    let session = SessionId(88);
+    shard
+        .state
+        .sessions
+        .insert(session, crate::state::SessionState::default());
+    shard.state.session_to_serial.insert(session, ann);
+    shard.state.serial_to_session.insert(ann, session);
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(origin.x + 2, origin.y + 2, 0),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+
+    // 1. Double-clicking the BIM front_door serial toggles its state directly.
+    let before_state = read(&shard, serial)?
+        .portal("front_door")
+        .ok_or("front_door")?
+        .portal
+        .state;
+    shard
+        .state
+        .handle_double_click(session, front_door, false)
+        .await;
+    let after_state = read(&shard, serial)?
+        .portal("front_door")
+        .ok_or("front_door")?
+        .portal
+        .state;
+    assert_ne!(
+        before_state, after_state,
+        "double click must toggle BIM door"
+    );
+
+    // 2. Climbing & descending the stairwell transitions Z and observer mobile_cell occupancy.
+    assert_eq!(shard.world().mobile_cell(ann), Some((serial, hall)));
+    assert!(shard.state.use_stair_ahead(session).await);
+    assert_eq!(shard.world().mobile_cell(ann), Some((serial, upper_hall)));
+    assert_eq!(
+        shard
+            .world()
+            .mobile_snapshot(ann)
+            .map_err(|e| e.to_string())?
+            .pos
+            .z,
+        35
+    );
+    assert!(shard.state.use_stair_ahead(session).await);
+    assert_eq!(shard.world().mobile_cell(ann), Some((serial, hall)));
+    assert_eq!(
+        shard
+            .world()
+            .mobile_snapshot(ann)
+            .map_err(|e| e.to_string())?
+            .pos
+            .z,
+        0
+    );
+    Ok(())
+}

@@ -130,6 +130,23 @@ Na v1 eles **não se encontram**: nenhum prédio da cidade é uma `Structure`, e
 
 A proposta é a 1 enquanto nenhum prédio de blueprint vai para o mapa, e escolher entre a 2 e a 3 antes que o primeiro vá. O modelo da cidade já traz as escadas, os moradores e as paredes que quebram, que entraram juntos no PR #500. Nada na v1 impede nenhuma das três.
 
+### Emenda 1 (Ciclo 7) — Decisão Formal para Rafdonia e Critérios de Escala
+
+Com a conclusão dos Ciclos 1–6 (ciclo de vida completo `380..=387`, colisão, LOS, som vivo, boot declarativo, protocolo `0xBF 0x4E5B` + projeção no `dss-client`, atmosfera/incêndio/clima e multi-pavimento v2 com `VerticalLink` e guarda vertical `Supports`), a decisão fica formalizada da seguinte forma:
+
+1. **Opção 3 rejeitada definitivamente.** O modelo `Structure` provou paridade funcional superior ao `BuildingPlan` de tile inteiro (paredes finas de 120–250 mm, 5 estados de portal, brechas reparáveis, propagação de som/fumaça/calor por cômodo e multi-pavimento com escadas), não havendo justificativa para descartar os componentes do §4.
+2. **Regra de decisão objetiva entre Opção 1 (híbrido) e Opção 2 (migração total de Rafdonia):** reproduzir o benchmark de escala com:
+   ```bash
+   cargo run --release -p uo-bench -- bim-scale --buildings 1900 --active-fires 20 --ticks 100
+   ```
+   - **Aprova Opção 2 (migrar os ~1.900 prédios / ~4.400+ portais de Rafdonia para `Structure`)** se todas as 4 metas passarem no hardware alvo (`metis`):
+     - Delta de `VmRSS` <= **256 MiB** (~135 KiB por prédio);
+     - Tamanho do banco SQLite (op-log) <= **64 MiB**;
+     - Tick ocioso (`run_structures()` com 0 incêndios) **p99 <= 500 µs** (invariante de escrita zero);
+     - Tick ativo (20 prédios em incêndio simultâneo) **p99 <= 5.000 µs**.
+   - **Mantém Opção 1 (híbrido)** caso qualquer meta estoure, usando `Structure` nos edifícios canônicos e marcos interativos enquanto `BuildingPlan` permanece na malha procedural de Rafdonia até otimizações de arquétipo/compartilhamento de componentes.
+3. **Catálogo canônico inicial (5 blueprints validados por `cargo xtask guards`):** `stone_cottage_v1`, `blacksmith_v1`, `inn_tavern_v2` (2 pavimentos), `temple_v1` e `watchtower_gatehouse_v1` (alpendre `SemiOpen`).
+
 ## Invariants
 
 1. **O mesmo blueprint, os mesmos parâmetros e a mesma semente dão os mesmos bytes**, em qualquer máquina e em qualquer ordem das tabelas.

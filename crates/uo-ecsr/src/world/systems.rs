@@ -16,9 +16,12 @@ use std::rc::Rc;
 
 use super::labyrinth::floor_facet;
 use super::observers::Facets;
+use super::structures::SharedStructureIndex;
 use super::*;
 use crate::command::GameCommand;
-use crate::components::{Downed, FLOOR1_EXPULSION_TICKS, PortalGate, PortalKind};
+use crate::components::{
+    AirtightDirty, CellAtmosphere, Downed, FLOOR1_EXPULSION_TICKS, PortalGate, PortalKind,
+};
 
 /// Commands the systems queued during one `progress`, each with the serial of the entity it
 /// is about (the drain order).
@@ -49,7 +52,11 @@ pub(crate) struct Systems {
 }
 
 /// Registers every planning system (RFC-0033 §4.3); `EcsrWorld::new` calls it once.
-pub(super) fn register(world: &World, facets: &BTreeMap<Facet, Entity>) -> Systems {
+pub(super) fn register(
+    world: &World,
+    facets: &BTreeMap<Facet, Entity>,
+    structure_index: &SharedStructureIndex,
+) -> Systems {
     let systems = Systems::default();
     let facets: Facets = facets.iter().map(|(&facet, &id)| (id, facet)).collect();
 
@@ -119,6 +126,54 @@ pub(super) fn register(world: &World, facets: &BTreeMap<Facet, Entity>) -> Syste
                         to_facet,
                         to_pos: pos.0,
                     },
+                );
+            }
+        });
+
+    // Any dirty BIM-lite room cell schedules a single SettleAir command (RFC-0065 §4).
+    let (clock, pending) = (Rc::clone(&systems.clock), systems.pending.clone());
+    let last_air_tick = Cell::new(None::<u64>);
+    world
+        .system_named::<&SerialComponent>("PlanSettleAir")
+        .with(AirtightDirty::id())
+        .kind(id::<flecs::pipeline::PreUpdate>())
+        .each(move |_serial| {
+            let now = clock.get();
+            if last_air_tick.get() != Some(now) {
+                last_air_tick.set(Some(now));
+                pending.push(Serial::ZERO, GameCommand::SettleAir);
+            }
+        });
+
+    // Any BIM-lite room with active smoke or heat schedules StepStructureAtmosphere (RFC-0065 §4).
+    let (clock, pending) = (Rc::clone(&systems.clock), systems.pending.clone());
+    let last_atmo_tick = Cell::new(None::<u64>);
+    world
+        .system_named::<&SerialComponent>("PlanStepStructureAtmosphere")
+        .with(CellAtmosphere::id())
+        .kind(id::<flecs::pipeline::OnUpdate>())
+        .each(move |_serial| {
+            let now = clock.get();
+            if last_atmo_tick.get() != Some(now) {
+                last_atmo_tick.set(Some(now));
+                pending.push(Serial::ZERO, GameCommand::StepStructureAtmosphere);
+            }
+        });
+
+    // Hazardous smoke/heat rooms plan ApplyAtmosphereHazard for their O(1) tracked occupants.
+    let (pending, index) = (systems.pending.clone(), structure_index.share());
+    world
+        .system_named::<(&SerialComponent, &CellAtmosphere)>("PlanAtmosphereHazards")
+        .kind(id::<flecs::pipeline::PostUpdate>())
+        .each(move |(cell, atmo)| {
+            let damage = EcsrWorld::atmosphere_hazard_damage(*atmo);
+            if damage == 0 {
+                return;
+            }
+            for mobile in index.mobiles_in_cell(cell.0) {
+                pending.push(
+                    mobile,
+                    GameCommand::ApplyAtmosphereHazard { mobile, damage },
                 );
             }
         });

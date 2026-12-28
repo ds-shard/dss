@@ -113,10 +113,10 @@ impl EcsrWorld {
             for temp in heat.values_mut() {
                 let diff = *temp - AMBIENT_HEAT_MILLI_C;
                 if diff > 0 {
-                    let drop = (diff / 50).max(500).min(diff);
+                    let drop = (diff / 50).max(250).min(diff);
                     *temp -= drop;
                 } else if diff < 0 {
-                    let rise = ((-diff) / 50).max(500).min(-diff);
+                    let rise = ((-diff) / 50).max(250).min(-diff);
                     *temp += rise;
                 }
             }

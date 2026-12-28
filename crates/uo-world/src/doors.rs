@@ -227,7 +227,9 @@ impl ShardState {
         {
             self.toggle_wall_portal(Some(session), own, portal.serial, portal.portal.state)
                 .await;
+            return;
         }
+        let _ = self.use_stair_ahead(session).await;
     }
 
     /// Shuts the doors that stood open long enough, but the ones somebody stands in. Hangs them all

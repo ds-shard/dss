@@ -92,6 +92,9 @@ pub struct ShardConfig {
     /// Compiled BIM-lite buildings (`.dssbim`) to raise idempotently at boot (RFC-0065 §4). Empty
     /// by default.
     pub structures: Vec<StructurePlacement>,
+    /// When `true`, Rafdonia's procedural city buildings are hydrated as live BIM-lite
+    /// `Structure` entities (RFC-0065 Cycle 8 / Option 2). Defaults to `false`.
+    pub rafdonia_bim_structures: bool,
     /// Where guards answer a "guards" call (RFC-0027). Empty by default: no guards anywhere.
     pub guarded: Vec<GuardedArea>,
     /// People the shard keeps at their posts, bankers among them (RFC-0026). Empty by default.
@@ -219,6 +222,7 @@ impl Default for ShardConfig {
             items: Vec::new(),
             doors: Vec::new(),
             structures: Vec::new(),
+            rafdonia_bim_structures: false,
             guarded: Vec::new(),
             npcs: Vec::new(),
             minds: MindsConfig::default(),

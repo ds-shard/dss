@@ -156,5 +156,16 @@ pub(super) fn cases() -> Vec<Case> {
             kind: 387,
             payload: r#"{"result":"failed"}"#,
         },
+        Case {
+            record: record(
+                GameCommand::ApplyAtmosphereHazard {
+                    mobile: Serial::new(0x0000_0042),
+                    damage: 7,
+                },
+                Ok(()),
+            ),
+            kind: 388,
+            payload: r#"{"mobile":"0x00000042","damage":7,"result":"ok"}"#,
+        },
     ]
 }

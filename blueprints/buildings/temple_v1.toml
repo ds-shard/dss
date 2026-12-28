@@ -1,0 +1,150 @@
+[meta]
+id = "temple_v1"
+schema_version = 1
+authoring_quantum_mm = 250
+tile_mm = 1000
+base_material_profile = "medieval_stone_timber"
+
+[params]
+portico_width_q = { type = "int", default = 10, min = 8, max = 12 }
+nave_width_q = { type = "int", default = 20, min = 16, max = 24 }
+sanctum_width_q = { type = "int", default = 14, min = 12, max = 18 }
+depth_q = { type = "int", default = 18, min = 14, max = 22 }
+story_clear_mm = { type = "int", default = 4000, step = 500 }
+
+[derived]
+portico_plus_nave_q = "portico_width_q + nave_width_q"
+total_width_q = "portico_plus_nave_q + sanctum_width_q"
+
+[assemblies.ext_stone_wall]
+kind = "wall"
+thickness_mm = 250
+max_hp = 2400
+opacity = 1.0
+sound_attenuation_db = 38
+thermal_r = 1.8
+flammability = 0.0
+load_bearing = true
+
+[assemblies.int_timber_partition]
+kind = "wall"
+thickness_mm = 120
+max_hp = 600
+opacity = 1.0
+sound_attenuation_db = 18
+thermal_r = 0.7
+flammability = 0.65
+load_bearing = false
+
+[assemblies.timber_roof]
+kind = "roof"
+thickness_mm = 200
+max_hp = 900
+opacity = 1.0
+sound_attenuation_db = 22
+thermal_r = 1.5
+flammability = 0.70
+max_clear_span_q = 24
+
+[grids]
+x = { A = "0", B = "portico_width_q", C = "portico_plus_nave_q", D = "total_width_q" }
+y = { "1" = "0", "2" = "depth_q" }
+
+[[levels]]
+index = 0
+floor_z_mm = 0
+clear_height_mm = "story_clear_mm"
+slab_thickness_mm = 200
+default_exterior_wall = "ext_stone_wall"
+default_interior_wall = "int_timber_partition"
+default_cover = "timber_roof"
+
+[[cells]]
+id = "portico"
+level = 0
+x = ["A", "B"]
+y = ["1", "2"]
+enclosure = "semi_open"
+playable = true
+tags = ["ritual", "entry"]
+
+[[cells]]
+id = "nave"
+level = 0
+x = ["B", "C"]
+y = ["1", "2"]
+enclosure = "indoor"
+playable = true
+tags = ["ritual", "gathering"]
+
+[[cells]]
+id = "sanctum"
+level = 0
+x = ["C", "D"]
+y = ["1", "2"]
+enclosure = "indoor"
+playable = true
+tags = ["ritual", "altar"]
+
+[[portals]]
+id = "portico_arch"
+kind = "archway"
+level = 0
+between = ["exterior", "portico"]
+on_axis = "x:A"
+offset_q = 4
+width_q = 6
+sill_mm = 0
+head_mm = 3000
+default_state = "open"
+
+[[portals]]
+id = "temple_doors"
+kind = "door"
+level = 0
+between = ["portico", "nave"]
+on_axis = "x:B"
+offset_q = 4
+width_q = 6
+sill_mm = 0
+head_mm = 2600
+default_state = "closed"
+material = "oak_heavy"
+
+[[portals]]
+id = "sanctum_arch"
+kind = "archway"
+level = 0
+between = ["nave", "sanctum"]
+on_axis = "x:C"
+offset_q = 4
+width_q = 6
+sill_mm = 0
+head_mm = 2600
+default_state = "open"
+
+[[portals]]
+id = "nave_north_window"
+kind = "window"
+level = 0
+between = ["exterior", "nave"]
+on_axis = "y:1"
+offset_q = 6
+width_q = 4
+sill_mm = 1500
+head_mm = 3000
+default_state = "shuttered_open"
+material = "shutter_wood"
+
+[[portals]]
+id = "nave_south_window"
+kind = "window"
+level = 0
+between = ["exterior", "nave"]
+on_axis = "y:2"
+offset_q = 6
+width_q = 4
+sill_mm = 1500
+head_mm = 3000
+default_state = "shuttered_open"
+material = "shutter_wood"

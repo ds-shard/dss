@@ -39,6 +39,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `KIND_WALL_BREACH` | `0x03` |
 | `KIND_WALL_REPAIRED` | `0x04` |
 | `KIND_STRUCTURE_REMOVED` | `0x05` |
+| `KIND_CELL_ATMOSPHERE` | `0x06` |
+| `KIND_STAIRS_SYNC` | `0x07` |
 
 ### `context_menu.rs`
 

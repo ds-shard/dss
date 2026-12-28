@@ -16,6 +16,8 @@ const KIND_PORTAL_STATE: u8 = 0x02;
 const KIND_WALL_BREACH: u8 = 0x03;
 const KIND_WALL_REPAIRED: u8 = 0x04;
 const KIND_STRUCTURE_REMOVED: u8 = 0x05;
+const KIND_CELL_ATMOSPHERE: u8 = 0x06;
+const KIND_STAIRS_SYNC: u8 = 0x07;
 
 /// Wire enclosure code of a [`BimCell`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,6 +171,32 @@ pub struct BimPortal {
     pub state: BimPortalState,
 }
 
+/// Live smoke and heat state of one room cell sent in [`BimStructureMessage::CellAtmosphere`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BimCellAtmosphere {
+    /// Cell entity serial.
+    pub cell: Serial,
+    /// Smoke concentration (0 = clear).
+    pub smoke: u32,
+    /// Temperature in milli-degrees Celsius (20_000 = 20.0 °C).
+    pub heat_milli_c: i32,
+}
+
+/// Vertical stair link between two cells sent in [`BimStructureMessage::StairsSync`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BimStair {
+    /// Stair entity serial.
+    pub serial: Serial,
+    /// Lower-storey cell serial.
+    pub from_cell: Serial,
+    /// Upper-storey cell serial.
+    pub to_cell: Serial,
+    /// Stair width in quanta (`Q = 250 mm`).
+    pub width_q: u16,
+    /// Clear vertical headroom in millimetres.
+    pub clear_height_mm: u32,
+}
+
 /// Server-to-client `0xBF 0x4E5B` payload for BIM-lite buildings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BimStructureMessage {
@@ -228,6 +256,20 @@ pub enum BimStructureMessage {
     StructureRemoved {
         /// Building root serial.
         serial: Serial,
+    },
+    /// Active smoke and heat levels for cells of one structure (RFC-0065 Cycle 9).
+    CellAtmosphere {
+        /// Building root serial.
+        structure: Serial,
+        /// Per-cell atmosphere readings.
+        cells: Vec<BimCellAtmosphere>,
+    },
+    /// Vertical stair links for a multi-storey structure (RFC-0065 Cycle 9).
+    StairsSync {
+        /// Building root serial.
+        structure: Serial,
+        /// Stair links connecting adjacent storeys.
+        stairs: Vec<BimStair>,
     },
 }
 
@@ -385,6 +427,30 @@ pub(crate) fn encode_bim_structures(msg: &BimStructureMessage) -> Result<Vec<u8>
             w.write_u8(KIND_STRUCTURE_REMOVED);
             w.write_serial(*serial);
         }
+        BimStructureMessage::CellAtmosphere { structure, cells } => {
+            let count = check_count("0xBF bim atmosphere count", cells.len(), BIM_MAX_CELLS)?;
+            w.write_u8(KIND_CELL_ATMOSPHERE);
+            w.write_serial(*structure);
+            w.write_u16_be(count);
+            for item in cells {
+                w.write_serial(item.cell);
+                w.write_u32_be(item.smoke);
+                w.write_i32_be(item.heat_milli_c);
+            }
+        }
+        BimStructureMessage::StairsSync { structure, stairs } => {
+            let count = check_count("0xBF bim stairs count", stairs.len(), BIM_MAX_PORTALS)?;
+            w.write_u8(KIND_STAIRS_SYNC);
+            w.write_serial(*structure);
+            w.write_u16_be(count);
+            for stair in stairs {
+                w.write_serial(stair.serial);
+                w.write_serial(stair.from_cell);
+                w.write_serial(stair.to_cell);
+                w.write_u16_be(stair.width_q);
+                w.write_u32_be(stair.clear_height_mm);
+            }
+        }
     }
     w.finish()
 }
@@ -521,6 +587,36 @@ pub(crate) fn read_bim_structures(
         KIND_STRUCTURE_REMOVED => BimStructureMessage::StructureRemoved {
             serial: r.read_serial()?,
         },
+        KIND_CELL_ATMOSPHERE => {
+            let structure = r.read_serial()?;
+            let count = usize::from(r.read_u16_be()?);
+            let _ = check_count("0xBF bim atmosphere count", count, BIM_MAX_CELLS)?;
+            let mut cells = Vec::with_capacity(count);
+            for _ in 0..count {
+                cells.push(BimCellAtmosphere {
+                    cell: r.read_serial()?,
+                    smoke: r.read_u32_be()?,
+                    heat_milli_c: r.read_i32_be()?,
+                });
+            }
+            BimStructureMessage::CellAtmosphere { structure, cells }
+        }
+        KIND_STAIRS_SYNC => {
+            let structure = r.read_serial()?;
+            let count = usize::from(r.read_u16_be()?);
+            let _ = check_count("0xBF bim stairs count", count, BIM_MAX_PORTALS)?;
+            let mut stairs = Vec::with_capacity(count);
+            for _ in 0..count {
+                stairs.push(BimStair {
+                    serial: r.read_serial()?,
+                    from_cell: r.read_serial()?,
+                    to_cell: r.read_serial()?,
+                    width_q: r.read_u16_be()?,
+                    clear_height_mm: r.read_u32_be()?,
+                });
+            }
+            BimStructureMessage::StairsSync { structure, stairs }
+        }
         other => {
             return Err(ProtocolError::FieldOutOfRange {
                 field: "0xBF bim message kind",
@@ -639,5 +735,34 @@ mod tests {
                 0x00
             ]
         );
+    }
+
+    #[test]
+    fn roundtrips_cell_atmosphere_and_stairs_sync() {
+        let atmo = BimStructureMessage::CellAtmosphere {
+            structure: Serial(0x8000_0001),
+            cells: vec![BimCellAtmosphere {
+                cell: Serial(0x8000_0002),
+                smoke: 12_000,
+                heat_milli_c: 95_000,
+            }],
+        };
+        let bytes = encode_bim_structures(&atmo).expect("encode atmosphere");
+        let mut r = PacketReader::new(&bytes[5..]);
+        assert_eq!(read_bim_structures(bytes.len() as u16, &mut r), Ok(atmo));
+
+        let stairs = BimStructureMessage::StairsSync {
+            structure: Serial(0x8000_0001),
+            stairs: vec![BimStair {
+                serial: Serial(0x8000_0020),
+                from_cell: Serial(0x8000_0002),
+                to_cell: Serial(0x8000_0003),
+                width_q: 4,
+                clear_height_mm: 3_000,
+            }],
+        };
+        let bytes = encode_bim_structures(&stairs).expect("encode stairs");
+        let mut r = PacketReader::new(&bytes[5..]);
+        assert_eq!(read_bim_structures(bytes.len() as u16, &mut r), Ok(stairs));
     }
 }

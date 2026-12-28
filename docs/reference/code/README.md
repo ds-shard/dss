@@ -14,7 +14,7 @@ What each part of the server is for, in its own words. The rules of each crate a
 | Crate | What it is | Depends on |
 | --- | --- | --- |
 | [**dss-bim-compiler**](dss-bim-compiler.md) | The compiler of building blueprints ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md)). |  |
-| [**uo-bench**](uo-bench.md) | Load generator and comparison for the performance pipeline ([RFC-0022](../../rfcs/0022-performance-pipeline.md)). | [uo-protocol](uo-protocol.md), [uo-smoke](uo-smoke.md), [uo-types](uo-types.md), [uo-world](uo-world.md) |
+| [**uo-bench**](uo-bench.md) | Load generator and comparison for the performance pipeline ([RFC-0022](../../rfcs/0022-performance-pipeline.md)). | [uo-data](uo-data.md), [uo-ecsr](uo-ecsr.md), [uo-protocol](uo-protocol.md), [uo-smoke](uo-smoke.md), [uo-types](uo-types.md), [uo-world](uo-world.md) |
 | [**uo-crypto**](uo-crypto.md) | Ultima Online wire compression (static Huffman) and stream encryption. | [uo-types](uo-types.md) |
 | [**uo-data**](uo-data.md) | Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) plus movement Z and line-of-sight resolvers. | [uo-types](uo-types.md) |
 | [**uo-db**](uo-db.md) | Relational-graph persistence (SQLite WAL) for `dss`. | [uo-ecsr](uo-ecsr.md), [uo-types](uo-types.md) |

@@ -127,6 +127,14 @@ struct StepStructureAtmosphereJson {
     result: String,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApplyAtmosphereHazardJson {
+    mobile: String,
+    damage: u16,
+    result: String,
+}
+
 pub(super) fn encode(command: &GameCommand, result: String) -> Result<Vec<u8>, serde_json::Error> {
     match command {
         GameCommand::RaiseStructure {
@@ -206,6 +214,13 @@ pub(super) fn encode(command: &GameCommand, result: String) -> Result<Vec<u8>, s
         GameCommand::StepStructureAtmosphere => {
             serde_json::to_vec(&StepStructureAtmosphereJson { result })
         }
+        GameCommand::ApplyAtmosphereHazard { mobile, damage } => {
+            serde_json::to_vec(&ApplyAtmosphereHazardJson {
+                mobile: mobile.to_string(),
+                damage: *damage,
+                result,
+            })
+        }
         _ => Err(serde::ser::Error::custom("not a command on a building")),
     }
 }
@@ -281,6 +296,16 @@ pub(super) fn decode(
         CommandKind::StepStructureAtmosphere => {
             let json: StepStructureAtmosphereJson = parse_payload(payload, context)?;
             (GameCommand::StepStructureAtmosphere, json.result)
+        }
+        CommandKind::ApplyAtmosphereHazard => {
+            let json: ApplyAtmosphereHazardJson = parse_payload(payload, context)?;
+            (
+                GameCommand::ApplyAtmosphereHazard {
+                    mobile: parse_serial(&json.mobile, &place).map_err(|err| context.wrap(err))?,
+                    damage: json.damage,
+                },
+                json.result,
+            )
         }
         other => {
             return Err(context.error(format_args!("{other:?} is not a command on a building")));

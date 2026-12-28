@@ -488,6 +488,10 @@ pub(crate) fn execute(
             .step_structure_atmosphere()
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::ApplyAtmosphereHazard { mobile, damage } => world
+            .apply_atmosphere_hazard_damage(*mobile, *damage)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::Tell {
             teller,
             hearers,

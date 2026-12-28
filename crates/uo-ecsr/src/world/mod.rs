@@ -801,6 +801,9 @@ pub struct EcsrWorld {
     pub(crate) prefabs: BTreeMap<String, Entity>,
     /// Kept current by the observers of [`observers`] (RFC-0033 §4.2).
     pub(crate) grid: SharedGrid,
+    /// Chunked spatial index of BIM-lite [`StructureRoot`] footprints, kept current by Flecs
+    /// observers in [`structures::observe_structures`] (RFC-0065).
+    pub(crate) structure_index: structures::SharedStructureIndex,
     /// Facts emitted since the last drain; `None` while recording is off.
     pub(crate) facts: Option<Vec<Fact>>,
     /// Ground marks laid since [`Self::take_new_marks`] last took them. Not world state.
@@ -977,7 +980,9 @@ impl EcsrWorld {
 
         let grid = SharedGrid::new();
         observers::observe_grid(&world, &grid, &facets);
-        let systems = systems::register(&world, &facets);
+        let structure_index = structures::SharedStructureIndex::new();
+        structures::observe_structures(&world, &structure_index, &facets);
+        let systems = systems::register(&world, &facets, &structure_index);
         Self {
             queries: CachedQueries::new(&world),
             world,
@@ -987,6 +992,7 @@ impl EcsrWorld {
             factions: BTreeMap::new(),
             prefabs,
             grid,
+            structure_index,
             facts: None,
             new_marks: Vec::new(),
             gone_marks: Vec::new(),
