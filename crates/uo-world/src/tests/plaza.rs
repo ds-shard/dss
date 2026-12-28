@@ -18,7 +18,7 @@ pub(super) const PLAZA: Point3D = Point3D::new(1200, 1200, 0);
 fn config() -> ShardConfig {
     let mut config = ShardConfig {
         spawn: (Facet::Felucca, PLAZA),
-        ..ShardConfig::default()
+        ..all_in_sight()
     };
     play_rafdonia_plaza(&mut config, PLAZA);
     config

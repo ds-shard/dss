@@ -85,11 +85,20 @@ impl EcsrWorld {
         if self.structure_sight_between(facet, from, to) < 1_000 {
             return true;
         }
+        self.barrier_between(facet, from, to)
+    }
+
+    /// Whether a barrier, such as fallen rock or a shut door, stands between `from` and `to`,
+    /// neither of them included.
+    #[must_use]
+    pub fn barrier_between(&self, facet: Facet, from: Point3D, to: Point3D) -> bool {
         let ends = [(from.x, from.y), (to.x, to.y)];
-        let line = from.line_to(to).into_iter();
-        let mut between = line.filter(|tile| !ends.contains(tile));
         self.grid.with_bars(facet, |bars| {
-            between.any(|(x, y)| bars.between(Point3D::new(x, y, from.z), to.z).is_some())
+            let line = || from.line_to(to).into_iter();
+            !bars.is_empty()
+                && line()
+                    .filter(|tile| !ends.contains(tile))
+                    .any(|(x, y)| bars.between(Point3D::new(x, y, from.z), to.z).is_some())
         })
     }
 }

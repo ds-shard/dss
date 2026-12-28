@@ -664,7 +664,7 @@ async fn a_weapon_worn_to_nothing_leaves_every_screen_and_replays() -> Result<()
     let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
     let (tx, mut rx) = mpsc::channel(4_096);
     let mut state = ShardState::new(
-        ShardConfig::default(),
+        all_in_sight(),
         SocketAddr::from(([127, 0, 0, 1], 2593)),
         Ipv4Addr::LOCALHOST,
         tx,

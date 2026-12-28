@@ -15,6 +15,7 @@ use uo_types::{Facet, Notoriety, Point3D, Serial};
 
 use crate::DEFAULT_AOI_RANGE;
 use crate::config::ShardConfig;
+use crate::field_of_view::Sight;
 use crate::miasma::{dim, greys};
 use crate::minds::DigestMobile;
 use crate::sky::global_light;
@@ -108,6 +109,9 @@ impl ShardState {
         if viewer == target {
             return true;
         }
+        if !self.is_shown(viewer, target) {
+            return false;
+        }
         let place = self.world.entity_placement(viewer);
         let through = place.map_or(1_000, |(facet, pos)| {
             self.world.structure_sight_between(facet, pos, at)
@@ -145,15 +149,25 @@ impl ShardState {
     }
 
     /// Names `speaker` in `message`, which it said, as `listener` knows it: whom one does not make
-    /// out it does not know by voice either.
+    /// out it does not know by voice either, and a voice from out of sight (`field_of_view.rs`)
+    /// comes from nowhere the client could point at.
     pub(crate) fn name_speaker(
         &self,
         message: &mut ServerPacket,
         listener: Serial,
         speaker: &MobileSnapshot,
     ) {
-        if let ServerPacket::UnicodeMessage { name, .. } = message {
+        if let ServerPacket::UnicodeMessage {
+            serial,
+            graphic,
+            name,
+            ..
+        } = message
+        {
             *name = self.name_to(listener, speaker);
+            if !self.is_shown(listener, speaker.serial) {
+                (*serial, *graphic) = (Serial::MINUS_ONE, 0xFFFF);
+            }
         }
     }
 
@@ -196,13 +210,25 @@ impl ShardState {
     }
 
     /// Shows a step, a turn or a change of colour of `mobile` to `viewer`, who had it in view:
-    /// `0x77`, or the whole of it (`0x78`) when it came near enough to be made out or went too far.
+    /// `0x77`, or the whole of it (`0x78`) when it came near enough to be made out, went too far or
+    /// came into sight; `0x1D` when it went out of sight, and nothing while it stays there.
     pub(crate) async fn show_moving(
         &mut self,
         session: SessionId,
         viewer: Serial,
         mobile: &MobileSnapshot,
     ) {
+        match self.look(session, mobile) {
+            Sight::Kept => {}
+            Sight::Found => return self.send_mobile_incoming(session, mobile.serial).await,
+            Sight::Lost => {
+                let gone = ServerPacket::RemoveEntity {
+                    serial: mobile.serial,
+                };
+                return self.send_packet(session, gone).await;
+            }
+            Sight::Unseen => return,
+        }
         // By day nobody is a shape when no building walls stand in the world. This is asked for
         // every viewer of every step.
         let by_day = !self.world.has_structures()
@@ -222,15 +248,20 @@ impl ShardState {
     /// Whether the player of `session`, `viewer`, makes out whoever is in view and was told so:
     /// there is nobody to draw anew.
     pub(crate) fn sees_all_clear(&self, session: SessionId, viewer: Serial) -> bool {
+        !self.config.field_of_view && self.makes_all_out(session, viewer)
+    }
+
+    /// [`Self::sees_all_clear`], but for whom it does not see at all (`field_of_view.rs`).
+    fn makes_all_out(&self, session: SessionId, viewer: Serial) -> bool {
         let state = self.sessions.get(&session);
         !self.world.has_structures()
             && state.is_none_or(|state| state.shapes.is_empty())
             && self.sharp_sight(viewer) >= DEFAULT_AOI_RANGE
     }
 
-    /// Draws again those in `in_view` that the player of `session` now makes out, or no longer
-    /// does: when it moved, when its light changed, and now and then ([`Self::run_sky`]), for one
-    /// who joined its party or became its pet.
+    /// Draws again those in `in_view` that the player of `session` now sees or makes out, or no
+    /// longer does: when it moved, when its light changed, and now and then ([`Self::run_sky`]),
+    /// for one who joined its party or became its pet.
     pub(crate) async fn refocus(&mut self, session: SessionId, in_view: &BTreeSet<Serial>) {
         let Some(&viewer) = self.session_to_serial.get(&session) else {
             return;
@@ -238,10 +269,14 @@ impl ShardState {
         if let Some(state) = self.sessions.get_mut(&session) {
             state.shapes.retain(|shape| in_view.contains(shape));
         }
-        if self.sees_all_clear(session, viewer) {
+        self.look_at_all(session, viewer, in_view).await;
+        if self.makes_all_out(session, viewer) {
             return;
         }
         for &other in in_view {
+            if !self.is_shown(viewer, other) {
+                continue;
+            }
             let Some((_, at)) = self.world.entity_placement(other) else {
                 continue;
             };

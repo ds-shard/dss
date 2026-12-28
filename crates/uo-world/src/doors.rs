@@ -158,7 +158,7 @@ impl ShardState {
         self.announce_item(leaf).await;
         let sound = if open { OPENS } else { SHUTS };
         let facet = self.world.entity_tile(leaf).map(|(facet, _)| facet);
-        let near = facet.map(|facet| {
+        let near = facet.as_ref().map(|&facet| {
             self.world
                 .mobiles_in_range(facet, door.at, DEFAULT_AOI_RANGE)
         });
@@ -168,6 +168,9 @@ impl ShardState {
                 self.send_packet(session, ServerPacket::PlaySound { sound, pos })
                     .await;
             }
+        }
+        if let Ok(facet) = facet {
+            self.look_again(facet, door.at).await;
         }
         true
     }

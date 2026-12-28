@@ -10,6 +10,7 @@ use uo_protocol::{GroundItem, MobileItem, ServerPacket, WorldItemLayout};
 use uo_types::{Facet, Layer, MobileFlags, Notoriety, Point3D, Serial};
 
 use crate::DEFAULT_AOI_RANGE;
+use crate::field_of_view::Sight;
 use crate::senses::{SHAPE_HUE, SHAPE_NOTORIETY};
 use crate::state::ShardState;
 
@@ -25,7 +26,7 @@ impl ShardState {
 
     /// Sends `0x78` MobileIncoming for `mobile`, with what it wears, in the item format the
     /// session's client reads. Nothing is sent when the session's player does not see `mobile`
-    /// (a ghost, see [`Self::sees`]), and one it does not make out is a shape (`senses.rs`): its
+    /// (a ghost, see [`Self::could_see`], or one out of sight, see `field_of_view.rs`), and one it does not make out is a shape (`senses.rs`): its
     /// body and what it rides, in black.
     pub(crate) async fn send_mobile_incoming(&mut self, session: SessionId, mobile: Serial) {
         let snapshot = match self.world.mobile_snapshot(mobile) {
@@ -36,8 +37,17 @@ impl ShardState {
             }
         };
         let viewer = self.session_to_serial.get(&session).copied();
-        if viewer.is_some_and(|viewer| !self.sees(viewer, &snapshot)) {
+        if viewer.is_some_and(|viewer| !self.could_see(viewer, &snapshot)) {
             return;
+        }
+        match self.look(session, &snapshot) {
+            Sight::Kept | Sight::Found => {}
+            Sight::Lost => {
+                self.send_packet(session, ServerPacket::RemoveEntity { serial: mobile })
+                    .await;
+                return;
+            }
+            Sight::Unseen => return,
         }
         let shape = viewer.is_some_and(|viewer| !self.makes_out(viewer, &snapshot));
         self.note_shape(session, mobile, shape);
@@ -192,7 +202,8 @@ impl ShardState {
         if let Some(session) = own {
             self.send_draw_game_player(session, &after).await;
         }
-        let sees: BTreeSet<SessionId> = self.sessions_seeing(&after).into_iter().collect();
+        let could_see = self.sessions_that_could_see(&after);
+        let sees: BTreeSet<SessionId> = could_see.into_iter().collect();
         for &other in sees.iter().filter(|&&other| Some(other) != own) {
             if saw.contains(&other) {
                 // Through `show_moving`, as every `0x77`: its color is the viewer's (RFC-0027).
@@ -205,8 +216,7 @@ impl ShardState {
         }
         for &other in saw.difference(&sees) {
             if Some(other) != own {
-                self.send_packet(other, ServerPacket::RemoveEntity { serial: mobile })
-                    .await;
+                self.take_out_of_view(other, mobile).await;
             }
         }
     }
@@ -234,6 +244,8 @@ impl ShardState {
                     .await;
             }
         }
+        // The dead see everyone, whatever stands between.
+        self.look_around(viewer.serial).await;
     }
 
     /// `0x1D` for an item `wearer` no longer wears, to everyone who sees `wearer`.
@@ -383,14 +395,13 @@ impl ShardState {
 
     /// Sends `0x1D` for `serial` to every player who has it in view. Call it while the mobile is
     /// still where they see it, before it leaves the world.
-    pub(crate) async fn remove_from_others_view(&self, serial: Serial) {
+    pub(crate) async fn remove_from_others_view(&mut self, serial: Serial) {
         let Ok(snapshot) = self.world.mobile_snapshot(serial) else {
             return;
         };
         for other in self.others_in_view(&snapshot) {
             if let Some(&other_session) = self.serial_to_session.get(&other) {
-                self.send_packet(other_session, ServerPacket::RemoveEntity { serial })
-                    .await;
+                self.take_out_of_view(other_session, serial).await;
             }
         }
     }

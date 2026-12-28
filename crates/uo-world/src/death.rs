@@ -131,7 +131,11 @@ impl ShardState {
                     self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
                         .await;
                 }
-            } else {
+            } else if self
+                .session_to_serial
+                .get(&session)
+                .is_some_and(|&viewer| self.is_shown(viewer, mobile))
+            {
                 self.send_packet(
                     session,
                     ServerPacket::DeathAnimation {
@@ -146,8 +150,7 @@ impl ShardState {
         self.combat.corpse_fell(corpse, self.tick);
         let Ok(ghost) = self.world.mobile_snapshot(mobile) else {
             for session in viewers {
-                self.send_packet(session, ServerPacket::RemoveEntity { serial: mobile })
-                    .await;
+                self.take_out_of_view(session, mobile).await;
             }
             return;
         };
@@ -163,12 +166,11 @@ impl ShardState {
             let sees_ghost = self
                 .session_to_serial
                 .get(&session)
-                .is_some_and(|&viewer| self.sees(viewer, &ghost));
+                .is_some_and(|&viewer| self.could_see(viewer, &ghost));
             if sees_ghost {
                 self.send_mobile_incoming(session, mobile).await;
             } else {
-                self.send_packet(session, ServerPacket::RemoveEntity { serial: mobile })
-                    .await;
+                self.take_out_of_view(session, mobile).await;
             }
         }
         self.reshow_ghosts_to(&ghost).await;
@@ -226,7 +228,7 @@ impl ShardState {
                 .await;
             self.send_draw_game_player(session, &alive).await;
         }
-        for session in self.sessions_seeing(&alive) {
+        for session in self.sessions_that_could_see(&alive) {
             if Some(session) != own {
                 self.send_mobile_incoming(session, mobile).await;
             }

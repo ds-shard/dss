@@ -65,6 +65,12 @@ port = 2593
 # Labyrinth. `weather = false` keeps the sky dry.
 # weather = true
 
+# Field of view (RFC-0066): each player is shown only whom its character sees, which is who stands
+# before it, in a cone of 144 degrees, and who is within three and a half tiles all around, unless
+# a wall, a heap or a shut door is in the way. With `false` a player sees everyone in its view
+# range, behind its back and behind walls too.
+# field_of_view = true
+
 # The tester's box, a test aid: a box two tiles east of the birth tile with a tool bag (saw,
 # smith's hammer, pickaxe, hatchet, mortar and pestle), a resource bag (logs, iron ingots, iron
 # ore), a combat bag (a weapon of each fighting skill, plate armor, a shield), a healing bag

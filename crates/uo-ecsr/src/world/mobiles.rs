@@ -180,6 +180,18 @@ impl EcsrWorld {
         Ok(view.try_get::<&Hunger>(|h| h.0).unwrap_or(HUNGER_MAX))
     }
 
+    /// Where `mobile` stands and which way it faces, or `None` when it is no mobile: what sight
+    /// asks of every pair, without the rest of a [`Self::mobile_snapshot`].
+    #[must_use]
+    pub fn stance(&self, mobile: Serial) -> Option<(Facet, Point3D, Direction)> {
+        let id = self.require_mobile(mobile).ok()?;
+        let view = self.world.entity_from_id(id);
+        let pos = view.try_get::<&Position>(|p| p.0).unwrap_or_default();
+        let facing = view.try_get::<&Facing>(|f| f.direction).unwrap_or_default();
+        let facet = self.facet_of_entity(id).unwrap_or(Facet::Felucca);
+        Some((facet, pos, facing))
+    }
+
     /// How `mobile` is hidden, or `None` when it is in plain sight.
     #[must_use]
     pub fn hidden(&self, mobile: Serial) -> Option<Hidden> {

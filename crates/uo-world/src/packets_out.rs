@@ -117,13 +117,14 @@ impl ShardState {
         }
     }
 
-    /// `0x54`: `sound` plays where `mobile` stands, for everyone who sees it.
+    /// `0x54`: `sound` plays where `mobile` stands, for everyone who could see it, whether or not
+    /// they look its way (`field_of_view.rs`).
     pub(crate) async fn play_sound(&self, mobile: &MobileSnapshot, sound: u16) {
         let packet = ServerPacket::PlaySound {
             sound,
             pos: mobile.pos,
         };
-        for session in self.sessions_seeing(mobile) {
+        for session in self.sessions_that_could_see(mobile) {
             self.send_packet(session, packet.clone()).await;
         }
     }
@@ -138,6 +139,16 @@ impl ShardState {
             .collect()
     }
 
+    /// Sessions whose player [`Self::could_see`] `mobile`, `mobile`'s own included.
+    pub(crate) fn sessions_that_could_see(&self, mobile: &MobileSnapshot) -> Vec<SessionId> {
+        self.world
+            .mobiles_in_range(mobile.facet, mobile.pos, DEFAULT_AOI_RANGE)
+            .into_iter()
+            .filter(|&seer| self.could_see(seer, mobile))
+            .filter_map(|seer| self.serial_to_session.get(&seer).copied())
+            .collect()
+    }
+
     /// Sessions whose player has `mobile`'s tile in view, whether or not it sees `mobile`.
     pub(crate) fn sessions_near(&self, mobile: &MobileSnapshot) -> Vec<SessionId> {
         self.world
@@ -147,16 +158,23 @@ impl ShardState {
             .collect()
     }
 
-    /// Whether `viewer` sees `target` in its view range (RFC-0023 §6): the living see a ghost
+    /// Whether `viewer` sees `target`, in its view range: it [`Self::could_see`] it, and its client
+    /// has it on the screen (`field_of_view.rs`).
+    pub(crate) fn sees(&self, viewer: Serial, target: &MobileSnapshot) -> bool {
+        self.could_see(viewer, target) && self.is_shown(viewer, target.serial)
+    }
+
+    /// Whether `viewer` would see `target`, in its view range, if it looked its way and nothing
+    /// stood between (RFC-0023 §6): the living see a ghost
     /// only while it is in war mode (it manifests), and ghosts see everyone, as ModernUO's
     /// `Mobile.CanSee`.
     /// A hidden mobile is seen by no one else, ghosts included.
-    pub(crate) fn sees(&self, viewer: Serial, target: &MobileSnapshot) -> bool {
+    pub(crate) fn could_see(&self, viewer: Serial, target: &MobileSnapshot) -> bool {
         can_see(&self.world, viewer, target)
     }
 }
 
-/// Pure visibility check backing [`ShardState::sees`], usable inside `command::execute`.
+/// Pure visibility check backing [`ShardState::could_see`], usable inside `command::execute`.
 pub(crate) fn can_see(world: &EcsrWorld, viewer: Serial, target: &MobileSnapshot) -> bool {
     viewer == target.serial
         || (!target.hidden

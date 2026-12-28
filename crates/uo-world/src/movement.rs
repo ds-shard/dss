@@ -207,7 +207,8 @@ impl ShardState {
     /// is [`Self::others_in_view`] from before the move. Who stayed in view sees the step
     /// (`0x77`); who came into view, mover and other each see the other arrive (`0x78`); who
     /// left view, each sees the other removed (`0x1D`). The mover is told the light where it
-    /// stands now, if it changed. A mobile with no session (a creature,
+    /// stands now, if it changed. Whom a player does not see is not shown
+    /// (`field_of_view.rs`). A mobile with no session (a creature,
     /// RFC-0019) is only shown, never sent anything.
     pub(crate) async fn announce_move(
         &mut self,
@@ -231,7 +232,7 @@ impl ShardState {
             let other_session = self.serial_to_session.get(&other).copied();
             if in_view_before.contains(&other) {
                 if let Some(other_session) = other_session
-                    && self.sees(other, &snapshot)
+                    && self.could_see(other, &snapshot)
                 {
                     self.show_moving(other_session, other, &snapshot).await;
                 }
@@ -246,12 +247,10 @@ impl ShardState {
         }
         for &other in in_view_before.difference(&in_view) {
             if let Some(own_session) = own_session {
-                self.send_packet(own_session, ServerPacket::RemoveEntity { serial: other })
-                    .await;
+                self.take_out_of_view(own_session, other).await;
             }
             if let Some(&other_session) = self.serial_to_session.get(&other) {
-                self.send_packet(other_session, ServerPacket::RemoveEntity { serial: mobile })
-                    .await;
+                self.take_out_of_view(other_session, mobile).await;
             }
         }
         if let Some(own_session) = own_session {

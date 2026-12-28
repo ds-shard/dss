@@ -125,7 +125,7 @@ impl ShardState {
         let Ok(it) = self.world.mobile_snapshot(mount) else {
             return;
         };
-        for session in self.sessions_seeing(&it) {
+        for session in self.sessions_that_could_see(&it) {
             self.send_mobile_incoming(session, mount).await;
         }
     }
