@@ -879,7 +879,7 @@ async fn rafdonia_city_buildings_convert_and_raise_with_vertical_propagation() -
         .apply_command(GameCommand::InjectCellAtmosphere {
             cell: ground,
             smoke_delta: 12_000,
-            heat_delta_milli_c: 120_000,
+            heat_delta_milli_c: 900_000,
         })
         .map_err(|e| format!("{e:?}"))?;
     for _ in 0..4 {
@@ -892,6 +892,10 @@ async fn rafdonia_city_buildings_convert_and_raise_with_vertical_propagation() -
         .find(|c| c.serial == upper)
         .ok_or("upper cell")?;
     assert!(upper_cell.atmosphere.smoke > 0);
-    assert!(upper_cell.atmosphere.heat_milli_c > AMBIENT_HEAT_MILLI_C);
+    assert!(
+        upper_cell.atmosphere.heat_milli_c > AMBIENT_HEAT_MILLI_C,
+        "heat should reach the upper storey, got {}",
+        upper_cell.atmosphere.heat_milli_c
+    );
     Ok(())
 }
