@@ -7,6 +7,8 @@ use dss_bim_compiler::{Blueprint, Library, snapshot};
 use uo_ecsr::{Enclosure, Structure, StructureCell, WallPortalKind, WallPortalState};
 
 use super::*;
+use crate::noise::{NoiseImpulse, hearers};
+use crate::physical_verbs::in_sight;
 use crate::{HeadlessShard, raise_building};
 
 const AT: Point3D = Point3D::new(1_000, 1_000, 0);
@@ -253,5 +255,176 @@ async fn a_breached_wall_can_be_repaired_and_a_building_demolished_and_replayed(
     assert!(commands >= 7, "{commands}");
     drop(shard);
     let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn movement_and_sight_respect_cottage_walls_doors_windows_and_breaches() -> Result<(), String>
+{
+    let mut shard = shard(None)?;
+    let cottage = raise(&mut shard)?;
+    let house = read(&shard, cottage)?;
+    let front_door = house.portal("front_door").ok_or("front_door")?.serial;
+    let window = house
+        .portal("hall_south_window")
+        .ok_or("hall_south_window")?
+        .serial;
+    let bedroom_door = house.portal("bedroom_door").ok_or("bedroom_door")?.serial;
+
+    // Spawn Ann outside front_door (1001, 999) and Bob inside the hall (1001, 1000).
+    let ann = shard
+        .apply_command(GameCommand::EnterWorld {
+            name: "Ann".to_owned(),
+        })
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("ann")?;
+    let bob = shard
+        .apply_command(GameCommand::EnterWorld {
+            name: "Bob".to_owned(),
+        })
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("bob")?;
+    let place = |shard: &mut HeadlessShard, mobile, x, y| -> Result<(), String> {
+        shard
+            .apply_command(GameCommand::Teleport {
+                mobile,
+                facet: Facet::Trammel,
+                to: Point3D::new(x, y, 0),
+            })
+            .map(|_| ())
+            .map_err(|err| format!("{err:?}"))
+    };
+    let step = |shard: &mut HeadlessShard, mobile, direction| {
+        // Turn first, then step.
+        let _ = shard.apply_command(GameCommand::Move {
+            mobile,
+            direction,
+            running: false,
+        });
+        shard.apply_command(GameCommand::Move {
+            mobile,
+            direction,
+            running: false,
+        })
+    };
+
+    // 1. Solid north wall at x=1000 blocks movement and sight.
+    place(&mut shard, ann, 1_000, 999)?;
+    place(&mut shard, bob, 1_000, 1_000)?;
+    assert!(step(&mut shard, ann, Direction::South).is_err());
+    assert!(in_sight(shard.world(), None, ann, bob).is_err());
+    let bob_snap = shard
+        .world()
+        .mobile_snapshot(bob)
+        .map_err(|err| err.to_string())?;
+    assert!(!shard.state.makes_out(ann, &bob_snap));
+
+    // 2. Closed front_door at x=1001 blocks both movement and sight; opening it clears both.
+    place(&mut shard, ann, 1_001, 999)?;
+    place(&mut shard, bob, 1_001, 1_000)?;
+    assert!(step(&mut shard, ann, Direction::South).is_err());
+    assert!(in_sight(shard.world(), None, ann, bob).is_err());
+
+    set(&mut shard, front_door, WallPortalState::Open)?;
+    assert!(in_sight(shard.world(), None, ann, bob).is_ok());
+    let bob_snap = shard
+        .world()
+        .mobile_snapshot(bob)
+        .map_err(|err| err.to_string())?;
+    assert!(shard.state.makes_out(ann, &bob_snap));
+    assert!(step(&mut shard, ann, Direction::South).is_ok());
+    assert_eq!(
+        shard
+            .world()
+            .mobile_snapshot(ann)
+            .map_err(|err| err.to_string())?
+            .pos,
+        Point3D::new(1_001, 1_000, 0)
+    );
+
+    // 3. Open hall_south_window at x=1003 lets sight through, blocks movement; closing shutters blocks sight.
+    place(&mut shard, ann, 1_003, 999)?;
+    place(&mut shard, bob, 1_003, 1_000)?;
+    assert!(step(&mut shard, ann, Direction::South).is_err());
+    assert!(in_sight(shard.world(), None, ann, bob).is_ok());
+    set(&mut shard, window, WallPortalState::Closed)?;
+    assert!(in_sight(shard.world(), None, ann, bob).is_err());
+
+    // 4. Bedroom partition: closing bedroom_door blocks movement and sight across x=1004 -> 1005.
+    place(&mut shard, ann, 1_004, 1_001)?;
+    place(&mut shard, bob, 1_005, 1_001)?;
+    assert!(in_sight(shard.world(), None, ann, bob).is_ok());
+    set(&mut shard, bedroom_door, WallPortalState::Closed)?;
+    assert!(in_sight(shard.world(), None, ann, bob).is_err());
+    assert!(step(&mut shard, ann, Direction::East).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_wolf_in_the_bedroom_hears_steps_through_the_partition_according_to_door_state()
+-> Result<(), String> {
+    let mut shard = shard(None)?;
+    let cottage = raise(&mut shard)?;
+    let house = read(&shard, cottage)?;
+    let door = house.portal("bedroom_door").ok_or("bedroom_door")?;
+    let (bedroom_door, partition) = (door.serial, door.wall);
+
+    // Maker in hall (1002, 1003) and aggressive wolf in bedroom (1006, 1003): 4 tiles apart across
+    // the solid part of the timber partition (out of direct line of sight).
+    let ann = shard
+        .apply_command(GameCommand::EnterWorld {
+            name: "Ann".to_owned(),
+        })
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("ann")?;
+    let maker_pos = Point3D::new(1_002, 1_003, 0);
+    let wolf_pos = Point3D::new(1_006, 1_003, 0);
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: maker_pos,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    let wolf = shard
+        .apply_command(GameCommand::SpawnCreature {
+            name: "a wolf".to_owned(),
+            key: None,
+            body: 0x00E1,
+            hue: 0,
+            facet: Facet::Trammel,
+            at: wolf_pos,
+            home: wolf_pos,
+            range: 4,
+            temper: Temper::Aggressive,
+            stats: None,
+        })
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("wolf")?;
+
+    let running_step = NoiseImpulse {
+        facet: Facet::Trammel,
+        at: maker_pos,
+        reach: 10,
+    };
+
+    // With bedroom_door closed, sound transmission is 200/1000 -> effective reach 2 < 4 tiles.
+    set(&mut shard, bedroom_door, WallPortalState::Closed)?;
+    assert_eq!(hearers(shard.world(), None, running_step, ann), vec![]);
+
+    // With bedroom_door open, sound goes round at 1000/1000 -> effective reach 10 >= 4 tiles.
+    set(&mut shard, bedroom_door, WallPortalState::Open)?;
+    assert_eq!(hearers(shard.world(), None, running_step, ann), vec![wolf]);
+
+    // Closing the door muffles it again, and breaching the partition lets full sound through.
+    set(&mut shard, bedroom_door, WallPortalState::Closed)?;
+    assert_eq!(hearers(shard.world(), None, running_step, ann), vec![]);
+    shard
+        .apply_command(GameCommand::StrikeWall {
+            wall: partition,
+            damage: u32::MAX,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    assert_eq!(hearers(shard.world(), None, running_step, ann), vec![wolf]);
     Ok(())
 }

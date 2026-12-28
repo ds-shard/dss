@@ -82,13 +82,19 @@ pub(crate) fn hearers(
     let heaps = LazyCell::new(|| world.barriers(facet));
     // How far it is heard towards `ear`, unless nothing stands between them.
     let muffled = |ear: Point3D| {
+        let structure_sound = world.structure_sound_between(facet, at, ear);
         let barred = world.barred_between(facet, ear, at);
         let seen = |terrain: &ClientData| terrain.mobiles_see(facet, ear, at).unwrap_or(false);
         if !barred && terrain.is_none_or(seen) {
-            return None;
+            return structure_sound
+                .filter(|&left| left < 1_000)
+                .map(|left| u32::from(reach) * u32::from(left) / 1_000);
         }
-        let left = world.sound_round(facet, (at, ear), &heaps, MUFFLED);
-        Some(u32::from(reach) * left.unwrap_or(MUFFLED) / 1_000)
+        let left = match structure_sound {
+            Some(left) => u32::from(left),
+            None => world.sound_round(facet, (at, ear), &heaps, MUFFLED).unwrap_or(MUFFLED),
+        };
+        Some(u32::from(reach) * left / 1_000)
     };
     let hears = |serial: Serial| {
         let Some(creature) = world.creature(serial) else {

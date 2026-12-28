@@ -230,12 +230,16 @@ pub(crate) fn way_round(
     nodes: usize,
 ) -> Option<Vec<Direction>> {
     let opens = walker.is_some_and(|walker| opens_doors(world, walker));
+    let ghost = walker.is_some_and(|walker| world.dead(walker).is_some());
     let way = world.grid().with_bars(facet, |bars| {
-        let barred = |at| {
-            let bar = bars.at(at);
-            bar.is_some_and(|bar| !opens || world.door(bar).is_none())
+        let barred = |step_from, step_to| {
+            let bar = bars.at(step_to);
+            if bar.is_some_and(|bar| !opens || world.door(bar).is_none()) {
+                return true;
+            }
+            world.structure_blocks_step(facet, step_from, step_to, ghost)
         };
-        terrain.find_path_around(facet, from, to, nodes, barred)
+        terrain.find_path_around_steps(facet, from, to, nodes, barred)
     });
     way.ok().flatten()
 }
