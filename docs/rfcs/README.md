@@ -84,3 +84,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0064](0064-raphdonia-districts-economy-and-polities.md) | Rafdonia: Os 14 Distritos, Economia de Pedras Graduadas, Nobreza e Facções (pt-BR) | Suggested |
 | [0065](0065-parametric-bim-lite-buildings.md) | Edificações Paramétricas BIM-Lite (`dss-bim`) (pt-BR) | Proposed |
 | [0066](0066-field-of-view.md) | Campo de Visão: Só se Vê para Onde se Olha (pt-BR) | Proposed |
+| [0067](0067-one-language-for-places.md) | Uma Linguagem para Prédios, Andares e Paisagem (pt-BR) | Proposed |

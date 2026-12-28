@@ -76,7 +76,10 @@ pub struct BimScaleReport {
     pub rss_before_kib: u64,
     pub rss_after_kib: u64,
     pub rss_delta_kib: u64,
+    /// The database once everything raised is in its main file.
     pub db_bytes: u64,
+    /// The write-ahead log it went through, on the disk beside it until the checkpoint.
+    pub wal_bytes: u64,
     pub snapshot_bytes: u64,
     pub idle_tick_us: LatencyUs,
     pub active_fires: usize,
@@ -106,6 +109,7 @@ impl BimScaleReport {
     pub fn to_markdown(&self) -> String {
         let rss_mib = self.rss_delta_kib as f64 / 1024.0;
         let db_mib = self.db_bytes as f64 / (1024.0 * 1024.0);
+        let wal_mib = self.wal_bytes as f64 / (1024.0 * 1024.0);
         let snap_mib = self.snapshot_bytes as f64 / (1024.0 * 1024.0);
         let per_bldg_kib = if self.buildings > 0 {
             self.rss_delta_kib as f64 / self.buildings as f64
@@ -126,6 +130,7 @@ impl BimScaleReport {
              | :--- | ---: | ---: | :---: |\n\
              | VmRSS delta | {rss_mib:.2} MiB ({per_bldg_kib:.1} KiB/bldg) | <= {BUDGET_RSS_DELTA_MIB} MiB | {} |\n\
              | SQLite op-log DB | {db_mib:.2} MiB | <= {BUDGET_DB_SIZE_MIB} MiB | {} |\n\
+             | SQLite write-ahead log, until its checkpoint | {wal_mib:.2} MiB | informational | — |\n\
              | In-memory snapshot JSON | {snap_mib:.2} MiB | informational | — |\n\
              | Idle tick `run_structures` (p50 / p99 / max) | {} / {} / {} µs | p99 <= {BUDGET_IDLE_TICK_P99_US} µs | {} |\n\
              | Active tick ({} fires, p50 / p99 / max) | {} / {} / {} µs | p99 <= {BUDGET_ACTIVE_TICK_P99_US} µs | {} |\n\
@@ -211,7 +216,7 @@ fn compile_catalog(blueprints_dir: &Path) -> Result<Vec<(String, Vec<u8>)>, Stri
 ///
 /// # Errors
 /// Blueprint compilation, temporary DB creation, or shard command application fails.
-pub fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, String> {
+pub async fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, String> {
     let catalog = if options.rafdonia_seed.is_none() {
         compile_catalog(&options.blueprints_dir)?
     } else {
@@ -302,7 +307,19 @@ pub fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, String
         .map_or(rss_before_kib, |s| s.rss_kib);
     let rss_delta_kib = rss_after_kib.saturating_sub(rss_before_kib);
 
-    let db_bytes = std::fs::metadata(&db_path).map_or(0, |m| m.len());
+    // The shard writes what it applied when a tick ends, and SQLite keeps it in the write-ahead
+    // log until a checkpoint: before both, the file of the database is empty.
+    shard.step_default_tick().await;
+    let size = |path: &Path| {
+        let meta = std::fs::metadata(path);
+        meta.map(|it| it.len())
+            .map_err(|e| format!("measuring {}: {e}", path.display()))
+    };
+    let wal_bytes = size(&db_path.with_extension("db-wal"))?;
+    let db = shard.db().ok_or("the shard has no database")?;
+    db.checkpoint()
+        .map_err(|e| format!("checkpointing {}: {e}", db_path.display()))?;
+    let db_bytes = size(&db_path)?;
     let snapshot_bytes =
         u64::try_from(format!("{:?}", shard.world().snapshot()).len()).unwrap_or(u64::MAX);
 
@@ -378,6 +395,7 @@ pub fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, String
         rss_after_kib,
         rss_delta_kib,
         db_bytes,
+        wal_bytes,
         snapshot_bytes,
         idle_tick_us,
         active_fires: active_count,
@@ -391,8 +409,8 @@ pub fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, String
 mod tests {
     use super::*;
 
-    #[test]
-    fn bim_scale_smoke_small_town() -> Result<(), String> {
+    #[tokio::test]
+    async fn bim_scale_smoke_small_town() -> Result<(), String> {
         let blueprints_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blueprints");
         let report = run_bim_scale(&BimScaleOptions {
             blueprints_dir,
@@ -400,11 +418,23 @@ mod tests {
             active_fires: 2,
             ticks: 10,
             rafdonia_seed: None,
-        })?;
+        })
+        .await?;
         assert_eq!(report.buildings, 10);
         assert!(report.total_cells >= 20);
         assert!(report.total_portals >= 30);
         assert!(report.total_stairs >= 2);
+        // Ten buildings are written, not only the empty tables of a new database.
+        let one = run_bim_scale(&BimScaleOptions {
+            blueprints_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blueprints"),
+            buildings: 1,
+            active_fires: 0,
+            ticks: 1,
+            rafdonia_seed: None,
+        })
+        .await?;
+        assert!(one.db_bytes > 0 && report.db_bytes > one.db_bytes);
+        assert!(report.wal_bytes > 0);
         let md = report.to_markdown();
         assert!(md.contains("BIM-Lite Scale Benchmark"));
         Ok(())

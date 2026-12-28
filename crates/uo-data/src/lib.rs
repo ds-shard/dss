@@ -23,6 +23,7 @@ mod map;
 mod overlay;
 mod path;
 mod physics;
+pub mod places;
 mod procgen;
 pub mod rafdonia;
 mod statics;

@@ -215,7 +215,7 @@ async fn main_inner(cli: Cli) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         Cli::BimScale { options, out } => {
-            let report = run_bim_scale(&options)?;
+            let report = run_bim_scale(&options).await?;
             if let Some(path) = &out {
                 report.save(path)?;
             }

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::art::{self, Furniture, RoofSet, WallSet};
 use super::canvas::{Area, Canvas, Dice, Ground, OUTDOORS, STOREY, Side, Tile, moved};
@@ -10,7 +10,7 @@ use super::drawn::{Storey, Turned};
 use super::upstairs::Flight;
 
 /// What a building of the city is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BuildingKind {
     /// Somebody's home.

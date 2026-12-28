@@ -147,7 +147,8 @@ impl OpenManifest {
         Ok(manifest)
     }
 
-    fn validate(&self) -> Result<(), String> {
+    /// Checks what [`Self::from_toml`] says it does.
+    pub(crate) fn validate(&self) -> Result<(), String> {
         let [width, height] = self.dimensions;
         let side = LAND_BLOCK_SIDE as u16;
         if width == 0 || height == 0 || width % side != 0 || height % side != 0 {

@@ -1054,3 +1054,14 @@ No file cites it.
 - [`crates/uo-types/src/packet_table.rs`](../../../crates/uo-types/src/packet_table.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
 - [`crates/uo-world/src/field_of_view.rs`](../../../crates/uo-world/src/field_of_view.rs)
+
+## RFC-0067
+
+[Uma Linguagem para Prédios, Andares e Paisagem (pt-BR)](../../rfcs/0067-one-language-for-places.md)
+
+- [`crates/uo-data/src/places/building.rs`](../../../crates/uo-data/src/places/building.rs)
+- [`crates/uo-data/src/places/floor.rs`](../../../crates/uo-data/src/places/floor.rs)
+- [`crates/uo-data/src/places/landscape.rs`](../../../crates/uo-data/src/places/landscape.rs)
+- [`crates/uo-data/src/places/meaning.rs`](../../../crates/uo-data/src/places/meaning.rs)
+- [`crates/uo-data/src/places/mod.rs`](../../../crates/uo-data/src/places/mod.rs)
+- [`crates/uo-data/src/rafdonia/city/drawn.rs`](../../../crates/uo-data/src/rafdonia/city/drawn.rs)

@@ -7,8 +7,10 @@ use uo_types::Facet;
 
 use super::art::piece as piece_of;
 use super::canvas::{Side, moved};
+use super::drawn::Drawing;
 use super::*;
 use crate::atlas::BuildingPiece;
+use crate::places::{Body, Places};
 use crate::rafdonia::RafdoniaTerrain;
 use crate::rafdonia::chart::Ward;
 
@@ -583,6 +585,33 @@ fn a_drawn_building_stands_as_it_was_drawn() -> Result<(), DataError> {
         }
     }
     assert!(looks.len() > 1, "it looks one way with every seed");
+    Ok(())
+}
+
+/// `data/places/aurora_house.toml` (RFC-0067) draws the building of the same name of `city.toml`:
+/// the same rooms, doors, stairs and furniture whichever way it looks. When the city takes it from
+/// there, the drawing in `city.toml` and this test go.
+#[test]
+fn the_document_of_a_building_draws_the_same_one() -> Result<(), Box<dyn std::error::Error>> {
+    let manifest = CityManifest::embedded()?;
+    let places = Places::embedded()?;
+    let house = places.get("aurora_house").ok_or("no such document")?;
+    let Body::Building(building) = house.body() else {
+        return Err("it is no building".into());
+    };
+    let district = 4;
+    let (old, looks) = manifest.drawn_in(district)[0];
+    assert_eq!(old.name, house.name());
+    let new = Drawing::of(house.name(), building, district);
+    assert_eq!((new.kind, new.size()), (old.kind, old.size()));
+    let named = |it: &Drawing| {
+        let roof = it.roof().flatten().map(|set| set.name);
+        (it.wall().map(|set| set.name), roof)
+    };
+    assert_eq!(named(&new), named(old));
+    for (side, old) in Side::ALL.into_iter().zip(looks) {
+        assert_eq!(new.turned(side)?, **old, "{side:?}");
+    }
     Ok(())
 }
 

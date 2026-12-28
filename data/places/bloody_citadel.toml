@@ -1,0 +1,32 @@
+# The Bloody Citadel, a floor (RFC-0067 §5), where a rift of floor 1 leads: one hall, and so no
+# `[[passages]]`. Until cycle 19 the game still reads `data/floors/bloody_citadel.toml`, and a test
+# holds the two to the same floor. Its size and shape are provisional, like the rest of the rift.
+
+[document]
+format = 1
+kind = "floor"
+id = "bloody_citadel"
+name = "Cidadela Sangrenta"
+
+[floor]
+size = [64, 64]
+ground = "rock"      # halls dug in rock; "open" is wild ground
+renews = "cycle"     # at the turn of the cycle; "slowly" is little by little
+
+[spaces.castellan_hall]
+at = [8, 8]
+size = [48, 48]
+z = 0
+stamp = "castellan_hall_v1"
+light = 12
+sound_permille = 800
+miasma = 0
+
+# How the generator digs the tunnels nobody wrote: here, none.
+[tunnels]
+branching_permille = 0
+width = [3, 5]
+narrow_width = 2
+narrow_permille = 0
+shortcuts = 0
+traps_permille = 0
