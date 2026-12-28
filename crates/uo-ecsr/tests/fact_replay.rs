@@ -103,6 +103,7 @@ fn cottage() -> StructurePlan {
             wall(4, [16, 0], [16, 16], &[0, 1]),
         ],
         portals: vec![door(5, 0), door(6, 1)],
+        stairs: Vec::new(),
     }
 }
 
@@ -2390,6 +2391,25 @@ fn check_step(
         &EcsrWorld::from_snapshot(&w.snapshot()).expect("restore"),
         what,
     );
+}
+
+#[test]
+fn structure_atmosphere_replays() {
+    let mut w = EcsrWorld::new();
+    let building = w
+        .raise_structure(Facet::Felucca, Point3D::new(100, 100, 0), 0, &cottage())
+        .expect("building");
+    let cell = w.structure(building).expect("structure").cells[0].serial;
+    let start = w.snapshot();
+    w.set_fact_recording(true);
+    let mut facts = Vec::new();
+
+    w.inject_cell_atmosphere(cell, 100, 10_000)
+        .expect("inject atmosphere");
+    check_step(&mut w, &start, &mut facts, "inject_cell_atmosphere");
+
+    w.step_structure_atmosphere().expect("step atmosphere");
+    check_step(&mut w, &start, &mut facts, "step_structure_atmosphere");
 }
 
 #[test]
