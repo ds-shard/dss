@@ -10,6 +10,7 @@ Load generator and comparison for the performance pipeline ([RFC-0022](../../rfc
 
 | File | What it is |
 | --- | --- |
+| [`bim_scale.rs`](../../../crates/uo-bench/src/bim_scale.rs) | Scale benchmark for BIM-lite buildings ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) Cycle 7 / Rafdonia decision). |
 | [`bot.rs`](../../../crates/uo-bench/src/bot.rs) | One simulated player ([RFC-0022](../../rfcs/0022-performance-pipeline.md) §3): logs in, walks to its home, then wanders, pings and talks while timing every answer the shard gives it. |
 | [`compare.rs`](../../../crates/uo-bench/src/compare.rs) | Compares the runs of two revisions ([RFC-0022](../../rfcs/0022-performance-pipeline.md) §5) and writes the Markdown report. |
 | [`hunt.rs`](../../../crates/uo-bench/src/hunt.rs) | What a hunting bot knows of the creatures around it ([RFC-0022](../../rfcs/0022-performance-pipeline.md) §3), read from the packets a client draws them by: it goes for the nearest and stays on it until it falls or gets away. |
@@ -23,6 +24,15 @@ Load generator and comparison for the performance pipeline ([RFC-0022](../../rfc
 ## Numbers
 
 The constants of each file, as it writes them. To change one, change it there. A tick is a twentieth of a second.
+
+### `bim_scale.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `BUDGET_RSS_DELTA_MIB` | `256` | [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) Option 2 (full Rafdonia migration) budget thresholds. |
+| `BUDGET_DB_SIZE_MIB` | `64` |  |
+| `BUDGET_IDLE_TICK_P99_US` | `500` |  |
+| `BUDGET_ACTIVE_TICK_P99_US` | `5_000` |  |
 
 ### `bot.rs`
 

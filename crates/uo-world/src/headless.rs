@@ -134,6 +134,11 @@ impl HeadlessShard {
         self.state.run_tick(dt_secs).await;
     }
 
+    /// Runs one deterministic structure maintenance and atmosphere step (RFC-0065 §4).
+    pub fn run_structures(&mut self) {
+        self.state.run_structures();
+    }
+
     /// Saves a world checkpoint at the current tick.
     pub fn save_checkpoint(&mut self) -> bool {
         self.state.save_world()

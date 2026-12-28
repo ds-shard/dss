@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use uo_bench::compare::any_worse;
-use uo_bench::{CompareOptions, RunOptions, RunReport, Scenario, markdown, run};
+use uo_bench::{
+    BimScaleOptions, CompareOptions, RunOptions, RunReport, Scenario, markdown, run, run_bim_scale,
+};
 
 /// Exit status of a run whose report says the server did not play the scenario
 /// ([`RunReport::unplayed`]); `cargo xtask perf` forgives it on the base side only.
@@ -17,6 +19,8 @@ Usage:
   uo-bench compare --base <report.json>... --head <report.json>...
                [--base-name <name>] [--head-name <name>] [--threshold <percent>]
                [--out <report.md>] [--fail-on-worse]
+  uo-bench bim-scale [--buildings <n>] [--active-fires <n>] [--ticks <n>]
+               [--blueprints <dir>] [--out <report.json>]
 
 run      starts the server, brings the scenario's bots to steady state, measures, and writes
          one report. --keep leaves the run's directory (database, server log, metrics).
@@ -37,6 +41,10 @@ enum Cli {
         options: CompareOptions,
         out: Option<PathBuf>,
         fail_on_worse: bool,
+    },
+    BimScale {
+        options: BimScaleOptions,
+        out: Option<PathBuf>,
     },
 }
 
@@ -116,6 +124,35 @@ fn parse(args: Vec<String>) -> Result<Cli, String> {
                 fail_on_worse,
             })
         }
+        "bim-scale" => {
+            let mut options = BimScaleOptions::default();
+            let mut out = None;
+            while let Some(flag) = args.next() {
+                match flag.as_str() {
+                    "--buildings" => {
+                        options.buildings = value(&mut args, &flag)?
+                            .parse()
+                            .map_err(|e| format!("--buildings: {e}"))?;
+                    }
+                    "--active-fires" => {
+                        options.active_fires = value(&mut args, &flag)?
+                            .parse()
+                            .map_err(|e| format!("--active-fires: {e}"))?;
+                    }
+                    "--ticks" => {
+                        options.ticks = value(&mut args, &flag)?
+                            .parse()
+                            .map_err(|e| format!("--ticks: {e}"))?;
+                    }
+                    "--blueprints" => {
+                        options.blueprints_dir = PathBuf::from(value(&mut args, &flag)?);
+                    }
+                    "--out" => out = Some(PathBuf::from(value(&mut args, &flag)?)),
+                    other => return Err(format!("unknown flag {other}")),
+                }
+            }
+            Ok(Cli::BimScale { options, out })
+        }
         "-h" | "--help" | "help" => Err(String::new()),
         other => Err(format!("unknown command {other}")),
     }
@@ -169,6 +206,14 @@ async fn main_inner(cli: Cli) -> Result<ExitCode, String> {
             if fail_on_worse && any_worse(&base, &head, options.threshold_pct) {
                 return Ok(ExitCode::from(2));
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        Cli::BimScale { options, out } => {
+            let report = run_bim_scale(&options)?;
+            if let Some(path) = &out {
+                report.save(path)?;
+            }
+            print!("{}", report.to_markdown());
             Ok(ExitCode::SUCCESS)
         }
     }
