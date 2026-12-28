@@ -138,6 +138,8 @@ pub(crate) enum CommandKind {
     SetWallPortal = 381,
     StrikeWall = 382,
     SettleAir = 383,
+    RepairWall = 384,
+    DemolishStructure = 385,
 }
 
 impl CommandKind {
@@ -272,6 +274,8 @@ impl CommandKind {
             GameCommand::SetWallPortal { .. } => Self::SetWallPortal,
             GameCommand::StrikeWall { .. } => Self::StrikeWall,
             GameCommand::SettleAir => Self::SettleAir,
+            GameCommand::RepairWall { .. } => Self::RepairWall,
+            GameCommand::DemolishStructure { .. } => Self::DemolishStructure,
             GameCommand::PerformAction { .. } => Self::PerformAction,
         }
     }
@@ -410,6 +414,8 @@ impl CommandKind {
             381 => Self::SetWallPortal,
             382 => Self::StrikeWall,
             383 => Self::SettleAir,
+            384 => Self::RepairWall,
+            385 => Self::DemolishStructure,
             _ => return None,
         })
     }

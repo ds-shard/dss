@@ -1364,6 +1364,21 @@ pub enum GameCommand {
     /// The rooms whose walls were broken through are found to be open to the weather, or not
     /// (`CommandKind = 383`, RFC-0065 §4).
     SettleAir,
+    /// A damaged or breached wall of a building is repaired by `amount` (`CommandKind = 384`,
+    /// RFC-0065 §4). Restoring a breached wall to full hit points seals its breaches and marks
+    /// adjacent rooms for [`Self::SettleAir`].
+    RepairWall {
+        /// Which wall.
+        wall: Serial,
+        /// How many hit points are restored.
+        amount: u32,
+    },
+    /// Demolishes a building of rooms and every cell, wall and portal belonging to it
+    /// (`CommandKind = 385`, RFC-0065 §4).
+    DemolishStructure {
+        /// Which building.
+        structure: Serial,
+    },
     /// `teller` says something of somebody to `hearers`, and stands by it as `stance`
     /// (`CommandKind = 360`, RFC-0038 §7). With no hearers it gives its word and has told nobody
     /// yet, as a witness does. Yields the tale.
@@ -1652,6 +1667,8 @@ impl GameCommand {
             | Self::SetWallPortal { .. }
             | Self::StrikeWall { .. }
             | Self::SettleAir
+            | Self::RepairWall { .. }
+            | Self::DemolishStructure { .. }
             | Self::SetRuleKey { .. }
             | Self::DefineEssence { .. }
             | Self::DefineMagicStone { .. }

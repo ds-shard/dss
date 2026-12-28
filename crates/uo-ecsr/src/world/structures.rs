@@ -253,6 +253,80 @@ impl EcsrWorld {
         Ok(breach.map(|(serial, _)| serial))
     }
 
+    /// Restores `amount` hit points to `wall`, up to its `max_hp`. When a wall that had been
+    /// broken through is made whole again, any [`WallPortalKind::Breach`] in it is removed,
+    /// portals that fell with it return to service (shut if they have a leaf, open otherwise), and
+    /// the rooms beside it are marked [`AirtightDirty`] for [`Self::settle_air`].
+    ///
+    /// # Errors
+    /// [`EcsrError::Structure`] when `wall` is no wall, belongs to no building, is whole already,
+    /// or `amount` is zero.
+    pub fn repair_wall(&mut self, wall: Serial, amount: u32) -> Result<(), EcsrError> {
+        let id = self.lookup_id(wall)?;
+        let view = self.world.entity_from_id(id);
+        let mut it = view
+            .try_get::<&BoundarySegment>(|it| *it)
+            .ok_or_else(|| refused(format!("{wall} is no wall")))?;
+        let building = view
+            .target(PartOfStructure::id(), 0)
+            .map(|building| building.id())
+            .ok_or_else(|| refused(format!("{wall} is part of no building")))?;
+        if amount == 0 {
+            return Err(refused("no repair at all".to_owned()));
+        }
+        if it.hp >= it.max_hp {
+            return Err(refused(format!("{wall} is whole already")));
+        }
+        it.hp = it.hp.saturating_add(amount).min(it.max_hp);
+        self.set_component(wall, id, SnapshotComponent::BoundarySegment(it));
+
+        if it.hp == it.max_hp {
+            let mut sealed_any = false;
+            for (serial, portal_id, mut portal) in self.hosted_in(building, id) {
+                if portal.kind == WallPortalKind::Breach {
+                    self.despawn(serial)?;
+                    sealed_any = true;
+                } else if portal.state == WallPortalState::Destroyed {
+                    portal.state = if portal.kind.has_leaf() {
+                        WallPortalState::Closed
+                    } else {
+                        WallPortalState::Open
+                    };
+                    self.set_component(serial, portal_id, SnapshotComponent::WallPortal(portal));
+                    sealed_any = true;
+                }
+            }
+            if sealed_any {
+                for (serial, cell) in self.bounded_by(building, id) {
+                    let dirty = SnapshotComponent::AirtightDirty(AirtightDirty);
+                    self.set_component(serial, cell, dirty);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Demolishes `structure` and every portal, wall and cell belonging to it, freeing its
+    /// footprint for another building.
+    ///
+    /// # Errors
+    /// [`EcsrError::Structure`] when `structure` is no building.
+    pub fn demolish_structure(&mut self, structure: Serial) -> Result<(), EcsrError> {
+        let Some(built) = self.structure(structure) else {
+            return Err(refused(format!("{structure} is no building")));
+        };
+        for portal in built.portals {
+            self.despawn(portal.serial)?;
+        }
+        for wall in built.walls {
+            self.despawn(wall.serial)?;
+        }
+        for cell in built.cells {
+            self.despawn(cell.serial)?;
+        }
+        self.despawn(structure)
+    }
+
     /// The portals in `wall`, by serial.
     fn hosted_in(&self, building: Entity, wall: Entity) -> Vec<(Serial, Entity, WallPortal)> {
         let mut hosted = Vec::new();
@@ -315,12 +389,12 @@ impl EcsrWorld {
             let Some(building) = self.structure(building) else {
                 continue;
             };
-            for serial in building.newly_open_to_the_weather() {
+            for (serial, enclosure) in building.enclosure_updates() {
                 let id = self.lookup_id(serial)?;
                 let cell = building.cells.iter().find(|it| it.serial == serial);
                 if let Some(cell) = cell {
                     let cell = SpaceCell {
-                        enclosure: Enclosure::SemiOpen,
+                        enclosure,
                         ..cell.cell
                     };
                     self.set_component(serial, id, SnapshotComponent::SpaceCell(cell));
@@ -539,31 +613,95 @@ impl Structure {
                 }
             }
         }
+        // A SemiOpen cell (such as a porch) also vents directly to outside across any unwalled
+        // stretch of its perimeter.
+        for cell in &self.cells {
+            if cell.cell.enclosure != Enclosure::SemiOpen {
+                continue;
+            }
+            let open_q = self.unwalled_perimeter_q(cell);
+            if open_q == 0 {
+                continue;
+            }
+            let Some(&volume) = volumes.get(&cell.serial) else {
+                continue;
+            };
+            let area = area_dm2(open_q, u64::from(cell.cell.clear_height_mm));
+            let air = (area * DRAUGHT_DM).min(volume / 2);
+            let here = amount.entry(cell.serial).or_default();
+            let gone = u128::from(*here) * u128::from(air) / u128::from(volume);
+            let gone = u64::try_from(gone).unwrap_or(*here);
+            *here -= gone;
+        }
     }
 
-    /// The indoor cells that a hole leaves open to the weather, by whatever way.
-    fn newly_open_to_the_weather(&self) -> Vec<Serial> {
-        let indoor = |it: &&StructureCell| it.cell.enclosure == Enclosure::Indoor;
-        let mut shut: BTreeSet<_> = self
+    /// Quanta of `cell`'s perimeter that have no wall along them.
+    fn unwalled_perimeter_q(&self, cell: &StructureCell) -> u16 {
+        let round = 2 * (cell.cell.max_q[0] - cell.cell.min_q[0]
+            + cell.cell.max_q[1] - cell.cell.min_q[1]);
+        let walled: i32 = self
+            .walls
+            .iter()
+            .filter(|wall| wall.cells.contains(&cell.serial))
+            .filter_map(|wall| wall.wall.length_q().map(i32::from))
+            .sum();
+        u16::try_from(round.saturating_sub(walled).max(0)).unwrap_or(u16::MAX)
+    }
+
+    /// Computes enclosure transitions after walls are broken or repaired:
+    /// - An `Indoor` cell with a hole leading outside (directly or through another open room)
+    ///   becomes `SemiOpen`.
+    /// - A `SemiOpen` cell whose full perimeter is walled and which has no hole or exterior
+    ///   archway leading to outside (or to another open cell) returns to `Indoor`.
+    fn enclosure_updates(&self) -> Vec<(Serial, Enclosure)> {
+        // Candidate cells that can be indoor: currently Indoor, or SemiOpen with a full walled
+        // perimeter (excluding designed open-sided porches).
+        let mut shut: BTreeSet<Serial> = self
             .cells
             .iter()
-            .filter(indoor)
+            .filter(|it| {
+                it.cell.enclosure == Enclosure::Indoor
+                    || (it.cell.enclosure == Enclosure::SemiOpen
+                        && self.unwalled_perimeter_q(it) == 0)
+            })
             .map(|it| it.serial)
             .collect();
-        let mut open = Vec::new();
+        // Propagate exposure to the weather through holes and unsealed archways.
         loop {
-            let before = open.len();
-            for portal in self.portals.iter().filter(|it| it.portal.is_hole()) {
+            let before = shut.len();
+            for portal in &self.portals {
+                let open_to_weather = portal.portal.is_hole()
+                    || portal.portal.kind == WallPortalKind::Archway;
+                if !open_to_weather {
+                    continue;
+                }
                 let outside =
                     portal.cells.len() < 2 || portal.cells.iter().any(|it| !shut.contains(it));
                 if outside {
-                    open.extend(portal.cells.iter().filter(|it| shut.remove(it)));
+                    for cell in &portal.cells {
+                        shut.remove(cell);
+                    }
                 }
             }
-            if open.len() == before {
-                return open;
+            if shut.len() == before {
+                break;
             }
         }
+        let mut updates = Vec::new();
+        for cell in &self.cells {
+            if cell.cell.enclosure == Enclosure::Outdoor {
+                continue;
+            }
+            let target = if shut.contains(&cell.serial) {
+                Enclosure::Indoor
+            } else {
+                Enclosure::SemiOpen
+            };
+            if target != cell.cell.enclosure {
+                updates.push((cell.serial, target));
+            }
+        }
+        updates
     }
 }
 
@@ -1077,5 +1215,106 @@ mod tests {
             read(&world, serial).spread_gas(&mut smoke);
         }
         assert!(smoke.values().sum::<u64>() < 100_000, "{smoke:?}");
+    }
+
+    #[test]
+    fn repairing_a_breached_wall_seals_the_hole_and_restores_indoor_enclosure() {
+        let mut plan = house();
+        // Give hall and bedroom a full walled perimeter so settle_air can re-seal them.
+        plan.walls = vec![
+            wall(3, [0, 0], [20, 0], &[0]),
+            wall(4, [0, 16], [20, 16], &[0]),
+            wall(5, [0, 0], [0, 16], &[0]),
+            wall(6, [20, 0], [20, 16], &[0, 1]),
+            wall(7, [20, 0], [32, 0], &[1]),
+            wall(8, [20, 16], [32, 16], &[1]),
+            wall(9, [32, 0], [32, 16], &[1]),
+        ];
+        plan.portals = vec![door("front", 10, 0, 2), door("inner", 11, 3, 2)];
+
+        let mut world = EcsrWorld::new();
+        let at = Point3D::new(100, 100, 0);
+        let serial = world.raise_structure(LAND, at, 0, &plan).expect("a house");
+        let before = read(&world, serial);
+        let outer = before.walls[6].serial;
+
+        // Break the bedroom's outer wall: bedroom opens to the weather while hall stays indoor.
+        let breach = world
+            .strike_wall(outer, 100)
+            .expect("strike")
+            .expect("a breach");
+        world.settle_air().expect("settle open");
+        let mid = read(&world, serial);
+        assert_eq!(
+            mid.cell("bedroom").expect("bedroom").cell.enclosure,
+            Enclosure::SemiOpen
+        );
+        assert_eq!(
+            mid.cell("hall").expect("hall").cell.enclosure,
+            Enclosure::Indoor
+        );
+
+        // Partial repair keeps the breach until full hp is restored.
+        assert!(world.repair_wall(outer, 0).is_err());
+        world.repair_wall(outer, 40).expect("partial");
+        assert!(!world.air_is_unsettled());
+        assert!(read(&world, serial).portals.iter().any(|p| p.serial == breach));
+
+        // Full repair despawns the breach and marks adjacent cells dirty.
+        world.repair_wall(outer, 60).expect("full");
+        assert!(world.repair_wall(outer, 1).is_err(), "already whole");
+        assert!(world.air_is_unsettled());
+        assert!(
+            !read(&world, serial)
+                .portals
+                .iter()
+                .any(|p| p.serial == breach)
+        );
+
+        world.settle_air().expect("settle sealed");
+        assert!(
+            read(&world, serial)
+                .cells
+                .iter()
+                .all(|it| it.cell.enclosure == Enclosure::Indoor && !it.dirty)
+        );
+    }
+
+    #[test]
+    fn demolishing_a_building_frees_its_footprint_for_another() {
+        let (mut world, serial) = raised(0);
+        let at = Point3D::new(100, 100, 0);
+        assert!(world.raise_structure(LAND, at, 0, &house()).is_err());
+        world.demolish_structure(serial).expect("demolish");
+        assert!(world.structure(serial).is_none());
+        assert!(world.structures().is_empty());
+        assert!(world.demolish_structure(serial).is_err());
+        let rebuilt = world.raise_structure(LAND, at, 0, &house()).expect("rebuilt");
+        assert!(world.structure(rebuilt).is_some());
+    }
+
+    #[test]
+    fn semi_open_porch_vents_smoke_to_outside_by_itself() {
+        let mut porch = room("porch", 1, [0, 0], [16, 12]);
+        porch.cell.enclosure = Enclosure::SemiOpen;
+        // Only one back wall; three sides open to outside.
+        let plan = StructurePlan {
+            blueprint: "porch".to_owned(),
+            blueprint_hash: [9; 32],
+            cells: vec![porch],
+            walls: vec![wall(2, [0, 0], [16, 0], &[0])],
+            portals: vec![],
+        };
+        let mut world = EcsrWorld::new();
+        let serial = world
+            .raise_structure(LAND, Point3D::new(50, 50, 0), 0, &plan)
+            .expect("porch");
+        let built = read(&world, serial);
+        let porch_id = cell(&built, "porch");
+        let mut smoke = BTreeMap::from([(porch_id, 1_000_000)]);
+        for _ in 0..20 {
+            built.spread_gas(&mut smoke);
+        }
+        assert!(smoke[&porch_id] < 10_000, "porch should vent: {smoke:?}");
     }
 }

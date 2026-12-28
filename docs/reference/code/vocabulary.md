@@ -154,6 +154,8 @@ What may change the world, each logged with its outcome. In [`crates/uo-ecsr/src
 | `SetWallPortal` | A door or a window of a building is opened, shut, locked or barred (`CommandKind = 381`, [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
 | `StrikeWall` | A wall of a building takes `damage`; one with nothing left is broken through (`CommandKind = 382`, [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). Yields the breach, if it made one. |
 | `SettleAir` | The rooms whose walls were broken through are found to be open to the weather, or not (`CommandKind = 383`, [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
+| `RepairWall` | A damaged or breached wall of a building is repaired by `amount` (`CommandKind = 384`, [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). Restoring a breached wall to full hit points seals its breaches and marks adjacent rooms for `Self::SettleAir`. |
+| `DemolishStructure` | Demolishes a building of rooms and every cell, wall and portal belonging to it (`CommandKind = 385`, [RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
 | `Tell` | `teller` says something of somebody to `hearers`, and stands by it as `stance` (`CommandKind = 360`, [RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7). With no hearers it gives its word and has told nobody yet, as a witness does. Yields the tale. |
 | `PerformAction` | Performs a universal physical verb (`Throw`, `Shove`, `Scrutinize`) (`CommandKind = 351`, [RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §3). |
 | `LiftItem` | A mobile lifts an item onto its cursor (`0x07`). |

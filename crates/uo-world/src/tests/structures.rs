@@ -182,3 +182,76 @@ async fn the_shard_raises_what_the_compiler_worked_out() -> Result<(), String> {
     assert!(raise_building(&damaged, Facet::Trammel, AT, 0).is_err());
     Ok(())
 }
+
+#[tokio::test]
+async fn a_breached_wall_can_be_repaired_and_a_building_demolished_and_replayed()
+-> Result<(), String> {
+    let (dir, path) = temp_db("structures-lifecycle")?;
+    let mut shard = shard(Some(path))?;
+    let cottage = raise(&mut shard)?;
+    shard.step_default_tick().await;
+
+    let house = read(&shard, cottage)?;
+    let bedroom = house.cell("bedroom").ok_or("a bedroom")?.serial;
+    let outer = house
+        .walls
+        .iter()
+        .find(|it| it.cells == [bedroom])
+        .ok_or("an outer wall")?;
+    let (outer_serial, max_hp) = (outer.serial, outer.wall.max_hp);
+
+    // Breach bedroom's outer wall -> bedroom becomes SemiOpen while hall remains Indoor.
+    shard
+        .apply_command(GameCommand::StrikeWall {
+            wall: outer_serial,
+            damage: max_hp,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    shard.step_default_tick().await;
+    let mid = read(&shard, cottage)?;
+    assert_eq!(
+        mid.cell("bedroom").ok_or("a bedroom")?.cell.enclosure,
+        Enclosure::SemiOpen
+    );
+    assert_eq!(
+        mid.cell("hall").ok_or("a hall")?.cell.enclosure,
+        Enclosure::Indoor
+    );
+
+    // Repair outer wall back to full hp -> breach removed, rooms return to Indoor on next tick.
+    shard
+        .apply_command(GameCommand::RepairWall {
+            wall: outer_serial,
+            amount: max_hp,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    shard.step_default_tick().await;
+    let house = read(&shard, cottage)?;
+    assert!(
+        house
+            .cells
+            .iter()
+            .all(|it| !it.dirty && it.cell.enclosure == Enclosure::Indoor)
+    );
+    assert!(
+        !house
+            .portals
+            .iter()
+            .any(|it| it.portal.kind == WallPortalKind::Breach)
+    );
+
+    // Demolish structure -> footprint becomes available again, and full op-log replays cleanly.
+    shard
+        .apply_command(GameCommand::DemolishStructure { structure: cottage })
+        .map_err(|err| format!("{err:?}"))?;
+    assert!(shard.world().structure(cottage).is_none());
+    let rebuilt = raise(&mut shard)?;
+    assert!(shard.world().structure(rebuilt).is_some());
+
+    shard.step_default_tick().await;
+    let commands = floor1::replays(&shard.state)?;
+    assert!(commands >= 7, "{commands}");
+    drop(shard);
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
