@@ -336,6 +336,11 @@ pub struct HostedIn;
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct Connects;
 
+/// `(lower_wall, Supports, upper_wall)`: load-bearing vertical support between adjacent storeys
+/// (RFC-0065 §4). Breaching `lower_wall` cascades structural damage to supported upper walls.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct Supports;
+
 /// A vertical stairwell joining two cells on adjacent storeys (RFC-0065 §4).
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct VerticalLink {

@@ -1257,3 +1257,96 @@ async fn atmosphere_hazard_damage_replays_cleanly_from_oplog() -> Result<(), Str
     let _ = std::fs::remove_dir_all(dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn flecs_supports_relation_cascades_collapse_and_observer_tracks_mobile_cell_occupancy()
+-> Result<(), String> {
+    let blueprints = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blueprints");
+    let library = Library::open(&blueprints)?;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../dss-bim-compiler/tests/fixtures/two_storey_house_v2.toml");
+    let source = std::fs::read_to_string(fixture).map_err(|err| err.to_string())?;
+    let parsed = Blueprint::parse(&source).map_err(|err| err.to_string())?;
+    let compiled = library.compile(&parsed, &BTreeMap::new(), 31)?;
+    let building = compiled
+        .building
+        .ok_or("two-storey house failed to compile")?;
+    let bytes = snapshot::encode(&building);
+
+    let mut shard = shard(None)?;
+    let origin = Point3D::new(1_500, 1_500, 0);
+    let serial = shard
+        .apply_command(
+            raise_building(&bytes, Facet::Trammel, origin, 0).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("raised two-storey house")?;
+
+    let house = read(&shard, serial)?;
+    let hall = house.cell("hall").ok_or("hall")?.serial;
+    let upper_hall = house.cell("upper_hall").ok_or("upper_hall")?.serial;
+
+    // 1. Observer-maintained O(1) mobile room occupancy tracks ground vs upper storey vs outside.
+    let ann = shard
+        .apply_command(GameCommand::EnterWorld {
+            name: "Ann".to_owned(),
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("ann")?;
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(origin.x + 2, origin.y + 2, 0),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(shard.world().mobile_cell(ann), Some((serial, hall)));
+    assert_eq!(shard.world().mobiles_in_cell(hall), vec![ann]);
+
+    // Move to upper storey (Z=35 = 3500 mm): observer rebinds occupancy to upper_hall.
+    shard
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet: Facet::Trammel,
+            to: Point3D::new(origin.x + 2, origin.y + 2, 35),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(shard.world().mobile_cell(ann), Some((serial, upper_hall)));
+    assert!(shard.world().mobiles_in_cell(hall).is_empty());
+    assert_eq!(shard.world().mobiles_in_cell(upper_hall), vec![ann]);
+
+    // 2. Flecs (lower_wall, Supports, upper_wall) edges exist on load-bearing walls and cascade damage.
+    let supporting = house
+        .walls
+        .iter()
+        .find(|w| w.wall.level == 0 && !shard.world().supported_walls(w.serial).is_empty())
+        .ok_or("expected load-bearing ground wall with Supports target")?;
+    let supported_serials = shard.world().supported_walls(supporting.serial);
+    let upper_before = house
+        .walls
+        .iter()
+        .find(|w| w.serial == supported_serials[0])
+        .ok_or("supported upper wall")?
+        .wall
+        .hp;
+
+    shard
+        .apply_command(GameCommand::StrikeWall {
+            wall: supporting.serial,
+            damage: supporting.wall.max_hp,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    let after = read(&shard, serial)?;
+    let upper_after = after
+        .walls
+        .iter()
+        .find(|w| w.serial == supported_serials[0])
+        .ok_or("supported upper wall after")?
+        .wall
+        .hp;
+    assert!(
+        upper_after < upper_before,
+        "breaching supporting ground wall must cascade damage to upper wall ({upper_before} -> {upper_after})"
+    );
+    Ok(())
+}

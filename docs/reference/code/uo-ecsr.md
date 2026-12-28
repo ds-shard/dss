@@ -56,6 +56,7 @@ Entity-Component-System-Relationship ("Not-a-Tree") RPG world backed by Flecs v4
 | [`world/social.rs`](../../../crates/uo-ecsr/src/world/social.rs) | Social relations ([RFC-0006](../../rfcs/0006-design-pillars.md)): factions, collectives, crises, knowledge, opinions, debts and renown. |
 | [`world/stables.rs`](../../../crates/uo-ecsr/src/world/stables.rs) | Stables and pets' names ([RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md) §5 and §6). |
 | [`world/structures.rs`](../../../crates/uo-ecsr/src/world/structures.rs) | Buildings of rooms in the world ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4): raising one from its compiled plan, working its doors, breaking its walls, and what its graph of rooms and portals lets through. |
+| [`world/structures/index.rs`](../../../crates/uo-ecsr/src/world/structures/index.rs) | Observer-maintained BIM-lite footprint and room occupancy spatial index ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md)). |
 | [`world/systems.rs`](../../../crates/uo-ecsr/src/world/systems.rs) | Flecs systems that plan without mutating ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §4.3, the planner-in-ECS pattern). |
 | [`world/tales.rs`](../../../crates/uo-ecsr/src/world/tales.rs) | Tales in the world ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7): who tells whom, and what each listener makes of it. |
 | [`world/taxes.rs`](../../../crates/uo-ecsr/src/world/taxes.rs) | The annual residence tax ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §9): the Crown assesses each explorer once a residence year, and the debt is a `(Owes, polity)` pair paid down in magic stones. |
@@ -205,4 +206,9 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `MIN_HEAT_MILLI_C` | `-50_000` | Lower bound on simulated room temperature (`-50.000 °C`). |
 | `MAX_HEAT_MILLI_C` | `1_000_000` | Upper bound on simulated room temperature (`1_000.000 °C`). |
 | `FIRE_HEAT_CAP_MILLI_C` | `600_000` | Temperature cap reached by self-sustaining wall combustion (`600.000 °C`). |
+
+### `world/structures/index.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
 | `STRUCTURE_CHUNK_SHIFT` | `5` | Chunk shift (`2^5 = 32` tiles) for the observer-maintained BIM-lite footprint index. |

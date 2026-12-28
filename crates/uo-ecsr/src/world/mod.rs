@@ -981,7 +981,7 @@ impl EcsrWorld {
         observers::observe_grid(&world, &grid, &facets);
         let structure_index = structures::SharedStructureIndex::new();
         structures::observe_structures(&world, &structure_index, &facets);
-        let systems = systems::register(&world, &facets);
+        let systems = systems::register(&world, &facets, &structure_index);
         Self {
             queries: CachedQueries::new(&world),
             world,

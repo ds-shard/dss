@@ -41,9 +41,9 @@ pub use components::{
     RED_OPENS_TICKS, REPAIR_PER_STONE, RiddenBy, RuleKey, SMOKE_HAZARD_THRESHOLD, SerialComponent,
     SkillValue, Skills, Space, SpaceCell, SpeciesKills, StabledBy, StatLocks, Stats, StimulusKind,
     Structure, StructureCell, StructurePlan, StructurePortal, StructureRoot, StructureStair,
-    StructureWall, TILE_Q, Targeting, Temper, TerrainMark, TradesWith, VerticalLink, Vitals,
-    WallPortal, WallPortalKind, WallPortalState, WarMode, Weight, WildName, grade_rank, mount_item,
-    repair_fee, soul_power_for_level, temple_fee, xp_for_level,
+    StructureWall, Supports, TILE_Q, Targeting, Temper, TerrainMark, TradesWith, VerticalLink,
+    Vitals, WallPortal, WallPortalKind, WallPortalState, WarMode, Weight, WildName, grade_rank,
+    mount_item, repair_fee, soul_power_for_level, temple_fee, xp_for_level,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{

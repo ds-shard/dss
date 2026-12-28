@@ -1,9 +1,7 @@
 //! Buildings of rooms in the world (RFC-0065 §4): raising one from its compiled plan, working its
 //! doors, breaking its walls, and what its graph of rooms and portals lets through.
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use uo_types::TileRect;
 
@@ -12,7 +10,7 @@ use crate::components::{
     AMBIENT_HEAT_MILLI_C, AirtightDirty, BlueprintKey, BoundarySegment, BoundedBy, CellAtmosphere,
     Connects, Enclosure, HEAT_HAZARD_MILLI_C, HostedIn, IGNITION_HEAT_MILLI_C, PartOfStructure,
     Permeability, PlannedPortal, SMOKE_HAZARD_THRESHOLD, SpaceCell, Structure, StructureCell,
-    StructurePlan, StructurePortal, StructureRoot, StructureStair, StructureWall, TILE_Q,
+    StructurePlan, StructurePortal, StructureRoot, StructureStair, StructureWall, Supports, TILE_Q,
     WallPortal, WallPortalKind, WallPortalState,
 };
 
@@ -32,196 +30,10 @@ const MAX_HEAT_MILLI_C: i32 = 1_000_000;
 /// Temperature cap reached by self-sustaining wall combustion (`600.000 °C`).
 const FIRE_HEAT_CAP_MILLI_C: i32 = 600_000;
 
-/// Chunk shift (`2^5 = 32` tiles) for the observer-maintained BIM-lite footprint index.
-const STRUCTURE_CHUNK_SHIFT: u16 = 5;
+mod index;
 
-#[derive(Debug, Default)]
-struct StructureSpatialIndex {
-    entries: BTreeMap<Serial, (Facet, TileRect)>,
-    chunks: BTreeMap<(Facet, u16, u16), BTreeSet<Serial>>,
-}
-
-impl StructureSpatialIndex {
-    fn upsert(&mut self, serial: Serial, facet: Facet, footprint: TileRect) {
-        if let Some(&(old_facet, old_rect)) = self.entries.get(&serial) {
-            if old_facet == facet && old_rect == footprint {
-                return;
-            }
-            self.unlink_chunks(serial, old_facet, old_rect);
-        }
-        self.entries.insert(serial, (facet, footprint));
-        let (cx0, cy0, cx1, cy1) = Self::chunk_bounds(footprint);
-        for cy in cy0..=cy1 {
-            for cx in cx0..=cx1 {
-                self.chunks
-                    .entry((facet, cx, cy))
-                    .or_default()
-                    .insert(serial);
-            }
-        }
-    }
-
-    fn remove(&mut self, serial: Serial) {
-        if let Some((old_facet, old_rect)) = self.entries.remove(&serial) {
-            self.unlink_chunks(serial, old_facet, old_rect);
-        }
-    }
-
-    fn unlink_chunks(&mut self, serial: Serial, facet: Facet, rect: TileRect) {
-        let (cx0, cy0, cx1, cy1) = Self::chunk_bounds(rect);
-        for cy in cy0..=cy1 {
-            for cx in cx0..=cx1 {
-                let key = (facet, cx, cy);
-                let remove_bucket = if let Some(bucket) = self.chunks.get_mut(&key) {
-                    bucket.remove(&serial);
-                    bucket.is_empty()
-                } else {
-                    false
-                };
-                if remove_bucket {
-                    self.chunks.remove(&key);
-                }
-            }
-        }
-    }
-
-    fn footprints_in_rect(&self, facet: Facet, query: TileRect) -> Vec<(Serial, TileRect)> {
-        let (cx0, cy0, cx1, cy1) = Self::chunk_bounds(query);
-        let mut seen = BTreeSet::new();
-        for cy in cy0..=cy1 {
-            for cx in cx0..=cx1 {
-                if let Some(bucket) = self.chunks.get(&(facet, cx, cy)) {
-                    for &serial in bucket {
-                        seen.insert(serial);
-                    }
-                }
-            }
-        }
-        let mut out = Vec::with_capacity(seen.len());
-        for serial in seen {
-            if let Some(&(f, rect)) = self.entries.get(&serial)
-                && f == facet
-                && overlap(rect, query)
-            {
-                out.push((serial, rect));
-            }
-        }
-        out
-    }
-
-    const fn chunk_bounds(rect: TileRect) -> (u16, u16, u16, u16) {
-        (
-            rect.min_x >> STRUCTURE_CHUNK_SHIFT,
-            rect.min_y >> STRUCTURE_CHUNK_SHIFT,
-            rect.max_x >> STRUCTURE_CHUNK_SHIFT,
-            rect.max_y >> STRUCTURE_CHUNK_SHIFT,
-        )
-    }
-}
-
-/// Shared handle to the observer-maintained BIM-lite footprint spatial index.
-#[derive(Debug, Default)]
-pub(crate) struct SharedStructureIndex(Rc<RefCell<StructureSpatialIndex>>);
-
-impl SharedStructureIndex {
-    pub(crate) fn new() -> Self {
-        Self(Rc::new(RefCell::new(StructureSpatialIndex::default())))
-    }
-
-    pub(crate) fn share(&self) -> Self {
-        Self(Rc::clone(&self.0))
-    }
-
-    pub(crate) fn upsert(&self, serial: Serial, facet: Facet, footprint: TileRect) {
-        self.0.borrow_mut().upsert(serial, facet, footprint);
-    }
-
-    pub(crate) fn remove(&self, serial: Serial) {
-        self.0.borrow_mut().remove(serial);
-    }
-
-    pub(crate) fn footprints_in_rect(
-        &self,
-        facet: Facet,
-        query: TileRect,
-    ) -> Vec<(Serial, TileRect)> {
-        self.0.borrow().footprints_in_rect(facet, query)
-    }
-
-    pub(crate) fn serials_in_rect(&self, facet: Facet, query: TileRect) -> Vec<Serial> {
-        self.footprints_in_rect(facet, query)
-            .into_iter()
-            .map(|(serial, _)| serial)
-            .collect()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StructureGone {
-    Nothing,
-    Root,
-    Facet,
-}
-
-/// Registers Flecs observers that keep `index` in sync with `StructureRoot` and `(InFacet, _)`
-/// across direct mutations, `apply_fact`, snapshots, and op-log replay (RFC-0033 §4.2 / RFC-0065).
-pub(super) fn observe_structures(
-    world: &World,
-    index: &SharedStructureIndex,
-    facets: &BTreeMap<Facet, Entity>,
-) {
-    let facets: Rc<[(Entity, Facet)]> = facets.iter().map(|(&facet, &id)| (id, facet)).collect();
-    let watch = |gone: StructureGone| {
-        let index = index.share();
-        let facets = Rc::clone(&facets);
-        move |view: EntityView<'_>, (): ()| sync_structure_index(&index, view, &facets, gone)
-    };
-
-    world
-        .observer::<flecs::OnSet, ()>()
-        .with(StructureRoot::id())
-        .each_entity(watch(StructureGone::Nothing));
-    world
-        .observer::<flecs::OnRemove, ()>()
-        .with(StructureRoot::id())
-        .each_entity(watch(StructureGone::Root));
-    world
-        .observer::<flecs::OnAdd, ()>()
-        .with((InFacet::id(), flecs::Wildcard::ID))
-        .each_entity(watch(StructureGone::Nothing));
-    world
-        .observer::<flecs::OnRemove, ()>()
-        .with((InFacet::id(), flecs::Wildcard::ID))
-        .each_entity(watch(StructureGone::Facet));
-}
-
-fn sync_structure_index(
-    index: &SharedStructureIndex,
-    view: EntityView<'_>,
-    facets: &[(Entity, Facet)],
-    gone: StructureGone,
-) {
-    let Some(serial) = view.try_get::<&SerialComponent>(|s| s.0) else {
-        return;
-    };
-    let footprint = if gone == StructureGone::Root {
-        None
-    } else {
-        view.try_get::<&StructureRoot>(|r| r.footprint)
-    };
-    let facet = if gone == StructureGone::Facet {
-        None
-    } else {
-        facets
-            .iter()
-            .find(|&&(fid, _)| view.has((InFacet::id(), fid)))
-            .map(|&(_, f)| f)
-    };
-    match (facet, footprint) {
-        (Some(facet), Some(footprint)) => index.upsert(serial, facet, footprint),
-        _ => index.remove(serial),
-    }
-}
+pub(crate) use index::SharedStructureIndex;
+pub(super) use index::observe_structures;
 
 /// Registers how the relations of a building are stored. A building's parts lie together; the
 /// graph between them splits no table.
@@ -233,6 +45,67 @@ pub(super) fn register_components(world: &World) {
         .add(flecs::Exclusive)
         .add(flecs::DontFragment);
     world.component::<Connects>().add(flecs::DontFragment);
+    world.component::<Supports>().add(flecs::DontFragment);
+}
+
+/// Returns `true` when two axis-aligned walls lie on the same grid line and overlap over a
+/// non-empty span (used to wire `(lower_wall, Supports, upper_wall)` across adjacent storeys).
+const fn walls_colinear_overlap(a: &BoundarySegment, b: &BoundarySegment) -> bool {
+    let a_horiz = a.p0_q[1] == a.p1_q[1];
+    let b_horiz = b.p0_q[1] == b.p1_q[1];
+    if a_horiz && b_horiz && a.p0_q[1] == b.p0_q[1] {
+        let a_lo = if a.p0_q[0] < a.p1_q[0] {
+            a.p0_q[0]
+        } else {
+            a.p1_q[0]
+        };
+        let a_hi = if a.p0_q[0] > a.p1_q[0] {
+            a.p0_q[0]
+        } else {
+            a.p1_q[0]
+        };
+        let b_lo = if b.p0_q[0] < b.p1_q[0] {
+            b.p0_q[0]
+        } else {
+            b.p1_q[0]
+        };
+        let b_hi = if b.p0_q[0] > b.p1_q[0] {
+            b.p0_q[0]
+        } else {
+            b.p1_q[0]
+        };
+        let lo = if a_lo > b_lo { a_lo } else { b_lo };
+        let hi = if a_hi < b_hi { a_hi } else { b_hi };
+        return hi > lo;
+    }
+    let a_vert = a.p0_q[0] == a.p1_q[0];
+    let b_vert = b.p0_q[0] == b.p1_q[0];
+    if a_vert && b_vert && a.p0_q[0] == b.p0_q[0] {
+        let a_lo = if a.p0_q[1] < a.p1_q[1] {
+            a.p0_q[1]
+        } else {
+            a.p1_q[1]
+        };
+        let a_hi = if a.p0_q[1] > a.p1_q[1] {
+            a.p0_q[1]
+        } else {
+            a.p1_q[1]
+        };
+        let b_lo = if b.p0_q[1] < b.p1_q[1] {
+            b.p0_q[1]
+        } else {
+            b.p1_q[1]
+        };
+        let b_hi = if b.p0_q[1] > b.p1_q[1] {
+            b.p0_q[1]
+        } else {
+            b.p1_q[1]
+        };
+        let lo = if a_lo > b_lo { a_lo } else { b_lo };
+        let hi = if a_hi < b_hi { a_hi } else { b_hi };
+        return hi > lo;
+    }
+    false
 }
 
 /// The plan turned and moved to where it goes up.
@@ -300,9 +173,26 @@ impl EcsrWorld {
         self.relate(building, id, RelationKind::InFacet, ground);
 
         let mut walls = Vec::with_capacity(plan.walls.len());
+        let mut wall_records = Vec::with_capacity(plan.walls.len());
         for (planned, wall) in plan.walls.iter().zip(placed.walls) {
             let part = SnapshotComponent::BoundarySegment(wall);
-            walls.push(self.build(id, Some(planned.key), part)?.1);
+            let (wall_serial, wall_id) = self.build(id, Some(planned.key), part)?;
+            walls.push(wall_id);
+            wall_records.push((wall_serial, wall_id, wall));
+        }
+        // Wire `(lower_wall, Supports, upper_wall)` for colinear load-bearing walls on adjacent storeys.
+        for &(lo_serial, lo_id, lo_wall) in &wall_records {
+            if !lo_wall.load_bearing {
+                continue;
+            }
+            for &(_, hi_id, hi_wall) in &wall_records {
+                if hi_wall.load_bearing
+                    && hi_wall.level == lo_wall.level.saturating_add(1)
+                    && walls_colinear_overlap(&lo_wall, &hi_wall)
+                {
+                    self.relate(lo_serial, lo_id, RelationKind::Supports, hi_id);
+                }
+            }
         }
         let mut cells = Vec::with_capacity(plan.cells.len());
         for (nth, (planned, cell)) in plan.cells.iter().zip(placed.cells).enumerate() {
@@ -460,7 +350,46 @@ impl EcsrWorld {
             let dirty = SnapshotComponent::AirtightDirty(AirtightDirty);
             self.set_component(serial, cell, dirty);
         }
+        if it.load_bearing {
+            self.cascade_support_damage(wall);
+        }
         Ok(breach.map(|(serial, _)| serial))
+    }
+
+    /// Propagates structural collapse damage upward along Flecs `(lower, Supports, upper)` edges
+    /// when a load-bearing wall loses its integrity.
+    fn cascade_support_damage(&mut self, failed_wall: Serial) {
+        let mut queue = VecDeque::new();
+        let mut visited = BTreeSet::new();
+        visited.insert(failed_wall);
+        for upper in self.targets(failed_wall, RelationKind::Supports) {
+            if visited.insert(upper) {
+                queue.push_back(upper);
+            }
+        }
+        while let Some(upper) = queue.pop_front() {
+            let Ok(upper_id) = self.lookup_id(upper) else {
+                continue;
+            };
+            let Some(seg) = self
+                .world
+                .entity_from_id(upper_id)
+                .try_get::<&BoundarySegment>(|w| *w)
+            else {
+                continue;
+            };
+            if seg.hp == 0 {
+                continue;
+            }
+            let collapse_damage = (seg.max_hp / 2).max(1);
+            let _ = self.strike_wall(upper, collapse_damage);
+        }
+    }
+
+    /// Returns upper-storey wall serials supported by `wall` via Flecs [`Supports`].
+    #[must_use]
+    pub fn supported_walls(&self, wall: Serial) -> Vec<Serial> {
+        self.targets(wall, RelationKind::Supports)
     }
 
     /// Restores `amount` hit points to `wall`, up to its `max_hp`. When a wall that had been
@@ -667,71 +596,73 @@ impl EcsrWorld {
         structures.into_iter().collect()
     }
 
+    /// Returns `(structure_serial, cell_serial)` for the room `mobile` currently stands in,
+    /// answered in O(1) by the Flecs observer-maintained occupancy cache.
+    #[must_use]
+    pub fn mobile_cell(&self, mobile: Serial) -> Option<(Serial, Serial)> {
+        self.structure_index.mobile_cell(mobile)
+    }
+
+    /// Returns sorted mobile serials currently standing inside `cell`, answered in O(1) by the
+    /// Flecs observer-maintained occupancy cache.
+    #[must_use]
+    pub fn mobiles_in_cell(&self, cell: Serial) -> Vec<Serial> {
+        self.structure_index.mobiles_in_cell(cell)
+    }
+
+    /// Computes smoke/heat damage per tick for a cell atmosphere, or `0` when below thresholds.
+    #[must_use]
+    pub(crate) fn atmosphere_hazard_damage(atmo: CellAtmosphere) -> u16 {
+        let smoke_dmg = if atmo.smoke >= SMOKE_HAZARD_THRESHOLD {
+            (atmo.smoke / SMOKE_HAZARD_THRESHOLD).min(10)
+        } else {
+            0
+        };
+        let heat_dmg = if atmo.heat_milli_c >= HEAT_HAZARD_MILLI_C {
+            u32::try_from((atmo.heat_milli_c - 55_000) / 20_000)
+                .unwrap_or(0)
+                .min(15)
+        } else {
+            0
+        };
+        u16::try_from(smoke_dmg.saturating_add(heat_dmg)).unwrap_or(u16::MAX)
+    }
+
     /// Returns an empty list immediately when no structure has an active atmosphere.
-    /// Queries only buildings with active `CellAtmosphere` rooms and only mobiles inside their
-    /// local [`SpatialGrid`] bounds.
+    /// Reads only active `CellAtmosphere` rooms and their O(1) observer-tracked mobile occupants.
     #[must_use]
     pub fn structure_atmosphere_hazards(&self) -> Vec<(Serial, u16)> {
         if !self.has_active_atmosphere() {
             return Vec::new();
         }
+        let mut active_cells = Vec::new();
+        self.queries
+            .active_atmospheres
+            .each(|serial| active_cells.push(serial.0));
         let mut hazards_by_mobile: BTreeMap<Serial, u16> = BTreeMap::new();
-        for building_serial in self.active_atmosphere_structure_serials() {
-            let Some(s) = self.structure(building_serial) else {
+        for cell_serial in active_cells {
+            let Ok(cell_id) = self.lookup_id(cell_serial) else {
                 continue;
             };
-            if !s.cells.iter().any(|c| {
-                c.atmosphere.smoke >= SMOKE_HAZARD_THRESHOLD
-                    || c.atmosphere.heat_milli_c >= HEAT_HAZARD_MILLI_C
-            }) {
+            let Some(atmo) = self
+                .world
+                .entity_from_id(cell_id)
+                .try_get::<&CellAtmosphere>(|a| *a)
+            else {
+                continue;
+            };
+            let damage = Self::atmosphere_hazard_damage(atmo);
+            if damage == 0 {
                 continue;
             }
-            let fp = s.root.footprint;
-            let cx =
-                u16::try_from((u32::from(fp.min_x) + u32::from(fp.max_x)) / 2).unwrap_or(fp.min_x);
-            let cy =
-                u16::try_from((u32::from(fp.min_y) + u32::from(fp.max_y)) / 2).unwrap_or(fp.min_y);
-            let half_x = fp.max_x.saturating_sub(fp.min_x) / 2 + 1;
-            let half_y = fp.max_y.saturating_sub(fp.min_y) / 2 + 1;
-            let radius = half_x.max(half_y);
-            let center = Point3D::new(cx, cy, s.root.origin.z);
-            for mobile in self.grid.mobiles_in_range(s.facet, center, radius) {
-                if hazards_by_mobile.contains_key(&mobile) {
-                    continue;
-                }
+            for mobile in self.structure_index.mobiles_in_cell(cell_serial) {
                 let Ok(vitals) = self.vitals_of(mobile) else {
                     continue;
                 };
                 if vitals.hits == 0 {
                     continue;
                 }
-                let Ok(id) = self.lookup_id(mobile) else {
-                    continue;
-                };
-                let Some(pos) = self.world.entity_from_id(id).try_get::<&Position>(|p| p.0) else {
-                    continue;
-                };
-                if !fp.contains(pos.x, pos.y) {
-                    continue;
-                }
-                if let Some(cell) = s.cell_at(pos) {
-                    let smoke_dmg = if cell.atmosphere.smoke >= SMOKE_HAZARD_THRESHOLD {
-                        (cell.atmosphere.smoke / SMOKE_HAZARD_THRESHOLD).min(10)
-                    } else {
-                        0
-                    };
-                    let heat_dmg = if cell.atmosphere.heat_milli_c >= HEAT_HAZARD_MILLI_C {
-                        u32::try_from((cell.atmosphere.heat_milli_c - 55_000) / 20_000)
-                            .unwrap_or(0)
-                            .min(15)
-                    } else {
-                        0
-                    };
-                    let total = smoke_dmg.saturating_add(heat_dmg);
-                    if total > 0 {
-                        hazards_by_mobile.insert(mobile, u16::try_from(total).unwrap_or(u16::MAX));
-                    }
-                }
+                hazards_by_mobile.entry(mobile).or_insert(damage);
             }
         }
         hazards_by_mobile.into_iter().collect()
@@ -746,6 +677,9 @@ impl EcsrWorld {
     ) -> Result<u16, EcsrError> {
         let id = self.lookup_id(mobile)?;
         let mut vitals = self.vitals_of(mobile)?;
+        if vitals.hits == 0 || damage == 0 {
+            return Ok(vitals.hits);
+        }
         vitals.hits = vitals.hits.saturating_sub(damage);
         self.set_component(mobile, id, SnapshotComponent::Vitals(vitals));
         Ok(vitals.hits)

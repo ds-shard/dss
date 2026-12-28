@@ -298,3 +298,4 @@ How two entities may be tied. In [`crates/uo-ecsr/src/snapshot.rs`](../../../cra
 | `BoundedBy` | `DontFragment` tag relation `(cell, BoundedBy, wall)` ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
 | `HostedIn` | `DontFragment` tag relation `(portal, HostedIn, wall)` ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
 | `Connects` | `DontFragment` tag relation `(portal, Connects, cell)` ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
+| `Supports` | `DontFragment` tag relation `(lower_wall, Supports, upper_wall)` ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |

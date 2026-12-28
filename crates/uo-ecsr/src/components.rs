@@ -19,7 +19,7 @@ pub use structures::{
     Connects, Enclosure, HEAT_HAZARD_MILLI_C, HostedIn, IGNITION_HEAT_MILLI_C, PartOfStructure,
     Permeability, PlannedCell, PlannedPortal, PlannedStair, PlannedWall, SMOKE_HAZARD_THRESHOLD,
     SpaceCell, Structure, StructureCell, StructurePlan, StructurePortal, StructureRoot,
-    StructureStair, StructureWall, TILE_Q, VerticalLink, WallPortal, WallPortalKind,
+    StructureStair, StructureWall, Supports, TILE_Q, VerticalLink, WallPortal, WallPortalKind,
     WallPortalState,
 };
 
