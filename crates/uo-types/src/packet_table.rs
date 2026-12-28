@@ -103,6 +103,16 @@ pub const TEXT_MENU_SUBCOMMAND: u16 = 0x4E5A;
 /// [`crate::Capabilities::BIM_STRUCTURES`]). Its length varies.
 pub const BIM_STRUCTURES_SUBCOMMAND: u16 = 0x4E5B;
 
+/// `0xBF` General Information subcommand that tells a client how its player sees, server to client
+/// (`0x4E5C`; RFC-0066 §6, gated behind [`crate::Capabilities::FIELD_OF_VIEW`]).
+pub const FIELD_OF_VIEW_SUBCOMMAND: u16 = 0x4E5C;
+
+/// Payload length of the field of view subcommand, in bytes (cone 2B BE + near 1B).
+pub const FIELD_OF_VIEW_PAYLOAD_LENGTH: usize = 3;
+
+/// The widest cone `0xBF 0x4E5C` may carry, in degrees: all around.
+pub const FIELD_OF_VIEW_MAX_CONE: u16 = 360;
+
 /// Maximum cells allowed in one `0xBF 0x4E5B` structure snapshot.
 pub const BIM_MAX_CELLS: usize = 256;
 

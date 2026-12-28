@@ -1,11 +1,12 @@
-//! Shard-extension `0xBF` subcommands (RFC-0017 §3, RFC-0033 §1, RFC-0041 §1).
+//! Shard-extension `0xBF` subcommands (RFC-0017 §3, RFC-0033 §1, RFC-0041 §1, RFC-0066 §6).
 //!
 //! All shard extensions ride inside dynamic packet `0xBF`, so stock servers, proxies and
 //! assistants frame them like any other `0xBF` and skip unknown subcommands.
 
 use uo_types::packet_table::{
     BIM_STRUCTURES_SUBCOMMAND, BODY_SCALE_PAYLOAD_LENGTH, BODY_SCALE_SUBCOMMAND,
-    CAPABILITIES_PAYLOAD_LENGTH, CAPABILITIES_SUBCOMMAND, MIASMA_GREY_PAYLOAD_LENGTH,
+    CAPABILITIES_PAYLOAD_LENGTH, CAPABILITIES_SUBCOMMAND, FIELD_OF_VIEW_MAX_CONE,
+    FIELD_OF_VIEW_PAYLOAD_LENGTH, FIELD_OF_VIEW_SUBCOMMAND, MIASMA_GREY_PAYLOAD_LENGTH,
     MIASMA_GREY_SUBCOMMAND, SKILLS_EXT_SUBCOMMAND,
 };
 use uo_types::{BODY_SCALE_MAX, BODY_SCALE_MIN, Capabilities, Serial};
@@ -52,6 +53,10 @@ pub(crate) fn decode_server_0xbf(
         SKILLS_EXT_SUBCOMMAND => Ok(Some(ServerPacket::SkillsExt(read_skills_ext_server(
             len, r,
         )?))),
+        FIELD_OF_VIEW_SUBCOMMAND => {
+            let (cone, near) = read_field_of_view(len, r)?;
+            Ok(Some(ServerPacket::FieldOfView { cone, near }))
+        }
         BIM_STRUCTURES_SUBCOMMAND => Ok(Some(ServerPacket::BimStructures(read_bim_structures(
             len, r,
         )?))),
@@ -158,6 +163,51 @@ pub(crate) fn encode_miasma_grey(grey: bool) -> Result<Vec<u8>, ProtocolError> {
     let mut w = PacketWriter::dynamic(0xBF, 5 + MIASMA_GREY_PAYLOAD_LENGTH);
     w.write_u16_be(MIASMA_GREY_SUBCOMMAND);
     w.write_u8(u8::from(grey));
+    w.finish()
+}
+
+/// Validates a cone against [`FIELD_OF_VIEW_MAX_CONE`].
+fn check_cone(cone: u16) -> Result<(), ProtocolError> {
+    if cone > FIELD_OF_VIEW_MAX_CONE {
+        return Err(ProtocolError::FieldOutOfRange {
+            field: "0xBF field of view cone",
+            value: u32::from(cone),
+        });
+    }
+    Ok(())
+}
+
+/// Reads the field of view payload that follows the `0xBF` `0x4E5C` subcommand:
+/// `[0xBF, 0x00, 0x08, 0x4E, 0x5C, cone(2B BE), near]` (total 8 bytes).
+pub(crate) fn read_field_of_view(
+    len: u16,
+    r: &mut PacketReader<'_>,
+) -> Result<(u16, u8), ProtocolError> {
+    if usize::from(len) != 5 + FIELD_OF_VIEW_PAYLOAD_LENGTH {
+        return Err(ProtocolError::FieldOutOfRange {
+            field: "0xBF field of view packet length",
+            value: u32::from(len),
+        });
+    }
+    let cone = r.read_u16_be()?;
+    let near = r.read_u8()?;
+    if r.remaining() != 0 {
+        return Err(ProtocolError::FieldOutOfRange {
+            field: "0xBF field of view payload length",
+            value: u32::try_from(FIELD_OF_VIEW_PAYLOAD_LENGTH + r.remaining()).unwrap_or(u32::MAX),
+        });
+    }
+    check_cone(cone)?;
+    Ok((cone, near))
+}
+
+/// Encodes how a player sees (`0xBF 0x4E5C`, 8 bytes).
+pub(crate) fn encode_field_of_view(cone: u16, near: u8) -> Result<Vec<u8>, ProtocolError> {
+    check_cone(cone)?;
+    let mut w = PacketWriter::dynamic(0xBF, 5 + FIELD_OF_VIEW_PAYLOAD_LENGTH);
+    w.write_u16_be(FIELD_OF_VIEW_SUBCOMMAND);
+    w.write_u16_be(cone);
+    w.write_u8(near);
     w.finish()
 }
 
@@ -402,6 +452,41 @@ mod tests {
                 value: 2,
             })
         );
+    }
+
+    #[test]
+    fn a_field_of_view_is_0xbf_0x4e5c_and_no_wider_than_all_around() {
+        let packet = ServerPacket::FieldOfView { cone: 144, near: 7 };
+        let wire = encode_server_packet(&packet).expect("encode");
+        assert_eq!(wire, vec![0xBF, 0x00, 0x08, 0x4E, 0x5C, 0x00, 0x90, 0x07]);
+        let decode = |raw: &[u8]| decode_server_packet(raw, ClientVersion::new(7, 0, 107, 0));
+        assert_eq!(decode(&wire).expect("decode"), packet);
+        for cone in [0, 360] {
+            let packet = ServerPacket::FieldOfView { cone, near: 0 };
+            let wire = encode_server_packet(&packet).expect("encode");
+            assert_eq!(decode(&wire).expect("decode"), packet);
+        }
+
+        let too_wide = Err(ProtocolError::FieldOutOfRange {
+            field: "0xBF field of view cone",
+            value: 361,
+        });
+        let packet = ServerPacket::FieldOfView { cone: 361, near: 7 };
+        assert_eq!(encode_server_packet(&packet), too_wide);
+        assert_eq!(
+            decode(&[0xBF, 0x00, 0x08, 0x4E, 0x5C, 0x01, 0x69, 0x07]).map(|_| Vec::new()),
+            too_wide
+        );
+        for cut in 1..wire.len() {
+            assert!(decode(&wire[..cut]).is_err(), "cut at {cut} must err");
+        }
+        for raw in [
+            &[0xBF, 0x00, 0x07, 0x4E, 0x5C, 0x00, 0x90][..],
+            &[0xBF, 0x00, 0x09, 0x4E, 0x5C, 0x00, 0x90, 0x07, 0x00],
+            &[0xBF, 0x00, 0x08, 0x4E, 0x5C, 0x00, 0x90, 0x07, 0x00],
+        ] {
+            assert!(decode(raw).is_err(), "{raw:?}");
+        }
     }
 
     #[test]

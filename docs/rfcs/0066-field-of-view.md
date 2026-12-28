@@ -2,7 +2,7 @@
 
 - **Status:** Proposed (2026-12-28)
 - **Amends:** [RFC-0014](0014-mobiles-in-view.md) §2 e invariante 1 (estar no alcance da visão não basta para ser mostrado), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §2 (antes da nitidez vem a pergunta se a pessoa é vista)
-- **Owner:** `uo-world` (`field_of_view.rs`), `dss-client` (a parte de desenhar, ainda não feita)
+- **Owner:** `uo-world` (`field_of_view.rs`), `dss-client` (`Dss/Sight/`, a parte de desenhar)
 - **Depends on:** [RFC-0017](0017-shard-client.md) (capacidades), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 (portas e pilhas), [RFC-0065](0065-parametric-bim-lite-buildings.md) (parede de prédio vivo)
 
 ## Context
@@ -81,11 +81,27 @@ Isso serve a qualquer cliente: são os pacotes de sempre.
 
 ### 5. Desligado por padrão
 
-`ShardConfig::field_of_view` é `false`, e `field_of_view = true` no `uo-server.toml` liga. Desligado, o shard manda o mesmo de antes. Ele só deve virar o padrão depois de medido (§ Rollout) e jogado.
+`ShardConfig::field_of_view` é `false`, e `field_of_view = true` no `uo-server.toml` liga. Desligado, o shard manda o mesmo de antes. Ele só deve virar o padrão depois de medido entre paredes (§ Rollout) e jogado.
 
-### 6. O que falta para o cliente
+### 6. O que o cliente desenha
 
-Uma capacidade nova: bit **12** (`FIELD_OF_VIEW`) e o subcomando **`0xBF 0x4E5C`**, do servidor para o cliente, com a largura do cone e o raio da percepção daquele personagem. O cliente escurece o chão com esses dois números e a sua própria linha de visão, no caminho do `MiasmaFilter`. Bit e subcomando só entram no código com o cliente que os usa.
+A capacidade é o bit **12** (`FIELD_OF_VIEW`). A um cliente que a tem, o shard com a regra ligada manda, logo depois da resposta das capacidades, `0xBF` `0x4E5C`, de 8 bytes:
+
+| Campo | Tamanho | O quê |
+| :--- | :--- | :--- |
+| `cone` | `u16` BE | A largura do cone em graus, até 360. `0` é a regra desligada |
+| `near` | `u8` | O raio da percepção, em meios tiles |
+
+Hoje são sempre 144 e 7. Quando algo mudar a visão de um personagem (§ Rollout 6), o pacote vai de novo.
+
+Com os dois números e a sua própria linha de visão sobre mapa, statics e portas, o cliente:
+
+- escurece o chão que o personagem não vê, por baixo de nomes e falas, em 250 ms quando ele se vira;
+- deixa clara até o alto a parede que se vê;
+- faz sumir em 300 ms quem o `0x1D` tira da vista;
+- não escurece nada para um fantasma.
+
+Um cliente sem a capacidade joga do mesmo jeito, sem o chão escuro.
 
 ## Invariants
 
@@ -98,20 +114,30 @@ Uma capacidade nova: bit **12** (`FIELD_OF_VIEW`) e o subcomando **`0xBF 0x4E5C`
 - Chegar pelas costas, emboscar atrás de uma porta e montar guarda em dupla passam a valer.
 - Quem foge correndo deixa de ver quem o persegue a mais de 4,5 tiles, a menos que se vire.
 - A vítima sabe quem a atacou pelas costas; quem olhava para o outro lado não é testemunha (RFC-0038 §6).
-- Custa uma linha de visão por par de gente que se olha, a cada passo. O cone é conferido antes, porque é barato. **Não foi medido.**
+- Custa uma linha de visão por par de gente que se olha, a cada passo. O cone é conferido antes, porque é barato. O pior caso é uma multidão num campo aberto, em que todos veem quase todos:
+
+| Todos juntos, em campo aberto (`uo-bench`, release) | Desligado | Ligado |
+| :--- | ---: | ---: |
+| 50 jogadores e 60 criaturas: tick médio / p99 | 3,2 / 5,4 ms | 4,7 / 8,8 ms |
+| 120 jogadores e 60 criaturas: tick médio / p99 | 6,5 / 10,2 ms | 12,9 / 23,0 ms |
+| 120 jogadores: thread do mundo | 12% de um núcleo | 26% de um núcleo |
+| 120 jogadores: dados por jogador | 5,7 KiB/s | 4,1 KiB/s |
+
+Nenhum tick passou dos 50 ms. Entre as paredes de uma cidade **não foi medido**: os cenários que a usam pedem os arquivos do jogo.
 
 ## Limites conhecidos
 
 - Item no chão, corpo e porta continuam a aparecer no alcance todo, como lugares lembrados.
 - Janela feita de statics tapa como parede quando o desenho dela é impassável; a de prédio vivo, não.
 - As mentes (RFC-0018) e as criaturas ainda percebem em volta toda. Até isso mudar, uma mente sabe mais do que um jogador no mesmo lugar, o que a invariante 1 da RFC-0041 não quer.
+- O cliente ainda não conta com a parede de prédio vivo ao escurecer o chão. E na beira do cone ou de uma parede a sua conta pode diferir da do shard num tile; quem aparece é sempre o shard quem diz.
 - Um alvo já escolhido continua sendo atacado quando sai da vista.
 
 ## Rollout
 
-1. **Servidor, desligado por padrão** (esta PR): cone, percepção, paredes, voz e som.
-2. **Medir:** o cenário `town` da RFC-0022 com a chave ligada.
-3. **Cliente:** §6, com o chão escurecido e o aparecer e sumir aos poucos.
+1. **Servidor, desligado por padrão:** cone, percepção, paredes, voz e som. Feito.
+2. **Cliente:** §6, com o chão escurecido e o aparecer e sumir aos poucos. Feito, visto com arte provisória; falta ver com a arte do jogo.
+3. **Medir** entre paredes, com os arquivos do jogo: o cenário `town` da RFC-0022 com a chave ligada.
 4. **Memória do lugar explorado:** por personagem, no cliente primeiro, depois no mundo, com os mapas da Cartografia.
 5. **Mentes e criaturas** pela mesma regra.
 6. **O que muda a visão:** escuro, cansaço, raça, essência e perícia sobre os dois números do §2. A fumaça e o prédio que acorda entram com a parte da RFC-0065 que os traz.

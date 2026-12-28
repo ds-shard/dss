@@ -355,7 +355,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `CONE_COS2` | `95` | How wide one sees: 144 degrees, Project Zomboid's for a rested person by day. As the squared cosine of half of it, per mille, for the simulation has only integers. |
+| `CONE_DEGREES` | `144` | How wide one sees, in degrees: Project Zomboid's for a rested person by day. |
+| `CONE_COS2` | `95` | `CONE_DEGREES` as the squared cosine of half of it, per mille, for the simulation has only integers. |
 | `NEAR_TWICE` | `7` | Twice how far, in tiles, one notices somebody whatever way one looks: 3.5 tiles. |
 | `NEAR_TWICE_KEPT` | `9` | `NEAR_TWICE` for somebody already on the screen, who has to go a tile further to leave it: whoever paces along the edge does not blink. |
 

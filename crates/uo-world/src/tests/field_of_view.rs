@@ -284,3 +284,29 @@ async fn whoever_comes_out_of_hiding_behind_is_not_seen() -> Result<(), String> 
     }
     Ok(())
 }
+
+/// A client that can darken what its player does not see is told how it sees, once it has the
+/// answer about its bits; another client, or a shard that hides nobody, says nothing.
+#[tokio::test]
+async fn only_a_client_that_draws_it_is_told_how_one_sees() -> Result<(), String> {
+    let both = Capabilities::FIELD_OF_VIEW.union(Capabilities::BODY_SCALE);
+    for (hides, bits, hears) in [
+        (true, both, true),
+        (true, Capabilities::BODY_SCALE, false),
+        (false, both, false),
+    ] {
+        let (mut state, mut rx, ..) = ann_looks_east().await?;
+        state.config.field_of_view = hides;
+        if let Some(ann) = state.sessions.get_mut(&ANN) {
+            ann.announced_capabilities = Some(bits);
+        }
+        state.answer_capabilities(ANN).await;
+        let heard: Vec<ServerPacket> = sent(&mut rx).into_iter().map(|(_, sent)| sent).collect();
+        let mut expected = vec![ServerPacket::CapabilitiesAccepted { accepted: bits }];
+        if hears {
+            expected.push(ServerPacket::FieldOfView { cone: 144, near: 7 });
+        }
+        assert_eq!(heard, expected, "{hides} {bits}");
+    }
+    Ok(())
+}

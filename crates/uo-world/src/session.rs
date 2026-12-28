@@ -35,7 +35,8 @@ pub(crate) const SHARD_CAPABILITIES: Capabilities = Capabilities::SKILLS_EXT
     .union(Capabilities::MIASMA_GREY)
     .union(Capabilities::UI_TREE)
     .union(Capabilities::MENU_TEXT)
-    .union(Capabilities::BIM_STRUCTURES);
+    .union(Capabilities::BIM_STRUCTURES)
+    .union(Capabilities::FIELD_OF_VIEW);
 
 /// Character list flags sent in `0xA9`: `0x10`, as many slots as the list shows; `0x08`, context
 /// menus (`context_menu.rs`), and `0x20`, tooltips (`tooltips.rs`), both of which the client asks
@@ -585,6 +586,7 @@ impl ShardState {
         if in_grey {
             self.tell_miasma(session).await;
         }
+        self.tell_field_of_view(session).await;
         if accepted.contains(Capabilities::BIM_STRUCTURES) {
             self.send_structures_for_session(session).await;
         }

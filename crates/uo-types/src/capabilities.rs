@@ -40,9 +40,11 @@ impl Capabilities {
     pub const MENU_TEXT: Self = Self(1 << 10);
     /// Bit 11: draws parametric BIM-lite buildings and live deltas, `0xBF 0x4E5B` (RFC-0065 §5).
     pub const BIM_STRUCTURES: Self = Self(1 << 11);
+    /// Bit 12: darkens what its player does not see, `0xBF 0x4E5C` (RFC-0066 §6).
+    pub const FIELD_OF_VIEW: Self = Self(1 << 12);
 
     /// Every named bit with its RFC-0017 §3 name, in bit order.
-    pub const NAMED: [(Self, &'static str); 12] = [
+    pub const NAMED: [(Self, &'static str); 13] = [
         (Self::UI_TREE, "ui_tree"),
         (Self::MAP_DEFS, "map_defs"),
         (Self::PATCHES, "patches"),
@@ -55,6 +57,7 @@ impl Capabilities {
         (Self::MIASMA_GREY, "miasma_grey"),
         (Self::MENU_TEXT, "menu_text"),
         (Self::BIM_STRUCTURES, "bim_structures"),
+        (Self::FIELD_OF_VIEW, "field_of_view"),
     ];
 
     /// Raw bits.

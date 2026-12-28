@@ -82,6 +82,12 @@ pub struct Bars(BTreeMap<(u16, u16), BTreeMap<Serial, i8>>);
 pub(crate) const BODY_HEIGHT: u8 = 16;
 
 impl Bars {
+    /// Whether nothing is barred on this facet.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// What keeps a body from standing at `at`, if anything does: the lowest serial.
     #[must_use]
     pub fn at(&self, at: Point3D) -> Option<Serial> {

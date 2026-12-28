@@ -10,23 +10,27 @@
 //!
 //! [`ShardConfig::field_of_view`]: crate::ShardConfig::field_of_view
 
+use std::collections::BTreeSet;
+
 use uo_data::ClientData;
 use uo_ecsr::{EcsrWorld, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
-use uo_types::{Direction, Facet, Point3D, Serial};
+use uo_types::{Capabilities, Direction, Facet, Point3D, Serial};
 
 use crate::DEFAULT_AOI_RANGE;
 use crate::state::ShardState;
 
-/// How wide one sees: 144 degrees, Project Zomboid's for a rested person by day. As the squared
-/// cosine of half of it, per mille, for the simulation has only integers.
+/// How wide one sees, in degrees: Project Zomboid's for a rested person by day.
+const CONE_DEGREES: u16 = 144;
+/// [`CONE_DEGREES`] as the squared cosine of half of it, per mille, for the simulation has only
+/// integers.
 const CONE_COS2: i64 = 95;
 /// Twice how far, in tiles, one notices somebody whatever way one looks: 3.5 tiles.
-const NEAR_TWICE: i64 = 7;
+const NEAR_TWICE: u8 = 7;
 /// [`NEAR_TWICE`] for somebody already on the screen, who has to go a tile further to leave it:
 /// whoever paces along the edge does not blink.
-const NEAR_TWICE_KEPT: i64 = 9;
+const NEAR_TWICE_KEPT: u8 = 9;
 
 /// Whether one who looks `facing` has a place `(dx, dy)` tiles off before its eyes. One `kept` on
 /// the screen stays until it is no longer in the half of the world one looks at.
@@ -42,8 +46,8 @@ fn before_the_eyes(facing: Direction, (dx, dy): (i64, i64), kept: bool) -> bool 
 }
 
 /// Whether a place `(dx, dy)` tiles off is so near that one notices who is there.
-const fn noticed(dx: i64, dy: i64, kept: bool) -> bool {
-    let twice = if kept { NEAR_TWICE_KEPT } else { NEAR_TWICE };
+fn noticed(dx: i64, dy: i64, kept: bool) -> bool {
+    let twice = i64::from(if kept { NEAR_TWICE_KEPT } else { NEAR_TWICE });
     4 * (dx * dx + dy * dy) <= twice * twice
 }
 
@@ -86,6 +90,16 @@ pub(crate) enum Sight {
     Unseen,
 }
 
+/// Where a player stands and which way it looks.
+struct Eyes {
+    viewer: Serial,
+    facet: Facet,
+    pos: Point3D,
+    facing: Direction,
+    /// A ghost sees everyone.
+    dead: bool,
+}
+
 impl ShardState {
     /// Whether the client of `viewer` has `target`, which is in its view range, on the screen.
     /// Always so when the shard hides nobody, and for one with no client.
@@ -99,23 +113,48 @@ impl ShardState {
                 .is_none_or(|state| state.in_sight.contains(&target))
     }
 
-    /// Whether the player `viewer` sees `target`, which its client has on the screen when `kept`.
-    /// One always sees oneself, one's party and one's pets, and a ghost sees everyone
+    /// The eyes of `viewer`, or `None` when it is no mobile of the world.
+    fn eyes_of(&self, viewer: Serial) -> Option<Eyes> {
+        let (facet, pos, facing) = self.world.stance(viewer)?;
+        Some(Eyes {
+            viewer,
+            facet,
+            pos,
+            facing,
+            dead: self.world.dead(viewer).is_some(),
+        })
+    }
+
+    /// Whether `eyes` see `target`, which stands at `at` and is on their client's screen when
+    /// `kept`. One always sees oneself, one's party and one's pets, and a ghost sees everyone
     /// (RFC-0023 §6).
-    fn has_in_sight(&self, viewer: &MobileSnapshot, target: &MobileSnapshot, kept: bool) -> bool {
-        viewer.serial == target.serial
-            || self.world.dead(viewer.serial).is_some()
-            || self.parties.together(viewer.serial, target.serial)
-            || self.world.controlled_by(target.serial) == Some(viewer.serial)
-            // The line is the dear part, so it comes last.
-            || (looks_at(viewer.pos, viewer.direction, target.pos, kept)
+    fn has_in_sight(&self, eyes: &Eyes, target: Serial, at: Point3D, kept: bool) -> bool {
+        // The line is the dear part, so it comes last.
+        let looked_at = || {
+            looks_at(eyes.pos, eyes.facing, at, kept)
                 && open_between(
                     &self.world,
                     self.config.terrain.as_deref(),
-                    viewer.facet,
-                    viewer.pos,
-                    target.pos,
-                ))
+                    eyes.facet,
+                    eyes.pos,
+                    at,
+                )
+        };
+        eyes.viewer == target
+            || eyes.dead
+            || looked_at()
+            || self.parties.together(eyes.viewer, target)
+            || self.world.controlled_by(target) == Some(eyes.viewer)
+    }
+
+    /// Whether `viewer` [`Self::could_see`] `target`, asked without a snapshot of one who is
+    /// neither hidden nor dead: it is asked for every pair in view.
+    fn is_in_the_open(&self, viewer: Serial, target: Serial) -> bool {
+        (self.world.hidden(target).is_none() && self.world.dead(target).is_none())
+            || self
+                .world
+                .mobile_snapshot(target)
+                .is_ok_and(|target| self.could_see(viewer, &target))
     }
 
     /// Looks whether the player of `session` sees `mobile`, which is in its view range, and notes
@@ -125,19 +164,27 @@ impl ShardState {
             return Sight::Kept;
         }
         let viewer = self.session_to_serial.get(&session).copied();
-        let Some(Ok(viewer)) = viewer.map(|viewer| self.world.mobile_snapshot(viewer)) else {
-            return Sight::Kept;
-        };
+        let eyes = viewer.and_then(|viewer| self.eyes_of(viewer));
+        eyes.map_or(Sight::Kept, |eyes| {
+            self.glance(session, &eyes, mobile.serial, mobile.pos)
+        })
+    }
+
+    /// [`Self::look`] with the `eyes` of the player of `session`, at `target`, which stands at
+    /// `at`.
+    fn glance(&mut self, session: SessionId, eyes: &Eyes, target: Serial, at: Point3D) -> Sight {
         let state = self.sessions.get(&session);
-        let kept = state.is_some_and(|state| state.in_sight.contains(&mobile.serial));
+        let kept = state.is_some_and(|state| state.in_sight.contains(&target));
         let seen =
-            self.could_see(viewer.serial, mobile) && self.has_in_sight(&viewer, mobile, kept);
-        if let Some(state) = self.sessions.get_mut(&session) {
+            self.has_in_sight(eyes, target, at, kept) && self.is_in_the_open(eyes.viewer, target);
+        if seen != kept
+            && let Some(state) = self.sessions.get_mut(&session)
+        {
             if seen {
-                state.in_sight.insert(mobile.serial);
+                state.in_sight.insert(target);
             } else {
-                state.in_sight.remove(&mobile.serial);
-                state.shapes.remove(&mobile.serial);
+                state.in_sight.remove(&target);
+                state.shapes.remove(&target);
             }
         }
         match (kept, seen) {
@@ -145,6 +192,38 @@ impl ShardState {
             (false, true) => Sight::Found,
             (true, false) => Sight::Lost,
             (false, false) => Sight::Unseen,
+        }
+    }
+
+    /// The player `viewer` of `session` looks at everyone in `in_view`: whoever comes into sight is
+    /// shown to it, and whoever is out of sight is taken off its client.
+    pub(crate) async fn look_at_all(
+        &mut self,
+        session: SessionId,
+        viewer: Serial,
+        in_view: &BTreeSet<Serial>,
+    ) {
+        if !self.config.field_of_view {
+            return;
+        }
+        let Some(eyes) = self.eyes_of(viewer) else {
+            return;
+        };
+        if let Some(state) = self.sessions.get_mut(&session) {
+            state.in_sight.retain(|seen| in_view.contains(seen));
+        }
+        for &other in in_view {
+            let Some((_, at)) = self.world.entity_placement(other) else {
+                continue;
+            };
+            match self.glance(session, &eyes, other, at) {
+                Sight::Found => self.send_mobile_incoming(session, other).await,
+                Sight::Lost => {
+                    self.send_packet(session, ServerPacket::RemoveEntity { serial: other })
+                        .await;
+                }
+                Sight::Kept | Sight::Unseen => {}
+            }
         }
     }
 
@@ -157,6 +236,23 @@ impl ShardState {
         if shown || !hides {
             self.send_packet(session, ServerPacket::RemoveEntity { serial: mobile })
                 .await;
+        }
+    }
+
+    /// Tells the client of `session` how its player sees, so that it can darken the rest, if it
+    /// negotiated [`Capabilities::FIELD_OF_VIEW`] and this shard hides anyone.
+    pub(crate) async fn tell_field_of_view(&self, session: SessionId) {
+        if self.config.field_of_view
+            && self
+                .sessions
+                .get(&session)
+                .is_some_and(|state| state.capabilities.contains(Capabilities::FIELD_OF_VIEW))
+        {
+            let packet = ServerPacket::FieldOfView {
+                cone: CONE_DEGREES,
+                near: NEAR_TWICE,
+            };
+            self.send_packet(session, packet).await;
         }
     }
 
@@ -189,8 +285,6 @@ impl ShardState {
 mod tests {
     use super::*;
 
-    /// What [`CONE_COS2`] stands for.
-    const CONE_DEGREES: f64 = 144.0;
     const HERE: Point3D = Point3D::new(1_000, 1_000, 0);
 
     fn sees(facing: Direction, (dx, dy): (i32, i32), kept: bool) -> bool {
@@ -212,7 +306,7 @@ mod tests {
 
     #[test]
     fn the_cone_is_as_wide_as_its_name_says() {
-        let half = CONE_DEGREES / 2.0;
+        let half = f64::from(CONE_DEGREES) / 2.0;
         for facing in Direction::ALL {
             let (x, y) = facing.delta();
             let ahead = f64::from(y).atan2(f64::from(x));

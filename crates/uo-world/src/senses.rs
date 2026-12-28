@@ -248,9 +248,13 @@ impl ShardState {
     /// Whether the player of `session`, `viewer`, makes out whoever is in view and was told so:
     /// there is nobody to draw anew.
     pub(crate) fn sees_all_clear(&self, session: SessionId, viewer: Serial) -> bool {
+        !self.config.field_of_view && self.makes_all_out(session, viewer)
+    }
+
+    /// [`Self::sees_all_clear`], but for whom it does not see at all (`field_of_view.rs`).
+    fn makes_all_out(&self, session: SessionId, viewer: Serial) -> bool {
         let state = self.sessions.get(&session);
-        !self.config.field_of_view
-            && !self.world.has_structures()
+        !self.world.has_structures()
             && state.is_none_or(|state| state.shapes.is_empty())
             && self.sharp_sight(viewer) >= DEFAULT_AOI_RANGE
     }
@@ -264,29 +268,14 @@ impl ShardState {
         };
         if let Some(state) = self.sessions.get_mut(&session) {
             state.shapes.retain(|shape| in_view.contains(shape));
-            state.in_sight.retain(|seen| in_view.contains(seen));
         }
-        if self.sees_all_clear(session, viewer) {
+        self.look_at_all(session, viewer, in_view).await;
+        if self.makes_all_out(session, viewer) {
             return;
         }
         for &other in in_view {
-            if self.config.field_of_view {
-                let Ok(seen) = self.world.mobile_snapshot(other) else {
-                    continue;
-                };
-                match self.look(session, &seen) {
-                    Sight::Kept => {}
-                    Sight::Found => {
-                        self.send_mobile_incoming(session, other).await;
-                        continue;
-                    }
-                    Sight::Lost => {
-                        self.send_packet(session, ServerPacket::RemoveEntity { serial: other })
-                            .await;
-                        continue;
-                    }
-                    Sight::Unseen => continue,
-                }
+            if !self.is_shown(viewer, other) {
+                continue;
             }
             let Some((_, at)) = self.world.entity_placement(other) else {
                 continue;

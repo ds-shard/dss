@@ -1047,6 +1047,10 @@ No file cites it.
 
 [Campo de Visão: Só se Vê para Onde se Olha (pt-BR)](../../rfcs/0066-field-of-view.md)
 
+- [`crates/uo-protocol/src/packets.rs`](../../../crates/uo-protocol/src/packets.rs)
+- [`crates/uo-protocol/src/shard_ext.rs`](../../../crates/uo-protocol/src/shard_ext.rs)
 - [`crates/uo-server/src/main.rs`](../../../crates/uo-server/src/main.rs)
+- [`crates/uo-types/src/capabilities.rs`](../../../crates/uo-types/src/capabilities.rs)
+- [`crates/uo-types/src/packet_table.rs`](../../../crates/uo-types/src/packet_table.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
 - [`crates/uo-world/src/field_of_view.rs`](../../../crates/uo-world/src/field_of_view.rs)
