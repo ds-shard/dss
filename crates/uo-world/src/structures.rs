@@ -6,9 +6,9 @@ use dss_bim_compiler::{
     snapshot::{self, SnapshotError},
 };
 use uo_ecsr::{
-    BoundarySegment, Enclosure, GameCommand, Permeability, PlannedCell, PlannedPortal, PlannedWall,
-    SpaceCell, Structure, StructurePlan, StructurePortal, WallPortal, WallPortalKind,
-    WallPortalState,
+    BoundarySegment, Enclosure, GameCommand, Permeability, PlannedCell, PlannedPortal,
+    PlannedStair, PlannedWall, SpaceCell, Structure, StructurePlan, StructurePortal, VerticalLink,
+    WallPortal, WallPortalKind, WallPortalState,
 };
 use uo_net::SessionId;
 use uo_protocol::{
@@ -179,12 +179,24 @@ pub fn raise_building(
             leaf: permeability(it.leaf),
         },
     });
+    let stairs = building.stairs.into_iter().map(|it| PlannedStair {
+        key: it.key,
+        name: it.id,
+        from_cell: it.from_cell,
+        to_cell: it.to_cell,
+        link: VerticalLink {
+            width_q: it.width_q,
+            clear_height_mm: it.clear_height_mm,
+            through: permeability(it.through),
+        },
+    });
     let plan = StructurePlan {
         blueprint: building.id,
         blueprint_hash: snapshot::hash(compiled)?,
         cells: cells.collect(),
         walls: walls.collect(),
         portals: portals.collect(),
+        stairs: stairs.collect(),
     };
     Ok(GameCommand::RaiseStructure {
         facet,

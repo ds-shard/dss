@@ -17,7 +17,8 @@ use crate::components::{
     Hunger, InnRest, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState,
     MiasmaProtection, Mind, MirrorSpirit, Murders, Name, NarrowPassage, Opening, Permadead,
     PetOrder, PlayerCharacter, Poisoned, PortalGate, Position, RuleKey, Skills, Space, SpaceCell,
-    StatLocks, Stats, StructureRoot, TerrainMark, Vitals, WallPortal, WarMode, Weight, WildName,
+    StatLocks, Stats, StructureRoot, TerrainMark, VerticalLink, Vitals, WallPortal, WarMode,
+    Weight, WildName,
 };
 use crate::tales::{Holding, Tale};
 
@@ -153,6 +154,8 @@ pub enum SnapshotComponent {
     AirtightDirty(AirtightDirty),
     /// Live smoke and heat inside a room (RFC-0065 §4).
     CellAtmosphere(CellAtmosphere),
+    /// A vertical stairwell link between storeys (RFC-0065 §4).
+    VerticalLink(VerticalLink),
 }
 
 impl SnapshotComponent {

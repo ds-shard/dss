@@ -83,7 +83,9 @@ fn airtight(it: &Building, findings: &mut Vec<Finding>) {
 fn clear_width_mm(it: &Building, portal: &Portal, wall: &Wall) -> i64 {
     let met_at = |end: [i32; 2]| {
         let crossing = it.walls.iter().filter(|other| {
-            other.along_x() != wall.along_x() && (other.p0_q == end || other.p1_q == end)
+            other.level == wall.level
+                && other.along_x() != wall.along_x()
+                && (other.p0_q == end || other.p1_q == end)
         });
         crossing.map(|other| i64::from(other.thickness_mm)).max()
     };
@@ -118,6 +120,13 @@ fn clearance(it: &Building, findings: &mut Vec<Finding>) {
                 high,
             );
         }
+    }
+    for stair in &it.stairs {
+        narrow(
+            format!("stair/{}", stair.id),
+            i64::from(stair.width_q) * QUANTUM_MM,
+            i64::from(stair.clear_height_mm),
+        );
     }
     for (nth, cell) in it.cells.iter().enumerate().filter(|(_, it)| it.playable) {
         // Across an axis, the thickest wall on each of the two sides.
@@ -156,6 +165,24 @@ fn reachability(it: &Building, findings: &mut Vec<Finding>) {
                 {
                     *seen = true;
                     open.push(to);
+                }
+            }
+        }
+        if let Some(cell_idx) = here {
+            for stair in &it.stairs {
+                let next = if stair.from_cell == cell_idx {
+                    Some(stair.to_cell)
+                } else if stair.to_cell == cell_idx {
+                    Some(stair.from_cell)
+                } else {
+                    None
+                };
+                if let Some(next_cell) = next
+                    && let Some(seen) = reached.get_mut(usize::from(next_cell))
+                    && !*seen
+                {
+                    *seen = true;
+                    open.push(Some(next_cell));
                 }
             }
         }
@@ -210,6 +237,44 @@ fn support(it: &Building, span_of: &dyn Fn(u16) -> Option<i64>, findings: &mut V
             },
         };
         findings.push(Finding::new(Guard::ClashAndSupport, place(cell), why));
+    }
+    // Vertical load-bearing continuity (`Supports`): every load-bearing wall on storey L > min_level
+    // must rest continuously on load-bearing wall(s) directly below on storey L - 1.
+    let levels: std::collections::BTreeSet<i16> = it.cells.iter().map(|c| c.level).collect();
+    for wall in &it.walls {
+        if !wall.load_bearing {
+            continue;
+        }
+        let below = wall.level - 1;
+        if !levels.contains(&below) {
+            continue;
+        }
+        let axis = usize::from(!wall.along_x());
+        let fixed = usize::from(wall.along_x());
+        let line = wall.p0_q[fixed];
+        let mut covered: i32 = 0;
+        for under in it.walls.iter().filter(|w| {
+            w.level == below
+                && w.load_bearing
+                && w.along_x() == wall.along_x()
+                && w.p0_q[fixed] == line
+        }) {
+            let lo = wall.p0_q[axis].max(under.p0_q[axis]);
+            let hi = wall.p1_q[axis].min(under.p1_q[axis]);
+            if hi > lo {
+                covered += hi - lo;
+            }
+        }
+        if covered < wall.length_q() {
+            findings.push(Finding::new(
+                Guard::ClashAndSupport,
+                wall.path(),
+                format!(
+                    "load-bearing wall has only {covered} Q of {} Q supported on storey {below}",
+                    wall.length_q()
+                ),
+            ));
+        }
     }
 }
 

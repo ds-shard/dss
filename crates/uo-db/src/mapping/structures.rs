@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use uo_ecsr::{
     AirtightDirty, BlueprintKey, BoundarySegment, CellAtmosphere, Enclosure, Permeability,
-    SpaceCell, StructureRoot, WallPortal, WallPortalKind, WallPortalState,
+    SpaceCell, StructureRoot, VerticalLink, WallPortal, WallPortalKind, WallPortalState,
 };
 use uo_types::{Point3D, TileRect};
 
@@ -90,6 +90,15 @@ pub(super) struct AirtightDirtyJson {}
 pub(super) struct CellAtmosphereJson {
     smoke: u32,
     heat_milli_c: i32,
+}
+
+/// `{"width_q": 4, "clear_height_mm": 3000, "through": [600, 850, 800, 800]}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VerticalLinkJson {
+    width_q: u16,
+    clear_height_mm: u32,
+    through: [u16; 4],
 }
 
 /// A blueprint's hash as 64 hexadecimal digits.
@@ -320,6 +329,26 @@ impl ComponentJson for CellAtmosphereJson {
     }
 }
 
+impl ComponentJson for VerticalLinkJson {
+    type Domain = VerticalLink;
+
+    fn from_domain(value: &VerticalLink) -> Self {
+        Self {
+            width_q: value.width_q,
+            clear_height_mm: value.clear_height_mm,
+            through: per_mille(value.through),
+        }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<VerticalLink, DbError> {
+        Ok(VerticalLink {
+            width_q: self.width_q,
+            clear_height_mm: self.clear_height_mm,
+            through: permeability(self.through),
+        })
+    }
+}
+
 #[cfg(test)]
 pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
     use uo_ecsr::SnapshotComponent as Stored;
@@ -385,6 +414,14 @@ pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
                 heat_milli_c: 85_000,
             }),
             r#"{"smoke":1200,"heat_milli_c":85000}"#,
+        ),
+        (
+            Stored::VerticalLink(VerticalLink {
+                width_q: 4,
+                clear_height_mm: 3_000,
+                through: permeability([600, 850, 800, 800]),
+            }),
+            r#"{"width_q":4,"clear_height_mm":3000,"through":[600,850,800,800]}"#,
         ),
     ];
     let cell = |enclosure| {

@@ -257,6 +257,7 @@ What an entity may be made of, in a save. In [`crates/uo-ecsr/src/snapshot.rs`](
 | `WallPortal` | A way through a wall ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
 | `AirtightDirty` | A room whose walls changed ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
 | `CellAtmosphere` | Live smoke and heat inside a room ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
+| `VerticalLink` | A vertical stairwell link between storeys ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
 
 ## RelationKind
 

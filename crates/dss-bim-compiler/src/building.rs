@@ -180,6 +180,25 @@ pub struct Portal {
     pub material: String,
 }
 
+/// A vertical passage (stairwell) joining two cells on adjacent storeys (RFC-0065 §4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StairLink {
+    /// Its id in the blueprint.
+    pub id: String,
+    /// The key of [`crate::key`] for `stair/<id>`.
+    pub key: u64,
+    /// The lower cell, by its place in [`Building::cells`].
+    pub from_cell: u16,
+    /// The upper cell, by its place in [`Building::cells`].
+    pub to_cell: u16,
+    /// Clear width of the stairwell, in quanta.
+    pub width_q: u16,
+    /// Clear headroom over the stair, in millimetres.
+    pub clear_height_mm: u32,
+    /// What passes between the two storeys through the stairwell, per mille.
+    pub through: Transmission,
+}
+
 /// A building, compiled for one set of parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Building {
@@ -197,6 +216,8 @@ pub struct Building {
     pub walls: Vec<Wall>,
     /// Its portals, by id.
     pub portals: Vec<Portal>,
+    /// Its vertical stair links between storeys, by id.
+    pub stairs: Vec<StairLink>,
 }
 
 impl Building {

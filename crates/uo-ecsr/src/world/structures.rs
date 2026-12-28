@@ -9,8 +9,8 @@ use super::*;
 use crate::components::{
     AirtightDirty, BlueprintKey, BoundarySegment, BoundedBy, CellAtmosphere, Connects, Enclosure,
     HostedIn, PartOfStructure, Permeability, PlannedPortal, SpaceCell, Structure, StructureCell,
-    StructurePlan, StructurePortal, StructureRoot, StructureWall, TILE_Q, WallPortal,
-    WallPortalKind, WallPortalState,
+    StructurePlan, StructurePortal, StructureRoot, StructureStair, StructureWall, TILE_Q,
+    WallPortal, WallPortalKind, WallPortalState,
 };
 
 /// No plan reaches farther from its origin than this, in quanta: past any facet, and far from
@@ -125,6 +125,16 @@ impl EcsrWorld {
             for &cell in plan.walls.get(wall).iter().flat_map(|it| &it.cells) {
                 if let Some(&cell) = cells.get(usize::from(cell)) {
                     self.relate(serial, portal, RelationKind::Connects, cell);
+                }
+            }
+        }
+        for planned in &plan.stairs {
+            let part = SnapshotComponent::VerticalLink(planned.link);
+            let (serial, stair) = self.build(id, Some(planned.key), part)?;
+            self.name_part(serial, stair, &planned.name);
+            for cell_idx in [planned.from_cell, planned.to_cell] {
+                if let Some(&cell) = cells.get(usize::from(cell_idx)) {
+                    self.relate(serial, stair, RelationKind::Connects, cell);
                 }
             }
         }
@@ -313,6 +323,9 @@ impl EcsrWorld {
         let Some(built) = self.structure(structure) else {
             return Err(refused(format!("{structure} is no building")));
         };
+        for stair in built.stairs {
+            self.despawn(stair.serial)?;
+        }
         for portal in built.portals {
             self.despawn(portal.serial)?;
         }
@@ -646,6 +659,22 @@ impl EcsrWorld {
             })
         });
         let portals = portals.collect();
+
+        let mut stairs = Vec::new();
+        self.queries.stairs_of.each(id, |(serial, link)| {
+            stairs.push((serial.0, *link));
+        });
+        stairs.sort_unstable_by_key(|&(serial, _)| serial);
+        let stairs = stairs
+            .into_iter()
+            .map(|(serial, link)| StructureStair {
+                serial,
+                name: name(serial),
+                link,
+                cells: self.targets(serial, RelationKind::Connects),
+            })
+            .collect();
+
         Some(Structure {
             serial,
             blueprint: name(serial),
@@ -654,6 +683,7 @@ impl EcsrWorld {
             cells,
             walls,
             portals,
+            stairs,
         })
     }
 
@@ -695,16 +725,33 @@ impl Structure {
         self.portals.iter().find(|it| it.name == name)
     }
 
-    /// The room covering the centre of tile `pos`, if any.
+    /// The room covering the centre of tile `pos`, preferring the storey whose floor-to-ceiling
+    /// span contains `pos.z` (1 UO Z unit = 100 mm).
     #[must_use]
     pub fn cell_at(&self, pos: Point3D) -> Option<&StructureCell> {
         let [qx, qy] = tile_center_q(pos);
-        self.cells.iter().find(|it| {
-            i64::from(it.cell.min_q[0]) <= qx
-                && qx < i64::from(it.cell.max_q[0])
-                && i64::from(it.cell.min_q[1]) <= qy
-                && qy < i64::from(it.cell.max_q[1])
-        })
+        let z_mm = i32::from(pos.z) * 100;
+        let matching: Vec<&StructureCell> = self
+            .cells
+            .iter()
+            .filter(|it| {
+                i64::from(it.cell.min_q[0]) <= qx
+                    && qx < i64::from(it.cell.max_q[0])
+                    && i64::from(it.cell.min_q[1]) <= qy
+                    && qy < i64::from(it.cell.max_q[1])
+            })
+            .collect();
+        matching
+            .iter()
+            .copied()
+            .find(|it| {
+                let top = it
+                    .cell
+                    .floor_z_mm
+                    .saturating_add(i32::try_from(it.cell.clear_height_mm).unwrap_or(i32::MAX));
+                it.cell.floor_z_mm <= z_mm && z_mm < top
+            })
+            .or_else(|| matching.first().copied())
     }
 
     /// The portal of this building crossed by the segment from `from` to `to`, if any.
@@ -830,7 +877,12 @@ impl Structure {
                 it.wall.height_mm.into(),
             ),
         });
-        portals.chain(walls)
+        let stairs = self.stairs.iter().map(move |it| Link {
+            cells: ends(&it.cells),
+            through: it.link.through,
+            area: area_dm2(it.link.width_q, u64::from(it.link.clear_height_mm)),
+        });
+        portals.chain(walls).chain(stairs)
     }
 
     /// What is left in `to` of the reach of a sound made in `from`, per mille, by the best way
@@ -1232,730 +1284,4 @@ fn place(origin: Point3D, rotation: u8, plan: &StructurePlan) -> Result<Placed, 
 
 #[cfg(test)]
 #[allow(clippy::expect_used)]
-mod tests {
-    use super::*;
-    use crate::components::{AMBIENT_HEAT_MILLI_C, PlannedCell, PlannedWall};
-
-    const LAND: Facet = Facet::Trammel;
-    const LEAF: Permeability = Permeability {
-        sight: 0,
-        sound: 200,
-        gas: 50,
-        heat: 300,
-    };
-
-    fn room(name: &str, key: u64, min_q: [i32; 2], max_q: [i32; 2]) -> PlannedCell {
-        let area = (max_q[0] - min_q[0]) * (max_q[1] - min_q[1]);
-        PlannedCell {
-            key,
-            name: name.to_owned(),
-            cell: SpaceCell {
-                min_q,
-                max_q,
-                clear_height_mm: 2_500,
-                volume_dm3: u32::try_from(area).expect("an area") * 156,
-                playable: true,
-                ..SpaceCell::default()
-            },
-        }
-    }
-
-    fn wall(key: u64, p0_q: [i32; 2], p1_q: [i32; 2], cells: &[u16]) -> PlannedWall {
-        PlannedWall {
-            key,
-            wall: BoundarySegment {
-                p0_q,
-                p1_q,
-                thickness_mm: 200,
-                height_mm: 2_500,
-                hp: 100,
-                max_hp: 100,
-                through: Permeability {
-                    sound: 20,
-                    ..Permeability::default()
-                },
-                ..BoundarySegment::default()
-            },
-            cells: cells.to_vec(),
-        }
-    }
-
-    fn door(name: &str, key: u64, wall: u16, offset_q: u16) -> PlannedPortal {
-        PlannedPortal {
-            key,
-            name: name.to_owned(),
-            wall,
-            portal: WallPortal {
-                offset_q,
-                width_q: 4,
-                head_mm: 2_100,
-                state: WallPortalState::Closed,
-                leaf: LEAF,
-                ..WallPortal::default()
-            },
-        }
-    }
-
-    /// A hall to the west, a bedroom to the east, a door between them and one to outside.
-    fn house() -> StructurePlan {
-        StructurePlan {
-            blueprint: "house".to_owned(),
-            blueprint_hash: [7; 32],
-            cells: vec![
-                room("hall", 1, [0, 0], [20, 16]),
-                room("bedroom", 2, [20, 0], [32, 16]),
-            ],
-            walls: vec![
-                wall(3, [0, 0], [20, 0], &[0]),
-                wall(4, [20, 0], [20, 16], &[0, 1]),
-                wall(5, [32, 0], [32, 16], &[1]),
-            ],
-            portals: vec![door("front", 6, 0, 2), door("inner", 7, 1, 2)],
-        }
-    }
-
-    fn raised(rotation: u8) -> (EcsrWorld, Serial) {
-        let mut world = EcsrWorld::new();
-        let at = Point3D::new(100, 100, 0);
-        let house = world.raise_structure(LAND, at, rotation, &house());
-        (world, house.expect("a house"))
-    }
-
-    fn read(world: &EcsrWorld, house: Serial) -> Structure {
-        world.structure(house).expect("a house")
-    }
-
-    fn cell(it: &Structure, name: &str) -> Serial {
-        it.cell(name).expect("a cell").serial
-    }
-
-    #[test]
-    fn a_house_goes_up_whole_and_comes_back_whole() {
-        let (world, serial) = raised(0);
-        let house = read(&world, serial);
-        assert_eq!((house.cells.len(), house.walls.len()), (2, 3));
-        assert_eq!(house.root.footprint, TileRect::new(100, 100, 107, 103));
-        assert_eq!(house.cell("hall").expect("hall").cell.min_q, [400, 400]);
-        let (hall, bedroom) = (cell(&house, "hall"), cell(&house, "bedroom"));
-        assert_eq!(house.portal("front").expect("front").cells, [hall]);
-        assert_eq!(house.portal("inner").expect("inner").cells, [hall, bedroom]);
-        assert_eq!(house.walls[1].cells, [hall, bedroom]);
-        assert_eq!(
-            house.portal("inner").expect("inner").wall,
-            house.walls[1].serial
-        );
-        let restored = EcsrWorld::from_snapshot(&world.snapshot()).expect("restored");
-        assert_eq!(restored.structures(), vec![house]);
-    }
-
-    /// Whichever way it is turned, the same door joins the same rooms at the same spot of the
-    /// same wall.
-    #[test]
-    fn a_house_turned_about_its_corner_is_the_same_house() {
-        let footprints = [
-            TileRect::new(100, 100, 107, 103),
-            TileRect::new(96, 100, 99, 107),
-            TileRect::new(92, 96, 99, 99),
-            TileRect::new(100, 92, 103, 99),
-        ];
-        // Where the inner door begins and ends, turned by hand from (20, 2) and (20, 6).
-        let doors = [
-            [[420, 402], [420, 406]],
-            [[394, 420], [398, 420]],
-            [[380, 394], [380, 398]],
-            [[402, 380], [406, 380]],
-        ];
-        for (rotation, (footprint, ends)) in (0..).zip(footprints.into_iter().zip(doors)) {
-            let (world, serial) = raised(rotation);
-            let house = read(&world, serial);
-            assert_eq!(house.root.footprint, footprint, "{rotation}");
-            let inner = house.portal("inner").expect("inner");
-            let wall = house.walls.iter().find(|it| it.serial == inner.wall);
-            let wall = wall.expect("its wall").wall;
-            let along = |far: u16| {
-                let far = i32::from(far);
-                let [x, y] = wall.p0_q;
-                let level = wall.p1_q[1] == y;
-                if level { [x + far, y] } else { [x, y + far] }
-            };
-            let from = inner.portal.offset_q;
-            let found = [along(from), along(from + inner.portal.width_q)];
-            assert_eq!(found, ends, "{rotation}");
-        }
-    }
-
-    #[test]
-    fn a_plan_that_does_not_hold_together_changes_nothing() {
-        let at = Point3D::new(100, 100, 0);
-        let broken: [fn(&mut StructurePlan); 9] = [
-            |it| it.cells.clear(),
-            |it| it.cells[0].cell.max_q = it.cells[0].cell.min_q,
-            |it| it.walls[0].wall.p1_q = [20, 1],
-            |it| it.walls[0].cells = vec![9],
-            |it| it.walls[0].wall.through.gas = 1_001,
-            |it| it.portals[0].wall = 9,
-            |it| it.portals[0].portal.offset_q = 17,
-            |it| it.portals[0].portal.kind = WallPortalKind::Archway,
-            |it| it.portals[1].key = it.portals[0].key,
-        ];
-        let mut world = EcsrWorld::new();
-        for (nth, spoil) in broken.into_iter().enumerate() {
-            let mut plan = house();
-            spoil(&mut plan);
-            let refused = world.raise_structure(LAND, at, 0, &plan);
-            assert!(matches!(refused, Err(EcsrError::Structure(_))), "{nth}");
-        }
-        assert!(world.raise_structure(LAND, at, 4, &house()).is_err());
-        let corner = Point3D::new(0, 0, 0);
-        assert!(world.raise_structure(LAND, corner, 1, &house()).is_err());
-        assert!(world.structures().is_empty());
-        world
-            .raise_structure(LAND, at, 0, &house())
-            .expect("a house");
-        let beside = Point3D::new(107, 103, 0);
-        assert!(world.raise_structure(LAND, beside, 0, &house()).is_err());
-        let clear = Point3D::new(108, 100, 0);
-        world
-            .raise_structure(LAND, clear, 0, &house())
-            .expect("next door");
-        assert!(world.raise_structure(Facet::Malas, at, 0, &house()).is_ok());
-    }
-
-    #[test]
-    fn a_door_changes_what_it_lets_through_and_nothing_else() {
-        let (mut world, serial) = raised(0);
-        let before = read(&world, serial);
-        let (hall, bedroom) = (cell(&before, "hall"), cell(&before, "bedroom"));
-        let door = before.portal("inner").expect("inner").serial;
-        let heard =
-            |world: &EcsrWorld| read(world, serial).sound_between(Some(hall), Some(bedroom));
-        assert_eq!(heard(&world), 200);
-        for (state, left) in [
-            (WallPortalState::Open, 1_000),
-            (WallPortalState::Locked, 200),
-            (WallPortalState::Barricaded, 100),
-        ] {
-            world.set_wall_portal(door, state).expect("it moves");
-            assert_eq!(heard(&world), left, "{state:?}");
-            assert!(world.set_wall_portal(door, state).is_err(), "again");
-        }
-        let destroyed = WallPortalState::Destroyed;
-        assert!(world.set_wall_portal(door, destroyed).is_err());
-        assert!(!world.air_is_unsettled());
-        let outside = read(&world, serial).sound_between(None, Some(hall));
-        assert_eq!(outside, 200, "through the front door");
-    }
-
-    #[test]
-    fn a_wall_broken_through_between_rooms_leaves_both_indoors() {
-        let (mut world, serial) = raised(0);
-        let before = read(&world, serial);
-        let inner = before.walls[1].serial;
-        assert_eq!(world.strike_wall(inner, 60).expect("a blow"), None);
-        assert!(world.strike_wall(inner, 0).is_err());
-        let breach = world.strike_wall(inner, 60).expect("a blow");
-        let breach = breach.expect("a breach");
-        assert!(world.strike_wall(inner, 1).is_err(), "once");
-
-        let after = read(&world, serial);
-        let hole = after.portal("breach").expect("a breach");
-        assert_eq!(hole.serial, breach);
-        assert_eq!((hole.portal.offset_q, hole.portal.width_q), (8, 6));
-        assert!(hole.portal.passable());
-        assert_eq!(hole.cells, after.walls[1].cells);
-        assert!(after.cells.iter().all(|it| it.dirty));
-        assert!(
-            world
-                .set_wall_portal(breach, WallPortalState::Closed)
-                .is_err()
-        );
-
-        assert!(world.air_is_unsettled());
-        world.settle_air().expect("the air settles");
-        assert!(!world.air_is_unsettled());
-        assert!(world.settle_air().is_err(), "nothing left to settle");
-        let after = read(&world, serial);
-        let indoor = |it: &StructureCell| it.cell.enclosure == Enclosure::Indoor && !it.dirty;
-        assert!(after.cells.iter().all(indoor));
-
-        // The weather comes in through the outer wall, and through that hole to the hall.
-        world
-            .strike_wall(after.walls[2].serial, 100)
-            .expect("a blow");
-        world.settle_air().expect("the air settles");
-        let after = read(&world, serial);
-        let open = |it: &StructureCell| it.cell.enclosure == Enclosure::SemiOpen;
-        assert!(after.cells.iter().all(open));
-    }
-
-    #[test]
-    fn where_nobody_fits_beside_the_door_it_falls_with_the_wall() {
-        let mut plan = house();
-        plan.portals[1].portal.offset_q = 3;
-        plan.portals[1].portal.width_q = 10;
-        let mut world = EcsrWorld::new();
-        let at = Point3D::new(100, 100, 0);
-        let serial = world.raise_structure(LAND, at, 0, &plan).expect("a house");
-        let wall = read(&world, serial).walls[1].serial;
-        assert_eq!(world.strike_wall(wall, 100).expect("a blow"), None);
-        let after = read(&world, serial);
-        let door = after.portal("inner").expect("inner");
-        assert_eq!(door.portal.state, WallPortalState::Destroyed);
-        assert!(door.portal.passable());
-        let open = WallPortalState::Open;
-        assert!(world.set_wall_portal(door.serial, open).is_err());
-    }
-
-    #[test]
-    fn smoke_evens_out_between_rooms_and_none_is_lost() {
-        let (mut world, serial) = raised(0);
-        let house = read(&world, serial);
-        let (hall, bedroom) = (cell(&house, "hall"), cell(&house, "bedroom"));
-        let door = house.portal("inner").expect("inner").serial;
-        let front = house.portal("front").expect("front").serial;
-        // Only the inner door lets any through: the front one is walled up for this test.
-        let sealed = |world: &EcsrWorld| {
-            let mut house = read(world, serial);
-            house.portals.retain(|it| it.serial != front);
-            house
-        };
-        world
-            .set_wall_portal(door, WallPortalState::Open)
-            .expect("open");
-        let mut smoke = BTreeMap::from([(hall, 1_000_000)]);
-        let mut before = 0;
-        for _ in 0..200 {
-            sealed(&world).spread_gas(&mut smoke);
-            assert_eq!(smoke.values().sum::<u64>(), 1_000_000);
-            assert!(smoke[&bedroom] >= before, "it never goes back");
-            before = smoke[&bedroom];
-        }
-        // The bedroom is 12 of the 32 quanta: that much of it, but for what rounding holds back.
-        assert!((374_900..=375_000).contains(&before), "{before}");
-
-        let mut smoke = BTreeMap::from([(hall, 1_000_000)]);
-        world
-            .set_wall_portal(front, WallPortalState::Open)
-            .expect("open");
-        for _ in 0..200 {
-            read(&world, serial).spread_gas(&mut smoke);
-        }
-        assert!(smoke.values().sum::<u64>() < 100_000, "{smoke:?}");
-    }
-
-    #[test]
-    fn repairing_a_breached_wall_seals_the_hole_and_restores_indoor_enclosure() {
-        let mut plan = house();
-        // Give hall and bedroom a full walled perimeter so settle_air can re-seal them.
-        plan.walls = vec![
-            wall(3, [0, 0], [20, 0], &[0]),
-            wall(4, [0, 16], [20, 16], &[0]),
-            wall(5, [0, 0], [0, 16], &[0]),
-            wall(6, [20, 0], [20, 16], &[0, 1]),
-            wall(7, [20, 0], [32, 0], &[1]),
-            wall(8, [20, 16], [32, 16], &[1]),
-            wall(9, [32, 0], [32, 16], &[1]),
-        ];
-        plan.portals = vec![door("front", 10, 0, 2), door("inner", 11, 3, 2)];
-
-        let mut world = EcsrWorld::new();
-        let at = Point3D::new(100, 100, 0);
-        let serial = world.raise_structure(LAND, at, 0, &plan).expect("a house");
-        let before = read(&world, serial);
-        let outer = before.walls[6].serial;
-
-        // Break the bedroom's outer wall: bedroom opens to the weather while hall stays indoor.
-        let breach = world
-            .strike_wall(outer, 100)
-            .expect("strike")
-            .expect("a breach");
-        world.settle_air().expect("settle open");
-        let mid = read(&world, serial);
-        assert_eq!(
-            mid.cell("bedroom").expect("bedroom").cell.enclosure,
-            Enclosure::SemiOpen
-        );
-        assert_eq!(
-            mid.cell("hall").expect("hall").cell.enclosure,
-            Enclosure::Indoor
-        );
-
-        // Partial repair keeps the breach until full hp is restored.
-        assert!(world.repair_wall(outer, 0).is_err());
-        world.repair_wall(outer, 40).expect("partial");
-        assert!(!world.air_is_unsettled());
-        assert!(
-            read(&world, serial)
-                .portals
-                .iter()
-                .any(|p| p.serial == breach)
-        );
-
-        // Full repair despawns the breach and marks adjacent cells dirty.
-        world.repair_wall(outer, 60).expect("full");
-        assert!(world.repair_wall(outer, 1).is_err(), "already whole");
-        assert!(world.air_is_unsettled());
-        assert!(
-            !read(&world, serial)
-                .portals
-                .iter()
-                .any(|p| p.serial == breach)
-        );
-
-        world.settle_air().expect("settle sealed");
-        assert!(
-            read(&world, serial)
-                .cells
-                .iter()
-                .all(|it| it.cell.enclosure == Enclosure::Indoor && !it.dirty)
-        );
-    }
-
-    #[test]
-    fn demolishing_a_building_frees_its_footprint_for_another() {
-        let (mut world, serial) = raised(0);
-        let at = Point3D::new(100, 100, 0);
-        assert!(world.raise_structure(LAND, at, 0, &house()).is_err());
-        world.demolish_structure(serial).expect("demolish");
-        assert!(world.structure(serial).is_none());
-        assert!(world.structures().is_empty());
-        assert!(world.demolish_structure(serial).is_err());
-        let rebuilt = world
-            .raise_structure(LAND, at, 0, &house())
-            .expect("rebuilt");
-        assert!(world.structure(rebuilt).is_some());
-    }
-
-    #[test]
-    fn semi_open_porch_vents_smoke_to_outside_by_itself() {
-        let mut porch = room("porch", 1, [0, 0], [16, 12]);
-        porch.cell.enclosure = Enclosure::SemiOpen;
-        // Only one back wall; three sides open to outside.
-        let plan = StructurePlan {
-            blueprint: "porch".to_owned(),
-            blueprint_hash: [9; 32],
-            cells: vec![porch],
-            walls: vec![wall(2, [0, 0], [16, 0], &[0])],
-            portals: vec![],
-        };
-        let mut world = EcsrWorld::new();
-        let serial = world
-            .raise_structure(LAND, Point3D::new(50, 50, 0), 0, &plan)
-            .expect("porch");
-        let built = read(&world, serial);
-        let porch_id = cell(&built, "porch");
-        let mut smoke = BTreeMap::from([(porch_id, 1_000_000)]);
-        for _ in 0..20 {
-            built.spread_gas(&mut smoke);
-        }
-        assert!(smoke[&porch_id] < 10_000, "porch should vent: {smoke:?}");
-    }
-
-    #[test]
-    fn walls_block_steps_until_a_door_opens_or_the_wall_breaks() {
-        // Align front and inner doors to whole tiles (offset=4, width=4 -> quanta 4..8) and add an
-        // open window at offset=12..16 along the front wall.
-        let mut plan = house();
-        plan.portals[0].portal.offset_q = 4;
-        plan.portals[1].portal.offset_q = 4;
-        plan.portals.push(PlannedPortal {
-            key: 30,
-            name: "window".to_owned(),
-            wall: 0,
-            portal: WallPortal {
-                offset_q: 12,
-                width_q: 4,
-                sill_mm: 1_000,
-                head_mm: 2_000,
-                kind: WallPortalKind::Window,
-                state: WallPortalState::Open,
-                leaf: Permeability {
-                    sight: 0,
-                    sound: 150,
-                    gas: 50,
-                    heat: 100,
-                },
-            },
-        });
-        let mut world = EcsrWorld::new();
-        let at = Point3D::new(100, 100, 0);
-        let serial = world.raise_structure(LAND, at, 0, &plan).expect("house");
-        let built = read(&world, serial);
-        let front = built.portal("front").expect("front").serial;
-        let inner = built.portal("inner").expect("inner").serial;
-        let partition = built.walls[1].serial;
-
-        // Solid wall at tile x=100 (centre 402): blocked.
-        let ann = world
-            .spawn_mobile("Ann", Some("Human"), LAND, Point3D::new(100, 99, 0), None)
-            .expect("ann");
-        assert!(matches!(
-            world.step_target(ann, Direction::South),
-            Err(EcsrError::Barred(who)) if who == ann
-        ));
-
-        // Closed front door at tile x=101 (centre 406 in [404, 408]): blocks living, lets ghost pass.
-        world
-            .set_mobile_position(ann, LAND, Point3D::new(101, 99, 0))
-            .expect("move");
-        assert!(matches!(
-            world.step_target(ann, Direction::South),
-            Err(EcsrError::Barred(who)) if who == ann
-        ));
-        assert!(world.structure_blocks_step(
-            LAND,
-            Point3D::new(101, 99, 0),
-            Point3D::new(101, 100, 0),
-            false
-        ));
-        assert!(!world.structure_blocks_step(
-            LAND,
-            Point3D::new(101, 99, 0),
-            Point3D::new(101, 100, 0),
-            true
-        ));
-
-        // Barricaded door blocks even ghosts.
-        world
-            .set_wall_portal(front, WallPortalState::Barricaded)
-            .expect("barricade");
-        assert!(world.structure_blocks_step(
-            LAND,
-            Point3D::new(101, 99, 0),
-            Point3D::new(101, 100, 0),
-            true
-        ));
-
-        // Opening front door lets Ann step into the hall.
-        world
-            .set_wall_portal(front, WallPortalState::Open)
-            .expect("open");
-        assert_eq!(
-            world.step_target(ann, Direction::South).expect("step in"),
-            Point3D::new(101, 100, 0)
-        );
-        assert_eq!(
-            world
-                .structure_cell_at(LAND, Point3D::new(101, 100, 0))
-                .expect("in hall")
-                .1
-                .name,
-            "hall"
-        );
-
-        // Open window at tile x=103 (centre 414 in [412, 416]) still blocks movement.
-        world
-            .set_mobile_position(ann, LAND, Point3D::new(103, 99, 0))
-            .expect("window");
-        assert!(matches!(
-            world.step_target(ann, Direction::South),
-            Err(EcsrError::Barred(_))
-        ));
-
-        // Inner door at x=420, y in [404, 408] (tile y=101, centre 406) starts closed -> blocks.
-        world
-            .set_mobile_position(ann, LAND, Point3D::new(104, 101, 0))
-            .expect("by inner");
-        assert!(world.step_target(ann, Direction::East).is_err());
-        world
-            .set_wall_portal(inner, WallPortalState::Open)
-            .expect("open inner");
-        assert_eq!(
-            world
-                .step_target(ann, Direction::East)
-                .expect("into bedroom"),
-            Point3D::new(105, 101, 0)
-        );
-
-        // Breaching the partition opens a passable hole in the widest free stretch (y in [408, 416]).
-        world
-            .set_wall_portal(inner, WallPortalState::Closed)
-            .expect("shut inner");
-        let breach = world
-            .strike_wall(partition, 100)
-            .expect("strike")
-            .expect("breach");
-        let built = read(&world, serial);
-        let hole = built
-            .portals
-            .iter()
-            .find(|p| p.serial == breach)
-            .expect("hole");
-        // Widest free stretch is [8, 16] (len 8), breach width 6 centred at offset 9..15 => qy 409..415.
-        // Tile y=103 has centre qy=414, strictly inside (409, 415).
-        assert_eq!((hole.portal.offset_q, hole.portal.width_q), (9, 6));
-        world
-            .set_mobile_position(ann, LAND, Point3D::new(104, 103, 0))
-            .expect("by breach");
-        assert_eq!(
-            world
-                .step_target(ann, Direction::East)
-                .expect("through breach"),
-            Point3D::new(105, 103, 0)
-        );
-    }
-
-    #[test]
-    fn walls_and_closed_doors_block_sight_while_open_portals_and_windows_let_it_through() {
-        let mut plan = house();
-        plan.portals[0].portal.offset_q = 4;
-        plan.portals[1].portal.offset_q = 4;
-        plan.portals.push(PlannedPortal {
-            key: 30,
-            name: "window".to_owned(),
-            wall: 0,
-            portal: WallPortal {
-                offset_q: 12,
-                width_q: 4,
-                sill_mm: 1_000,
-                head_mm: 2_000,
-                kind: WallPortalKind::Window,
-                state: WallPortalState::Open,
-                leaf: Permeability {
-                    sight: 0,
-                    sound: 150,
-                    gas: 50,
-                    heat: 100,
-                },
-            },
-        });
-        let mut world = EcsrWorld::new();
-        let serial = world
-            .raise_structure(LAND, Point3D::new(100, 100, 0), 0, &plan)
-            .expect("house");
-        let built = read(&world, serial);
-        let front = built.portal("front").expect("front").serial;
-        let window = built.portal("window").expect("window").serial;
-
-        let out_door = Point3D::new(101, 99, 0);
-        let in_door = Point3D::new(101, 100, 0);
-        let out_win = Point3D::new(103, 99, 0);
-        let in_win = Point3D::new(103, 100, 0);
-        let in_bed = Point3D::new(106, 101, 0);
-
-        // Closed front door blocks sight and barred_between reports true.
-        assert_eq!(world.structure_sight_between(LAND, out_door, in_door), 0);
-        assert!(world.barred_between(LAND, out_door, in_door));
-
-        // Open window lets sight through (1_000) and barred_between reports false.
-        assert_eq!(world.structure_sight_between(LAND, out_win, in_win), 1_000);
-        assert!(!world.barred_between(LAND, out_win, in_win));
-
-        // Closing the window shutter blocks sight.
-        world
-            .set_wall_portal(window, WallPortalState::Closed)
-            .expect("close window");
-        assert_eq!(world.structure_sight_between(LAND, out_win, in_win), 0);
-        assert!(world.barred_between(LAND, out_win, in_win));
-
-        // Opening front door clears sight through it.
-        world
-            .set_wall_portal(front, WallPortalState::Open)
-            .expect("open front");
-        assert_eq!(
-            world.structure_sight_between(LAND, out_door, in_door),
-            1_000
-        );
-        assert!(!world.barred_between(LAND, out_door, in_door));
-
-        // Sound between two outdoor tiles returns None; between hall and bedroom returns Some.
-        assert_eq!(world.structure_sound_between(LAND, out_door, out_win), None);
-        assert_eq!(
-            world.structure_sound_between(LAND, in_door, in_bed),
-            Some(200)
-        );
-    }
-
-    #[test]
-    fn fire_spreads_smoke_and_heat_ignites_timber_and_spares_stone() {
-        let mut plan = house();
-        // Make interior partition flammable timber (hp 600, flammability 650) and exterior walls
-        // non-flammable stone (hp 2400, flammability 0).
-        for w in &mut plan.walls {
-            if w.cells.len() == 2 {
-                w.wall.hp = 600;
-                w.wall.max_hp = 600;
-                w.wall.flammability = 650;
-                w.wall.through.heat = 200;
-            } else {
-                w.wall.hp = 2_400;
-                w.wall.max_hp = 2_400;
-                w.wall.flammability = 0;
-                w.wall.through.heat = 50;
-            }
-        }
-        let mut world = EcsrWorld::new();
-        let building = world
-            .raise_structure(Facet::Trammel, Point3D::new(100, 100, 0), 0, &plan)
-            .expect("raised");
-        assert!(!world.has_active_atmosphere());
-        assert!(world.step_structure_atmosphere().is_err());
-
-        let before = read(&world, building);
-        let hall = cell(&before, "hall");
-        let bedroom = cell(&before, "bedroom");
-        world
-            .inject_cell_atmosphere(hall, 20_000, 400_000)
-            .expect("injected fire");
-        assert!(world.has_active_atmosphere());
-
-        for _ in 0..12 {
-            if !world.has_active_atmosphere() {
-                break;
-            }
-            world.step_structure_atmosphere().expect("step");
-        }
-
-        let after = read(&world, building);
-        let partition = after
-            .walls
-            .iter()
-            .find(|w| w.cells.len() == 2)
-            .expect("partition");
-        assert_eq!(
-            partition.wall.hp, 0,
-            "flammable timber partition burns through"
-        );
-        assert!(
-            after
-                .portals
-                .iter()
-                .any(|p| p.wall == partition.serial && p.portal.kind == WallPortalKind::Breach),
-            "burned partition opens a breach"
-        );
-        for ext in after.walls.iter().filter(|w| w.cells.len() == 1) {
-            assert_eq!(ext.wall.hp, 2_400, "non-flammable stone wall is spared");
-        }
-        let bed_atmo = after
-            .cells
-            .iter()
-            .find(|c| c.serial == bedroom)
-            .expect("bedroom")
-            .atmosphere;
-        assert!(bed_atmo.smoke > 0, "smoke reached bedroom");
-        assert!(
-            bed_atmo.heat_milli_c > AMBIENT_HEAT_MILLI_C,
-            "heat reached bedroom"
-        );
-    }
-
-    #[test]
-    fn small_smoke_and_heat_settle_back_to_ambient_and_detach_component() {
-        let (mut world, building) = raised(0);
-        let hall = cell(&read(&world, building), "hall");
-        world
-            .inject_cell_atmosphere(hall, 5, 1_500)
-            .expect("small puff");
-        assert!(world.has_active_atmosphere());
-        for _ in 0..20 {
-            if !world.has_active_atmosphere() {
-                break;
-            }
-            world.step_structure_atmosphere().expect("step");
-        }
-        assert!(
-            !world.has_active_atmosphere(),
-            "quiet rooms detach CellAtmosphere so idle ticks do zero writes"
-        );
-    }
-}
+mod tests;

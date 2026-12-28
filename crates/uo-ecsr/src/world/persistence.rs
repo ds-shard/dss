@@ -5,7 +5,7 @@ use crate::components::{
     AbsorbedEssence, AirtightDirty, BlueprintKey, BoundarySegment, CellAtmosphere, CycleEntry,
     Downed, Epitaph, EssenceDrop, EssenceProps, ExecuteCooldown, ExplorerProgress, FloorRule,
     FragmentStone, InnRest, LabyrinthCycle, MagicStone, MiasmaProtection, NarrowPassage, Opening,
-    Permadead, PortalGate, Space, SpaceCell, SpeciesKills, StructureRoot, WallPortal,
+    Permadead, PortalGate, Space, SpaceCell, SpeciesKills, StructureRoot, VerticalLink, WallPortal,
 };
 use crate::tales::{Holding, Tale};
 
@@ -273,6 +273,7 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
         out.push(SnapshotComponent::AirtightDirty(AirtightDirty));
     }
     owned!(CellAtmosphere);
+    owned!(VerticalLink);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(Clone::clone)
     {
@@ -430,6 +431,9 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
                 view.add(AirtightDirty::id());
             }
             SnapshotComponent::CellAtmosphere(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::VerticalLink(c) => {
                 view.set(c);
             }
             SnapshotComponent::ExecuteCooldown(c) => {

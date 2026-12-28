@@ -276,3 +276,60 @@ fn another_seed_gives_other_keys_and_the_same_shape() {
     keys.dedup();
     assert_eq!(keys.len(), all);
 }
+
+const TWO_STOREY: &str = include_str!("fixtures/two_storey_house_v2.toml");
+
+#[test]
+fn two_storey_blueprint_passes_all_guards_roundtrips_v2_and_draws_side_by_side() {
+    let findings = suite::check(&library(), TWO_STOREY).expect("valid v2 blueprint");
+    assert!(findings.is_empty(), "unexpected findings: {findings:?}");
+
+    let compiled = compile(TWO_STOREY, &[]);
+    let building = compiled.sound().expect("sound two-storey building");
+    assert_eq!(building.cells.len(), 2);
+    assert_eq!(building.stairs.len(), 1);
+    assert_eq!(building.stairs[0].id, "main_stair");
+
+    let bytes = encode(&building);
+    assert_eq!(decode(&bytes), Ok(building.clone()));
+
+    let svg = plan::draw(Some(&building), &[]);
+    assert!(svg.contains("Level 0"));
+    assert!(svg.contains("Level 1"));
+    assert!(svg.contains("▲ main_stair"));
+    assert!(svg.contains("▼ main_stair"));
+}
+
+#[test]
+fn upper_storey_without_stair_fails_reachability_guard() {
+    let no_stair = TWO_STOREY.split("[[stairs]]").next().expect("head");
+    let compiled = compile(no_stair, &[]);
+    assert!(
+        compiled
+            .findings
+            .iter()
+            .any(|f| f.guard == Guard::Reachability && f.place == "cell/upper_hall"),
+        "expected reachability finding on upper_hall: {:?}",
+        compiled.findings
+    );
+}
+
+#[test]
+fn unsupported_upper_load_bearing_wall_fails_support_guard() {
+    // Shift upper storey out beyond ground-floor load-bearing walls on X.
+    let shifted = TWO_STOREY
+        .replace("B = \"hall_width_q\"", "B = \"hall_width_q\"\nC = 24")
+        .replace(
+            "id = \"upper_hall\"\nlevel = 1\nx = [\"A\", \"B\"]",
+            "id = \"upper_hall\"\nlevel = 1\nx = [\"A\", \"C\"]",
+        );
+    let compiled = compile(&shifted, &[]);
+    assert!(
+        compiled
+            .findings
+            .iter()
+            .any(|f| f.guard == Guard::ClashAndSupport && f.place.starts_with("wall/1/")),
+        "expected vertical support finding on storey 1 load-bearing wall: {:?}",
+        compiled.findings
+    );
+}

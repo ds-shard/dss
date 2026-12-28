@@ -759,3 +759,66 @@ async fn weather_respects_enclosure_across_breach_and_repair() -> Result<(), Str
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn two_storey_house_propagates_sound_smoke_and_heat_across_stairs() -> Result<(), String> {
+    let blueprints = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blueprints");
+    let library = Library::open(&blueprints)?;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../dss-bim-compiler/tests/fixtures/two_storey_house_v2.toml");
+    let source = std::fs::read_to_string(fixture).map_err(|err| err.to_string())?;
+    let parsed = Blueprint::parse(&source).map_err(|err| err.to_string())?;
+    let compiled = library.compile(&parsed, &BTreeMap::new(), 11)?;
+    let building = compiled
+        .building
+        .ok_or("two-storey house failed to compile")?;
+    let bytes = snapshot::encode(&building);
+
+    let mut shard = shard(None)?;
+    let command = raise_building(&bytes, Facet::Trammel, Point3D::new(1_200, 1_200, 0), 0)
+        .map_err(|err| err.to_string())?;
+    let serial = shard
+        .apply_command(command)
+        .map_err(|err| format!("{err:?}"))?
+        .ok_or("raised two-storey house")?;
+
+    let before = read(&shard, serial)?;
+    assert_eq!(before.stairs.len(), 1);
+    let hall = before.cell("hall").ok_or("hall")?.serial;
+    let upper = before.cell("upper_hall").ok_or("upper_hall")?.serial;
+
+    // Sound travels vertically through the stairwell between ground and upper hall.
+    let sound = before.sound_between(Some(hall), Some(upper));
+    assert!(
+        sound >= 800,
+        "expected stairwell sound transmission, got {sound}"
+    );
+
+    // Smoke and heat injected on the ground floor rise into the upper storey through the stair.
+    shard
+        .apply_command(GameCommand::InjectCellAtmosphere {
+            cell: hall,
+            smoke_delta: 10_000,
+            heat_delta_milli_c: 120_000,
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    for _ in 0..4 {
+        shard.state.run_structures();
+    }
+
+    let after = read(&shard, serial)?;
+    let upper_cell = after
+        .cells
+        .iter()
+        .find(|c| c.serial == upper)
+        .ok_or("upper_hall")?;
+    assert!(
+        upper_cell.atmosphere.smoke > 0,
+        "smoke should travel up the stairwell"
+    );
+    assert!(
+        upper_cell.atmosphere.heat_milli_c > AMBIENT_HEAT_MILLI_C,
+        "heat should travel up the stairwell"
+    );
+    Ok(())
+}

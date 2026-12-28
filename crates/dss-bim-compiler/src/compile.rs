@@ -5,13 +5,15 @@ use std::collections::BTreeMap;
 
 use crate::building::{
     Building, Cell, LEVEL_STEP_MM, MAX_REACH_Q, Portal, PortalKind, PortalState, QUANTUM_MM,
-    Transmission, Wall,
+    StairLink, Transmission, Wall,
 };
 use crate::catalog::{Profile, Projection, heat_permille, sound_permille};
 use crate::check;
 use crate::finding::{Finding, Guard};
 use crate::resolve::{Scope, resolve};
-use crate::source::{Assembly, AssemblyKind, Blueprint, PortalSource, Quantity};
+use crate::source::{
+    Assembly, AssemblyKind, Blueprint, Level, PortalSource, Quantity, StairSource,
+};
 
 /// The cells on the two sides of an edge, the lower one first. `None` is outside.
 type Sides = [Option<u16>; 2];
@@ -110,11 +112,12 @@ struct Work<'a> {
     assemblies: BTreeMap<u16, String>,
 }
 
-/// The floor of the one storey, worked out.
+/// One storey, worked out from its `[[levels]]` entry.
 struct Storey {
     index: i16,
     floor_z_mm: i32,
     clear_height_mm: u32,
+    slab_thickness_mm: u16,
 }
 
 impl Work<'_> {
@@ -142,18 +145,24 @@ impl Work<'_> {
 
     fn building(&mut self) -> Option<Building> {
         let source = self.source;
-        let storey = self.storey();
+        let storeys = self.storeys();
         let xs = self.axis("x", &source.grids.x);
         let ys = self.axis("y", &source.grids.y);
-        let (storey, xs, ys) = (storey?, xs?, ys?);
-        let cells = self.cells(&storey, &xs, &ys)?;
-        let walls = self.walls(&storey, &cells)?;
+        let (storeys, xs, ys) = (storeys?, xs?, ys?);
+        let cells = self.cells(&storeys, &xs, &ys)?;
+        let walls = self.walls(&storeys, &cells)?;
         let mut portals: Vec<Portal> = source
             .portals
             .iter()
-            .filter_map(|it| self.portal(it, &storey, (&xs, &ys), &cells, &walls))
+            .filter_map(|it| self.portal(it, &storeys, (&xs, &ys), &cells, &walls))
             .collect();
         portals.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut stairs: Vec<StairLink> = source
+            .stairs
+            .iter()
+            .filter_map(|it| self.stair(it, &storeys, &cells))
+            .collect();
+        stairs.sort_by(|a, b| a.id.cmp(&b.id));
         let assemblies = self.assemblies.iter();
         Some(Building {
             id: source.meta.id.clone(),
@@ -163,38 +172,74 @@ impl Work<'_> {
             cells,
             walls,
             portals,
+            stairs,
         })
     }
 
-    fn storey(&mut self) -> Option<Storey> {
-        let level = &self.source.levels[0];
-        let place = |field: &str| format!("level/{}/{field}", level.index);
-        let floor: Option<i32> = self.whole(&place("floor_z_mm"), &level.floor_z_mm);
-        let clear: Option<u32> = self.whole(&place("clear_height_mm"), &level.clear_height_mm);
-        let (floor_z_mm, clear_height_mm) = (floor?, clear?);
-        for (field, value) in [
-            ("floor_z_mm", i64::from(floor_z_mm)),
-            ("clear_height_mm", i64::from(clear_height_mm)),
-        ] {
-            if value % LEVEL_STEP_MM != 0 {
-                let why = format!("{value} mm is no multiple of {LEVEL_STEP_MM}");
-                self.found(Guard::QuantizationContract, place(field), why);
+    fn storeys(&mut self) -> Option<BTreeMap<i16, Storey>> {
+        let mut out = BTreeMap::new();
+        for level in &self.source.levels {
+            let place = |field: &str| format!("level/{}/{field}", level.index);
+            let floor: Option<i32> = self.whole(&place("floor_z_mm"), &level.floor_z_mm);
+            let clear: Option<u32> = self.whole(&place("clear_height_mm"), &level.clear_height_mm);
+            let (Some(floor_z_mm), Some(clear_height_mm)) = (floor, clear) else {
+                continue;
+            };
+            for (field, value) in [
+                ("floor_z_mm", i64::from(floor_z_mm)),
+                ("clear_height_mm", i64::from(clear_height_mm)),
+            ] {
+                if value % LEVEL_STEP_MM != 0 {
+                    let why = format!("{value} mm is no multiple of {LEVEL_STEP_MM}");
+                    self.found(Guard::QuantizationContract, place(field), why);
+                }
             }
+            if !(1..=20_000).contains(&clear_height_mm) {
+                let why = format!("{clear_height_mm} mm from floor to ceiling");
+                self.found(Guard::QuantizationContract, place("clear_height_mm"), why);
+                continue;
+            }
+            if level.slab_thickness_mm == 0 {
+                let why = "a floor as thin as nothing";
+                self.found(Guard::QuantizationContract, place("slab_thickness_mm"), why);
+            }
+            out.insert(
+                level.index,
+                Storey {
+                    index: level.index,
+                    floor_z_mm,
+                    clear_height_mm,
+                    slab_thickness_mm: level.slab_thickness_mm,
+                },
+            );
         }
-        if !(1..=20_000).contains(&clear_height_mm) {
-            let why = format!("{clear_height_mm} mm from floor to ceiling");
-            self.found(Guard::QuantizationContract, place("clear_height_mm"), why);
+        if out.len() != self.source.levels.len() {
             return None;
         }
-        if level.slab_thickness_mm == 0 {
-            let why = "a floor as thin as nothing";
-            self.found(Guard::QuantizationContract, place("slab_thickness_mm"), why);
+        // Adjacent storeys must not interpenetrate: upper floor sits at or above lower ceiling + slab.
+        let ordered: Vec<&Storey> = out.values().collect();
+        for pair in ordered.windows(2) {
+            let (low, high) = (pair[0], pair[1]);
+            let min_z = i64::from(low.floor_z_mm)
+                + i64::from(low.clear_height_mm)
+                + i64::from(high.slab_thickness_mm);
+            if i64::from(high.floor_z_mm) < min_z {
+                let why = format!(
+                    "floor_z_mm {} mm overlaps storey {} (needs at least {min_z} mm)",
+                    high.floor_z_mm, low.index
+                );
+                self.found(
+                    Guard::ClashAndSupport,
+                    format!("level/{}/floor_z_mm", high.index),
+                    why,
+                );
+            }
         }
-        Some(Storey {
-            index: level.index,
-            floor_z_mm,
-            clear_height_mm,
-        })
+        Some(out)
+    }
+
+    fn level_source(&self, index: i16) -> Option<&Level> {
+        self.source.levels.iter().find(|it| it.index == index)
     }
 
     fn axis(
@@ -218,21 +263,29 @@ impl Work<'_> {
         (at.len() == lines.len()).then_some(at)
     }
 
-    /// The cells, by id. `None` where they are not laid out side by side.
+    /// The cells, by id. `None` where they are not laid out side by side on their storey.
     fn cells(
         &mut self,
-        storey: &Storey,
+        storeys: &BTreeMap<i16, Storey>,
         xs: &BTreeMap<String, i32>,
         ys: &BTreeMap<String, i32>,
     ) -> Option<Vec<Cell>> {
         let source = self.source;
-        let cover = &source.levels[0].default_cover;
-        let cover = cover
-            .as_ref()
-            .and_then(|name| self.assembly(name, AssemblyKind::Roof))
-            .map(|(number, _)| number);
+        let mut covers: BTreeMap<i16, Option<u16>> = BTreeMap::new();
+        for level in &source.levels {
+            let cover = level
+                .default_cover
+                .as_ref()
+                .and_then(|name| self.assembly(name, AssemblyKind::Roof))
+                .map(|(number, _)| number);
+            covers.insert(level.index, cover);
+        }
         let mut cells = Vec::with_capacity(source.cells.len());
         for cell in &source.cells {
+            let Some(storey) = storeys.get(&cell.level) else {
+                continue;
+            };
+            let cover = covers.get(&cell.level).copied().flatten();
             let place = format!("cell/{}", cell.id);
             let mut line = |lines: &BTreeMap<String, i32>, axis: &str, name: &String| {
                 let at = lines.get(name).copied();
@@ -274,6 +327,9 @@ impl Work<'_> {
         let mut apart = cells.len() == source.cells.len();
         for (nth, a) in cells.iter().enumerate() {
             for b in &cells[nth + 1..] {
+                if a.level != b.level {
+                    continue;
+                }
                 let lap =
                     |axis: usize| a.min_q[axis] < b.max_q[axis] && b.min_q[axis] < a.max_q[axis];
                 if lap(0) && lap(1) {
@@ -325,53 +381,61 @@ impl Work<'_> {
         Some((number, it))
     }
 
-    /// Every edge of every cell, each once, and the runs of them between the same two cells made
-    /// one wall. `None` when what they are to be made of is not known.
-    fn walls(&mut self, storey: &Storey, cells: &[Cell]) -> Option<Vec<Wall>> {
-        // Keyed by the edge's first end and whether it runs along x: what lies on its lower side
-        // (smaller y, or smaller x) and on its upper one.
-        let mut edges: BTreeMap<(bool, i32, i32), Sides> = BTreeMap::new();
+    /// Every edge of every cell on every storey, each once, and the runs of them between the same
+    /// two cells made one wall. `None` when what they are to be made of is not known.
+    fn walls(&mut self, storeys: &BTreeMap<i16, Storey>, cells: &[Cell]) -> Option<Vec<Wall>> {
+        // Keyed by (storey, along_x, line, at): what lies on its lower side and upper side.
+        let mut edges: BTreeMap<(i16, bool, i32, i32), Sides> = BTreeMap::new();
         for (nth, cell) in cells.iter().enumerate() {
             let nth = u16::try_from(nth).ok();
             let ([x0, y0], [x1, y1]) = (cell.min_q, cell.max_q);
             for x in x0..x1 {
-                edges.entry((true, y0, x)).or_default()[1] = nth;
-                edges.entry((true, y1, x)).or_default()[0] = nth;
+                edges.entry((cell.level, true, y0, x)).or_default()[1] = nth;
+                edges.entry((cell.level, true, y1, x)).or_default()[0] = nth;
             }
             for y in y0..y1 {
-                edges.entry((false, x0, y)).or_default()[1] = nth;
-                edges.entry((false, x1, y)).or_default()[0] = nth;
+                edges.entry((cell.level, false, x0, y)).or_default()[1] = nth;
+                edges.entry((cell.level, false, x1, y)).or_default()[0] = nth;
             }
         }
-        let mut runs: Vec<((bool, i32, i32), i32, Sides)> = Vec::new();
-        for ((along_x, line, at), sides) in edges {
+        /// One straight wall run: `((level, along_x, line, at), end, sides)`.
+        type WallRun = ((i16, bool, i32, i32), i32, Sides);
+        let mut runs: Vec<WallRun> = Vec::new();
+        for ((lvl, along_x, line, at), sides) in edges {
             match runs.last_mut() {
-                Some(((a, l, _), end, s)) if (*a, *l, *end, *s) == (along_x, line, at, sides) => {
+                Some(((lv, a, l, _), end, s))
+                    if (*lv, *a, *l, *end, *s) == (lvl, along_x, line, at, sides) =>
+                {
                     *end += 1;
                 }
-                _ => runs.push(((along_x, line, at), at + 1, sides)),
+                _ => runs.push(((lvl, along_x, line, at), at + 1, sides)),
             }
         }
 
         let source = self.source;
-        let level = &source.levels[0];
         let mut walls = Vec::with_capacity(runs.len());
         let mut known = true;
-        for ((along_x, line, from), to, sides) in runs {
+        for ((lvl, along_x, line, from), to, sides) in runs {
+            let Some(storey) = storeys.get(&lvl) else {
+                continue;
+            };
+            let Some(level) = self.level_source(lvl) else {
+                continue;
+            };
             let indoor = |side: Option<u16>| {
                 side.and_then(|nth| cells.get(usize::from(nth)))
                     .is_some_and(|cell| cell.enclosure == crate::building::Enclosure::Indoor)
             };
             // What faces the weather, on either side, is an exterior wall.
             let name = if indoor(sides[0]) && indoor(sides[1]) {
-                &level.default_interior_wall
+                level.default_interior_wall.clone()
             } else {
-                &level.default_exterior_wall
+                level.default_exterior_wall.clone()
             };
             let Some(name) = name else {
                 continue;
             };
-            let Some((assembly, it)) = self.assembly(name, AssemblyKind::Wall) else {
+            let Some((assembly, it)) = self.assembly(&name, AssemblyKind::Wall) else {
                 known = false;
                 continue;
             };
@@ -406,11 +470,12 @@ impl Work<'_> {
     fn portal(
         &mut self,
         portal: &PortalSource,
-        storey: &Storey,
+        storeys: &BTreeMap<i16, Storey>,
         (xs, ys): (&BTreeMap<String, i32>, &BTreeMap<String, i32>),
         cells: &[Cell],
         walls: &[Wall],
     ) -> Option<Portal> {
+        let storey = storeys.get(&portal.level)?;
         let place = format!("portal/{}", portal.id);
         let sizes = [
             ("offset_q", &portal.offset_q),
@@ -444,7 +509,8 @@ impl Work<'_> {
             return None;
         };
         let mut hosts = walls.iter().enumerate().filter(|(_, wall)| {
-            wall.along_x() == along_x
+            wall.level == portal.level
+                && wall.along_x() == along_x
                 && wall.p0_q[usize::from(along_x)] == line
                 && (wall.sides == sides || wall.sides == [sides[1], sides[0]])
         });
@@ -494,6 +560,83 @@ impl Work<'_> {
         })
     }
 
+    /// Compiles one vertical stair link between two cells on adjacent storeys.
+    fn stair(
+        &mut self,
+        stair: &StairSource,
+        storeys: &BTreeMap<i16, Storey>,
+        cells: &[Cell],
+    ) -> Option<StairLink> {
+        let place = format!("stair/{}", stair.id);
+        let width_q: u16 = self.whole(&format!("{place}/width_q"), &stair.width_q)?;
+        let Some(from_idx) = cells.iter().position(|c| c.id == stair.from_cell) else {
+            self.found(
+                Guard::ClashAndSupport,
+                place,
+                format!("there is no cell `{}`", stair.from_cell),
+            );
+            return None;
+        };
+        let Some(to_idx) = cells.iter().position(|c| c.id == stair.to_cell) else {
+            self.found(
+                Guard::ClashAndSupport,
+                place,
+                format!("there is no cell `{}`", stair.to_cell),
+            );
+            return None;
+        };
+        let (a, b) = (&cells[from_idx], &cells[to_idx]);
+        if (a.level - b.level).abs() != 1 {
+            self.found(
+                Guard::ClashAndSupport,
+                place,
+                format!(
+                    "joins storey {} and storey {}: stairs connect adjacent storeys",
+                    a.level, b.level
+                ),
+            );
+            return None;
+        }
+        // Normalize so `from_cell` is always the lower storey and `to_cell` is the upper storey.
+        let (low_idx, high_idx) = if a.level < b.level {
+            (from_idx, to_idx)
+        } else {
+            (to_idx, from_idx)
+        };
+        let (low, high) = (&cells[low_idx], &cells[high_idx]);
+        let lap_x = low.max_q[0].min(high.max_q[0]) - low.min_q[0].max(high.min_q[0]);
+        let lap_y = low.max_q[1].min(high.max_q[1]) - low.min_q[1].max(high.min_q[1]);
+        if lap_x < i32::from(width_q) && lap_y < i32::from(width_q) || lap_x <= 0 || lap_y <= 0 {
+            self.found(
+                Guard::ClashAndSupport,
+                place,
+                format!(
+                    "cells `{}` and `{}` do not overlap enough in plan for a {width_q} Q stair",
+                    low.id, high.id
+                ),
+            );
+            return None;
+        }
+        let clear_height_mm = match &stair.clear_height_mm {
+            Some(q) => self.whole(&format!("{place}/clear_height_mm"), q)?,
+            None => storeys.get(&low.level)?.clear_height_mm,
+        };
+        Some(StairLink {
+            id: stair.id.clone(),
+            key: key(&self.source.meta.id, self.seed, &place),
+            from_cell: u16::try_from(low_idx).ok()?,
+            to_cell: u16::try_from(high_idx).ok()?,
+            width_q,
+            clear_height_mm,
+            through: Transmission {
+                sight: 600,
+                sound: 850,
+                gas: 800,
+                heat: 800,
+            },
+        })
+    }
+
     /// What the leaf of a portal lets through while shut: all, where it has none.
     fn leaf(&mut self, portal: &PortalSource, place: &str) -> Option<Transmission> {
         if portal.kind == PortalKind::Archway {
@@ -537,7 +680,10 @@ fn cutaway_groups(cells: &mut [Cell]) {
         while let Some(here) = open.pop() {
             cells[here].cutaway_group = group;
             for next in 0..cells.len() {
-                if cells[next].cutaway_group == 0 && touch(&cells[here], &cells[next]) {
+                if cells[next].cutaway_group == 0
+                    && cells[here].level == cells[next].level
+                    && touch(&cells[here], &cells[next])
+                {
                     open.push(next);
                 }
             }

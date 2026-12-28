@@ -17,9 +17,9 @@ mod structures;
 pub use structures::{
     AMBIENT_HEAT_MILLI_C, AirtightDirty, BlueprintKey, BoundarySegment, BoundedBy, CellAtmosphere,
     Connects, Enclosure, HostedIn, IGNITION_HEAT_MILLI_C, PartOfStructure, Permeability,
-    PlannedCell, PlannedPortal, PlannedWall, SpaceCell, Structure, StructureCell, StructurePlan,
-    StructurePortal, StructureRoot, StructureWall, TILE_Q, WallPortal, WallPortalKind,
-    WallPortalState,
+    PlannedCell, PlannedPortal, PlannedStair, PlannedWall, SpaceCell, Structure, StructureCell,
+    StructurePlan, StructurePortal, StructureRoot, StructureStair, StructureWall, TILE_Q,
+    VerticalLink, WallPortal, WallPortalKind, WallPortalState,
 };
 
 /// Per-mobile visual and physical scale percentage (`50..=250`, default `100`; RFC-0041 §1).

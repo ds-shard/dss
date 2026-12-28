@@ -7,7 +7,7 @@ use crate::components::{
     ConnectedVia, Connects, CycleEntry, Downed, Epitaph, EssenceDrop, EssenceProps,
     ExecuteCooldown, ExplorerProgress, FirstKill, FloorRule, FragmentStone, HostedIn, InnRest,
     LabyrinthCycle, MagicStone, MiasmaProtection, NarrowPassage, Opening, PartOfStructure,
-    Permadead, PortalGate, Space, SpaceCell, SpeciesKills, StructureRoot, WallPortal,
+    Permadead, PortalGate, Space, SpaceCell, SpeciesKills, StructureRoot, VerticalLink, WallPortal,
 };
 use crate::tales::{About, Against, Holding, Tale};
 
@@ -656,6 +656,7 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
         ComponentKind::WallPortal => remove_owned!(WallPortal),
         ComponentKind::AirtightDirty => remove_owned!(AirtightDirty),
         ComponentKind::CellAtmosphere => remove_owned!(CellAtmosphere),
+        ComponentKind::VerticalLink => remove_owned!(VerticalLink),
     }
 }
 

@@ -65,14 +65,14 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `MAGIC` | `b"DSSBIM"` |  |
-| `VERSION` | `1` | The version of the format. A change to what follows is a new one. |
+| `VERSION` | `2` | The current version of the format (v2 adds vertical `stairs` links). |
 | `HASH` | `32` |  |
 
 ### `source.rs`
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `SCHEMA_VERSION` | `1` | The version of the schema this compiler reads. |
+| `SCHEMA_VERSION` | `2` | The highest schema version this compiler reads (v1 single-storey, v2 multi-storey + stairs). |
 | `MAX_THINGS` | `512` | How many cells, and how many portals, a blueprint may have. |
 
 ### `suite.rs`
