@@ -125,7 +125,20 @@ Um cliente sem a capacidade joga do mesmo jeito, sem o chão escuro.
 | 120 jogadores: thread do mundo | 12% de um núcleo | 26% de um núcleo |
 | 120 jogadores: dados por jogador | 5,7 KiB/s | 4,1 KiB/s |
 
-Nenhum tick passou dos 50 ms. Entre as paredes de uma cidade **não foi medido**. O cenário com paredes, `floor1-nests`, dispensa os arquivos do jogo, mas nesta medição nenhum robô deu um passo na praça dele, com a regra ligada ou desligada.
+Entre paredes (`stand_in_land = true`, `uo-bench`, release, janela de 30 s, medição da #572):
+
+| Entre paredes (`uo-bench`, release) | Desligado | Ligado |
+| :--- | ---: | ---: |
+| `floor1-nests` (100 jogadores, 16 ninhos): tick médio / p99 | 25,7 / 79,9 ms | 27,4 / 64,5 ms |
+| `floor1-nests`: thread do mundo | 46,6% de um núcleo | 50,1% de um núcleo |
+| `floor1-nests`: dados por jogador | 0,50 KiB/s | 0,30 KiB/s |
+| `floor1-nests`: passos aceitos / criaturas lutando | 7.697 / 43,5 | 7.777 / 52,7 |
+| `rafdonia-city` (120 jogadores, casas e paredes): tick médio / p99 | 40,0 / 241,7 ms | 69,5 / 704,5 ms |
+| `rafdonia-city`: thread do mundo | 75,3% de um núcleo | 95,1% de um núcleo |
+| `rafdonia-city`: dados por jogador | 9,62 KiB/s | 3,50 KiB/s |
+| `rafdonia-city`: RTT de passo p50 / p99 | 88,1 / 606,2 ms | 335,9 / 1.671,2 ms |
+
+No `floor1-nests`, com os jogadores espalhados em 16 ninhos, a regra quase não pesa (+1,7 ms médio, +3,5 pontos de CPU) e reduz o tráfego em 40% (0,50 → 0,30 KiB/s). Já em `rafdonia-city`, com 120 jogadores aglomerados entre paredes, os dois lados passam do orçamento de 50 ms no p99, e com `field_of_view` ligado `shard.phase.events` sobe de 32,1 para 58,9 ms/tick (95,1% de um núcleo, 171 ticks pulados, apenas 10.327 de 17.554 passos confirmados contra 16.944/18.000 desligado), embora corte o tráfego em 64% (9,62 → 3,50 KiB/s). O perfil mostra p50 baixo (8,4 ms) com cauda extrema (p90 270,3 ms, p99 704,5 ms, máx. 967,4 ms), compatível com varreduras periódicas sincronizadas ou picos em rajada; a correção segue na #621.
 
 ## Limites conhecidos
 
@@ -139,7 +152,7 @@ Nenhum tick passou dos 50 ms. Entre as paredes de uma cidade **não foi medido**
 
 1. **Servidor, ligado por padrão:** cone, percepção, paredes, voz e som. Feito.
 2. **Cliente:** §6, com o chão escurecido e o aparecer e sumir aos poucos. Feito, visto com arte provisória; falta ver com a arte do jogo.
-3. **Medir** entre paredes, com a chave ligada e desligada: `floor1-nests` da RFC-0022 e uma multidão na cidade. Falta.
+3. **Medir** entre paredes, com a chave ligada e desligada: `floor1-nests` da RFC-0022 e uma multidão na cidade. Feito (#572); p99 acima de 50 ms em `rafdonia-city` aberto na #621.
 4. **Memória do lugar explorado:** por personagem, no cliente primeiro, depois no mundo, com os mapas da Cartografia.
 5. **Mentes e criaturas** pela mesma regra.
 6. **O que muda a visão:** escuro, cansaço, raça, essência e perícia sobre os dois números do §2. A fumaça e o prédio que acorda entram com a parte da RFC-0065 que os traz.
