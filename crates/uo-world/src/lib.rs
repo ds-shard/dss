@@ -182,10 +182,7 @@ pub use skills_catalog::{
 };
 pub use sky::{Season, SkyConfig};
 pub use stand_in::stand_in_rafdonia;
-pub use structures::{
-    compile_blueprint, compile_place, compile_place_file, place_to_structure_plan, plan_footprint,
-    raise_building, structure_footprint, structure_name,
-};
+pub use structures::{compile_place, compile_place_file, place_to_structure_plan, plan_footprint};
 pub use tester_box::TESTER_BOX_POS;
 pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{

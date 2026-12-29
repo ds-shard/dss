@@ -8,16 +8,14 @@
 //! - Active-fire `run_structures()` tick latency with `active_fires` burning buildings,
 //! - Spatial query latency (`structure_blocks_step`, `structure_sight_between`).
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use dss_bim_compiler::{Blueprint, Library, snapshot};
 use serde::{Deserialize, Serialize};
 use uo_data::rafdonia::RafdoniaTerrain;
-use uo_ecsr::GameCommand;
+use uo_ecsr::{GameCommand, StructurePlan};
 use uo_types::{Facet, Point3D};
-use uo_world::{HeadlessShard, ShardConfig, convert_rafdonia_building, raise_building};
+use uo_world::{HeadlessShard, ShardConfig, compile_place, convert_rafdonia_building};
 
 use crate::procstat::ProcReader;
 
@@ -185,29 +183,18 @@ fn percentiles(samples: &mut [u64]) -> LatencyUs {
     }
 }
 
-fn compile_catalog(blueprints_dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let library = Library::open(blueprints_dir)?;
-    let buildings_dir = blueprints_dir.join("buildings");
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(&buildings_dir)
-        .map_err(|e| format!("reading {}: {e}", buildings_dir.display()))?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "toml"))
-        .collect();
-    paths.sort();
-    if paths.is_empty() {
-        return Err(format!("no blueprints in {}", buildings_dir.display()));
-    }
-    let mut compiled = Vec::with_capacity(paths.len());
-    for path in paths {
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| format!("reading {}: {e}", path.display()))?;
-        let source = Blueprint::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        let out = library.compile(&source, &BTreeMap::new(), 7)?;
-        let building = out.sound().map_err(|findings| {
-            format!("{}: blueprint is not sound: {findings:?}", path.display())
-        })?;
-        compiled.push((building.id.clone(), snapshot::encode(&building)));
+fn compile_catalog(_blueprints_dir: &Path) -> Result<Vec<(String, StructurePlan)>, String> {
+    let ids = [
+        "stone_cottage",
+        "blacksmith",
+        "inn_tavern",
+        "temple",
+        "watchtower_gatehouse",
+    ];
+    let mut compiled = Vec::with_capacity(ids.len());
+    for id in ids {
+        let plan = compile_place(id)?;
+        compiled.push((id.to_owned(), plan));
     }
     Ok(compiled)
 }
@@ -279,17 +266,21 @@ pub async fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, 
         let cols = 50usize;
         let spacing = 24u16;
         for idx in 0..options.buildings {
-            let (_, bytes) = &catalog[idx % catalog.len()];
+            let (_, plan) = &catalog[idx % catalog.len()];
             let col = (idx % cols) as u16;
             let row = (idx / cols) as u16;
             let origin = Point3D::new(200 + col * spacing, 200 + row * spacing, 0);
             let rotation = (idx % 4) as u8;
-            let cmd = raise_building(bytes, Facet::Trammel, origin, rotation)
-                .map_err(|e| format!("raise_building #{idx}: {e}"))?;
+            let cmd = GameCommand::RaiseStructure {
+                facet: Facet::Trammel,
+                origin,
+                rotation,
+                plan: plan.clone(),
+            };
             let serial = shard
                 .apply_command(cmd)
                 .map_err(|e| format!("apply_command #{idx}: {e:?}"))?
-                .ok_or_else(|| format!("raise_building #{idx} returned no serial"))?;
+                .ok_or_else(|| format!("RaiseStructure #{idx} returned no serial"))?;
             if let Some(s) = shard.world().structure(serial) {
                 total_cells += s.cells.len();
                 total_walls += s.walls.len();

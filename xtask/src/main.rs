@@ -697,7 +697,6 @@ fn guard_catalog_sync(root: &Path) -> Result<(), String> {
 fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
     let allowed: BTreeMap<&str, &[&str]> = BTreeMap::from([
         ("uo-types", &[][..]),
-        ("dss-bim-compiler", &[][..]),
         ("uo-crypto", &["uo-types"][..]),
         ("uo-data", &["uo-types"][..]),
         ("uo-db", &["uo-types", "uo-ecsr"][..]),
@@ -715,7 +714,6 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
                 "uo-mind",
                 "uo-data",
                 "uo-db",
-                "dss-bim-compiler",
             ][..],
         ),
         ("uo-server", &["uo-types", "uo-net", "uo-world"][..]),
@@ -730,7 +728,6 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
                 "uo-protocol",
                 "uo-smoke",
                 "uo-world",
-                "dss-bim-compiler",
                 "uo-ecsr",
                 "uo-data",
             ][..],
@@ -739,7 +736,6 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
 
     let forbidden_external: BTreeMap<&str, &[&str]> = BTreeMap::from([
         ("uo-types", &["tokio", "flecs_ecs"][..]),
-        ("dss-bim-compiler", &["tokio", "flecs_ecs"][..]),
         ("uo-crypto", &["tokio", "flecs_ecs"][..]),
         ("uo-data", &["tokio", "flecs_ecs"][..]),
         ("uo-db", &["tokio", "flecs_ecs"][..]),
