@@ -280,6 +280,7 @@ impl ShardState {
         self.metrics.lap("progress", &mut lap);
         self.run_planned().await;
         self.tick_collapses().await;
+        self.tick_wake_sleep();
         self.sync_bim_sessions().await;
         self.metrics.lap("planned", &mut lap);
         self.run_filling().await;

@@ -130,6 +130,7 @@ mod uses;
 mod veins;
 mod vendors;
 mod view;
+mod wake_sleep;
 mod weapons;
 mod weather;
 mod weight;
@@ -192,6 +193,7 @@ pub use uo_ecsr::{
 };
 pub use uo_mind::Simulated;
 pub use vendors::{MAX_WARES, Purchase, Ware};
+pub use wake_sleep::{OutdoorPlume, SLEEP_IDLE_TICKS, SleepingBuilding};
 
 /// Where characters are born on flat ground. On Rafdonia it is the plaza.
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);

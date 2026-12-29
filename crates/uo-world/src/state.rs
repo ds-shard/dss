@@ -13,7 +13,7 @@ use uo_data::ClientData;
 use uo_db::{LogEntry, WorldDb};
 use uo_ecsr::{CommandRejection, EcsrWorld, Fact, GameCommand, RelationTarget, WorldSnapshot};
 use uo_net::{NetCommand, NetEvent, SessionId};
-use uo_types::{Capabilities, ClientVersion, MoveSequence, Serial};
+use uo_types::{Capabilities, ClientVersion, Facet, MoveSequence, Serial};
 
 use crate::accounts::{PasswordCheck, PasswordDigest};
 use crate::bearings::Intrusions;
@@ -306,6 +306,12 @@ pub(crate) struct ShardState {
     pub(crate) structures_booted: bool,
     /// Queued top-down structural collapses awaiting their warning delay (RFC-0067 §7).
     pub(crate) pending_collapses: Vec<crate::collapse::PendingCollapse>,
+    /// Buildings sleeping as static map data until fire/smoke wakes them (RFC-0067 §7).
+    pub(crate) sleeping_buildings: Vec<crate::wake_sleep::SleepingBuilding>,
+    /// Currently awake buildings mapped to their sleeping registry entry.
+    pub(crate) woken_buildings: BTreeMap<Serial, crate::wake_sleep::WokenBuilding>,
+    /// Ephemeral open-air smoke/heat sinks vented from open/breached exterior walls (Emenda 1 §3).
+    pub(crate) outdoor_plumes: BTreeMap<(Facet, u16, u16, i8), crate::wake_sleep::OutdoorPlume>,
     /// The walls of the city that were struck (`breaches.rs`); `None` until they are looked for.
     pub(crate) breaches: Option<Breaches>,
     /// Strangers who were told to leave a private room (`bearings.rs`).
@@ -461,6 +467,9 @@ impl ShardState {
             open_doors: None,
             structures_booted: false,
             pending_collapses: Vec::new(),
+            sleeping_buildings: Vec::new(),
+            woken_buildings: BTreeMap::new(),
+            outdoor_plumes: BTreeMap::new(),
             breaches: None,
             intrusions: Intrusions::default(),
             next_tester_box_check: 0,

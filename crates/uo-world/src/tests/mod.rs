@@ -82,6 +82,7 @@ mod tooltips;
 mod townsfolk;
 mod trade;
 mod veins;
+mod wake_sleep;
 mod whole_game;
 mod windows;
 mod witness;
