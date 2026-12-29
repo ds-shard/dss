@@ -36,7 +36,13 @@ struct Section {
 }
 
 /// The parts of the site, in the order of its menu. One whose folder has no pages is left out.
-const SECTIONS: [Section; 5] = [
+const SECTIONS: [Section; 6] = [
+    Section {
+        slug: "roadmap",
+        dir: "docs/reference/roadmap",
+        title: "Roadmap & Maturidade",
+        about: "o que está pronto, em voo e só no papel por subsistema e estágio",
+    },
     Section {
         slug: "guia",
         dir: "docs/reference/guide",
@@ -379,7 +385,7 @@ mod tests {
     /// A site of a guide with an index and catalogs without one, in a repository that also has
     /// `AGENTS.md` and `data/`.
     fn site(words: &str) -> Site {
-        let [guide, _, catalogs, ..] = &SECTIONS;
+        let [_, guide, _, catalogs, ..] = &SECTIONS;
         let guide_files = files(&[
             (
                 INDEX,

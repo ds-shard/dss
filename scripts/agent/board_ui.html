@@ -1006,6 +1006,281 @@
     .toast.ok { border-color: var(--ok); }
     .toast.error { border-color: var(--danger); color: var(--danger); }
 
+    /* Roadmap Matrix */
+    .roadmap-view {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 14px 16px 32px;
+      overflow: auto;
+      height: 100%;
+    }
+    .stage-strip {
+      display: grid;
+      grid-template-columns: repeat(9, minmax(120px, 1fr));
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+    .stage-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 8px 10px;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      color: var(--text-primary);
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .stage-card:hover {
+      border-color: var(--border-strong);
+      background: var(--bg-elevated);
+    }
+    .stage-card.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .stage-card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 6px;
+    }
+    .stage-short {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .stage-frac {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+    .stage-name {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .stage-bar {
+      height: 5px;
+      border-radius: 99px;
+      background: var(--bg-input);
+      overflow: hidden;
+      display: flex;
+    }
+    .seg-done { background: var(--ok); }
+    .seg-in_progress { background: var(--info); }
+    .seg-specced { background: var(--warn); }
+    .seg-paper { background: var(--purple); }
+    .seg-idea { background: var(--text-muted); }
+
+    .roadmap-table-wrap {
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      background: var(--bg-surface);
+      overflow: auto;
+    }
+    .roadmap-matrix {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 12px;
+    }
+    .roadmap-matrix th,
+    .roadmap-matrix td {
+      border-bottom: 1px solid var(--border-subtle);
+      border-right: 1px solid var(--border-subtle);
+      padding: 6px 8px;
+      vertical-align: middle;
+    }
+    .roadmap-matrix th:last-child,
+    .roadmap-matrix td:last-child {
+      border-right: none;
+    }
+    .roadmap-matrix thead th {
+      position: sticky;
+      top: 0;
+      z-index: 4;
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      text-align: center;
+      white-space: nowrap;
+    }
+    .roadmap-matrix thead th.col-sub,
+    .roadmap-matrix td.col-sub {
+      position: sticky;
+      left: 0;
+      z-index: 3;
+      min-width: 240px;
+      max-width: 280px;
+      text-align: left;
+      background: var(--bg-surface);
+    }
+    .roadmap-matrix thead th.col-sub {
+      z-index: 5;
+      background: var(--bg-elevated);
+    }
+    .roadmap-matrix tr.group-row td {
+      background: var(--bg-column);
+      font-weight: 600;
+      color: var(--text-primary);
+      cursor: pointer;
+      padding: 7px 10px;
+    }
+    .roadmap-matrix tr.group-row td:hover {
+      background: var(--bg-hover);
+    }
+    .roadmap-matrix td.col-sub {
+      cursor: pointer;
+    }
+    .roadmap-matrix td.col-sub:hover {
+      background: var(--bg-hover);
+    }
+    .sub-name {
+      font-weight: 500;
+      color: var(--text-primary);
+      line-height: 1.25;
+    }
+    .sub-crates {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .roadmap-cell {
+      text-align: center;
+      min-width: 68px;
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+    .roadmap-cell:hover {
+      background: var(--bg-hover);
+    }
+    .roadmap-cell.selected {
+      background: var(--accent-soft);
+      outline: 1px solid var(--accent);
+      outline-offset: -1px;
+    }
+    .roadmap-cell.dimmed {
+      opacity: 0.35;
+    }
+    .roadmap-cell-empty {
+      color: var(--text-muted);
+      opacity: 0.35;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+    .rm-badges {
+      display: inline-flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 3px;
+    }
+    .rm-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 1px 5px;
+      border-radius: 99px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      border: 1px solid transparent;
+    }
+    .rm-done { color: var(--ok); background: var(--ok-soft); }
+    .rm-in_progress { color: var(--info); background: var(--info-soft); }
+    .rm-specced { color: var(--warn); background: var(--warn-soft); }
+    .rm-paper { color: var(--purple); background: var(--purple-soft); }
+    .rm-idea { color: var(--text-secondary); background: var(--bg-elevated); border-color: var(--border-default); }
+
+    .rm-slice-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .rm-slice-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .rm-slice-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      line-height: 1.35;
+    }
+    .rm-slice-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      align-items: center;
+    }
+    .rm-note {
+      font-size: 12px;
+      color: var(--text-secondary);
+      border-left: 2px solid var(--border-strong);
+      padding-left: 8px;
+    }
+    .rm-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11px;
+    }
+    .rm-evidence {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      word-break: break-all;
+    }
+    .rm-issue-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 7px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      text-decoration: none;
+      cursor: pointer;
+      font-size: 11px;
+      text-align: left;
+    }
+    .rm-issue-link:hover {
+      border-color: var(--accent);
+    }
+    .rm-unmapped {
+      border: 1px solid var(--warn);
+      background: var(--warn-soft);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+    }
+    .rm-unmapped summary {
+      cursor: pointer;
+      font-weight: 600;
+      color: var(--warn);
+    }
+
     @media (max-width: 1080px) {
       .workspace.inspector-open {
         grid-template-columns: 1fr 0px;
@@ -1051,6 +1326,7 @@
       <div class="segmented" role="group" aria-label="View mode">
         <button type="button" id="viewBoardBtn" aria-pressed="true">Board</button>
         <button type="button" id="viewTableBtn" aria-pressed="false">Table</button>
+        <button type="button" id="viewRoadmapBtn" aria-pressed="false">Roadmap</button>
       </div>
 
       <button type="button" class="btn" id="worktreesBtn" popovertarget="worktreesPopover">
@@ -1109,6 +1385,20 @@
         <input type="checkbox" id="showDoneToggle">
         Show Done
       </label>
+
+      <select id="filterRoadmapGroup" class="filter-select" aria-label="Filter roadmap by group" hidden>
+        <option value="all">Grupo: Todos</option>
+      </select>
+
+      <select id="filterRoadmapState" class="filter-select" aria-label="Filter roadmap by state" hidden>
+        <option value="all">Estado: Todos</option>
+        <option value="missing">Só o que falta</option>
+        <option value="done">● Pronto</option>
+        <option value="in_progress">◐ Em voo</option>
+        <option value="specced">○ Spec</option>
+        <option value="paper">◌ Só no papel</option>
+        <option value="idea">· Ideia</option>
+      </select>
 
       <select id="groupBySelect" class="filter-select" aria-label="Group table by" hidden>
         <option value="status">Group: Status</option>
@@ -1260,6 +1550,7 @@
           <tr><td><kbd>/</kbd></td><td>Focus search filter</td></tr>
           <tr><td><kbd>c</kbd></td><td>Create new issue</td></tr>
           <tr><td><kbd>b</kbd></td><td>Toggle Board / Table view</td></tr>
+          <tr><td><kbd>m</kbd></td><td>Open Roadmap matrix view</td></tr>
           <tr><td><kbd>r</kbd></td><td>Refresh from GitHub</td></tr>
           <tr><td><kbd>d</kbd></td><td>Toggle Done column</td></tr>
           <tr><td><kbd>j</kbd> / <kbd>k</kbd></td><td>Navigate next / previous card</td></tr>
@@ -1309,6 +1600,13 @@
         theme: loadPref("theme", "dark"),
         showDone: loadPref("showDone", false),
         groupBy: loadPref("groupBy", "status"),
+        roadmap: null,
+        roadmapError: "",
+        roadmapGroup: "all",
+        roadmapState: "all",
+        roadmapStage: "all",
+        roadmapCollapsed: {},
+        roadmapSelection: null,
         selectedKey: null,
         detail: null,
         detailLoading: false,
@@ -1805,15 +2103,307 @@
         }).join("")}</div>`;
       }
 
+      const RM_STATES = ["done", "in_progress", "specced", "paper", "idea"];
+      const RM_META = {
+        done: { sym: "●", label: "Pronto", cls: "rm-done" },
+        in_progress: { sym: "◐", label: "Em voo", cls: "rm-in_progress" },
+        specced: { sym: "○", label: "Spec", cls: "rm-specced" },
+        paper: { sym: "◌", label: "Papel", cls: "rm-paper" },
+        idea: { sym: "·", label: "Ideia", cls: "rm-idea" },
+      };
+
+      function roadmapSliceMatches(sl, sub) {
+        if (state.roadmapStage !== "all" && sl.stage !== state.roadmapStage) return false;
+        if (state.roadmapState === "missing" && sl.state === "done") return false;
+        if (state.roadmapState !== "all" && state.roadmapState !== "missing" && sl.state !== state.roadmapState) return false;
+        const q = (state.filters.search || "").trim().toLowerCase();
+        if (q) {
+          const hay = [
+            sub.name,
+            sub.id,
+            ...(sub.owner_crates || []),
+            sl.title,
+            sl.notes || "",
+            ...(sl.rfcs || []).map((n) => `rfc-${String(n).padStart(4, "0")}`),
+            ...(sl.evidence || []),
+          ].join(" ").toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      }
+
+      function populateRoadmapFilters() {
+        const sel = document.getElementById("filterRoadmapGroup");
+        if (!sel || !state.roadmap) return;
+        const prev = state.roadmapGroup;
+        sel.innerHTML = `<option value="all">Grupo: Todos</option>` + (state.roadmap.groups || [])
+          .map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`)
+          .join("");
+        sel.value = prev;
+      }
+
+      function renderRoadmap() {
+        if (state.roadmapError) {
+          return `<div class="roadmap-view"><div class="empty-state">Erro ao carregar roadmap: ${escapeHtml(state.roadmapError)}</div></div>`;
+        }
+        if (!state.roadmap) {
+          return `<div class="roadmap-view"><div class="empty-state">Carregando matriz de maturidade…</div></div>`;
+        }
+        const rm = state.roadmap;
+        const stages = rm.stages || [];
+        const groups = rm.groups || [];
+        const subsystems = rm.subsystems || [];
+        const byStage = (rm.summary && rm.summary.by_stage) || {};
+
+        const stripHtml = `<div class="stage-strip">${stages.map((st) => {
+          const c = byStage[st.id] || { done: 0, in_progress: 0, specced: 0, paper: 0, idea: 0, total: 0, pct_done: 0 };
+          const total = Math.max(1, c.total);
+          const active = state.roadmapStage === st.id;
+          return `
+            <button type="button" class="stage-card${active ? " active" : ""}" data-stage="${escapeHtml(st.id)}" title="${escapeHtml(st.goal)}">
+              <div class="stage-card-top">
+                <span class="stage-short">${escapeHtml(st.short)}</span>
+                <span class="stage-frac">${c.done}/${c.total}</span>
+              </div>
+              <div class="stage-name">${escapeHtml(st.name)}</div>
+              <div class="stage-bar">
+                ${RM_STATES.map((s) => c[s] > 0 ? `<span class="seg-${s}" style="width:${(c[s] / total) * 100}%"></span>` : "").join("")}
+              </div>
+            </button>
+          `;
+        }).join("")}</div>`;
+
+        const visibleGroups = groups.filter((g) => state.roadmapGroup === "all" || g.id === state.roadmapGroup);
+        let rowsHtml = "";
+        let visibleSlices = 0;
+
+        for (const g of visibleGroups) {
+          const gSubs = subsystems.filter((s) => s.group === g.id);
+          const matchingSubs = gSubs.filter((sub) => (sub.slices || []).some((sl) => roadmapSliceMatches(sl, sub)));
+          if (!matchingSubs.length) continue;
+          const collapsed = Boolean(state.roadmapCollapsed[g.id]);
+          rowsHtml += `
+            <tr class="group-row" data-group-toggle="${escapeHtml(g.id)}">
+              <td colspan="${stages.length + 1}">${collapsed ? "▸" : "▾"} ${escapeHtml(g.name)} <span style="color:var(--text-muted); font-weight:400; font-size:11px;">(${matchingSubs.length})</span></td>
+            </tr>
+          `;
+          if (collapsed) continue;
+          for (const sub of matchingSubs) {
+            const crates = (sub.owner_crates || []).join(", ");
+            rowsHtml += `<tr>`;
+            rowsHtml += `
+              <td class="col-sub" data-rm-sub="${escapeHtml(sub.id)}" data-rm-stage="all" title="Ver todas as fatias de ${escapeHtml(sub.name)}">
+                <div class="sub-name">${escapeHtml(sub.name)}</div>
+                ${crates ? `<div class="sub-crates">${escapeHtml(crates)}</div>` : ""}
+              </td>
+            `;
+            for (const st of stages) {
+              const allCell = (sub.slices || []).filter((sl) => sl.stage === st.id);
+              const matchedCell = allCell.filter((sl) => roadmapSliceMatches(sl, sub));
+              visibleSlices += matchedCell.length;
+              const isSelected = state.roadmapSelection && state.roadmapSelection.subId === sub.id && state.roadmapSelection.stageId === st.id;
+              const dimmed = state.roadmapStage !== "all" && state.roadmapStage !== st.id;
+              if (!allCell.length) {
+                rowsHtml += `<td class="roadmap-cell${dimmed ? " dimmed" : ""}"><span class="roadmap-cell-empty">—</span></td>`;
+              } else {
+                const renderSet = matchedCell.length ? matchedCell : allCell;
+                const badges = RM_STATES.map((s) => {
+                  const n = renderSet.filter((sl) => sl.state === s).length;
+                  if (!n) return "";
+                  const m = RM_META[s];
+                  return `<span class="rm-badge ${m.cls}" title="${m.label}">${m.sym}${n > 1 ? " " + n : ""}</span>`;
+                }).join("");
+                const cellDim = dimmed || !matchedCell.length;
+                rowsHtml += `
+                  <td class="roadmap-cell${isSelected ? " selected" : ""}${cellDim ? " dimmed" : ""}" data-rm-sub="${escapeHtml(sub.id)}" data-rm-stage="${escapeHtml(st.id)}">
+                    <div class="rm-badges">${badges}</div>
+                  </td>
+                `;
+              }
+            }
+            rowsHtml += `</tr>`;
+          }
+        }
+
+        const unmapped = (rm.summary && rm.summary.unmapped_rfcs) || [];
+        const unmappedHtml = unmapped.length ? `
+          <details class="rm-unmapped">
+            <summary>${unmapped.length} RFC(s) ativa(s) sem fatia no roadmap</summary>
+            <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:6px;">
+              ${unmapped.map((r) => `<a class="pill pill-rfc" href="https://github.com/ds-shard/dss/blob/main/docs/rfcs/${escapeHtml(r.file)}" target="_blank" rel="noopener noreferrer">${escapeHtml(r.code)} (${escapeHtml(r.status)})</a>`).join("")}
+            </div>
+          </details>
+        ` : "";
+
+        return `
+          <div class="roadmap-view scroller">
+            ${stripHtml}
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:11px; color:var(--text-muted);">
+              <span>Legenda: <span class="rm-badge rm-done">● Pronto</span> <span class="rm-badge rm-in_progress">◐ Em voo</span> <span class="rm-badge rm-specced">○ Spec</span> <span class="rm-badge rm-paper">◌ Papel</span> <span class="rm-badge rm-idea">· Ideia</span></span>
+              <span>${visibleSlices} fatias visíveis · fonte: <code>docs/roadmap.toml</code></span>
+            </div>
+            <div class="roadmap-table-wrap scroller">
+              <table class="roadmap-matrix">
+                <thead>
+                  <tr>
+                    <th class="col-sub">Subsistema</th>
+                    ${stages.map((st) => `<th title="${escapeHtml(st.name + " — " + st.goal)}">${escapeHtml(st.short)}</th>`).join("")}
+                  </tr>
+                </thead>
+                <tbody>${rowsHtml || `<tr><td colspan="${stages.length + 1}" style="text-align:center; padding:24px; color:var(--text-muted);">Nenhuma fatia corresponde ao filtro.</td></tr>`}</tbody>
+              </table>
+            </div>
+            ${unmappedHtml}
+          </div>
+        `;
+      }
+
+      function renderRoadmapInspector() {
+        const ws = document.getElementById("workspace");
+        const body = document.getElementById("inspBody");
+        const sel = state.roadmapSelection;
+        if (!sel || !state.roadmap) {
+          ws.classList.remove("inspector-open");
+          return;
+        }
+        const sub = (state.roadmap.subsystems || []).find((s) => s.id === sel.subId);
+        if (!sub) {
+          ws.classList.remove("inspector-open");
+          return;
+        }
+        ws.classList.add("inspector-open");
+        const stageMap = Object.fromEntries((state.roadmap.stages || []).map((st) => [st.id, st]));
+        const stageObj = stageMap[sel.stageId];
+        document.getElementById("inspRef").textContent = stageObj ? `${sub.id} · ${stageObj.short}` : sub.id;
+
+        const slices = (sub.slices || []).filter((sl) => sel.stageId === "all" || sl.stage === sel.stageId);
+        body.innerHTML = `
+          <div style="display:flex; flex-direction:column; gap:12px;">
+            <div>
+              <h2 style="margin:0 0 4px; font-size:16px;">${escapeHtml(sub.name)}</h2>
+              <div style="font-size:11px; color:var(--text-muted); font-family:var(--font-mono);">
+                ${escapeHtml((sub.owner_crates || []).join(", ") || "—")}
+              </div>
+              ${stageObj ? `<div style="font-size:12px; color:var(--text-secondary); margin-top:4px;"><strong>${escapeHtml(stageObj.name)}:</strong> ${escapeHtml(stageObj.goal)}</div>` : ""}
+            </div>
+            ${slices.length ? slices.map((sl, idx) => {
+              const m = RM_META[sl.state] || RM_META.idea;
+              const st = stageMap[sl.stage];
+              const rfcsHtml = (sl.rfc_details || []).map((r) => {
+                const href = r.file ? `https://github.com/ds-shard/dss/blob/main/docs/rfcs/${encodeURIComponent(r.file)}` : "";
+                return href
+                  ? `<a class="pill pill-rfc" href="${href}" target="_blank" rel="noopener noreferrer">${escapeHtml(r.code)} · ${escapeHtml(r.status)}</a>`
+                  : `<span class="pill pill-rfc">${escapeHtml(r.code)} · ${escapeHtml(r.status)}</span>`;
+              }).join("");
+              const evHtml = (sl.evidence || []).length ? `
+                <div class="rm-list">
+                  <div style="color:var(--text-muted); font-weight:600;">Evidência na main</div>
+                  ${sl.evidence.map((ev) => `<a class="rm-evidence" href="https://github.com/ds-shard/dss/blob/main/${encodeURI(ev)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ev)}</a>`).join("")}
+                </div>
+              ` : "";
+              const linkedHtml = (sl.linked_items || []).length ? `
+                <div class="rm-list">
+                  <div style="color:var(--text-muted); font-weight:600;">Issues / PRs ligadas (${sl.linked_items.length})</div>
+                  ${sl.linked_items.map((it) => `
+                    <button type="button" class="rm-issue-link" data-open-issue="${escapeHtml(it.repo_full + "#" + it.number)}">
+                      <span><strong>#${escapeHtml(it.number)}</strong> ${escapeHtml(it.title)}</span>
+                      <span class="pill pill-tag">${escapeHtml(it.status || it.type || "")}</span>
+                    </button>
+                  `).join("")}
+                </div>
+              ` : "";
+              const firstRfc = (sl.rfc_details || [])[0];
+              return `
+                <div class="rm-slice-card">
+                  <div class="rm-slice-head">
+                    <div class="rm-slice-title">${escapeHtml(sl.title)}</div>
+                    <span class="rm-badge ${m.cls}" style="flex-shrink:0;">${m.sym} ${m.label}</span>
+                  </div>
+                  <div class="rm-slice-meta">
+                    ${st ? `<span class="pill pill-tag">${escapeHtml(st.short)}</span>` : ""}
+                    ${rfcsHtml}
+                  </div>
+                  ${sl.notes ? `<div class="rm-note">${escapeHtml(sl.notes)}</div>` : ""}
+                  ${evHtml}
+                  ${linkedHtml}
+                  <div style="display:flex; justify-content:flex-end;">
+                    <button type="button" class="btn btn-sm" data-rm-new-issue="${idx}" data-rm-title="${escapeHtml(sub.name + ": " + sl.title)}" data-rm-rfc="${escapeHtml(firstRfc ? firstRfc.code : "")}">+ Criar Issue</button>
+                  </div>
+                </div>
+              `;
+            }).join("") : `<div style="color:var(--text-muted); font-size:12px;">Nenhuma fatia neste estágio.</div>`}
+          </div>
+        `;
+
+        body.querySelectorAll("[data-open-issue]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const key = btn.dataset.openIssue;
+            if (findItem(key)) {
+              state.roadmapSelection = null;
+              openInspector(key);
+            } else {
+              const parts = key.split("#");
+              window.open(`https://github.com/${parts[0]}/issues/${parts[1]}`, "_blank", "noopener,noreferrer");
+            }
+          });
+        });
+
+        body.querySelectorAll("[data-rm-new-issue]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            openNewIssueDialog({
+              title: btn.dataset.rmTitle || "",
+              rfc: btn.dataset.rmRfc || "",
+            });
+          });
+        });
+      }
+
+      function bindRoadmapEvents() {
+        document.querySelectorAll("[data-stage]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const id = el.dataset.stage;
+            state.roadmapStage = state.roadmapStage === id ? "all" : id;
+            renderMain();
+          });
+        });
+        document.querySelectorAll("[data-group-toggle]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const id = el.dataset.groupToggle;
+            state.roadmapCollapsed[id] = !state.roadmapCollapsed[id];
+            renderMain();
+          });
+        });
+        document.querySelectorAll("[data-rm-sub]").forEach((el) => {
+          el.addEventListener("click", () => {
+            state.selectedKey = null;
+            state.roadmapSelection = { subId: el.dataset.rmSub, stageId: el.dataset.rmStage };
+            renderMain();
+            renderRoadmapInspector();
+          });
+        });
+      }
+
       function renderMain() {
+        const isRoadmap = state.view === "roadmap";
         const filtered = getFilteredItems();
-        document.getElementById("filterCount").textContent = `${filtered.length} / ${state.items.length}`;
+        document.getElementById("filterCount").textContent = isRoadmap
+          ? `${(state.roadmap && state.roadmap.subsystems ? state.roadmap.subsystems.length : 0)} subsistemas`
+          : `${filtered.length} / ${state.items.length}`;
         document.getElementById("viewBoardBtn").setAttribute("aria-pressed", String(state.view === "board"));
         document.getElementById("viewTableBtn").setAttribute("aria-pressed", String(state.view === "table"));
+        document.getElementById("viewRoadmapBtn").setAttribute("aria-pressed", String(isRoadmap));
         document.getElementById("groupBySelect").hidden = state.view !== "table";
+        document.getElementById("filterRoadmapGroup").hidden = !isRoadmap;
+        document.getElementById("filterRoadmapState").hidden = !isRoadmap;
         document.getElementById("showDoneToggle").checked = Boolean(state.showDone);
 
         const root = document.getElementById("contentRoot");
+        if (isRoadmap) {
+          root.innerHTML = renderRoadmap();
+          bindRoadmapEvents();
+          if (state.roadmapSelection) renderRoadmapInspector();
+          return;
+        }
         root.innerHTML = state.view === "board" ? renderBoard(filtered) : renderTable(filtered);
         bindBoardEvents();
       }
@@ -2097,6 +2687,7 @@
       function openInspector(key) {
         const item = findItem(key);
         if (!item) return;
+        state.roadmapSelection = null;
         state.selectedKey = key;
         renderMain();
         loadItemDetail(item, false);
@@ -2104,6 +2695,7 @@
 
       function closeInspector() {
         state.selectedKey = null;
+        state.roadmapSelection = null;
         state.detail = null;
         state.detailError = "";
         renderMain();
@@ -2211,6 +2803,22 @@
         if (state.selectedKey) renderInspector();
       }
 
+      async function loadRoadmap() {
+        try {
+          const rm = await apiGet("/api/roadmap");
+          state.roadmap = rm;
+          state.roadmapError = "";
+          populateRoadmapFilters();
+          if (state.view === "roadmap") {
+            renderMain();
+            if (state.roadmapSelection) renderRoadmapInspector();
+          }
+        } catch (err) {
+          state.roadmapError = err.message;
+          if (state.view === "roadmap") renderMain();
+        }
+      }
+
       async function loadBoard() {
         try {
           const snap = await apiGet("/api/board");
@@ -2219,6 +2827,7 @@
           state.lastError = err.message;
           renderSyncStatus();
         }
+        loadRoadmap();
       }
 
       async function refreshNow() {
@@ -2227,6 +2836,7 @@
         try {
           const snap = await apiPost("/api/refresh", {});
           applySnapshot(snap);
+          await loadRoadmap();
           if (!snap.last_error) {
             toast("Board refreshed", "ok");
           }
@@ -2271,10 +2881,14 @@
         }
       }
 
-      function openNewIssueDialog() {
+      function openNewIssueDialog(prefill) {
         const dlg = document.getElementById("newIssueDialog");
         if (state.filters.repo !== "all") {
           document.getElementById("newRepo").value = state.filters.repo;
+        }
+        if (prefill && typeof prefill === "object") {
+          if (prefill.title) document.getElementById("newTitle").value = prefill.title;
+          if (prefill.rfc) document.getElementById("newRfc").value = prefill.rfc;
         }
         dlg.showModal();
       }
@@ -2316,6 +2930,20 @@
         document.getElementById("viewTableBtn").addEventListener("click", () => {
           state.view = "table";
           savePref("view", "table");
+          renderMain();
+        });
+        document.getElementById("viewRoadmapBtn").addEventListener("click", () => {
+          state.view = "roadmap";
+          savePref("view", "roadmap");
+          if (!state.roadmap) loadRoadmap();
+          renderMain();
+        });
+        document.getElementById("filterRoadmapGroup").addEventListener("change", (e) => {
+          state.roadmapGroup = e.target.value;
+          renderMain();
+        });
+        document.getElementById("filterRoadmapState").addEventListener("change", (e) => {
+          state.roadmapState = e.target.value;
           renderMain();
         });
 
@@ -2364,8 +2992,11 @@
             rfc: "all",
             cycle: "all",
           };
+          state.roadmapGroup = "all";
+          state.roadmapState = "all";
+          state.roadmapStage = "all";
           searchEl.value = "";
-          ["filterRepo", "filterType", "filterPriority", "filterArea", "filterKind", "filterRfc", "filterCycle"]
+          ["filterRepo", "filterType", "filterPriority", "filterArea", "filterKind", "filterRfc", "filterCycle", "filterRoadmapGroup", "filterRoadmapState"]
             .forEach((id) => { document.getElementById(id).value = "all"; });
           renderMain();
         });
@@ -2439,7 +3070,7 @@
           const inField = tag === "input" || tag === "textarea" || tag === "select" || e.target.isContentEditable;
 
           if (e.key === "Escape") {
-            if (state.selectedKey) {
+            if (state.selectedKey || state.roadmapSelection) {
               closeInspector();
             } else if (searchEl.value) {
               searchEl.value = "";
@@ -2460,6 +3091,12 @@
             e.preventDefault();
             state.view = state.view === "board" ? "table" : "board";
             savePref("view", state.view);
+            renderMain();
+          } else if (e.key === "m") {
+            e.preventDefault();
+            state.view = "roadmap";
+            savePref("view", "roadmap");
+            if (!state.roadmap) loadRoadmap();
             renderMain();
           } else if (e.key === "r") {
             e.preventDefault();

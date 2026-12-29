@@ -443,6 +443,39 @@ class TestHttpServer(unittest.TestCase):
             self.assertEqual(len(data["items"]), 1)
             self.assertEqual(data["items"][0]["number"], 500)
 
+    def test_roadmap_endpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "docs", "rfcs"))
+            with open(os.path.join(tmp, "docs", "rfcs", "README.md"), "w", encoding="utf-8") as f:
+                f.write("| [0001](0001-core.md) | Core | Accepted |\n")
+                f.write("| [0002](0002-future.md) | Future | Suggested |\n")
+                f.write("| [0003](0003-orphan.md) | Orphan | Proposed |\n")
+            with open(os.path.join(tmp, "docs", "roadmap.toml"), "w", encoding="utf-8") as f:
+                f.write(
+                    '[[stages]]\n'
+                    'id = "pt1"\nshort = "PT1"\nname = "Playtest 1"\ngoal = "Base"\n\n'
+                    '[[groups]]\n'
+                    'id = "core"\nname = "Core"\n\n'
+                    '[[subsystems]]\n'
+                    'id = "net"\ngroup = "core"\nname = "Net"\nowner_crates = ["uo-net"]\n\n'
+                    '[[subsystems.slices]]\n'
+                    'stage = "pt1"\ntitle = "Handshake"\nstate = "done"\nrfcs = [1]\nevidence = ["crates/uo-net/src/lib.rs"]\n\n'
+                    '[[subsystems.slices]]\n'
+                    'stage = "pt1"\ntitle = "Future"\nstate = "paper"\nrfcs = [2]\nissues = [204]\n'
+                )
+            self.store.repo_dir = tmp
+            code, body, _ = self._get("/api/roadmap")
+            self.assertEqual(code, 200)
+            data = json.loads(body)
+            self.assertEqual(data["summary"]["overall"]["done"], 1)
+            self.assertEqual(data["summary"]["overall"]["paper"], 1)
+            self.assertEqual(data["summary"]["by_stage"]["pt1"]["pct_done"], 50)
+            self.assertEqual(len(data["summary"]["unmapped_rfcs"]), 1)
+            self.assertEqual(data["summary"]["unmapped_rfcs"][0]["code"], "RFC-0003")
+            future_slice = data["subsystems"][0]["slices"][1]
+            self.assertEqual(future_slice["rfc_details"][0]["status"], "Suggested")
+            self.assertEqual(future_slice["linked_items"][0]["number"], 204)
+
 
 if __name__ == "__main__":
     unittest.main()

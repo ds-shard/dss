@@ -952,6 +952,7 @@ No file cites it.
 - [`crates/uo-world/src/reference/mod.rs`](../../../crates/uo-world/src/reference/mod.rs)
 - [`xtask/src/code_docs.rs`](../../../xtask/src/code_docs.rs)
 - [`xtask/src/main.rs`](../../../xtask/src/main.rs)
+- [`xtask/src/roadmap.rs`](../../../xtask/src/roadmap.rs)
 - [`xtask/src/wiki.rs`](../../../xtask/src/wiki.rs)
 
 ## RFC-0057
