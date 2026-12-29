@@ -22,7 +22,7 @@ The repositories moved to the `ds-shard` GitHub organization as public repositor
 3. **Hybrid label + Actions + CLI control plane:**
    - Shared labels (`agent-ready`, `blocked`, `P0`–`P3`, `area:*`) bridge repository operations and the board. Cloud agents that lack the `project` OAuth scope still drive board transitions via normal issue labels, assignees, and PRs.
    - `.github/workflows/project-sync.yml` runs in both repos using the org-level Fine-Grained PAT secret `PROJECT_TOKEN` (`Organization Projects: read/write`, repo `Metadata/Issues/Pull requests: read`). Because both repos are public, the workflow never checks out untrusted code and skips cleanly when `PROJECT_TOKEN` is absent (fork PRs).
-   - `land.yml` dispatches `project-sync.yml` best-effort after squash-merging (because `GITHUB_TOKEN` merges do not trigger downstream workflows). A failure to dispatch `project-sync.yml` warns but never fails the post-land `ci.yml`/`smoke.yml` gate.
+   - When the Merge Queue lands a PR ([RFC-0003](0003-agent-governance-and-land.md)), `project-sync.yml` runs on the PR's own `closed` event; `land.yml` no longer dispatches it.
    - `scripts/agent/board` (in `dss`) and `scripts/board` (in `dss-client`) give local agents and humans a single CLI (`status`, `ready`, `claim`, `move`, `set`, `new`, `sync`) with a label-based fallback if the `project` scope is missing.
 4. **Session visibility:** `.agents/hooks/session-context.sh` injects a compact, time-bounded snapshot of the board alongside active worktrees and open PRs.
 
