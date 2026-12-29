@@ -13,6 +13,7 @@ use uo_ecsr::{BodyScale, Creature, EcsrWorld, Temper};
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::creatures::AGGRO_RANGE;
+use crate::spatial::SpatialQuery;
 use crate::state::ShardState;
 use crate::weight;
 
@@ -82,7 +83,7 @@ pub(crate) fn hearers(
     let heaps = LazyCell::new(|| world.barriers(facet));
     // How far it is heard towards `ear`, unless nothing stands between them.
     let muffled = |ear: Point3D| {
-        let structure_sound = world.structure_sound_between(facet, at, ear);
+        let structure_sound = world.sound_between(facet, at, ear);
         let barred = world.barred_between(facet, ear, at);
         let seen = |terrain: &ClientData| terrain.mobiles_see(facet, ear, at).unwrap_or(false);
         if !barred && terrain.is_none_or(seen) {

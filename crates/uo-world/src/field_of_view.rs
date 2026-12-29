@@ -19,6 +19,7 @@ use uo_protocol::ServerPacket;
 use uo_types::{Capabilities, Direction, Facet, Point3D, Serial};
 
 use crate::DEFAULT_AOI_RANGE;
+use crate::spatial::SpatialQuery;
 use crate::state::ShardState;
 
 /// How wide one sees, in degrees: Project Zomboid's for a rested person by day.
@@ -73,7 +74,7 @@ fn open_between(
     // A tile the map cannot be read at hides nobody: better too many shown than a foe lost.
     let past_the_map = |terrain: &ClientData| terrain.mobiles_see(facet, from, to).unwrap_or(true);
     !world.barrier_between(facet, from, to)
-        && world.structure_sight_between(facet, from, to) > 0
+        && !world.blocks_sight(facet, from, to)
         && terrain.is_none_or(past_the_map)
 }
 
