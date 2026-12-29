@@ -279,6 +279,7 @@ impl ShardState {
         self.world.progress(self.tick.saturating_add(1), dt_secs);
         self.metrics.lap("progress", &mut lap);
         self.run_planned().await;
+        self.tick_collapses().await;
         self.sync_bim_sessions().await;
         self.metrics.lap("planned", &mut lap);
         self.run_filling().await;

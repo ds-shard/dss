@@ -25,6 +25,7 @@ mod catalog;
 mod cavern;
 mod chemistry;
 pub mod chronicler;
+mod collapse;
 mod combat;
 mod command;
 mod config;
@@ -142,6 +143,9 @@ pub use boot::ShardHandle;
 pub use boot::spawn_shard;
 pub use boot::{lay_map_edits, open_rafdonia};
 pub use chronicler::{CausalAudit, ChroniclerSidecar, verify_causal_record};
+pub use collapse::{
+    BlastReport, COLLAPSE_WARNING_TICKS, DEBRIS_DAMAGE, FALL_DAMAGE_PER_STOREY, blast_damage_at,
+};
 pub use command::MAX_MIND_STALENESS_TICKS;
 pub use config::{LabyrinthPlaza, Landing, ShardConfig, StructurePlacement};
 pub use creature_file::CreatureFile;

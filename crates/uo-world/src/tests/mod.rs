@@ -8,6 +8,7 @@ mod bim_map;
 mod body_scale;
 mod breaches;
 mod chemistry;
+mod collapse;
 mod combat;
 mod context_menu;
 mod crafting;

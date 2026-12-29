@@ -304,6 +304,8 @@ pub(crate) struct ShardState {
     pub(crate) open_doors: Option<BTreeMap<Serial, u64>>,
     /// Whether configured BIM-lite structures have been raised on this shard boot.
     pub(crate) structures_booted: bool,
+    /// Queued top-down structural collapses awaiting their warning delay (RFC-0067 §7).
+    pub(crate) pending_collapses: Vec<crate::collapse::PendingCollapse>,
     /// The walls of the city that were struck (`breaches.rs`); `None` until they are looked for.
     pub(crate) breaches: Option<Breaches>,
     /// Strangers who were told to leave a private room (`bearings.rs`).
@@ -458,6 +460,7 @@ impl ShardState {
             next_item_check: 0,
             open_doors: None,
             structures_booted: false,
+            pending_collapses: Vec::new(),
             breaches: None,
             intrusions: Intrusions::default(),
             next_tester_box_check: 0,

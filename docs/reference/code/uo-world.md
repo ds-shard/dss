@@ -28,6 +28,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`cavern.rs`](../../../crates/uo-world/src/cavern.rs) | Where things stand on the Labyrinth's first floor ([RFC-0045](../../rfcs/0045-labyrinth-floor-size-nests-and-exits.md) §3), read from the plan of the Crystal Cavern: the nests of each species, the great nests its guardian picks one of, where explorers arrive, and the chambers veins lie in. |
 | [`chemistry.rs`](../../../crates/uo-world/src/chemistry.rs) | What chemistry does to the screens ([RFC-0006](../../rfcs/0006-design-pillars.md) B1). |
 | [`chronicler.rs`](../../../crates/uo-world/src/chronicler.rs) | Read-only WAL sidecar Chronicler (`RFC-0018` §7). |
+| [`collapse.rs`](../../../crates/uo-world/src/collapse.rs) | Unified blast damage and top-down structural collapse ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §7, Emenda 1 §2). |
 | [`combat.rs`](../../../crates/uo-world/src/combat.rs) | Combat ([RFC-0023](../../rfcs/0023-combat-and-death.md)): mobiles that swing at their combatant with what they wield, creatures that fight back and chase. |
 | [`command.rs`](../../../crates/uo-world/src/command.rs) | Applying `GameCommand`s to the world ([RFC-0008](../../rfcs/0008-op-log-ledger.md) §2–3). |
 | [`config.rs`](../../../crates/uo-world/src/config.rs) | The shard's configuration: every knob `uo-server` reads from its TOML. |
@@ -230,6 +231,16 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `MARGIN` | `4` | How far from a chamber's walls whatever is put in it stays, in tiles. |
 | `CLEAR_OF_NESTS` | `24` | How far explorers arrive from any nest, more than, in tiles ([RFC-0045](../../rfcs/0045-labyrinth-floor-size-nests-and-exits.md), invariant 2). |
 | `LANDING_DRAWS` | `1_024` | How many tiles are drawn for one an explorer can arrive on. About one in twenty-five will do. |
+
+### `collapse.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `COLLAPSE_WARNING_TICKS` | `20` | Warning delay between losing support and top-down collapse (1 s at 20 TPS). |
+| `DEBRIS_DAMAGE` | `200` | Secondary damage dealt by falling debris to adjacent intact walls. |
+| `FALL_DAMAGE_PER_STOREY` | `15` | Fall damage per storey dropped when an upper cell collapses beneath a mobile. |
+| `BLAST_Z_BELOW` | `20` | Vertical reach (in UO Z) around a blast center that catches walls on the same level. |
+| `BLAST_Z_ABOVE` | `25` |  |
 
 ### `combat.rs`
 

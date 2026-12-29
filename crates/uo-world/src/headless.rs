@@ -74,6 +74,20 @@ impl HeadlessShard {
         self.state.run_tick(dt_secs).await;
     }
 
+    /// Detonates a blast at `center` on `facet`, damaging walls within `radius` and scheduling
+    /// top-down structural collapse for unsupported upper walls (RFC-0067 §7).
+    pub async fn detonate_bomb(
+        &mut self,
+        facet: uo_types::Facet,
+        center: uo_types::Point3D,
+        radius: u16,
+        base_damage: u32,
+    ) -> crate::BlastReport {
+        self.state
+            .detonate_bomb(facet, center, radius, base_damage)
+            .await
+    }
+
     /// Read-only access to the backing [`WorldDb`], if configured.
     #[must_use]
     pub const fn db(&self) -> Option<&WorldDb> {

@@ -1071,5 +1071,8 @@ No file cites it.
 - [`crates/uo-data/src/rafdonia/city/drawn.rs`](../../../crates/uo-data/src/rafdonia/city/drawn.rs)
 - [`crates/uo-data/src/rafdonia/city/manifest.rs`](../../../crates/uo-data/src/rafdonia/city/manifest.rs)
 - [`crates/uo-server/src/main.rs`](../../../crates/uo-server/src/main.rs)
+- [`crates/uo-world/src/collapse.rs`](../../../crates/uo-world/src/collapse.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
+- [`crates/uo-world/src/headless.rs`](../../../crates/uo-world/src/headless.rs)
+- [`crates/uo-world/src/state.rs`](../../../crates/uo-world/src/state.rs)
 - [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)
