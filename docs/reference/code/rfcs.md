@@ -696,7 +696,6 @@ No file cites it.
 
 [Mapas Declarativos, Síntese Determinística e Regeneração Procedural (pt-BR)](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md)
 
-- [`crates/dss-bim-compiler/src/catalog.rs`](../../../crates/dss-bim-compiler/src/catalog.rs)
 - [`crates/uo-data/src/atlas.rs`](../../../crates/uo-data/src/atlas.rs)
 - [`crates/uo-data/src/dungeon/interiors.rs`](../../../crates/uo-data/src/dungeon/interiors.rs)
 - [`crates/uo-data/src/dungeon/manifest.rs`](../../../crates/uo-data/src/dungeon/manifest.rs)
@@ -1039,20 +1038,6 @@ No file cites it.
 
 [Edificações Paramétricas BIM-Lite (`dss-bim`) (pt-BR)](../../rfcs/0065-parametric-bim-lite-buildings.md)
 
-- [`crates/dss-bim-compiler/src/building.rs`](../../../crates/dss-bim-compiler/src/building.rs)
-- [`crates/dss-bim-compiler/src/catalog.rs`](../../../crates/dss-bim-compiler/src/catalog.rs)
-- [`crates/dss-bim-compiler/src/check.rs`](../../../crates/dss-bim-compiler/src/check.rs)
-- [`crates/dss-bim-compiler/src/compile.rs`](../../../crates/dss-bim-compiler/src/compile.rs)
-- [`crates/dss-bim-compiler/src/expr.rs`](../../../crates/dss-bim-compiler/src/expr.rs)
-- [`crates/dss-bim-compiler/src/finding.rs`](../../../crates/dss-bim-compiler/src/finding.rs)
-- [`crates/dss-bim-compiler/src/lib.rs`](../../../crates/dss-bim-compiler/src/lib.rs)
-- [`crates/dss-bim-compiler/src/main.rs`](../../../crates/dss-bim-compiler/src/main.rs)
-- [`crates/dss-bim-compiler/src/map.rs`](../../../crates/dss-bim-compiler/src/map.rs)
-- [`crates/dss-bim-compiler/src/plan.rs`](../../../crates/dss-bim-compiler/src/plan.rs)
-- [`crates/dss-bim-compiler/src/resolve.rs`](../../../crates/dss-bim-compiler/src/resolve.rs)
-- [`crates/dss-bim-compiler/src/snapshot.rs`](../../../crates/dss-bim-compiler/src/snapshot.rs)
-- [`crates/dss-bim-compiler/src/source.rs`](../../../crates/dss-bim-compiler/src/source.rs)
-- [`crates/dss-bim-compiler/src/suite.rs`](../../../crates/dss-bim-compiler/src/suite.rs)
 - [`crates/uo-bench/src/bim_scale.rs`](../../../crates/uo-bench/src/bim_scale.rs)
 - [`crates/uo-db/src/mapping/structures.rs`](../../../crates/uo-db/src/mapping/structures.rs)
 - [`crates/uo-db/src/oplog/structures.rs`](../../../crates/uo-db/src/oplog/structures.rs)
@@ -1078,7 +1063,6 @@ No file cites it.
 - [`crates/uo-world/src/rafdonia_structures.rs`](../../../crates/uo-world/src/rafdonia_structures.rs)
 - [`crates/uo-world/src/state.rs`](../../../crates/uo-world/src/state.rs)
 - [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)
-- [`xtask/src/bim.rs`](../../../xtask/src/bim.rs)
 
 ## RFC-0066
 
@@ -1125,3 +1109,4 @@ No file cites it.
 - [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)
 - [`crates/uo-world/src/wake_sleep.rs`](../../../crates/uo-world/src/wake_sleep.rs)
 - [`crates/uo-world/src/wilds.rs`](../../../crates/uo-world/src/wilds.rs)
+- [`xtask/src/bim.rs`](../../../xtask/src/bim.rs)

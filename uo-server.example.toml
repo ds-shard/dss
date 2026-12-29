@@ -110,14 +110,6 @@ port = 2593
 #: y = 2055
 #: z = 0
 #: rotation = 0
-#:
-#: [[structures]]
-#: blueprint = "blueprints/buildings/stone_cottage_v1.toml"
-#: facet = 0
-#: x = 3600
-#: y = 2055
-#: z = 0
-#: rotation = 0
 
 # What follows adds to what the island has of its own: its townsfolk, its herds and the creatures
 # of the Labyrinth. Take the "#: " off the lines of a table to use it. The places are by the plaza

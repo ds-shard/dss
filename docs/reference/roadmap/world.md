@@ -30,11 +30,11 @@ Crates donas: `uo-data`, `uo-ecsr`, `uo-world`
 
 ## Edificações BIM-Lite & Lugares
 
-Crates donas: `dss-bim-compiler`, `uo-protocol`, `uo-world`
+Crates donas: `uo-data`, `uo-protocol`, `uo-world`
 
 | Estágio | Estado | Entrega | RFCs | Evidência / Issues |
 | :--- | :--- | :--- | :--- | :--- |
-| **PT1** | ● Pronto | Compilador BIM-Lite (blueprints TOML → .dssbim, SVG e 8 guards) | [0065](../../rfcs/0065-parametric-bim-lite-buildings.md) (Proposed) | [`crates/dss-bim-compiler/src/compile.rs`](../../../crates/dss-bim-compiler/src/compile.rs)<br>[`blueprints/buildings/blacksmith_v1.toml`](../../../blueprints/buildings/blacksmith_v1.toml)<br>[`crates/uo-protocol/src/bim_structures.rs`](../../../crates/uo-protocol/src/bim_structures.rs) |
+| **PT1** | ● Pronto | Compilador BIM-Lite (blueprints TOML → .dssbim, SVG e 8 guards) | [0065](../../rfcs/0065-parametric-bim-lite-buildings.md) (Proposed) | [`crates/uo-data/src/places/project.rs`](../../../crates/uo-data/src/places/project.rs)<br>[`data/places/blacksmith.toml`](../../../data/places/blacksmith.toml)<br>[`crates/uo-protocol/src/bim_structures.rs`](../../../crates/uo-protocol/src/bim_structures.rs) |
 | **PT2** | ◐ Em voo | Linguagem unificada para prédios, andares e paisagem + portas e arcos inteiros | [0065](../../rfcs/0065-parametric-bim-lite-buildings.md) (Proposed), [0067](../../rfcs/0067-one-language-for-places.md) (Proposed) | [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)<br>[`crates/uo-world/src/doors.rs`](../../../crates/uo-world/src/doors.rs)<br>[#523](https://github.com/ds-shard/dss/issues/523) |
 | **A2** | ◐ Em voo | Colapso estrutural top-down, dano de explosão e edificações de cidade via data/places *(PRs #532, #533, #534 e #535 em revisão)* | [0067](../../rfcs/0067-one-language-for-places.md) (Proposed) | — |
 

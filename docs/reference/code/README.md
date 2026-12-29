@@ -13,7 +13,6 @@ What each part of the server is for, in its own words. The rules of each crate a
 
 | Crate | What it is | Depends on |
 | --- | --- | --- |
-| [**dss-bim-compiler**](dss-bim-compiler.md) | The compiler of building blueprints ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md)). |  |
 | [**uo-bench**](uo-bench.md) | Load generator and comparison for the performance pipeline ([RFC-0022](../../rfcs/0022-performance-pipeline.md)). | [uo-data](uo-data.md), [uo-ecsr](uo-ecsr.md), [uo-protocol](uo-protocol.md), [uo-smoke](uo-smoke.md), [uo-types](uo-types.md), [uo-world](uo-world.md) |
 | [**uo-crypto**](uo-crypto.md) | Ultima Online wire compression (static Huffman) and stream encryption. | [uo-types](uo-types.md) |
 | [**uo-data**](uo-data.md) | Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) plus movement Z and line-of-sight resolvers. | [uo-types](uo-types.md) |
@@ -26,4 +25,4 @@ What each part of the server is for, in its own words. The rules of each crate a
 | [**uo-smoke**](uo-smoke.md) | The headless wire client behind `uo-smoke`, shared with the `uo-bench` load generator ([RFC-0022](../../rfcs/0022-performance-pipeline.md)): real TCP, `S -> C` Huffman after `0x91`, framing by the packet length table. | [uo-crypto](uo-crypto.md), [uo-net](uo-net.md), [uo-protocol](uo-protocol.md), [uo-types](uo-types.md), [uo-world](uo-world.md) |
 | [**uo-types**](uo-types.md) | Zero-dependency Ultima Online domain primitives and single-owner packet length table. |  |
 | [**uo-world**](uo-world.md) | Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo-ecsr`. | [uo-data](uo-data.md), [uo-db](uo-db.md), [uo-ecsr](uo-ecsr.md), [uo-mind](uo-mind.md), [uo-net](uo-net.md), [uo-protocol](uo-protocol.md), [uo-types](uo-types.md) |
-| [**xtask**](xtask.md) | Mechanical governance ratchets and local-CI parity runner for `dss`. |  |
+| [**xtask**](xtask.md) | Mechanical governance ratchets and local-CI parity runner for `dss`. | [uo-data](uo-data.md) |
