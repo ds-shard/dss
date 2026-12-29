@@ -360,10 +360,10 @@ async fn a_tamer_tames_a_horse_that_then_follows_it() -> Result<(), String> {
 
     // A guarding horse turns on whoever fights its master.
     state
-        .apply_command(GameCommand::Attack {
+        .apply_command(GameCommand::Combat(CombatCmd::Attack {
             mobile: daemon,
             target: Some(tamer),
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     state.tick += 1;
     state.run_creatures().await;

@@ -60,7 +60,11 @@ const ZOMBIE: (&str, u16) = ("a zombie", 0x0003);
 
 fn attack(state: &mut ShardState, mobile: Serial, foe: Serial) -> Result<(), String> {
     let target = Some(foe);
-    run(state, GameCommand::Attack { mobile, target }).map(|_| ())
+    run(
+        state,
+        GameCommand::Combat(CombatCmd::Attack { mobile, target }),
+    )
+    .map(|_| ())
 }
 
 fn at(state: &ShardState, mobile: Serial) -> Result<Point3D, String> {

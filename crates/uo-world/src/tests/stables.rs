@@ -280,9 +280,11 @@ async fn a_stablemaster_keeps_only_ones_own_living_animals_and_only_so_many() ->
     let tame = |tamer, creature| GameCommand::Tame { tamer, creature };
     run(&mut yard.state, tame(bob, rabbit))?;
     assert_eq!(yard.stables(rabbit).await?, "You do not own that pet!");
-    let fight = |target| GameCommand::Attack {
-        mobile: horse,
-        target,
+    let fight = |target| {
+        GameCommand::Combat(CombatCmd::Attack {
+            mobile: horse,
+            target,
+        })
     };
     run(&mut yard.state, fight(Some(rabbit)))?;
     let busy = "I'm sorry. Your pet seems to be busy.";

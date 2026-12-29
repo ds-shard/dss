@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use uo_ecsr::{EcsrWorld, GameCommand};
+use uo_ecsr::{CombatCmd, EcsrWorld, GameCommand};
 use uo_types::Serial;
 
 use crate::state::ShardState;
@@ -146,13 +146,12 @@ impl Regen {
 /// logging in, and whoever spends stamina on a physical verb, a hold or a heavy load.
 pub(crate) fn watched_by(command: &GameCommand) -> Option<Serial> {
     match command {
-        GameCommand::Strike { defender, .. } => Some(*defender),
-        GameCommand::PoisonDamage { mobile, .. } | GameCommand::Tire { mobile, .. } => {
-            Some(*mobile)
-        }
+        GameCommand::Combat(CombatCmd::Strike { defender, .. }) => Some(*defender),
+        GameCommand::Combat(CombatCmd::PoisonDamage { mobile, .. })
+        | GameCommand::Tire { mobile, .. } => Some(*mobile),
         GameCommand::PerformAction { actor, .. } => Some(*actor),
-        GameCommand::Resurrect { mobile }
-        | GameCommand::ReviveDowned { mobile, .. }
+        GameCommand::Combat(CombatCmd::Resurrect { mobile })
+        | GameCommand::Combat(CombatCmd::ReviveDowned { mobile, .. })
         | GameCommand::LogIn { mobile } => Some(*mobile),
         _ => None,
     }
@@ -410,14 +409,17 @@ mod tests {
         let a = Serial::new(1);
         let b = Serial::new(2);
         assert_eq!(
-            watched_by(&GameCommand::Strike {
+            watched_by(&GameCommand::Combat(CombatCmd::Strike {
                 attacker: a,
                 defender: b,
                 damage: 3
-            }),
+            })),
             Some(b)
         );
-        assert_eq!(watched_by(&GameCommand::Resurrect { mobile: a }), Some(a));
+        assert_eq!(
+            watched_by(&GameCommand::Combat(CombatCmd::Resurrect { mobile: a })),
+            Some(a)
+        );
         assert_eq!(watched_by(&GameCommand::LogIn { mobile: a }), Some(a));
         let tire = GameCommand::Tire { mobile: a, stam: 8 };
         assert_eq!(watched_by(&tire), Some(a));
@@ -427,10 +429,10 @@ mod tests {
         };
         assert_eq!(watched_by(&taunt), Some(a));
         assert_eq!(
-            watched_by(&GameCommand::SetWarMode {
+            watched_by(&GameCommand::Combat(CombatCmd::SetWarMode {
                 mobile: a,
                 war_mode: true
-            }),
+            })),
             None
         );
     }

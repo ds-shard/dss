@@ -150,11 +150,11 @@ async fn giant_has_melee_reach_2_and_normal_has_reach_1() {
 
     // Distance 2: normal (100%) and threshold edge (135%) are out of reach.
     assert!(matches!(
-        shard.apply_command(GameCommand::Strike {
+        shard.apply_command(GameCommand::Combat(CombatCmd::Strike {
             attacker,
             defender: victim,
             damage: 5,
-        }),
+        })),
         Err(CommandRejection::Failed)
     ));
 
@@ -165,11 +165,11 @@ async fn giant_has_melee_reach_2_and_normal_has_reach_1() {
         })
         .expect("set 135");
     assert!(matches!(
-        shard.apply_command(GameCommand::Strike {
+        shard.apply_command(GameCommand::Combat(CombatCmd::Strike {
             attacker,
             defender: victim,
             damage: 5,
-        }),
+        })),
         Err(CommandRejection::Failed)
     ));
 
@@ -181,11 +181,11 @@ async fn giant_has_melee_reach_2_and_normal_has_reach_1() {
         })
         .expect("set 136");
     shard
-        .apply_command(GameCommand::Strike {
+        .apply_command(GameCommand::Combat(CombatCmd::Strike {
             attacker,
             defender: victim,
             damage: 5,
-        })
+        }))
         .expect("giant hits at distance 2");
 }
 

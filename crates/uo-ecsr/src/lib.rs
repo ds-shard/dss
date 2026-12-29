@@ -16,9 +16,9 @@ pub use chemistry::{
     ChemistryStepReport, StimulusReport, effective_conductivity, effective_flammability,
 };
 pub use command::{
-    CausalRecord, CharacterLook, CommandRejection, DocumentPlacement, DropTarget, GameCommand,
-    ItemMade, MindAction, NewStack, PhysicalAction, SocialRelation, StructureCmd, TradeSide,
-    UnitsTaken, WornLook,
+    CausalRecord, CharacterLook, CombatCmd, CommandRejection, DocumentPlacement, DropTarget,
+    GameCommand, ItemMade, MindAction, NewStack, PhysicalAction, SocialRelation, StructureCmd,
+    TradeSide, UnitsTaken, WornLook,
 };
 pub use components::{
     AMBIENT_HEAT_MILLI_C, AMBIENT_TEMPERATURE_C, ATMOSPHERE_HAZARD_INTERVAL_TICKS, AbsorbedEssence,

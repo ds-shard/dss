@@ -7,8 +7,8 @@ use std::path::Path;
 
 use uo_db::{DbError, LoggedCommand, LoggedOp, WorldDb};
 use uo_ecsr::{
-    CORPSE_NAME_PREFIX, ComponentKind, DropTarget, Fact, GameCommand, LiftOrigin, PhysicalAction,
-    RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation,
+    CORPSE_NAME_PREFIX, CombatCmd, ComponentKind, DropTarget, Fact, GameCommand, LiftOrigin,
+    PhysicalAction, RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation,
 };
 use uo_types::{Facet, Point3D, Serial};
 
@@ -195,13 +195,13 @@ impl Past {
         let tick = logged.tick;
         let command = logged.record.command;
         match &command {
-            GameCommand::Attack {
+            GameCommand::Combat(CombatCmd::Attack {
                 mobile,
                 target: Some(target),
-            } => self.act(tick, Verb::Attacked, *mobile, Some(*target)),
-            GameCommand::Strike {
+            }) => self.act(tick, Verb::Attacked, *mobile, Some(*target)),
+            GameCommand::Combat(CombatCmd::Strike {
                 attacker, defender, ..
-            } => self.act(tick, Verb::Struck, *attacker, Some(*defender)),
+            }) => self.act(tick, Verb::Struck, *attacker, Some(*defender)),
             GameCommand::CastEssenceActive {
                 explorer, target, ..
             } => self.act(tick, Verb::Cast, *explorer, *target),
@@ -224,13 +224,15 @@ impl Past {
                 actor,
                 action: PhysicalAction::Grapple { target },
             } => self.act(tick, Verb::Grappled, *actor, Some(*target)),
-            GameCommand::ExecuteDowned { attacker, victim } => {
+            GameCommand::Combat(CombatCmd::ExecuteDowned { attacker, victim }) => {
                 self.act(tick, Verb::Executed, *attacker, Some(*victim));
             }
-            GameCommand::ReviveDowned { mobile, rescuer } if mobile == rescuer => {
+            GameCommand::Combat(CombatCmd::ReviveDowned { mobile, rescuer })
+                if mobile == rescuer =>
+            {
                 self.act(tick, Verb::GotUp, *mobile, None);
             }
-            GameCommand::ReviveDowned { mobile, rescuer } => {
+            GameCommand::Combat(CombatCmd::ReviveDowned { mobile, rescuer }) => {
                 self.act(tick, Verb::Revived, *rescuer, Some(*mobile));
             }
             GameCommand::Hide {
@@ -477,14 +479,16 @@ impl Past {
             return;
         };
         // An execution is told as one, and a death for good is a death.
-        if matches!(cause.command, GameCommand::ExecuteDowned { .. })
-            || (verb == Verb::Died && cause.killed.replace(serial) == Some(serial))
+        if matches!(
+            cause.command,
+            GameCommand::Combat(CombatCmd::ExecuteDowned { .. })
+        ) || (verb == Verb::Died && cause.killed.replace(serial) == Some(serial))
         {
             return;
         }
         let by = match &cause.command {
-            GameCommand::KnockoutMobile { attacker, .. } => *attacker,
-            GameCommand::PoisonDamage { source, .. } => *source,
+            GameCommand::Combat(CombatCmd::KnockoutMobile { attacker, .. }) => *attacker,
+            GameCommand::Combat(CombatCmd::PoisonDamage { source, .. }) => *source,
             command => command.actor(),
         };
         self.act(tick, verb, serial, by.filter(|&by| by != serial));

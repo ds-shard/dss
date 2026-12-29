@@ -53,31 +53,34 @@ fn actor_is_the_mobile_that_acts() {
         Some(mobile)
     );
     assert_eq!(
-        GameCommand::SetWarMode {
+        GameCommand::Combat(CombatCmd::SetWarMode {
             mobile,
             war_mode: true
-        }
+        })
         .actor(),
         Some(mobile)
     );
     assert_eq!(
-        GameCommand::Attack {
+        GameCommand::Combat(CombatCmd::Attack {
             mobile,
             target: None
-        }
+        })
         .actor(),
         Some(mobile)
     );
     assert_eq!(
-        GameCommand::Strike {
+        GameCommand::Combat(CombatCmd::Strike {
             attacker: mobile,
             defender: Serial::new(8),
             damage: 3
-        }
+        })
         .actor(),
         Some(mobile)
     );
-    assert_eq!(GameCommand::Resurrect { mobile }.actor(), Some(mobile));
+    assert_eq!(
+        GameCommand::Combat(CombatCmd::Resurrect { mobile }).actor(),
+        Some(mobile)
+    );
     assert_eq!(
         GameCommand::Regenerate {
             mobile,
@@ -122,33 +125,33 @@ fn actor_is_the_mobile_that_acts() {
     let biter = Serial::new(9);
     for (command, actor) in [
         (
-            GameCommand::KnockoutMobile {
+            GameCommand::Combat(CombatCmd::KnockoutMobile {
                 mobile,
                 attacker: Some(biter),
                 wake_tick: 900,
-            },
+            }),
             mobile,
         ),
         (
-            GameCommand::ReviveDowned {
+            GameCommand::Combat(CombatCmd::ReviveDowned {
                 mobile,
                 rescuer: biter,
-            },
+            }),
             biter,
         ),
         (
-            GameCommand::ExecuteDowned {
+            GameCommand::Combat(CombatCmd::ExecuteDowned {
                 attacker: biter,
                 victim: mobile,
-            },
+            }),
             biter,
         ),
         (
-            GameCommand::RecoverKnockoutCharge {
+            GameCommand::Combat(CombatCmd::RecoverKnockoutCharge {
                 mobile,
                 cost_stones: 0,
                 paid: Vec::new(),
-            },
+            }),
             mobile,
         ),
         (
@@ -352,28 +355,28 @@ fn actor_is_the_mobile_that_acts() {
         assert_eq!(command.actor(), None, "the shard's clock: {command:?}");
     }
     assert_eq!(
-        GameCommand::Poison {
+        GameCommand::Combat(CombatCmd::Poison {
             actor: biter,
             mobile,
             level: 1
-        }
+        })
         .actor(),
         Some(biter)
     );
     assert_eq!(
-        GameCommand::PoisonDamage {
+        GameCommand::Combat(CombatCmd::PoisonDamage {
             mobile,
             damage: 4,
             source: Some(biter)
-        }
+        })
         .actor(),
         Some(mobile)
     );
     assert_eq!(
-        GameCommand::CurePoison {
+        GameCommand::Combat(CombatCmd::CurePoison {
             actor: biter,
             mobile
-        }
+        })
         .actor(),
         Some(biter)
     );
@@ -506,7 +509,7 @@ fn rejection_codes_round_trip() {
 /// its domain's enum, or starts one.
 #[test]
 fn commands_outside_a_domain_only_get_fewer() {
-    const MOST: usize = 124;
+    const MOST: usize = 112;
     let source = include_str!("../command.rs");
     let variants = source
         .split_once("pub enum GameCommand {\n")

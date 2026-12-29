@@ -15,7 +15,7 @@
 //! drunk and food is eaten at once ([`crate::food`]).
 
 use tracing::debug;
-use uo_ecsr::{GameCommand, ItemRoot, MobileSnapshot};
+use uo_ecsr::{CombatCmd, GameCommand, ItemRoot, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::{ServerPacket, TargetFlags};
 use uo_types::{Layer, Point3D, SKILL_CAP, Serial};
@@ -336,10 +336,10 @@ impl ShardState {
             return;
         }
         if self
-            .apply_command(GameCommand::CurePoison {
+            .apply_command(GameCommand::Combat(CombatCmd::CurePoison {
                 actor: own,
                 mobile: own,
-            })
+            }))
             .is_err()
         {
             return;
@@ -709,10 +709,10 @@ impl ShardState {
         }
         let cured = cured
             && self
-                .apply_command(GameCommand::CurePoison {
+                .apply_command(GameCommand::Combat(CombatCmd::CurePoison {
                     actor: healer,
                     mobile: patient.serial,
-                })
+                }))
                 .is_ok();
         if !cured {
             if let Some(session) = session {

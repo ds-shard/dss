@@ -135,7 +135,10 @@ pub(super) async fn duels(
             run(&mut state, GameCommand::DespawnCreature { mobile: foe })?;
         }
         if dead {
-            run(&mut state, GameCommand::Resurrect { mobile: ann })?;
+            run(
+                &mut state,
+                GameCommand::Combat(CombatCmd::Resurrect { mobile: ann }),
+            )?;
         }
     }
     Ok(duels)

@@ -18,7 +18,7 @@ use super::labyrinth::floor_facet;
 use super::observers::Facets;
 use super::structures::SharedStructureIndex;
 use super::*;
-use crate::command::{GameCommand, StructureCmd};
+use crate::command::{CombatCmd, GameCommand, StructureCmd};
 use crate::components::{
     ATMOSPHERE_HAZARD_INTERVAL_TICKS, AirtightDirty, CellAtmosphere, Downed,
     FLOOR1_EXPULSION_TICKS, PortalGate, PortalKind,
@@ -71,10 +71,10 @@ pub(super) fn register(
             if clock.get() >= downed.wake_tick {
                 pending.push(
                     serial.0,
-                    GameCommand::ReviveDowned {
+                    GameCommand::Combat(CombatCmd::ReviveDowned {
                         mobile: serial.0,
                         rescuer: serial.0,
-                    },
+                    }),
                 );
             }
         });
@@ -265,14 +265,14 @@ mod tests {
         assert_eq!(
             queued,
             vec![
-                GameCommand::ReviveDowned {
+                GameCommand::Combat(CombatCmd::ReviveDowned {
                     mobile: ann,
                     rescuer: ann
-                },
-                GameCommand::ReviveDowned {
+                }),
+                GameCommand::Combat(CombatCmd::ReviveDowned {
                     mobile: bob,
                     rescuer: bob
-                },
+                }),
                 GameCommand::SetPortalState {
                     portal: blue,
                     open: false

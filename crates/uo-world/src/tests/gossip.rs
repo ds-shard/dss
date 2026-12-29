@@ -1,7 +1,9 @@
 //! What the townsfolk tell each other and the players (RFC-0038 §7).
 
 use uo_db::WorldDb;
-use uo_ecsr::{CONVICTION, CollectiveRole, GameCommand, RuleKey, Said, Stance, TaleKind};
+use uo_ecsr::{
+    CONVICTION, CollectiveRole, CombatCmd, GameCommand, RuleKey, Said, Stance, TaleKind,
+};
 use uo_net::{NetCommand, SessionId};
 use uo_protocol::ServerPacket;
 use uo_types::{Facet, Notoriety, Point3D, Serial};
@@ -313,7 +315,7 @@ async fn an_attack_is_told_until_it_ends_in_murder() -> Result<(), String> {
     assert_eq!(heard(&mut rx, SessionId(3)), [end], "and not the attack");
 
     // Bob is back on his feet, and a new attack is told: the old murder does not hide it.
-    let risen = state.apply_command(GameCommand::Resurrect { mobile: bob });
+    let risen = state.apply_command(GameCommand::Combat(CombatCmd::Resurrect { mobile: bob }));
     risen.map_err(|e| format!("{e:?}"))?;
     state.tick += 200_000;
     state.run_law().await;

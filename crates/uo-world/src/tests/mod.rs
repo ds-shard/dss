@@ -100,7 +100,9 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 use uo_data::{ClientData, TileFlags};
 use uo_db::{CommandRecord, WorldDb};
-use uo_ecsr::{CommandRejection, CreatureStats, DamageRange, EcsrWorld, Fact, GameCommand, Stats};
+use uo_ecsr::{
+    CombatCmd, CommandRejection, CreatureStats, DamageRange, EcsrWorld, Fact, GameCommand, Stats,
+};
 use uo_net::{NetCommand, NetEvent, SessionId};
 use uo_protocol::{
     CharacterCreation, CharacterSlot, ClientPacket, DeleteCharacterRefusal, GroundItem,

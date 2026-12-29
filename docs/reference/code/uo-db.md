@@ -28,6 +28,7 @@ Relational-graph persistence (SQLite WAL) for `dss`.
 | [`mapping/tales.rs`](../../../crates/uo-db/src/mapping/tales.rs) | JSON of what people say ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7): the `Tale` component and the payload of `Holds`. |
 | [`oplog.rs`](../../../crates/uo-db/src/oplog.rs) | The op-log ([RFC-0008](../../rfcs/0008-op-log-ledger.md)): tick-stamped commands and facts, and the checkpoints behind them. |
 | [`oplog/body_scale.rs`](../../../crates/uo-db/src/oplog/body_scale.rs) | Op-log JSON of body scale commands, of what stops bodies and of floor plans ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §1, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md); codes `350..=359`, `PerformAction` apart). |
+| [`oplog/combat.rs`](../../../crates/uo-db/src/oplog/combat.rs) | Op-log JSON of the commands of fighting ([RFC-0023](../../rfcs/0023-combat-and-death.md), [RFC-0029](../../rfcs/0029-poison-and-paralysis.md), [RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §6): war mode, blows, poison, knockouts, executions and murders. |
 | [`oplog/consumption.rs`](../../../crates/uo-db/src/oplog/consumption.rs) | Op-log JSON of what a mobile uses up, eats and drinks (codes `180`, `182` and `186`). |
 | [`oplog/decode.rs`](../../../crates/uo-db/src/oplog/decode.rs) | Rebuilds a command record from its op-log row ([RFC-0008](../../rfcs/0008-op-log-ledger.md) phase 3): one arm per command, the counterpart of `encode.rs`. |
 | [`oplog/documents.rs`](../../../crates/uo-db/src/oplog/documents.rs) | Op-log JSON of the document commands ([RFC-0006](../../rfcs/0006-design-pillars.md) B2; codes `133..=138`). |
@@ -39,7 +40,6 @@ Relational-graph persistence (SQLite WAL) for `dss`.
 | [`oplog/labyrinth.rs`](../../../crates/uo-db/src/oplog/labyrinth.rs) | Op-log JSON of Labyrinth and rift commands ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1–3; codes `310..=319`). |
 | [`oplog/mirror.rs`](../../../crates/uo-db/src/oplog/mirror.rs) | Op-log JSON of the mirror commands: spirits of two facets and entanglement (codes `160..=164`). |
 | [`oplog/physical_verbs.rs`](../../../crates/uo-db/src/oplog/physical_verbs.rs) | Op-log JSON of universal physical verb commands ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §3; code `351`). |
-| [`oplog/poison.rs`](../../../crates/uo-db/src/oplog/poison.rs) | Op-log JSON of the poison commands ([RFC-0029](../../rfcs/0029-poison-and-paralysis.md); codes `270..=272`). |
 | [`oplog/read.rs`](../../../crates/uo-db/src/oplog/read.rs) | Reads rows of the `ops` table back as commands and facts, in log order. |
 | [`oplog/rule_keys.rs`](../../../crates/uo-db/src/oplog/rule_keys.rs) | Op-log JSON of what the shard's rules know an entity by ([RFC-0053](../../rfcs/0053-a-name-is-only-text.md); codes `370..=379`). |
 | [`oplog/sql.rs`](../../../crates/uo-db/src/oplog/sql.rs) | SQLite integer columns that hold unsigned counters. |

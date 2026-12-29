@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use uo_ecsr::{EcsrWorld, GameCommand, POISON_LEVEL_MAX};
+use uo_ecsr::{CombatCmd, EcsrWorld, GameCommand, POISON_LEVEL_MAX};
 use uo_types::Serial;
 
 use crate::creatures::mix;
@@ -159,11 +159,11 @@ impl Poisons {
     /// character logging in picks up the poison it carries.
     pub(crate) fn note(&mut self, world: &EcsrWorld, command: &GameCommand, tick: u64) {
         match command {
-            GameCommand::Poison {
+            GameCommand::Combat(CombatCmd::Poison {
                 actor,
                 mobile,
                 level,
-            } => {
+            }) => {
                 let source = (actor != mobile).then_some(*actor);
                 self.begin(world, *mobile, *level, tick, source);
             }
@@ -340,10 +340,10 @@ impl ShardState {
                 }
                 Pulse::WearOff { mobile } => {
                     if self
-                        .apply_command(GameCommand::CurePoison {
+                        .apply_command(GameCommand::Combat(CombatCmd::CurePoison {
                             actor: mobile,
                             mobile,
-                        })
+                        }))
                         .is_ok()
                     {
                         if let Some(&session) = self.serial_to_session.get(&mobile) {
@@ -377,11 +377,11 @@ impl ShardState {
         let source = source.filter(|&source| self.world.mobile_snapshot(source).is_ok());
         let creature = self.world.creature(mobile);
         let ridden = self.mount_item_of(mobile).zip(self.world.mount_of(mobile));
-        let Ok(corpse) = self.apply_command(GameCommand::PoisonDamage {
+        let Ok(corpse) = self.apply_command(GameCommand::Combat(CombatCmd::PoisonDamage {
             mobile,
             damage,
             source,
-        }) else {
+        })) else {
             return;
         };
         if let Some(source) = source {
@@ -427,11 +427,11 @@ impl ShardState {
             self.harm(actor, mobile).await;
         }
         if self
-            .apply_command(GameCommand::Poison {
+            .apply_command(GameCommand::Combat(CombatCmd::Poison {
                 actor,
                 mobile,
                 level,
-            })
+            }))
             .is_err()
         {
             return false;
@@ -545,11 +545,11 @@ mod tests {
         let mut poisons = Poisons::default();
         poisons.note(
             &world,
-            &GameCommand::Poison {
+            &GameCommand::Combat(CombatCmd::Poison {
                 actor: attacker,
                 mobile,
                 level: 0,
-            },
+            }),
             0,
         );
         assert!(

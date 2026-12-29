@@ -1,8 +1,8 @@
 //! Op-log cases: Entering and leaving the world, movement, combat, death, characters, creatures and items.
 
 use uo_ecsr::{
-    CharacterLook, CommandRejection, CreatureStats, DamageRange, GameCommand, Stats, Temper,
-    WornLook,
+    CharacterLook, CombatCmd, CommandRejection, CreatureStats, DamageRange, GameCommand, Stats,
+    Temper, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
@@ -47,10 +47,10 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::SetWarMode {
+                GameCommand::Combat(CombatCmd::SetWarMode {
                     mobile,
                     war_mode: true,
-                },
+                }),
                 Ok(()),
             ),
             kind: 103,
@@ -58,10 +58,10 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::Attack {
+                GameCommand::Combat(CombatCmd::Attack {
                     mobile,
                     target: Some(Serial::new(0x22)),
-                },
+                }),
                 Ok(()),
             ),
             kind: 113,
@@ -69,10 +69,10 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::Attack {
+                GameCommand::Combat(CombatCmd::Attack {
                     mobile,
                     target: None,
-                },
+                }),
                 Ok(()),
             ),
             kind: 113,
@@ -80,18 +80,18 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::Strike {
+                GameCommand::Combat(CombatCmd::Strike {
                     attacker: mobile,
                     defender: Serial::new(0x22),
                     damage: 7,
-                },
+                }),
                 Err(CommandRejection::Failed),
             ),
             kind: 114,
             payload: r#"{"attacker":"0x00000001","defender":"0x00000022","damage":7,"result":"failed"}"#,
         },
         Case {
-            record: record(GameCommand::Resurrect { mobile }, Ok(())),
+            record: record(GameCommand::Combat(CombatCmd::Resurrect { mobile }), Ok(())),
             kind: 115,
             payload: r#"{"mobile":"0x00000001","result":"ok"}"#,
         },
@@ -107,10 +107,10 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::CountMurder {
+                GameCommand::Combat(CombatCmd::CountMurder {
                     murderer: mobile,
                     victim: Serial::new(0x22),
-                },
+                }),
                 Ok(()),
             ),
             kind: 200,

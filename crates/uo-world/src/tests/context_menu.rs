@@ -445,11 +445,11 @@ async fn the_fallen_do_nothing_from_a_menu_either() -> Result<(), String> {
     let (mut state, mut rx, ann) = plaza().await?;
     let bread = lies(&mut state, "Bread", 0)?;
     let wolf = beast(&mut state, "wolf", "a wolf", 0x00E1, 1)?;
-    let blow = GameCommand::Strike {
+    let blow = GameCommand::Combat(CombatCmd::Strike {
         attacker: wolf,
         defender: ann,
         damage: 10_000,
-    };
+    });
     run(&mut state, blow)?;
     assert!(state.world.downed(ann).is_some());
     let refused = picks(&mut state, &mut rx, bread, "Pegar").await?;
@@ -531,10 +531,10 @@ async fn one_key_strikes_only_a_foe() -> Result<(), String> {
     assert!(of("Examinar")?.look && !of("Examinar")?.hostile);
     assert_eq!((of("Atacar")?.reach, of("Agarrar")?.reach), (None, Some(1)));
 
-    let turn = GameCommand::Attack {
+    let turn = GameCommand::Combat(CombatCmd::Attack {
         mobile: cow,
         target: Some(ann),
-    };
+    });
     run(&mut state, turn)?;
     let first = one_key(&mut state, &mut rx, cow).await?;
     assert_eq!(first.as_deref(), Some("Atacar"));
@@ -637,11 +637,11 @@ async fn hands_do_what_a_cursor_did() -> Result<(), String> {
     let (mut state, mut rx, ann) = plaza().await?;
     let bob = spawn_player(&mut state, 2, "Bob", BOB)?;
     let healthy = reads(&mut state, &mut rx, bob).await?;
-    let blow = GameCommand::Strike {
+    let blow = GameCommand::Combat(CombatCmd::Strike {
         attacker: ann,
         defender: bob,
         damage: 5,
-    };
+    });
     run(&mut state, blow)?;
     assert_eq!(
         reads(&mut state, &mut rx, bob).await?,

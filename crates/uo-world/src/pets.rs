@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use uo_ecsr::{EcsrWorld, GameCommand, MobileSnapshot, PetOrder};
+use uo_ecsr::{CombatCmd, EcsrWorld, GameCommand, MobileSnapshot, PetOrder};
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
 use uo_types::{Facet, Point3D, Serial};
@@ -318,7 +318,8 @@ impl ShardState {
         if self.apply_command(go).is_ok() {
             if self.world.combatant(mobile).is_some() {
                 let target = None;
-                let _ = self.apply_command(GameCommand::Attack { mobile, target });
+                let _ =
+                    self.apply_command(GameCommand::Combat(CombatCmd::Attack { mobile, target }));
             }
             self.show_change(mobile, &saw).await;
         }

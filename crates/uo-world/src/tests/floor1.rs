@@ -155,11 +155,11 @@ pub(super) async fn slay_one(
         to: fallen.pos,
     };
     run(state, beside)?;
-    let blow = GameCommand::Strike {
+    let blow = GameCommand::Combat(CombatCmd::Strike {
         attacker: killer,
         defender: prey,
         damage: 10_000,
-    };
+    });
     let corpse = run(state, blow)?.ok_or("a corpse")?;
     state
         .fall(&fallen, creature, corpse, None, Cause::Blow(killer))
@@ -484,15 +484,18 @@ async fn lose(
         run(state, GameCommand::Teleport { mobile, facet, to })?;
     }
     while state.world.permadead(mobile).is_none() {
-        let blow = GameCommand::Strike {
+        let blow = GameCommand::Combat(CombatCmd::Strike {
             attacker: killer,
             defender: mobile,
             damage: 10_000,
-        };
+        });
         run(state, blow)?;
         if state.world.downed(mobile).is_some() {
             let rescuer = killer;
-            run(state, GameCommand::ReviveDowned { mobile, rescuer })?;
+            run(
+                state,
+                GameCommand::Combat(CombatCmd::ReviveDowned { mobile, rescuer }),
+            )?;
         }
     }
     run(state, GameCommand::LogOut { mobile })?;

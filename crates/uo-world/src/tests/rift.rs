@@ -143,11 +143,11 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
         .map_err(|e| e.to_string())?;
     let creature = state.world.creature(guardian);
     let corpse = state
-        .apply_command(GameCommand::Strike {
+        .apply_command(GameCommand::Combat(CombatCmd::Strike {
             attacker: ann,
             defender: guardian,
             damage: 10_000,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("a corpse")?;
     state
@@ -820,11 +820,11 @@ async fn whoever_is_away_when_the_next_rift_opens_comes_back_by_the_monument() -
                     stats: None,
                 };
                 let attacker = run(&mut state, brute)?.ok_or("a brute")?;
-                let blow = GameCommand::Strike {
+                let blow = GameCommand::Combat(CombatCmd::Strike {
                     attacker,
                     defender: ann,
                     damage: 10_000,
-                };
+                });
                 run(&mut state, blow)?;
                 assert!(state.world.downed(ann).is_some());
             }

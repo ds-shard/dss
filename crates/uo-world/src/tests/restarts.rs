@@ -297,11 +297,11 @@ async fn a_restart_in_any_phase_of_the_cycle_takes_nothing_from_an_explorer() ->
     assert!(ann.kept()?.entry.is_some(), "she is in the cycle");
     ann.stops("on the first floor").await?;
     let wake_tick = ann.state.tick + uo_ecsr::DOWNED_TICKS;
-    ann.run(GameCommand::KnockoutMobile {
+    ann.run(GameCommand::Combat(CombatCmd::KnockoutMobile {
         mobile: me,
         attacker: None,
         wake_tick,
-    })?;
+    }))?;
     ann.wait(1).await;
     ann.stops("knocked out on the first floor").await?;
     assert_eq!(ann.charges()?, 2, "the fall cost one charge, once");

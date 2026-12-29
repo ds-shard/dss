@@ -249,10 +249,10 @@ async fn floor1_essence_combat_loop_casts_effects_interrupts_and_replays() -> Re
 
     // Target goblin and cast active via `[essence 0`.
     state
-        .apply_command(GameCommand::Attack {
+        .apply_command(GameCommand::Combat(CombatCmd::Attack {
             mobile: ann,
             target: Some(gob),
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     state.handle_war_mode(session, true).await;
     let gob_hits_before = state
@@ -473,15 +473,15 @@ async fn duel(
     )?;
     run(
         &mut state,
-        GameCommand::Attack {
+        GameCommand::Combat(CombatCmd::Attack {
             mobile: ann,
             target: Some(bob),
-        },
+        }),
     )?;
-    let war = GameCommand::SetWarMode {
+    let war = GameCommand::Combat(CombatCmd::SetWarMode {
         mobile: ann,
         war_mode: true,
-    };
+    });
     run(&mut state, war)?;
     Ok((state, rx, ann, bob))
 }
@@ -550,10 +550,10 @@ async fn killing_a_players_pet_with_one_cast_is_a_crime() -> Result<(), String> 
     state.world.set_hits(pet, 1).map_err(|e| format!("{e:?}"))?;
     run(
         &mut state,
-        GameCommand::Attack {
+        GameCommand::Combat(CombatCmd::Attack {
             mobile: ann,
             target: Some(pet),
-        },
+        }),
     )?;
     cast_essence(&mut state, ann).await;
     assert_eq!(hits(&state, pet), 0, "the dog dies");
@@ -636,10 +636,10 @@ async fn whoever_an_essence_strikes_recovers_and_a_creature_fights_back() -> Res
     assert!(state.regen.watching() > watched, "Bob regenerates: {bob}");
 
     state
-        .apply_command(GameCommand::Attack {
+        .apply_command(GameCommand::Combat(CombatCmd::Attack {
             mobile: ann,
             target: Some(gob),
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     state.tick += uo_ecsr::ESSENCE_CAST_COOLDOWN_TICKS;
     cast_essence(&mut state, ann).await;
@@ -1032,11 +1032,11 @@ async fn a_refused_essence_says_why() -> Result<(), String> {
     // Bob is knocked out beside an essence.
     portals::run(
         &mut state,
-        GameCommand::Strike {
+        GameCommand::Combat(CombatCmd::Strike {
             attacker: ann,
             defender: bob,
             damage: 10_000,
-        },
+        }),
     )?;
     assert!(state.world.downed(bob).is_some());
     portals::sent(&mut rx);
@@ -1106,11 +1106,11 @@ async fn absorbing_out_of_an_innocents_corpse_is_looting() -> Result<(), String>
         };
         portals::run(&mut state, to)?;
     }
-    let strike = GameCommand::Strike {
+    let strike = GameCommand::Combat(CombatCmd::Strike {
         attacker: ann,
         defender: prey,
         damage: 10,
-    };
+    });
     let corpse = portals::run(&mut state, strike)?.ok_or("a corpse")?;
     // As if it were Bob's, who fell innocent.
     state.law.corpse_fell(&state.world, bob, corpse, state.tick);
@@ -1202,11 +1202,11 @@ async fn an_essence_fades_only_on_the_ground() -> Result<(), String> {
     let in_corpse = essence_until(&mut state, Black, 2, 1, due)?;
     let absorbed = essence_until(&mut state, Green, 2, 1, due)?;
     let prey = goblin(&mut state, 1)?;
-    let strike = GameCommand::Strike {
+    let strike = GameCommand::Combat(CombatCmd::Strike {
         attacker: ann,
         defender: prey,
         damage: 10,
-    };
+    });
     let corpse = portals::run(&mut state, strike)?.ok_or("a corpse")?;
     let (pack, _) = state.backpack_of(ann).ok_or("a pack")?;
     for (item, container) in [(in_pack, pack), (in_corpse, corpse)] {
@@ -1366,10 +1366,10 @@ async fn a_kill_by_the_poison_of_a_cast_counts_once() -> Result<(), String> {
     assert!(hits(&state, prey) > 0, "and alive");
     portals::run(
         &mut state,
-        GameCommand::Attack {
+        GameCommand::Combat(CombatCmd::Attack {
             mobile: ann,
             target: None,
-        },
+        }),
     )?;
     for _ in 0..crate::poison::DELAY {
         state.run_tick(0.05).await;
@@ -1389,15 +1389,15 @@ async fn the_dead_for_good_earn_nothing_from_their_poison() -> Result<(), String
     let (mut state, _rx, ann, bob) = below().await?;
     while state.world.permadead(ann).is_none() {
         for command in [
-            GameCommand::Strike {
+            GameCommand::Combat(CombatCmd::Strike {
                 attacker: bob,
                 defender: ann,
                 damage: 10_000,
-            },
-            GameCommand::ReviveDowned {
+            }),
+            GameCommand::Combat(CombatCmd::ReviveDowned {
                 mobile: ann,
                 rescuer: bob,
-            },
+            }),
         ] {
             let _ = state.apply_command(command);
         }
@@ -1406,11 +1406,11 @@ async fn the_dead_for_good_earn_nothing_from_their_poison() -> Result<(), String
         let prey = goblin(&mut state, 5)?;
         portals::run(
             &mut state,
-            GameCommand::Poison {
+            GameCommand::Combat(CombatCmd::Poison {
                 actor: ann,
                 mobile: prey,
                 level: 4,
-            },
+            }),
         )?;
         state.poison_pulse(prey, 10, Some(ann), false).await;
         assert!(!state.world.contains(prey));
@@ -1426,11 +1426,11 @@ async fn a_cast_at_someone_knocked_out_changes_nothing() -> Result<(), String> {
     let (mut state, _rx, ann, bob) = duel(uo_ecsr::EssenceColor::Red).await?;
     state.enlist_explorer(bob);
     state.hear(ann, "essence 0").await;
-    let fall = GameCommand::KnockoutMobile {
+    let fall = GameCommand::Combat(CombatCmd::KnockoutMobile {
         mobile: bob,
         attacker: None,
         wake_tick: 10_000,
-    };
+    });
     state.apply_command(fall).map_err(|e| format!("{e:?}"))?;
     state.world.set_hits(bob, 5).map_err(|e| e.to_string())?;
     let soul = state.world.explorer_progress(ann).map(|p| p.soul_power);
@@ -1457,11 +1457,11 @@ async fn a_cast_under_way_ends_with_the_fall_of_its_caster() -> Result<(), Strin
     let full = hits(&state, bob);
     state.hear(ann, "essence 0").await;
     assert!(state.has_pending_essence_cast(ann));
-    let poison = GameCommand::Poison {
+    let poison = GameCommand::Combat(CombatCmd::Poison {
         actor: bob,
         mobile: ann,
         level: 0,
-    };
+    });
     state.apply_command(poison).map_err(|e| format!("{e:?}"))?;
     let left = hits(&state, ann);
     state.poison_pulse(ann, left, Some(bob), false).await;
@@ -1474,10 +1474,10 @@ async fn a_cast_under_way_ends_with_the_fall_of_its_caster() -> Result<(), Strin
         } if text == "Your essence cast is interrupted.");
     }
     assert!(heard, "she is told");
-    let revive = GameCommand::ReviveDowned {
+    let revive = GameCommand::Combat(CombatCmd::ReviveDowned {
         mobile: ann,
         rescuer: bob,
-    };
+    });
     state.apply_command(revive).map_err(|e| format!("{e:?}"))?;
     for _ in 0..=crate::essences::ESSENCE_CAST_WINDUP_TICKS {
         state.run_tick(0.05).await;
@@ -1571,11 +1571,11 @@ fn told_ann(rx: &mut mpsc::Receiver<NetCommand>) -> Vec<String> {
 #[tokio::test]
 async fn a_poison_bite_breaks_a_cast() -> Result<(), String> {
     let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Red).await?;
-    let poison = GameCommand::Poison {
+    let poison = GameCommand::Combat(CombatCmd::Poison {
         actor: bob,
         mobile: ann,
         level: 0,
-    };
+    });
     state.apply_command(poison).map_err(|e| format!("{e:?}"))?;
     state.hear(ann, "essence 0").await;
     assert!(state.has_pending_essence_cast(ann));
@@ -1607,10 +1607,10 @@ async fn an_essence_said_again_does_not_start_over() -> Result<(), String> {
 #[tokio::test]
 async fn an_essence_strikes_only_in_war_mode() -> Result<(), String> {
     let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Red).await?;
-    let peace = GameCommand::SetWarMode {
+    let peace = GameCommand::Combat(CombatCmd::SetWarMode {
         mobile: ann,
         war_mode: false,
-    };
+    });
     state.apply_command(peace).map_err(|e| format!("{e:?}"))?;
     assert_eq!(state.world.combatant(ann), Some(bob), "still her foe");
     state.hear(ann, "essence 0").await;
@@ -1637,10 +1637,10 @@ async fn an_essence_strikes_only_in_war_mode() -> Result<(), String> {
 #[tokio::test]
 async fn a_mending_essence_is_shown_whole() -> Result<(), String> {
     let (mut state, mut rx, ann, _bob) = duel(uo_ecsr::EssenceColor::Blue).await?;
-    let peace = GameCommand::SetWarMode {
+    let peace = GameCommand::Combat(CombatCmd::SetWarMode {
         mobile: ann,
         war_mode: false,
-    };
+    });
     state.apply_command(peace).map_err(|e| format!("{e:?}"))?;
     cast_essence(&mut state, ann).await;
     let mut shown: Vec<_> = sent(&mut rx)

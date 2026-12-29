@@ -19,8 +19,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use uo_ecsr::{
-    EcsrWorld, GameCommand, MAX_SEAL_QUALITY, MobileSnapshot, RuleKey, SealVerdict, SocialRelation,
-    TaleKind, Temper,
+    CombatCmd, EcsrWorld, GameCommand, MAX_SEAL_QUALITY, MobileSnapshot, RuleKey, SealVerdict,
+    SocialRelation, TaleKind, Temper,
 };
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
@@ -765,7 +765,10 @@ impl ShardState {
         let victim = fallen.serial;
         for &murderer in murderers {
             if self
-                .apply_command(GameCommand::CountMurder { murderer, victim })
+                .apply_command(GameCommand::Combat(CombatCmd::CountMurder {
+                    murderer,
+                    victim,
+                }))
                 .is_err()
             {
                 continue;
