@@ -642,7 +642,7 @@ spaces = { 1 = "hall", 2 = "bedroom" }
 plan = """
 ##S######
 #..1.#.2#
-#....B..#
+#....X..#
 #..t.L..#
 ###+#####
 """
@@ -662,7 +662,7 @@ plan = """
             .walls
             .iter()
             .any(|w| w.opening == Some(WallOpeningKind::Barricade)),
-        "expected Barricade from `B`"
+        "expected Barricade from `X`"
     );
     assert!(
         projected

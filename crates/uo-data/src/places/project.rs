@@ -268,7 +268,7 @@ impl Place {
                         let opening_kind = match ch {
                             '/' => WallOpeningKind::Archway,
                             'L' => WallOpeningKind::LockedDoor,
-                            'B' => WallOpeningKind::Barricade,
+                            'X' => WallOpeningKind::Barricade,
                             _ => WallOpeningKind::Door,
                         };
                         walls.push(ProjectedWall {

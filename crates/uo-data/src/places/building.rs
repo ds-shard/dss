@@ -15,7 +15,7 @@ use crate::rafdonia::{BuildingKind, RoomUse, check_drawing};
 const WINDOW: char = '=';
 const ARCH: char = '/';
 const LOCKED_DOOR: char = 'L';
-const BARRICADE: char = 'B';
+const BARRICADE: char = 'X';
 const SIGN: char = 'S';
 /// What stands on the line between two spaces: wall, door, window, arch, locked/barricaded door, sign.
 const ON_THE_LINE: [char; 7] = ['#', '+', WINDOW, ARCH, LOCKED_DOOR, BARRICADE, SIGN];
