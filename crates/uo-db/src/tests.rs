@@ -603,3 +603,28 @@ fn every_temper_is_stored_by_name_and_read_back() {
         );
     }
 }
+
+#[test]
+fn place_documents_bind_to_cycles_with_high_bit_hashes() -> Result<(), Box<dyn std::error::Error>> {
+    let db = WorldDb::open_in_memory()?;
+    let hash = u64::MAX - 7;
+    let src = "[document]\nformat = 1\nkind = \"floor\"\nid = \"crystal_cavern\"\n";
+    db.save_place_document(hash, "floor", "crystal_cavern", src)?;
+    // Re-inserting with the same hash is ignored (immutable per meaning hash).
+    db.save_place_document(hash, "floor", "crystal_cavern", "different")?;
+    assert_eq!(
+        db.load_place_document(hash)?,
+        Some((
+            "floor".to_owned(),
+            "crystal_cavern".to_owned(),
+            src.to_owned()
+        ))
+    );
+    db.bind_cycle_place(3, 1, hash)?;
+    assert_eq!(
+        db.load_cycle_place(3, 1)?,
+        Some((hash, "crystal_cavern".to_owned(), src.to_owned()))
+    );
+    assert_eq!(db.load_cycle_place(4, 1)?, None);
+    Ok(())
+}

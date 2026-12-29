@@ -3,7 +3,7 @@
 //! for the building and in `rafdonia/wilds.rs` for the island.
 
 use super::*;
-use crate::dungeon::{CycleEchoSummary, DungeonManifest, OpeningKind, TunnelState, synthesize};
+use crate::dungeon::{CycleEchoSummary, OpeningKind, ResetMode, TunnelState, synthesize};
 
 type Tested = Result<(), Box<dyn std::error::Error>>;
 
@@ -163,7 +163,9 @@ fn one_reader_reads_a_real_document_of_each_kind() -> Tested {
         ("aurora_house", "Sobrado da Aurora"),
         ("blacksmith", "Blacksmith"),
         ("bloody_citadel", "Cidadela Sangrenta"),
+        ("crystal_cavern", "Caverna de Cristal"),
         ("inn_tavern", "Inn and Tavern"),
+        ("open_lands", "Terras Abertas"),
         ("rafdonia_island", "Ilha de Rafdonia"),
         ("stone_cottage", "Stone Cottage"),
         ("temple", "Temple"),
@@ -183,20 +185,33 @@ fn one_reader_reads_a_real_document_of_each_kind() -> Tested {
     Ok(())
 }
 
-/// The document of the citadel is the manifest the game reads today, to the hash its cycles are
-/// drawn from. When the game takes it from there, the older file and this test go.
+/// The embedded floor documents all parse cleanly into their generator manifests, and the
+/// `never` and `instance` renewal modes map to [`ResetMode::Persistent`] and
+/// [`ResetMode::Instanced`].
 #[test]
 fn the_document_of_a_floor_is_the_same_floor() -> Tested {
-    let today = include_str!("../../../../data/floors/bloody_citadel.toml");
-    let today = DungeonManifest::from_toml(today)?;
-    let Body::Floor(floor) = Place::read("citadel", CITADEL)?.body else {
-        return Err("the citadel is no floor".into());
+    let places = Places::embedded()?;
+    for id in ["bloody_citadel", "crystal_cavern"] {
+        let Some(Body::Floor(floor)) = places.get(id).map(Place::body) else {
+            return Err(format!("{id} is no floor").into());
+        };
+        assert!(matches!(floor.plan, FloorPlan::Rock(_)), "{id}");
+    }
+    let Some(Body::Floor(open)) = places.get("open_lands").map(Place::body) else {
+        return Err("open_lands is no floor".into());
     };
-    let FloorPlan::Rock(same) = floor.plan else {
-        return Err("the citadel is not dug in rock".into());
-    };
-    assert_eq!(same, today);
-    assert_eq!(same.manifest_hash(), today.manifest_hash());
+    assert!(matches!(open.plan, FloorPlan::Open(_)));
+
+    for (mode, expected) in [
+        ("never", ResetMode::Persistent),
+        ("instance", ResetMode::Instanced),
+    ] {
+        let src = CITADEL.replace("renews = \"cycle\"", &format!("renews = \"{mode}\""));
+        let Body::Floor(floor) = Place::read(mode, &src)?.body else {
+            return Err("expected floor".into());
+        };
+        assert_eq!(floor.renews, expected);
+    }
     Ok(())
 }
 

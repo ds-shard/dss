@@ -941,7 +941,8 @@ No file cites it.
 
 [Os Dados do Mundo Fora do Binário (pt-BR)](../../rfcs/0055-world-data-out-of-the-binary.md)
 
-No file cites it.
+- [`crates/uo-db/src/schema.rs`](../../../crates/uo-db/src/schema.rs)
+- [`crates/uo-world/src/floor1.rs`](../../../crates/uo-world/src/floor1.rs)
 
 ## RFC-0056
 
@@ -1060,6 +1061,7 @@ No file cites it.
 
 [Uma Linguagem para Prédios, Andares e Paisagem (pt-BR)](../../rfcs/0067-one-language-for-places.md)
 
+- [`crates/uo-data/src/dungeon/manifest.rs`](../../../crates/uo-data/src/dungeon/manifest.rs)
 - [`crates/uo-data/src/places/building.rs`](../../../crates/uo-data/src/places/building.rs)
 - [`crates/uo-data/src/places/drainage.rs`](../../../crates/uo-data/src/places/drainage.rs)
 - [`crates/uo-data/src/places/floor.rs`](../../../crates/uo-data/src/places/floor.rs)
@@ -1072,12 +1074,17 @@ No file cites it.
 - [`crates/uo-data/src/rafdonia/city/drawn.rs`](../../../crates/uo-data/src/rafdonia/city/drawn.rs)
 - [`crates/uo-data/src/rafdonia/city/manifest.rs`](../../../crates/uo-data/src/rafdonia/city/manifest.rs)
 - [`crates/uo-data/src/rafdonia/wilds.rs`](../../../crates/uo-data/src/rafdonia/wilds.rs)
+- [`crates/uo-db/src/schema.rs`](../../../crates/uo-db/src/schema.rs)
 - [`crates/uo-ecsr/src/components/structures.rs`](../../../crates/uo-ecsr/src/components/structures.rs)
 - [`crates/uo-ecsr/src/world/systems.rs`](../../../crates/uo-ecsr/src/world/systems.rs)
 - [`crates/uo-server/src/main.rs`](../../../crates/uo-server/src/main.rs)
+- [`crates/uo-world/src/catalog.rs`](../../../crates/uo-world/src/catalog.rs)
+- [`crates/uo-world/src/cavern.rs`](../../../crates/uo-world/src/cavern.rs)
 - [`crates/uo-world/src/collapse.rs`](../../../crates/uo-world/src/collapse.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
+- [`crates/uo-world/src/floor1.rs`](../../../crates/uo-world/src/floor1.rs)
 - [`crates/uo-world/src/headless.rs`](../../../crates/uo-world/src/headless.rs)
 - [`crates/uo-world/src/state.rs`](../../../crates/uo-world/src/state.rs)
 - [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)
 - [`crates/uo-world/src/wake_sleep.rs`](../../../crates/uo-world/src/wake_sleep.rs)
+- [`crates/uo-world/src/wilds.rs`](../../../crates/uo-world/src/wilds.rs)

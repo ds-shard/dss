@@ -262,6 +262,94 @@ impl WorldDb {
             writer_lock: None,
         })
     }
+
+    /// Persists a content-addressed `data/places/` TOML document keyed by its 64-bit meaning hash
+    /// (`INSERT OR IGNORE`, immutable per hash; RFC-0055 step 3, RFC-0067 §8).
+    ///
+    /// # Errors
+    /// Returns [`DbError::Sqlite`] if the statement fails.
+    pub fn save_place_document(
+        &self,
+        meaning_hash: u64,
+        kind: &str,
+        id: &str,
+        toml_source: &str,
+    ) -> Result<(), DbError> {
+        let key = format!("{meaning_hash:016x}");
+        self.conn.execute(
+            "INSERT OR IGNORE INTO place_documents (meaning_hash, kind, id, toml_source) \
+             VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![key, kind, id, toml_source],
+        )?;
+        Ok(())
+    }
+
+    /// Loads a stored `data/places/` document `(kind, id, toml_source)` by its meaning hash.
+    ///
+    /// # Errors
+    /// Returns [`DbError::Sqlite`] if the query fails.
+    pub fn load_place_document(
+        &self,
+        meaning_hash: u64,
+    ) -> Result<Option<(String, String, String)>, DbError> {
+        let key = format!("{meaning_hash:016x}");
+        let mut stmt = self
+            .conn
+            .prepare("SELECT kind, id, toml_source FROM place_documents WHERE meaning_hash = ?1")?;
+        let mut rows = stmt.query(rusqlite::params![key])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        Ok(Some((row.get(0)?, row.get(1)?, row.get(2)?)))
+    }
+
+    /// Binds `(cycle_id, floor_number)` to a previously stored `place_documents` meaning hash.
+    ///
+    /// # Errors
+    /// Returns [`DbError::Sqlite`] if the hash is missing or the statement fails.
+    pub fn bind_cycle_place(
+        &self,
+        cycle_id: u64,
+        floor_number: u8,
+        meaning_hash: u64,
+    ) -> Result<(), DbError> {
+        let cycle = i64::try_from(cycle_id)
+            .map_err(|_| DbError::Schema(format!("cycle_id {cycle_id} exceeds i64")))?;
+        let key = format!("{meaning_hash:016x}");
+        self.conn.execute(
+            "INSERT OR REPLACE INTO cycle_places (cycle_id, floor_number, meaning_hash) \
+             VALUES (?1, ?2, ?3)",
+            rusqlite::params![cycle, i64::from(floor_number), key],
+        )?;
+        Ok(())
+    }
+
+    /// Loads the bound `(meaning_hash, id, toml_source)` for `(cycle_id, floor_number)`.
+    ///
+    /// # Errors
+    /// Returns [`DbError::Sqlite`] or [`DbError::Schema`] if the query or hash decode fails.
+    pub fn load_cycle_place(
+        &self,
+        cycle_id: u64,
+        floor_number: u8,
+    ) -> Result<Option<(u64, String, String)>, DbError> {
+        let cycle = i64::try_from(cycle_id)
+            .map_err(|_| DbError::Schema(format!("cycle_id {cycle_id} exceeds i64")))?;
+        let mut stmt = self.conn.prepare(
+            "SELECT p.meaning_hash, p.id, p.toml_source \
+             FROM cycle_places c \
+             JOIN place_documents p ON p.meaning_hash = c.meaning_hash \
+             WHERE c.cycle_id = ?1 AND c.floor_number = ?2",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![cycle, i64::from(floor_number)])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let hash_hex: String = row.get(0)?;
+        let hash = u64::from_str_radix(&hash_hex, 16)
+            .map_err(|err| DbError::Schema(format!("invalid meaning_hash {hash_hex:?}: {err}")))?;
+        Ok(Some((hash, row.get(1)?, row.get(2)?)))
+    }
 }
 
 /// Enables the busy timeout, WAL journaling and foreign key enforcement on one connection.

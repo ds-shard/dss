@@ -12,14 +12,13 @@ use std::io;
 use std::sync::LazyLock;
 
 use uo_data::dungeon::{DungeonFacet, OpenFloor, OpenManifest};
+use uo_data::places::{Body, FloorPlan, Place, Places};
 use uo_data::{BlockPos, DataError};
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::cavern::{self, Chamber};
 use crate::creatures::mix;
 
-/// The floor's plan (RFC-0045 §2).
-const PLAN: &str = include_str!("../../../data/floors/floor2_open_lands.toml");
 /// The facet the floor lies on ([`uo_ecsr::floor_facet`] of 2).
 const FLOOR2: Facet = Facet::Ilshenar;
 /// The people of the first floor in whose nests the ways down stand, and the region of the
@@ -83,12 +82,25 @@ fn landings_of(plan: &OpenManifest, name: &str) -> Vec<Point3D> {
         .collect()
 }
 
-/// The floor's plan.
+/// The floor's plan, loaded from `data/places/open_lands.toml` (RFC-0067 §5).
 ///
 /// # Errors
-/// The file does not parse or breaks a rule of the format.
+/// The document does not parse or is not an open floor.
 fn plan() -> Result<OpenManifest, DataError> {
-    OpenManifest::from_toml(PLAN)
+    let places = Places::embedded().map_err(|err| DataError::Malformed {
+        what: format!("floor 2: {err}"),
+    })?;
+    let Some(Body::Floor(floor)) = places.get("open_lands").map(Place::body) else {
+        return Err(DataError::Malformed {
+            what: "floor 2: open_lands missing from data/places".to_owned(),
+        });
+    };
+    let FloorPlan::Open(manifest) = &floor.plan else {
+        return Err(DataError::Malformed {
+            what: "floor 2: open_lands is not an open floor".to_owned(),
+        });
+    };
+    Ok(manifest.clone())
 }
 
 /// The land of facet 2: the open lands from its north-west corner on, and void to the east.
