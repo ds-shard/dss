@@ -23,7 +23,7 @@ struct Yard {
 
 fn animal(state: &mut ShardState, name: &str, body: u16) -> Result<Serial, String> {
     let (facet, at) = state.config.spawn;
-    let spawn = GameCommand::SpawnCreature {
+    let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: name.to_string(),
         key: Some(key_of(name)),
         body,
@@ -34,7 +34,7 @@ fn animal(state: &mut ShardState, name: &str, body: u16) -> Result<Serial, Strin
         range: 0,
         temper: Temper::Calm,
         stats: None,
-    };
+    });
     run(state, spawn)?.ok_or_else(|| name.to_string())
 }
 
@@ -61,10 +61,10 @@ async fn yard() -> Result<Yard, String> {
         state.ensure_backpack(mobile);
     }
     let horse = animal(&mut state, "a pack horse", 0x0123)?;
-    let tame = GameCommand::Tame {
+    let tame = GameCommand::Creature(CreatureCmd::Tame {
         tamer: ann,
         creature: horse,
-    };
+    });
     run(&mut state, tame)?;
     let stone = GameCommand::DefineMagicStone {
         item_type: "MagicStone9".to_string(),
@@ -277,7 +277,7 @@ async fn a_stablemaster_keeps_only_ones_own_living_animals_and_only_so_many() ->
     let no_inn = "HA HA HA! Sorry, I am not an inn.";
     assert_eq!(yard.stables(bob).await?, no_inn);
     assert_eq!(yard.stables(rabbit).await?, "You can't stable that!");
-    let tame = |tamer, creature| GameCommand::Tame { tamer, creature };
+    let tame = |tamer, creature| GameCommand::Creature(CreatureCmd::Tame { tamer, creature });
     run(&mut yard.state, tame(bob, rabbit))?;
     assert_eq!(yard.stables(rabbit).await?, "You do not own that pet!");
     let fight = |target| {
@@ -361,10 +361,10 @@ async fn a_pet_is_claimed_only_where_it_was_left() -> Result<(), String> {
 
     // What she leaves with Greta comes back there, and Hugo still has the horse.
     let llama = animal(&mut yard.state, "a pack llama", 0x0124)?;
-    let tame = GameCommand::Tame {
+    let tame = GameCommand::Creature(CreatureCmd::Tame {
         tamer: ann,
         creature: llama,
-    };
+    });
     run(&mut yard.state, tame)?;
     run(
         &mut yard.state,

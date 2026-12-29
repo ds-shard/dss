@@ -58,7 +58,7 @@ async fn a_pack_horse_carries_its_masters_things_and_nobody_elses_hands() -> Res
     let ann = player(&mut state, "Ann", ann_session)?;
     let bob = player(&mut state, "Bob", bob_session)?;
     let horse = state
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "a pack horse".to_string(),
             key: Some(RuleKey::of("pack_horse")),
             body: 0x0123,
@@ -69,14 +69,14 @@ async fn a_pack_horse_carries_its_masters_things_and_nobody_elses_hands() -> Res
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("a pack horse")?;
     state
-        .apply_command(GameCommand::Tame {
+        .apply_command(GameCommand::Creature(CreatureCmd::Tame {
             tamer: ann,
             creature: horse,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     state.run_tick(0.05).await;
     while rx.try_recv().is_ok() {}

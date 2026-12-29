@@ -291,7 +291,7 @@ async fn set_body_scale_clamps_and_replays_through_oplog() -> Result<(), String>
     let (mut shard, _rx) = test_state(Some(db));
 
     let mobile = shard
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "Shifter".to_string(),
             key: None,
             body: 0x0190,
@@ -302,7 +302,7 @@ async fn set_body_scale_clamps_and_replays_through_oplog() -> Result<(), String>
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("mobile")?;
     shard.run_tick(0.05).await;

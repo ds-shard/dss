@@ -2,7 +2,7 @@
 //! stand around their post and cannot be harmed. A banker opens a player's bank box, a vendor
 //! sells its wares and a healer brings ghosts back to life.
 //!
-//! An NPC is a creature that wanders like a calm one, spawned by [`GameCommand::SpawnNpc`]
+//! An NPC is a creature that wanders like a calm one, spawned by [`CreatureCmd::SpawnNpc`]
 //! with yellow notoriety. What it does for players (its [`NpcRole`]) is the shard's config, not
 //! world state: the shard finds an NPC's rule by its key, facet and home tile (RFC-0053), the way
 //! the creature spawner counts its creatures.
@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use uo_data::ClientData;
-use uo_ecsr::{Creature, EcsrWorld, GameCommand, MobileSnapshot, RuleKey, WornLook};
+use uo_ecsr::{Creature, CreatureCmd, EcsrWorld, GameCommand, MobileSnapshot, RuleKey, WornLook};
 use uo_types::{Facet, Layer, Notoriety, Point3D, Serial};
 
 use crate::creatures::snapped;
@@ -151,7 +151,7 @@ pub fn default_outfit(body: u16) -> Vec<WornLook> {
     ]
 }
 
-/// The [`GameCommand::SpawnNpc`]s that bring back every person missing from its post: one
+/// The [`CreatureCmd::SpawnNpc`]s that bring back every person missing from its post: one
 /// whose key, facet and home tile no living NPC has. A post with no place to stand spawns
 /// nobody.
 pub(crate) fn spawn_commands(
@@ -174,7 +174,7 @@ pub(crate) fn spawn_commands(
         })
         .map(|npc| {
             let home = snapped(terrain, npc.facet, npc.home);
-            GameCommand::SpawnNpc {
+            GameCommand::Creature(CreatureCmd::SpawnNpc {
                 name: npc.name.clone(),
                 key: Some(npc.key.clone()),
                 body: npc.body,
@@ -184,7 +184,7 @@ pub(crate) fn spawn_commands(
                 home,
                 range: npc.range,
                 outfit: npc.outfit.clone(),
-            }
+            })
         })
         .collect()
 }

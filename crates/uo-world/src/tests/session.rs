@@ -1167,7 +1167,7 @@ async fn a_character_with_no_ground_under_it_comes_in_where_characters_are_born(
             uo_ecsr::PetOrder::Stay,
             uo_ecsr::PetOrder::Stay,
         ] {
-            let horse = GameCommand::SpawnCreature {
+            let horse = GameCommand::Creature(CreatureCmd::SpawnCreature {
                 name: "Dusk".to_string(),
                 key: None,
                 body: 0x00C8,
@@ -1178,18 +1178,18 @@ async fn a_character_with_no_ground_under_it_comes_in_where_characters_are_born(
                 range: 0,
                 temper: uo_ecsr::Temper::Calm,
                 stats: None,
-            };
+            });
             let creature = portals::run(&mut state, horse)?.ok_or("a horse")?;
-            let tame = GameCommand::Tame {
+            let tame = GameCommand::Creature(CreatureCmd::Tame {
                 tamer: mobile,
                 creature,
-            };
+            });
             portals::run(&mut state, tame)?;
-            let told = GameCommand::OrderPet {
+            let told = GameCommand::Creature(CreatureCmd::OrderPet {
                 master: mobile,
                 pet: creature,
                 order,
-            };
+            });
             portals::run(&mut state, told)?;
             pets.push(creature);
         }

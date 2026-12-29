@@ -1,6 +1,6 @@
 //! Op-log cases: Taming, pet orders and mounts.
 
-use uo_ecsr::{CommandRejection, GameCommand, PetOrder, UnitsTaken};
+use uo_ecsr::{CommandRejection, CreatureCmd, GameCommand, PetOrder, UnitsTaken};
 use uo_types::Serial;
 
 use super::{Case, record};
@@ -10,10 +10,10 @@ pub(super) fn cases() -> Vec<Case> {
     vec![
         Case {
             record: record(
-                GameCommand::Tame {
+                GameCommand::Creature(CreatureCmd::Tame {
                     tamer: mobile,
                     creature: Serial::new(0x24),
-                },
+                }),
                 Ok(()),
             ),
             kind: 220,
@@ -21,11 +21,11 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::OrderPet {
+                GameCommand::Creature(CreatureCmd::OrderPet {
                     master: mobile,
                     pet: Serial::new(0x24),
                     order: PetOrder::Attack(Serial::new(0x25)),
-                },
+                }),
                 Ok(()),
             ),
             kind: 221,
@@ -36,11 +36,11 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::OrderPet {
+                GameCommand::Creature(CreatureCmd::OrderPet {
                     master: mobile,
                     pet: Serial::new(0x24),
                     order: PetOrder::Stay,
-                },
+                }),
                 Ok(()),
             ),
             kind: 221,
@@ -48,10 +48,10 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::ReleasePet {
+                GameCommand::Creature(CreatureCmd::ReleasePet {
                     master: mobile,
                     pet: Serial::new(0x24),
-                },
+                }),
                 Err(CommandRejection::Failed),
             ),
             kind: 222,
@@ -59,23 +59,26 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::Mount {
+                GameCommand::Creature(CreatureCmd::Mount {
                     rider: mobile,
                     mount: Serial::new(0x24),
-                },
+                }),
                 Ok(()),
             ),
             kind: 223,
             payload: r#"{"rider":"0x00000001","mount":"0x00000024","result":"ok"}"#,
         },
         Case {
-            record: record(GameCommand::Dismount { rider: mobile }, Ok(())),
+            record: record(
+                GameCommand::Creature(CreatureCmd::Dismount { rider: mobile }),
+                Ok(()),
+            ),
             kind: 224,
             payload: r#"{"rider":"0x00000001","result":"ok"}"#,
         },
         Case {
             record: record(
-                GameCommand::StablePet {
+                GameCommand::Creature(CreatureCmd::StablePet {
                     master: mobile,
                     pet: Serial::new(0x24),
                     keeper: Serial::new(0x30),
@@ -84,7 +87,7 @@ pub(super) fn cases() -> Vec<Case> {
                         pile: Serial::new(0x4000_0003),
                         amount: 2,
                     }],
-                },
+                }),
                 Ok(()),
             ),
             kind: 225,
@@ -95,10 +98,10 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::ClaimPet {
+                GameCommand::Creature(CreatureCmd::ClaimPet {
                     master: mobile,
                     pet: Serial::new(0x24),
-                },
+                }),
                 Ok(()),
             ),
             kind: 226,
@@ -106,11 +109,11 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::RenamePet {
+                GameCommand::Creature(CreatureCmd::RenamePet {
                     master: mobile,
                     pet: Serial::new(0x24),
                     name: "Biscuit".to_string(),
-                },
+                }),
                 Ok(()),
             ),
             kind: 227,

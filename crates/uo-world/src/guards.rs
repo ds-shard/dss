@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use tracing::warn;
 use uo_ecsr::MobileSnapshot;
-use uo_ecsr::{CombatCmd, EcsrWorld, GameCommand, Temper};
+use uo_ecsr::{CombatCmd, CreatureCmd, EcsrWorld, GameCommand, Temper};
 use uo_types::{Facet, Layer, Point3D, Serial};
 
 use crate::combat::MELEE_REACH;
@@ -39,7 +39,7 @@ const GUARD_GEAR: [(Layer, u16); 7] = [
 
 /// The command that brings a guard onto `at`, on `facet`. It stays where it stands.
 pub(crate) fn spawn_command(facet: Facet, at: Point3D) -> GameCommand {
-    GameCommand::SpawnCreature {
+    GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: GUARD_NAME.to_string(),
         // Its temper says what it is.
         key: None,
@@ -52,7 +52,7 @@ pub(crate) fn spawn_command(facet: Facet, at: Point3D) -> GameCommand {
         temper: Temper::Guard,
         // A guard's blow takes every hit left (`combat`, RFC-0027), so it needs no stats of its own.
         stats: None,
-    }
+    })
 }
 
 /// The commands that dress `guard` in its plate and halberd.

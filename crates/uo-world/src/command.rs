@@ -10,9 +10,9 @@ use std::collections::BTreeSet;
 use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
-    Body, CharacterLook, ClaimRecord, CommandRejection, Creature, CreatureStats, DropTarget,
-    EconomyCmd, EcsrWorld, GameCommand, Hue, MindAction, Name, RuleKey, Skills, SnapshotComponent,
-    Temper, Vitals, Weight, WornLook,
+    Body, CharacterLook, ClaimRecord, CommandRejection, Creature, CreatureCmd, CreatureStats,
+    DropTarget, EconomyCmd, EcsrWorld, GameCommand, Hue, MindAction, Name, RuleKey, Skills,
+    SnapshotComponent, Temper, Vitals, Weight, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, skill_ids};
 
@@ -23,6 +23,10 @@ use crate::skills_catalog::SkillCatalog;
 mod combat;
 
 mod economy;
+
+mod labyrinth;
+
+mod creature;
 
 /// Maximum age (in simulation ticks) of an `ObservationDigest` before a [`GameCommand::MindAct`]
 /// is rejected as [`CommandRejection::StaleMindCommand`].
@@ -96,11 +100,11 @@ impl CommandRules<'_> {
 
 /// Applies `command` to `world` and returns the mobile it created
 /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`] or
-/// [`GameCommand::SpawnCreature`]) or the item it placed ([`GameCommand::SpawnItem`],
+/// [`CreatureCmd::SpawnCreature`]) or the item it placed ([`GameCommand::SpawnItem`],
 /// [`GameCommand::GiveWornItem`]) or the stack it filled ([`EconomyCmd::Gather`]), the stack it
-/// made ([`EconomyCmd::Craft`]), the mount item it put on ([`GameCommand::Mount`]) or the mount
-/// it put down ([`GameCommand::Dismount`]), the Labyrinth cycle it opened
-/// ([`GameCommand::StartLabyrinthCycle`]) or the essence it laid
+/// made ([`EconomyCmd::Craft`]), the mount item it put on ([`CreatureCmd::Mount`]) or the mount
+/// it put down ([`CreatureCmd::Dismount`]), the Labyrinth cycle it opened
+/// ([`LabyrinthCmd::StartLabyrinthCycle`]) or the essence it laid
 /// ([`GameCommand::SpawnEssenceDrop`]), if any.
 /// A rejected command leaves the world unchanged, except that a terrain step the world refuses
 /// halfway may already have turned the mobile.
@@ -113,6 +117,8 @@ pub(crate) fn execute(
         awake(world, doer).map_err(|err| failed(command, &err))?;
     }
     match command {
+        GameCommand::Creature(change) => creature::execute(world, command, change),
+        GameCommand::Labyrinth(change) => labyrinth::execute(world, rules, command, change),
         GameCommand::Economy(change) => economy::execute(world, command, change),
         GameCommand::Combat(change) => combat::execute(world, rules, command, change),
         GameCommand::EnterWorld { name } => {
@@ -250,87 +256,6 @@ pub(crate) fn execute(
             .gain_stat(*mobile, *stat, *atrophy)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
-        GameCommand::SpawnCreature {
-            name,
-            key,
-            body,
-            hue,
-            facet,
-            at,
-            home,
-            range,
-            temper,
-            stats,
-        } => {
-            if let Some(stats) = stats
-                && let Err(reason) = check_creature_stats(stats)
-            {
-                return Err(failed(command, &reason));
-            }
-            let mobile = world
-                .spawn_mobile(name.clone(), None, *facet, *at, Some(*body))
-                .map_err(|err| failed(command, &err))?;
-            let creature = Creature {
-                home: *home,
-                range: *range,
-                temper: *temper,
-                damage: stats.as_ref().map(|stats| stats.damage),
-            };
-            if let Err(err) = world
-                .set_body(mobile, *body, *hue)
-                .and_then(|()| world.set_creature(mobile, creature))
-                .and_then(|()| set_rule_key(world, mobile, key.as_ref()))
-                .and_then(|()| match stats {
-                    Some(stats) => make_creature(world, mobile, stats),
-                    None => Ok(()),
-                })
-            {
-                let _ = world.despawn(mobile);
-                return Err(failed(command, &err));
-            }
-            Ok(Some(mobile))
-        }
-        GameCommand::SpawnNpc {
-            name,
-            key,
-            body,
-            hue,
-            facet,
-            at,
-            home,
-            range,
-            outfit,
-        } => {
-            if !layers_are_distinct(outfit) {
-                return Err(failed(command, &"two worn items share a layer"));
-            }
-            let mobile = world
-                .spawn_mobile(name.clone(), None, *facet, *at, Some(*body))
-                .map_err(|err| failed(command, &err))?;
-            let creature = Creature {
-                home: *home,
-                range: *range,
-                temper: Temper::Calm,
-                // A banker or vendor never fights: it is invulnerable (RFC-0026).
-                damage: None,
-            };
-            let dressed = world
-                .set_body(mobile, *body, *hue)
-                .and_then(|()| world.set_creature(mobile, creature))
-                .and_then(|()| set_rule_key(world, mobile, key.as_ref()))
-                .and_then(|()| world.set_notoriety(mobile, Notoriety::Invulnerable))
-                .and_then(|()| {
-                    outfit.iter().try_for_each(|worn| {
-                        give_worn_item(world, mobile, worn.layer, worn.graphic, worn.hue)
-                            .map(|_| ())
-                    })
-                });
-            if let Err(err) = dressed {
-                let _ = world.despawn(mobile);
-                return Err(failed(command, &err));
-            }
-            Ok(Some(mobile))
-        }
         GameCommand::DefineItemType {
             item_type,
             name,
@@ -548,48 +473,6 @@ pub(crate) fn execute(
             .decay_corpse(*item)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
-        GameCommand::DespawnCreature { mobile } => world
-            .despawn_creature(*mobile)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::Tame { tamer, creature } => world
-            .tame(*creature, *tamer)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::OrderPet { master, pet, order } => world
-            .order_pet(*master, *pet, *order)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::ReleasePet { master, pet } => world
-            .release_pet_of(*master, *pet)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::Mount { rider, mount } => world
-            .mount(*rider, *mount)
-            .map(Some)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::Dismount { rider } => world
-            .dismount(*rider)
-            .map(Some)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::StablePet {
-            master,
-            pet,
-            keeper,
-            cost_stones,
-            paid,
-        } => world
-            .stable_pet(*master, *pet, *keeper, *cost_stones, paid)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::ClaimPet { master, pet } => world
-            .claim_pet(*master, *pet)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::RenamePet { master, pet, name } => world
-            .rename_pet(*master, *pet, name)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
         GameCommand::EnlistExplorer { mobile } => world
             .enlist_explorer(*mobile)
             .map(|()| None)
@@ -629,57 +512,6 @@ pub(crate) fn execute(
             .award_xp(*explorer, *xp_awarded)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
-        GameCommand::StartLabyrinthCycle {
-            cycle_id,
-            plaza,
-            blue_at,
-            red_at,
-            floor1_seed,
-        } => world
-            .start_labyrinth_cycle(
-                uo_ecsr::LabyrinthStart {
-                    cycle_id: *cycle_id,
-                    plaza: *plaza,
-                    blue_at: *blue_at,
-                    red_at: *red_at,
-                    floor1_seed: *floor1_seed,
-                },
-                rules.tick,
-            )
-            .map(Some)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::SetPortalState { portal, open } => world
-            .set_portal_open(*portal, *open)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::StandDescent { at } => world
-            .stand_descent(*at)
-            .map(Some)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::StandAscent { at } => world
-            .stand_ascent(*at)
-            .map(Some)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::ClearFloor { facet } => world
-            .clear_floor(*facet)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::EnterPortal {
-            mobile,
-            portal,
-            dest_pos,
-        } => world
-            .enter_portal(*mobile, *portal, *dest_pos, rules.tick)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::ExpelFloor {
-            facet,
-            to_facet,
-            to_pos,
-        } => world
-            .expel_floor(*facet, *to_facet, *to_pos, rules.tick)
-            .map(|_| None)
-            .map_err(|err| failed(command, &err)),
         GameCommand::DefineEssence {
             name,
             props,
@@ -713,23 +545,6 @@ pub(crate) fn execute(
         } => world
             .advance_essence_taming(*explorer, *essence, *delta)
             .map(|_| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::OpenRift {
-            explorer,
-            at,
-            cost_stones,
-            paid,
-        } => world
-            .open_rift(*explorer, *at, *cost_stones, paid, rules.tick)
-            .map(Some)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::CloseRift { portal } => world
-            .close_rift(*portal)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::OpenRiftExit { facet, at, far_end } => world
-            .open_rift_exit(*facet, *at, *far_end, rules.tick)
-            .map(Some)
             .map_err(|err| failed(command, &err)),
         GameCommand::ChargeFragmentStone {
             item,
@@ -1318,68 +1133,16 @@ fn doers(command: &GameCommand) -> [Option<Serial>; 2] {
         | GameCommand::Economy(EconomyCmd::Gather { mobile: doer, .. })
         | GameCommand::Hide { mobile: doer, .. }
         | GameCommand::LiftItem { mobile: doer, .. }
-        | GameCommand::Mount { rider: doer, .. }
-        | GameCommand::OrderPet { master: doer, .. }
-        | GameCommand::ReleasePet { master: doer, .. }
-        | GameCommand::StablePet { master: doer, .. }
-        | GameCommand::ClaimPet { master: doer, .. }
-        | GameCommand::RenamePet { master: doer, .. }
+        | GameCommand::Creature(CreatureCmd::Mount { rider: doer, .. })
+        | GameCommand::Creature(CreatureCmd::OrderPet { master: doer, .. })
+        | GameCommand::Creature(CreatureCmd::ReleasePet { master: doer, .. })
+        | GameCommand::Creature(CreatureCmd::StablePet { master: doer, .. })
+        | GameCommand::Creature(CreatureCmd::ClaimPet { master: doer, .. })
+        | GameCommand::Creature(CreatureCmd::RenamePet { master: doer, .. })
         | GameCommand::Economy(EconomyCmd::Sell { seller: doer, .. })
-        | GameCommand::Tame { tamer: doer, .. } => [Some(*doer), None],
+        | GameCommand::Creature(CreatureCmd::Tame { tamer: doer, .. }) => [Some(*doer), None],
         _ => [None, None],
     }
-}
-
-/// Why a creature's stats cannot be: no hits, a damage range upside down, or a skill past the
-/// list or the cap.
-fn check_creature_stats(stats: &CreatureStats) -> Result<(), String> {
-    if stats.hits == 0 {
-        return Err("a creature needs at least 1 hit".to_string());
-    }
-    if stats.damage.min > stats.damage.max {
-        return Err(format!(
-            "damage {} to {} is upside down",
-            stats.damage.min, stats.damage.max
-        ));
-    }
-    for &(skill, base) in &stats.skills {
-        if !skill_ids::is_known(skill) || base > uo_types::SKILL_CAP {
-            return Err(format!("skill {skill} at {base} is out of range"));
-        }
-    }
-    Ok(())
-}
-
-/// Gives a new creature what its rule says it is made of (RFC-0023 §11): its attributes, full
-/// hits, as much stamina as Dexterity and as much mana as Intelligence, and its skills.
-fn make_creature(
-    world: &mut EcsrWorld,
-    mobile: Serial,
-    stats: &CreatureStats,
-) -> Result<(), uo_ecsr::EcsrError> {
-    world.set_stats(mobile, stats.stats)?;
-    world.set_vitals(
-        mobile,
-        Vitals {
-            hits: stats.hits,
-            hits_max: stats.hits,
-            stam: stats.stats.dex_val,
-            stam_max: stats.stats.dex_val,
-            mana: stats.stats.int_val,
-            mana_max: stats.stats.int_val,
-        },
-    )?;
-    if !stats.skills.is_empty() {
-        // A creature spawned in the 58-skill era keeps none of its old skills (RFC-0046).
-        let mut skills = Skills::default();
-        for &(skill, base) in &stats.skills {
-            if !skill_ids::is_legacy(skill) {
-                skills.set_base(skill, base);
-            }
-        }
-        world.set_skills(mobile, skills)?;
-    }
-    Ok(())
 }
 
 fn failed(command: &GameCommand, err: &dyn std::fmt::Display) -> CommandRejection {

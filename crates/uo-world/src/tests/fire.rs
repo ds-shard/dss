@@ -3,7 +3,7 @@
 //! leaving rubble, and a stone building stays standing under the same heat.
 
 use uo_data::places::{Materials, Place};
-use uo_ecsr::{GameCommand, StructureCmd, Temper};
+use uo_ecsr::{CreatureCmd, GameCommand, StructureCmd, Temper};
 use uo_types::{Facet, Point3D};
 
 use crate::{
@@ -74,7 +74,7 @@ async fn burning_wooden_house_gives_time_to_flee_and_collapses() -> Result<(), S
     // Spawn a 100 HP occupant inside the ground-floor hall.
     let inside = Point3D::new(at.x + 2, at.y + 4, 0);
     let occupant = shard
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "resident".to_string(),
             key: None,
             body: 0x0190,
@@ -85,7 +85,7 @@ async fn burning_wooden_house_gives_time_to_flee_and_collapses() -> Result<(), S
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        })
+        }))
         .map_err(|err| format!("{err:?}"))?
         .ok_or("occupant has no serial")?;
     let hits_start = shard

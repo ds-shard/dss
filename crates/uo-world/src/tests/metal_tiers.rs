@@ -363,7 +363,7 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
 
     // 3. Equip sword on smith and plate on a dummy opponent; verify scaled damage & AR.
     let target = state
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "a dummy".to_string(),
             key: None,
             body: 0x0190,
@@ -383,7 +383,7 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
                 damage: DamageRange { min: 1, max: 2 },
                 skills: Vec::new(),
             }),
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("dummy spawned")?;
 
@@ -425,7 +425,7 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
     let iron_ar = WornArmor::of(&state.world, target).total();
     // Replace worn iron chest with Lythinium plate chest (use fresh mobile to keep test clean).
     let armored = state
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "a knight".to_string(),
             key: None,
             body: 0x0190,
@@ -445,7 +445,7 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
                 damage: DamageRange { min: 1, max: 2 },
                 skills: Vec::new(),
             }),
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("armored dummy")?;
     state

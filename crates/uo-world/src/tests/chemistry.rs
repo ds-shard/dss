@@ -204,7 +204,7 @@ async fn what_burns_away_on_a_corpse_leaves_the_screens() -> Result<(), String> 
     let (mut state, mut rx, ann, _) = plaza().await?;
     let cloak = lay(&mut state, "cloth_cloak", 0)?;
     let (facet, at) = state.config.spawn;
-    let thief = GameCommand::SpawnCreature {
+    let thief = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: "a thief".to_string(),
         key: None,
         body: 0x0190,
@@ -215,7 +215,7 @@ async fn what_burns_away_on_a_corpse_leaves_the_screens() -> Result<(), String> 
         range: 0,
         temper: Temper::Calm,
         stats: None,
-    };
+    });
     let thief = run(&mut state, thief)?.ok_or("a thief")?;
     let dress = state.world.equip_item(cloak, thief, Layer::Cloak);
     dress.map_err(|e| e.to_string())?;

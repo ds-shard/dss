@@ -365,10 +365,10 @@ async fn the_second_floor_fills_as_its_ways_open_and_empties_with_its_expulsion(
         "the kill counts for its essence: {told:?}"
     );
     let wolf = named(&state, "a dire blade wolf")[0];
-    let tame = GameCommand::Tame {
+    let tame = GameCommand::Creature(CreatureCmd::Tame {
         tamer: ann,
         creature: wolf,
-    };
+    });
     run(&mut state, tame)?;
     let gone = [
         ("a goblin swordsman", 1),

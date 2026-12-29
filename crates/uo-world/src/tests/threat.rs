@@ -33,7 +33,7 @@ fn creature(
         damage: DamageRange { min: 1, max: 1 },
         skills: Vec::new(),
     };
-    let spawn = GameCommand::SpawnCreature {
+    let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: "a wolf".to_string(),
         key: Some(RuleKey::of("wolf")),
         body: 0x00E1,
@@ -44,7 +44,7 @@ fn creature(
         range: 0,
         temper,
         stats: Some(stats),
-    };
+    });
     run(state, spawn)?.ok_or_else(|| "a wolf".to_string())
 }
 

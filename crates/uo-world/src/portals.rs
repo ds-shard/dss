@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use uo_ecsr::{GameCommand, MobileSnapshot, PortalKind};
+use uo_ecsr::{GameCommand, LabyrinthCmd, MobileSnapshot, PortalKind};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::{Facet, Point3D, Serial};
@@ -70,13 +70,14 @@ impl ShardState {
             .unwrap_or(0)
             + 1;
         let floor = self.next_floor1(next);
-        let opened = self.apply_command(GameCommand::StartLabyrinthCycle {
-            cycle_id: next,
-            plaza: plaza.facet,
-            blue_at: plaza.blue_at,
-            red_at: plaza.red_at,
-            floor1_seed: floor.seed,
-        });
+        let opened =
+            self.apply_command(GameCommand::Labyrinth(LabyrinthCmd::StartLabyrinthCycle {
+                cycle_id: next,
+                plaza: plaza.facet,
+                blue_at: plaza.blue_at,
+                red_at: plaza.red_at,
+                floor1_seed: floor.seed,
+            }));
         if opened.is_ok() {
             if let (Some(db), Some((meaning_hash, source))) =
                 (self.db.as_ref(), crate::cavern::embedded_place_record())
@@ -165,11 +166,11 @@ impl ShardState {
             self.arrival(serial, gate.target_facet, home, ARRIVAL_SPREAD)
         };
         let from = Some((snapshot.facet, snapshot.pos));
-        let enter = GameCommand::EnterPortal {
+        let enter = GameCommand::Labyrinth(LabyrinthCmd::EnterPortal {
             mobile: serial,
             portal,
             dest_pos,
-        };
+        });
         if self.apply_command(enter).is_err() {
             if self.went_in_this_cycle(serial)
                 && matches!(gate.kind, PortalKind::Blue | PortalKind::Red)

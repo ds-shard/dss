@@ -404,7 +404,7 @@ async fn a_wolf_in_the_bedroom_hears_steps_through_the_partition_according_to_do
         })
         .map_err(|err| format!("{err:?}"))?;
     let wolf = shard
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "a wolf".to_owned(),
             key: None,
             body: 0x00E1,
@@ -415,7 +415,7 @@ async fn a_wolf_in_the_bedroom_hears_steps_through_the_partition_according_to_do
             range: 4,
             temper: Temper::Aggressive,
             stats: None,
-        })
+        }))
         .map_err(|err| format!("{err:?}"))?
         .ok_or("wolf")?;
 
@@ -939,7 +939,7 @@ async fn smoke_and_heat_in_burning_room_damage_mobile_vitals_and_stairs_resolve_
 
     // Spawn a player/mobile standing inside the hall and verify hazard damage from smoke + heat.
     let mobile = shard
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "Fire Tester".to_owned(),
             key: None,
             body: 0x0190,
@@ -950,7 +950,7 @@ async fn smoke_and_heat_in_burning_room_damage_mobile_vitals_and_stairs_resolve_
             range: 0,
             temper: uo_ecsr::Temper::Timid,
             stats: None,
-        })
+        }))
         .map_err(|err| format!("{err:?}"))?
         .ok_or("spawned mobile")?;
     let hits_before = shard
@@ -1223,7 +1223,7 @@ async fn atmosphere_hazard_damage_replays_cleanly_from_oplog() -> Result<(), Str
     let inside = Point3D::new(AT.x + 1, AT.y + 1, 0);
 
     let victim = shard
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "Smoke Victim".to_owned(),
             key: None,
             body: 0x0190,
@@ -1234,7 +1234,7 @@ async fn atmosphere_hazard_damage_replays_cleanly_from_oplog() -> Result<(), Str
             range: 0,
             temper: Temper::Timid,
             stats: None,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("victim")?;
     let hits_before = shard

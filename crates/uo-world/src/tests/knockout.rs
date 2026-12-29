@@ -76,7 +76,7 @@ fn ann_and_bob(state: &mut ShardState) -> Result<(Serial, Serial), String> {
 
 fn spawn(state: &mut ShardState, name: &str, at: Point3D) -> Result<Serial, String> {
     state
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: name.to_string(),
             key: Some(key_of(name)),
             body: 0x0190,
@@ -87,7 +87,7 @@ fn spawn(state: &mut ShardState, name: &str, at: Point3D) -> Result<Serial, Stri
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or_else(|| format!("no {name}"))
 }
@@ -330,7 +330,7 @@ async fn floor_one_creatures_leave_magic_stones() -> Result<(), String> {
         .cloned()
         .ok_or("the goblin rule")?;
     let goblin = state
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: rule.name.clone(),
             key: Some(rule.key.clone()),
             body: rule.body,
@@ -341,7 +341,7 @@ async fn floor_one_creatures_leave_magic_stones() -> Result<(), String> {
             range: rule.range,
             temper: rule.temper,
             stats: rule.stats,
-        })
+        }))
         .map_err(|e| format!("spawn {e:?}"))?
         .ok_or("a goblin")?;
     let fallen = state
@@ -841,7 +841,7 @@ async fn the_fallen_do_nothing_of_their_own_will() -> Result<(), String> {
     let (facet, at) = state.config.spawn;
     let horse = portals::run(
         &mut state,
-        GameCommand::SpawnCreature {
+        GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "a horse".to_string(),
             key: Some(RuleKey::of("horse")),
             body: 0x00C8,
@@ -852,7 +852,7 @@ async fn the_fallen_do_nothing_of_their_own_will() -> Result<(), String> {
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        },
+        }),
     )?
     .ok_or("a horse")?;
     let spot = Point3D::new(60, 60, 0);
@@ -925,23 +925,23 @@ async fn the_fallen_do_nothing_of_their_own_will() -> Result<(), String> {
                 gives: vec![bread],
             },
         }),
-        GameCommand::Tame {
+        GameCommand::Creature(CreatureCmd::Tame {
             tamer: ann,
             creature: horse,
-        },
-        GameCommand::OrderPet {
+        }),
+        GameCommand::Creature(CreatureCmd::OrderPet {
             master: ann,
             pet: horse,
             order: uo_ecsr::PetOrder::Stay,
-        },
-        GameCommand::Mount {
+        }),
+        GameCommand::Creature(CreatureCmd::Mount {
             rider: ann,
             mount: horse,
-        },
-        GameCommand::ReleasePet {
+        }),
+        GameCommand::Creature(CreatureCmd::ReleasePet {
             master: ann,
             pet: horse,
-        },
+        }),
         GameCommand::Hide {
             mobile: ann,
             stealth_steps: 0,
@@ -960,9 +960,12 @@ async fn the_fallen_do_nothing_of_their_own_will() -> Result<(), String> {
         state
             .apply_command(deed.clone())
             .map_err(|e| format!("{deed:?} on her feet: {e:?}"))?;
-        if matches!(deed, GameCommand::Mount { .. }) {
+        if matches!(deed, GameCommand::Creature(CreatureCmd::Mount { .. })) {
             // The shard takes a rider off too, so this one is refused where the player asks.
-            portals::run(&mut state, GameCommand::Dismount { rider: ann })?;
+            portals::run(
+                &mut state,
+                GameCommand::Creature(CreatureCmd::Dismount { rider: ann }),
+            )?;
         }
     }
     state.run_tick(0.05).await;
@@ -989,10 +992,10 @@ async fn the_fallen_hear_why_they_do_nothing() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     portals::run(
         &mut state,
-        GameCommand::Tame {
+        GameCommand::Creature(CreatureCmd::Tame {
             tamer: ann,
             creature: horse,
-        },
+        }),
     )?;
     portals::run(
         &mut state,
@@ -1188,10 +1191,10 @@ async fn a_pet_sent_after_the_fallen_is_no_attack() -> Result<(), String> {
     let (mut state, mut rx, ann, bob) = portals::plaza().await?;
     let (_, at) = state.config.spawn;
     let wolf = spawn(&mut state, "a wolf", at)?;
-    let tame = GameCommand::Tame {
+    let tame = GameCommand::Creature(CreatureCmd::Tame {
         tamer: bob,
         creature: wolf,
-    };
+    });
     portals::run(&mut state, tame)?;
     floor(&mut state, ann)?;
     sent(&mut rx);
@@ -1204,10 +1207,12 @@ async fn a_pet_sent_after_the_fallen_is_no_attack() -> Result<(), String> {
     ));
     assert!(!state.law.is_criminal(bob, state.tick), "no attack");
     assert_eq!(state.world.combatant(wolf), None);
-    let order = |order| GameCommand::OrderPet {
-        master: bob,
-        pet: wolf,
-        order,
+    let order = |order| {
+        GameCommand::Creature(CreatureCmd::OrderPet {
+            master: bob,
+            pet: wolf,
+            order,
+        })
     };
     assert_eq!(
         state.apply_command(order(uo_ecsr::PetOrder::Attack(ann))),
@@ -1242,7 +1247,7 @@ async fn the_fallen_do_not_load_their_pack_animal() -> Result<(), String> {
         .world
         .mobile_snapshot(ann)
         .map_err(|e| e.to_string())?;
-    let horse = GameCommand::SpawnCreature {
+    let horse = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: "a pack horse".to_string(),
         key: Some(RuleKey::of("pack_horse")),
         body: 0x0123,
@@ -1253,14 +1258,14 @@ async fn the_fallen_do_not_load_their_pack_animal() -> Result<(), String> {
         range: 0,
         temper: Temper::Calm,
         stats: None,
-    };
+    });
     let mut tamed = Vec::new();
     for _ in 0..2 {
         let horse = portals::run(&mut state, horse.clone())?.ok_or("a pack horse")?;
-        let tame = GameCommand::Tame {
+        let tame = GameCommand::Creature(CreatureCmd::Tame {
             tamer: ann,
             creature: horse,
-        };
+        });
         portals::run(&mut state, tame)?;
         tamed.push(horse);
     }
@@ -1335,15 +1340,15 @@ async fn a_fallen_guest_leaves_its_mount_in_view() -> Result<(), String> {
         .world
         .set_body(horse, 0x00C8, 0)
         .map_err(|e| e.to_string())?;
-    let tame = GameCommand::Tame {
+    let tame = GameCommand::Creature(CreatureCmd::Tame {
         tamer: ann,
         creature: horse,
-    };
+    });
     portals::run(&mut state, tame)?;
-    let mount = GameCommand::Mount {
+    let mount = GameCommand::Creature(CreatureCmd::Mount {
         rider: ann,
         mount: horse,
-    };
+    });
     portals::run(&mut state, mount)?;
     floor(&mut state, ann)?;
     let off = ClientPacket::DoubleClick {

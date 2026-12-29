@@ -8,7 +8,9 @@
 //! down are logged commands (`StandDescent`, and `StandAscent` for their lower ends), and the
 //! expulsion and which creatures rise on a tick follow from the floor's rule.
 
-use uo_ecsr::{DESCENT_OPENS_TICKS, FLOOR2_EXPULSION_TICKS, GameCommand, PortalKind, floor_facet};
+use uo_ecsr::{
+    DESCENT_OPENS_TICKS, FLOOR2_EXPULSION_TICKS, GameCommand, LabyrinthCmd, PortalKind, floor_facet,
+};
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::catalog::{CatalogCreature, Place, catalog};
@@ -65,10 +67,10 @@ impl ShardState {
     pub(crate) fn stand_descents(&mut self, start_tick: u64) {
         for at in wilds::ways_down(start_tick) {
             // The command fails with no cycle or off the floor; neither changes anything.
-            let _ = self.apply_command(GameCommand::StandDescent { at });
+            let _ = self.apply_command(GameCommand::Labyrinth(LabyrinthCmd::StandDescent { at }));
         }
         for at in wilds::landings() {
-            let _ = self.apply_command(GameCommand::StandAscent { at });
+            let _ = self.apply_command(GameCommand::Labyrinth(LabyrinthCmd::StandAscent { at }));
         }
     }
 
@@ -97,11 +99,11 @@ impl ShardState {
         for facet in due {
             let leaving = self.players_on(facet);
             let returning = self.explorers_inside(facet);
-            let command = GameCommand::ExpelFloor {
+            let command = GameCommand::Labyrinth(LabyrinthCmd::ExpelFloor {
                 facet,
                 to_facet: plaza.facet,
                 to_pos: plaza.blue_at,
-            };
+            });
             if self.apply_command(command).is_ok() {
                 for player in leaving {
                     self.show_moved(

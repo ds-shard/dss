@@ -73,7 +73,7 @@ async fn a_cry_for_the_guards_needs_no_breath() -> Result<(), String> {
         rescue::sends(&mut state, ANN, line("hail")).await;
     }
     let beside = Point3D::new(law::PLAZA.x + 1, law::PLAZA.y, law::PLAZA.z);
-    let wolf = GameCommand::SpawnCreature {
+    let wolf = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: "a wolf".to_string(),
         key: Some(RuleKey::of("wolf")),
         body: 0x00E1,
@@ -84,7 +84,7 @@ async fn a_cry_for_the_guards_needs_no_breath() -> Result<(), String> {
         range: 0,
         temper: Temper::Aggressive,
         stats: None,
-    };
+    });
     super::portals::run(&mut state, wolf)?;
     sent(&mut rx);
     rescue::sends(&mut state, ANN, line("guards!")).await;

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use uo_ecsr::{GameCommand, MirrorPhase, WorldSnapshot};
+use uo_ecsr::{CreatureCmd, GameCommand, MirrorPhase, WorldSnapshot};
 use uo_types::{Facet, Point3D, Serial};
 use uo_world::{HeadlessShard, ShardConfig, TimelineStart, branches, replay_op_log, world_at_tick};
 
@@ -145,7 +145,7 @@ async fn counterfactual_mirror_entanglement_rupture_vs_severing() -> Result<(), 
         .map_err(|e| format!("{e:?}"))?
         .ok_or("charter serial")?;
     let warden = shard
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "Warden Aldric".to_string(),
             key: None,
             body: 0x0190,
@@ -156,7 +156,7 @@ async fn counterfactual_mirror_entanglement_rupture_vs_severing() -> Result<(), 
             range: 2,
             temper: uo_world::Temper::Calm,
             stats: None,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("warden serial")?;
 

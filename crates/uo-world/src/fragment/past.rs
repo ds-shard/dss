@@ -7,8 +7,9 @@ use std::path::Path;
 
 use uo_db::{DbError, LoggedCommand, LoggedOp, WorldDb};
 use uo_ecsr::{
-    CORPSE_NAME_PREFIX, CombatCmd, ComponentKind, DropTarget, Fact, GameCommand, LiftOrigin,
-    PhysicalAction, RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation,
+    CORPSE_NAME_PREFIX, CombatCmd, ComponentKind, CreatureCmd, DropTarget, Fact, GameCommand,
+    LabyrinthCmd, LiftOrigin, PhysicalAction, RelationKind, RelationTarget, SnapshotComponent,
+    SnapshotRelation,
 };
 use uo_types::{Facet, Point3D, Serial};
 
@@ -242,13 +243,13 @@ impl Past {
             GameCommand::Reveal { mobile } => {
                 self.hidden.insert(*mobile, false);
             }
-            GameCommand::Tame { tamer, creature } => {
+            GameCommand::Creature(CreatureCmd::Tame { tamer, creature }) => {
                 self.act(tick, Verb::Tamed, *tamer, Some(*creature));
             }
             GameCommand::AbsorbEssence { explorer, .. } => {
                 self.act(tick, Verb::Absorbed, *explorer, None);
             }
-            GameCommand::EnterPortal { mobile, .. } => {
+            GameCommand::Labyrinth(LabyrinthCmd::EnterPortal { mobile, .. }) => {
                 self.act(tick, Verb::TookPortal, *mobile, None);
             }
             GameCommand::DropItem {
@@ -399,7 +400,10 @@ impl Past {
         let command = self.cause.as_ref().map(|cause| &cause.command);
         matches!(
             command,
-            Some(GameCommand::DecayCorpse { .. } | GameCommand::ClearFloor { .. })
+            Some(
+                GameCommand::DecayCorpse { .. }
+                    | GameCommand::Labyrinth(LabyrinthCmd::ClearFloor { .. })
+            )
         )
     }
 

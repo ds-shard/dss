@@ -350,7 +350,7 @@ async fn a_fragment_stone_tells_of_falls_deaths_and_waking() -> Result<(), Strin
     r.apply(GameCommand::EnlistExplorer { mobile: bob })?;
     let eve = r.person("Eve", facet, here)?;
     let rat = r
-        .apply(GameCommand::SpawnCreature {
+        .apply(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "a rat".to_string(),
             key: Some(RuleKey::of("rat")),
             body: 0x00EE,
@@ -361,7 +361,7 @@ async fn a_fragment_stone_tells_of_falls_deaths_and_waking() -> Result<(), Strin
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        })?
+        }))?
         .ok_or("a rat")?;
     let strike = |defender| {
         GameCommand::Combat(CombatCmd::Strike {
@@ -675,7 +675,9 @@ async fn a_fragment_stone_knows_what_lay_on_a_floor_that_was_cleared() -> Result
     r.forget(4).await?;
     r.apply(lift(ann, trinket))?;
     r.apply(drop_in(ann, trinket, pack))?;
-    r.apply(GameCommand::ClearFloor { facet: floor })?;
+    r.apply(GameCommand::Labyrinth(LabyrinthCmd::ClearFloor {
+        facet: floor,
+    }))?;
     assert!(!r.state.world.contains(bag));
     assert_eq!(r.read().await?, [SHOWN, "Ann picked up a trinket."]);
     Ok(())
@@ -722,7 +724,7 @@ async fn a_fragment_stone_places_the_dead_by_their_corpse() -> Result<(), String
     let far = Point3D::new(here.x + 40, here.y, here.z);
     let mut rats = Vec::new();
     for (name, at) in [("a rat", here), ("a far rat", far)] {
-        let rat = r.apply(GameCommand::SpawnCreature {
+        let rat = r.apply(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: name.to_string(),
             key: Some(key_of(name)),
             body: 0x00EE,
@@ -733,7 +735,7 @@ async fn a_fragment_stone_places_the_dead_by_their_corpse() -> Result<(), String
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        })?;
+        }))?;
         rats.push(rat.ok_or("a rat")?);
     }
     let eve = r.person("Eve", facet, here)?;

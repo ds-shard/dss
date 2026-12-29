@@ -72,11 +72,11 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
         .find(|(_, gate)| gate.kind == uo_ecsr::PortalKind::Blue)
         .ok_or("the Blue portal")?;
     state
-        .apply_command(GameCommand::EnterPortal {
+        .apply_command(GameCommand::Labyrinth(LabyrinthCmd::EnterPortal {
             mobile: ann,
             portal: blue,
             dest_pos: FLOOR1_HOME,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     state.hear(ann, "offer").await;
     let rift = |state: &ShardState| {
@@ -130,11 +130,11 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
 
     let beside = state.world.mobile_snapshot(guardian);
     state
-        .apply_command(GameCommand::EnterPortal {
+        .apply_command(GameCommand::Labyrinth(LabyrinthCmd::EnterPortal {
             mobile: ann,
             portal,
             dest_pos: beside.map_err(|e| e.to_string())?.pos,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     state.run_tick(0.05).await;
     let fallen = state
@@ -201,11 +201,11 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
     state.run_tick(0.05).await;
     assert_eq!(stands(&state, ann), Some(fallen.pos), "nobody is sent back");
     let ends = way_out(&state).ok_or("a way out")?;
-    let leave = GameCommand::EnterPortal {
+    let leave = GameCommand::Labyrinth(LabyrinthCmd::EnterPortal {
         mobile: ann,
         portal: ends.inside,
         dest_pos: FLOOR1_HOME,
-    };
+    });
     run(&mut state, leave)?;
     state.run_tick(0.05).await;
 
@@ -366,11 +366,11 @@ async fn offered() -> Result<
 /// Ann goes through the rift, and stands in the citadel.
 async fn enter(state: &mut ShardState, ann: Serial) -> Result<(), String> {
     let portal = open_rift(state).ok_or("a rift")?;
-    let enter = GameCommand::EnterPortal {
+    let enter = GameCommand::Labyrinth(LabyrinthCmd::EnterPortal {
         mobile: ann,
         portal,
         dest_pos: CITADEL,
-    };
+    });
     run(state, enter)?;
     state.run_tick(0.05).await;
     Ok(())
@@ -717,7 +717,7 @@ async fn a_namesake_of_the_castellan_is_not_the_guardian() -> Result<(), String>
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let namesake = run(
         &mut state,
-        GameCommand::SpawnCreature {
+        GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "the Bloody Castellan".to_string(),
             key: Some(RuleKey::of(GUARDIAN)),
             body: 0x0018,
@@ -728,7 +728,7 @@ async fn a_namesake_of_the_castellan_is_not_the_guardian() -> Result<(), String>
             range: 0,
             temper: uo_ecsr::Temper::Calm,
             stats: None,
-        },
+        }),
     )?
     .ok_or("a creature")?;
     assert!(state.poison_mobile(ann, namesake, 4).await);
@@ -807,7 +807,7 @@ async fn whoever_is_away_when_the_next_rift_opens_comes_back_by_the_monument() -
         slay(&mut state, ann).await?;
         match left {
             "knocked out" => {
-                let brute = GameCommand::SpawnCreature {
+                let brute = GameCommand::Creature(CreatureCmd::SpawnCreature {
                     name: "a brute".to_string(),
                     key: Some(RuleKey::of("brute")),
                     body: 0x0190,
@@ -818,7 +818,7 @@ async fn whoever_is_away_when_the_next_rift_opens_comes_back_by_the_monument() -
                     range: 0,
                     temper: uo_ecsr::Temper::Calm,
                     stats: None,
-                };
+                });
                 let attacker = run(&mut state, brute)?.ok_or("a brute")?;
                 let blow = GameCommand::Combat(CombatCmd::Strike {
                     attacker,
@@ -872,7 +872,7 @@ async fn all_who_are_away_go_and_their_pets_with_them() -> Result<(), String> {
     enter(&mut state, ann).await?;
     let mut pets = Vec::new();
     for (tamer, name) in [(ann, "Dusk"), (cid, "Dawn"), (ann, "Stays")] {
-        let horse = GameCommand::SpawnCreature {
+        let horse = GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: name.to_string(),
             key: Some(key_of(name)),
             body: 0x00C8,
@@ -883,16 +883,19 @@ async fn all_who_are_away_go_and_their_pets_with_them() -> Result<(), String> {
             range: 0,
             temper: uo_ecsr::Temper::Calm,
             stats: None,
-        };
+        });
         let creature = run(&mut state, horse)?.ok_or("a horse")?;
-        run(&mut state, GameCommand::Tame { tamer, creature })?;
+        run(
+            &mut state,
+            GameCommand::Creature(CreatureCmd::Tame { tamer, creature }),
+        )?;
         pets.push(creature);
     }
-    let stay = GameCommand::OrderPet {
+    let stay = GameCommand::Creature(CreatureCmd::OrderPet {
         master: ann,
         pet: pets[2],
         order: uo_ecsr::PetOrder::Stay,
-    };
+    });
     run(&mut state, stay)?;
     slay(&mut state, ann).await?;
     state.handle_disconnect(ANN).await;

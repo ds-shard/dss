@@ -28,7 +28,7 @@ async fn across_a_ridge() -> Result<(ShardState, mpsc::Receiver<NetCommand>, Ser
 }
 
 fn wolf(state: &mut ShardState, at: Point3D, range: u8) -> Result<Serial, String> {
-    let wolf = GameCommand::SpawnCreature {
+    let wolf = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: "a wolf".to_string(),
         key: Some(RuleKey::of("wolf")),
         body: 0x00E1,
@@ -39,7 +39,7 @@ fn wolf(state: &mut ShardState, at: Point3D, range: u8) -> Result<Serial, String
         range,
         temper: Temper::Aggressive,
         stats: None,
-    };
+    });
     run(state, wolf)?.ok_or_else(|| "a wolf".to_string())
 }
 
@@ -210,7 +210,10 @@ async fn a_step_sounds_like_whoever_takes_it() -> Result<(), String> {
     assert_eq!(took(&mut state), [near, further], "a full load");
 
     let (creature, tamer) = (near, ann);
-    run(&mut state, GameCommand::Tame { creature, tamer })?;
+    run(
+        &mut state,
+        GameCommand::Creature(CreatureCmd::Tame { creature, tamer }),
+    )?;
     state.step_is_heard(ann, true);
     assert_eq!(took(&mut state), [further], "the near one is hers");
     // Her load stays with her corpse, so somebody near has to listen.

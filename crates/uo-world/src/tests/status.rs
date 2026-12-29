@@ -653,7 +653,7 @@ async fn a_click_names_a_corpse_and_an_item_on_the_ground_in_view() -> Result<()
     let elsewhere = lay(&mut state, Facet::Malas, 0)?;
     let rat = portals::run(
         &mut state,
-        GameCommand::SpawnCreature {
+        GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "a rat".to_string(),
             key: Some(RuleKey::of("rat")),
             body: 0x00EE,
@@ -664,7 +664,7 @@ async fn a_click_names_a_corpse_and_an_item_on_the_ground_in_view() -> Result<()
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        },
+        }),
     )?
     .ok_or("a rat")?;
     let corpse = portals::run(

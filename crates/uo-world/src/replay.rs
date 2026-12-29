@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use uo_data::ClientData;
 use uo_db::{HistoryReplay, LoggedCommand, LoggedFact, LoggedOp, ReplaySource, WorldDb};
-use uo_ecsr::{CommandRejection, EcsrWorld, Fact, GameCommand, WorldSnapshot};
+use uo_ecsr::{CommandRejection, EcsrWorld, Fact, GameCommand, LabyrinthCmd, WorldSnapshot};
 use uo_types::Serial;
 
 use crate::breaches::{self, Holes};
@@ -406,7 +406,11 @@ impl Replay<'_> {
             ));
         }
         compare_facts(logged, caused, &replayed)?;
-        if matches!(record.command, GameCommand::StartLabyrinthCycle { .. }) && result.is_ok() {
+        if matches!(
+            record.command,
+            GameCommand::Labyrinth(LabyrinthCmd::StartLabyrinthCycle { .. })
+        ) && result.is_ok()
+        {
             self.dig()
                 .map_err(|err| diverged_at_command(logged, err.to_string()))?;
         }

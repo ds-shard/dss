@@ -19,8 +19,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use uo_ecsr::{
-    CombatCmd, EcsrWorld, GameCommand, MAX_SEAL_QUALITY, MobileSnapshot, RuleKey, SealVerdict,
-    SocialRelation, TaleKind, Temper,
+    CombatCmd, CreatureCmd, EcsrWorld, GameCommand, MAX_SEAL_QUALITY, MobileSnapshot, RuleKey,
+    SealVerdict, SocialRelation, TaleKind, Temper,
 };
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
@@ -850,7 +850,9 @@ impl ShardState {
         for guard in self.guards.dismissed(&self.world, self.tick) {
             self.remove_from_others_view(guard).await;
             if let Err(rejection) =
-                self.apply_command(GameCommand::DespawnCreature { mobile: guard })
+                self.apply_command(GameCommand::Creature(CreatureCmd::DespawnCreature {
+                    mobile: guard,
+                }))
             {
                 warn!(%guard, ?rejection, "guard not dismissed");
             }
