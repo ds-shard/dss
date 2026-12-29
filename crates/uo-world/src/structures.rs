@@ -22,6 +22,7 @@ use uo_types::{Capabilities, Facet, Point3D, Serial, TileRect};
 
 use crate::DEFAULT_AOI_RANGE;
 use crate::config::StructureSource;
+use crate::spatial::SpatialQuery;
 use crate::state::ShardState;
 
 /// Sound effects when a BIM-lite door or shutter swings open or shut.
@@ -963,8 +964,7 @@ impl ShardState {
         let Ok(me) = self.world.mobile_snapshot(mobile) else {
             return false;
         };
-        let stairs = self.world.structure_stairs_at(me.facet, me.pos);
-        let Some(&(_target_cell, target_pos)) = stairs.first() else {
+        let Some(target_pos) = self.spatial().vertical_transition_at(me.facet, me.pos) else {
             return false;
         };
         self.apply_command(GameCommand::Teleport {

@@ -71,6 +71,7 @@ mod senses;
 mod session;
 mod skills_ext;
 mod sky;
+mod spatial_contract;
 mod speech;
 mod stables;
 mod status;
