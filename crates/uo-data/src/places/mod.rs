@@ -43,7 +43,7 @@ pub use self::spans::{ColumnSpans, SpanGrid, VerticalSpan};
 const FORMAT: u32 = 1;
 
 /// The documents compiled in, each with its path in the repository.
-const DOCUMENTS: [(&str, &str); 10] = [
+const DOCUMENTS: [(&str, &str); 11] = [
     (
         "data/places/aurora_house.toml",
         include_str!("../../../../data/places/aurora_house.toml"),
@@ -83,6 +83,10 @@ const DOCUMENTS: [(&str, &str); 10] = [
     (
         "data/places/open_lands.toml",
         include_str!("../../../../data/places/open_lands.toml"),
+    ),
+    (
+        "data/places/rafdonia_city.toml",
+        include_str!("../../../../data/places/rafdonia_city.toml"),
     ),
 ];
 

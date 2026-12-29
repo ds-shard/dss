@@ -166,6 +166,7 @@ fn one_reader_reads_a_real_document_of_each_kind() -> Tested {
         ("crystal_cavern", "Caverna de Cristal"),
         ("inn_tavern", "Inn and Tavern"),
         ("open_lands", "Terras Abertas"),
+        ("rafdonia_city", "Cidade de Rafdonia"),
         ("rafdonia_island", "Ilha de Rafdonia"),
         ("stone_cottage", "Stone Cottage"),
         ("temple", "Temple"),
@@ -712,5 +713,35 @@ outline = [[4, 4], [40, 4], [40, 40], [4, 40]]
         return Err("expected missing fill error".into());
     };
     assert!(err.to_string().contains("no fill `missing`"), "{err}");
+    Ok(())
+}
+
+#[test]
+fn rafdonia_city_landscape_matches_chart_and_city_characters() -> Tested {
+    let places = Places::embedded()?;
+    let Some(Body::Landscape(city)) = places.get("rafdonia_city").map(Place::body) else {
+        return Err("rafdonia_city is no landscape".into());
+    };
+    assert_eq!(city.size, [1200, 1200]);
+    assert_eq!(city.regions.len(), 13);
+    assert_eq!(city.fills.len(), 7);
+    assert!(city.regions.iter().all(|r| {
+        r.fill
+            .as_deref()
+            .is_some_and(|f| city.fills.contains_key(f))
+    }));
+    let canals = city
+        .waters
+        .iter()
+        .filter(|w| w.kind == WaterKind::Canal)
+        .count();
+    let ponds = city
+        .waters
+        .iter()
+        .filter(|w| w.kind == WaterKind::Pond)
+        .count();
+    assert_eq!(canals, 12);
+    assert_eq!(city.grounds.len() + ponds, 17);
+    assert_eq!(city.ways.len(), 127);
     Ok(())
 }
