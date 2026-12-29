@@ -123,7 +123,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`skills_ext.rs`](../../../crates/uo-world/src/skills_ext.rs) | Server-side `0xBF 0x4E57` (`skills_ext`) streaming and progressive-discovery state ([RFC-0046](../../rfcs/0046-original-skills-catalog.md) Phase C). |
 | [`sky.rs`](../../../crates/uo-world/src/sky.rs) | The sky ([RFC-0024](../../rfcs/0024-a-world-to-walk.md) §2): the world's clock, day and night light, and the season. |
 | [`smelting.rs`](../../../crates/uo-world/src/smelting.rs) | Smelting (basic parity front 15, [RFC-0028](../../rfcs/0028-gathering-and-crafting.md) §4): iron ore into ingots at a forge. |
-| [`spatial.rs`](../../../crates/uo-world/src/spatial.rs) | Domain port for read-only spatial queries over standing structures. |
+| [`spatial.rs`](../../../crates/uo-world/src/spatial.rs) | The shard's side of the `SpatialQuery` port (`uo-ecsr`): which implementation answers. |
 | [`speech.rs`](../../../crates/uo-world/src/speech.rs) | Speech: what players say, who hears it, and lines the shard tells a mobile. |
 | [`stables.rs`](../../../crates/uo-world/src/stables.rs) | The stablemaster and pets' names ([RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md) §5 and §6). |
 | [`stacks.rs`](../../../crates/uo-world/src/stacks.rs) | Stacks ([RFC-0025](../../rfcs/0025-gold-stacks-weight-bank.md) §1): which items stack, and which stack a drop joins. |

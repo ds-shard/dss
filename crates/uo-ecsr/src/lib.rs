@@ -8,6 +8,7 @@ pub mod components;
 pub mod fact;
 pub mod snapshot;
 pub mod spatial;
+pub mod spatial_query;
 pub mod tales;
 pub mod visibility;
 pub mod world;
@@ -52,6 +53,7 @@ pub use snapshot::{
     SerialCursors, SnapshotComponent, SnapshotEntity, SnapshotRelation, WorldSnapshot,
 };
 pub use spatial::{CELL_SIZE, GridCell, GridEntry, GridKind, SpatialGrid};
+pub use spatial_query::{SpatialPortal, SpatialQuery};
 pub use tales::{
     About, Against, CONVICTION, Holding, MAX_VOICES, Said, Stance, Tale, TaleKind, Word, Words,
 };
