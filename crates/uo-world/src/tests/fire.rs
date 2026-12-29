@@ -99,7 +99,7 @@ async fn burning_wooden_house_gives_time_to_flee_and_collapses() -> Result<(), S
     let hall = shard
         .world()
         .structure(serial)
-        .and_then(|s| s.cell("hall").map(|c| c.serial))
+        .and_then(|s| s.cell_at(inside).map(|c| c.serial))
         .ok_or("hall cell missing")?;
     shard
         .apply_command(GameCommand::InjectCellAtmosphere {
