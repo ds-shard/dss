@@ -2,7 +2,8 @@ name: Land (Autonomous Merge)
 
 on:
   pull_request:
-    types: [labeled, unlabeled, synchronize, ready_for_review]
+    # `edited` fires when stack-retarget.yml changes a child PR's base branch to `main`.
+    types: [labeled, unlabeled, synchronize, ready_for_review, edited]
   workflow_run:
     workflows: ["CI", "Smoke (ClassicUO Wire Protocol)"]
     types: [completed]
@@ -11,16 +12,16 @@ permissions:
   contents: write
   pull-requests: write
   checks: read
-  actions: write
-  issues: write
 
 jobs:
   land:
-    name: Evaluate Land Gates & Auto-Merge
+    name: Evaluate Land Gates & Enqueue
     runs-on: ubuntu-latest
     steps:
-      - name: Check PR gates and land if eligible
+      - name: Check PR gates and enqueue in Merge Queue if eligible
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          MERGE_QUEUE_TOKEN: ${{ secrets.MERGE_QUEUE_TOKEN }}
         with:
           script: |
             const { owner, repo } = context.repo;
@@ -39,7 +40,6 @@ jobs:
               prs = res.data;
             }
 
-            const landed = [];
             for (const pr of prs) {
               const labels = new Set((pr.labels || []).map(l => l.name));
               if (!labels.has('land')) continue;
@@ -62,16 +62,9 @@ jobs:
               }
 
               const sha = pr.head.sha;
-              // Checks count only when they ran on a head that already holds the tip of
-              // main. Otherwise a PR whose conflict disappeared when main moved lands on
-              // stale checks: #136 broke main that way (two `GumpResponse`s after #135).
-              const { data: cmp } = await github.rest.repos.compareCommits({
-                owner, repo, base: sha, head: defaultBranch,
-              });
-              if (cmp.ahead_by > 0) {
-                core.info(`PR #${pr.number} is ${cmp.ahead_by} commit(s) behind ${defaultBranch}; merge origin/${defaultBranch} into it so its checks run on what would land.`);
-                continue;
-              }
+              // Do not check whether the PR is behind `main`: GitHub Merge Queue
+              // builds a temporary commit on top of the latest `main` and runs the
+              // full Tier 2 checks on `merge_group` before merging the batch.
               const checks = await github.rest.checks.listForRef({ owner, repo, ref: sha });
               const runs = checks.data.check_runs;
 
@@ -92,87 +85,56 @@ jobs:
                 continue;
               }
 
-              core.info(`PR #${pr.number} passed all gates! Landing via squash merge...`);
               try {
-                await github.rest.pulls.merge({
-                  owner,
-                  repo,
-                  pull_number: pr.number,
-                  sha,
-                  merge_method: 'squash',
-                });
-                landed.push(pr.number);
-              } catch (err) {
-                core.warning(`Could not merge PR #${pr.number}: ${err.message}`);
-                continue;
-              }
-
-              // A merge made with GITHUB_TOKEN does not apply the PR's closing
-              // keywords (`Closes #N`): the linked issues stayed open after #20,
-              // #21 and #23. Close them here, from GitHub's own link list.
-              try {
-                const linked = await github.graphql(
+                const existing = await github.graphql(
                   `query($owner: String!, $repo: String!, $number: Int!) {
                     repository(owner: $owner, name: $repo) {
                       pullRequest(number: $number) {
-                        closingIssuesReferences(first: 20) {
-                          nodes { number state repository { nameWithOwner } }
-                        }
+                        mergeQueueEntry { id position state }
                       }
                     }
                   }`,
                   { owner, repo, number: pr.number },
                 );
-                // A closing reference may point at another repository (`Closes other/repo#N`).
-                // Only this repository's issues are closed here: closing by bare number would
-                // hit an unrelated local issue with the same number.
-                const here = `${owner}/${repo}`.toLowerCase();
-                const issues = linked.repository.pullRequest.closingIssuesReferences.nodes
-                  .filter((i) => i.state === 'OPEN' && i.repository.nameWithOwner.toLowerCase() === here);
-                for (const { number: issue_number } of issues) {
-                  await github.rest.issues.createComment({
-                    owner, repo, issue_number,
-                    body: `Closed by #${pr.number} (landed by \`land.yml\`).`,
-                  });
-                  await github.rest.issues.update({
-                    owner, repo, issue_number, state: 'closed', state_reason: 'completed',
-                  });
-                  core.info(`Closed issue #${issue_number} linked from PR #${pr.number}.`);
+                const entry = existing.repository.pullRequest.mergeQueueEntry;
+                if (entry) {
+                  core.info(`PR #${pr.number} is already in the merge queue (position ${entry.position}, state ${entry.state}).`);
+                  continue;
                 }
+
+                // Events caused by GITHUB_TOKEN start no workflows. An entry it enqueues gets no
+                // `merge_group` run, so it holds the head of the queue until the check timeout
+                // drops it (#552: 20 minutes, `checks_timed_out`). Enqueue as someone else, or not.
+                const token = process.env.MERGE_QUEUE_TOKEN;
+                if (!token) {
+                  core.warning(`PR #${pr.number} passed all Tier 1 gates, but the secret MERGE_QUEUE_TOKEN is not set; enqueue it by hand (\`gh pr merge ${pr.number}\`).`);
+                  continue;
+                }
+                core.info(`PR #${pr.number} passed all Tier 1 gates! Enqueuing in Merge Queue...`);
+                const res = await fetch(context.graphqlUrl, {
+                  method: 'POST',
+                  headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+                  body: JSON.stringify({
+                    query: `mutation($id: ID!) {
+                      enqueuePullRequest(input: { pullRequestId: $id }) {
+                        mergeQueueEntry { id position state }
+                      }
+                    }`,
+                    variables: { id: pr.node_id },
+                  }),
+                });
+                const answer = await res.json();
+                const queued = answer.data?.enqueuePullRequest?.mergeQueueEntry;
+                if (!queued) {
+                  throw new Error(answer.errors?.map((e) => e.message).join('; ') || answer.message || `HTTP ${res.status}`);
+                }
+                core.info(`Enqueued PR #${pr.number} (position ${queued.position}, state ${queued.state}).`);
               } catch (err) {
-                core.warning(`PR #${pr.number} landed, but its linked issues were not closed: ${err.message}`);
+                core.warning(`Could not enqueue PR #${pr.number}: ${err.message}`);
               }
             }
 
-            // A merge made with GITHUB_TOKEN raises no `push` event, so the `push`
-            // triggers in ci.yml and smoke.yml never run for a landed PR. Start both
-            // explicitly: once per run, so a run that lands several PRs gates the
-            // tree the last merge left.
-            if (landed.length > 0) {
-              const ref = context.payload.repository?.default_branch || 'main';
-              const notDispatched = [];
-              for (const workflow_id of ['ci.yml', 'smoke.yml']) {
-                try {
-                  await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref });
-                  core.info(`Dispatched ${workflow_id} on ${ref} after landing PR ${landed.join(', ')}.`);
-                } catch (err) {
-                  notDispatched.push(workflow_id);
-                  core.warning(`Could not dispatch ${workflow_id} on ${ref}: ${err.message}`);
-                }
-              }
-              if (notDispatched.length > 0) {
-                core.setFailed(
-                  `Landed PR ${landed.join(', ')} but could not re-gate ${ref}: ${notDispatched.join(', ')}`,
-                );
-              }
-              // Non-fatal: keep ds-shard Project #1 in sync and the wiki up to date (RFC-0056)
-              // after a GITHUB_TOKEN merge.
-              for (const workflow_id of ['project-sync.yml', 'wiki.yml']) {
-                try {
-                  await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref });
-                  core.info(`Dispatched ${workflow_id} on ${ref} after landing PR ${landed.join(', ')}.`);
-                } catch (err) {
-                  core.warning(`Could not dispatch ${workflow_id} on ${ref} (non-fatal): ${err.message}`);
-                }
-              }
-            }
+            // GitHub Merge Queue merges in the name of who enqueued, never GITHUB_TOKEN here,
+            // so closing keywords (`Closes #N`) are applied automatically and real
+            // `push` events fire on `main` for ci.yml, smoke.yml, wiki.yml and
+            // project-sync.yml without manual dispatch or issue-closing loops.

@@ -1,0 +1,75 @@
+name: Stack Retarget
+
+# When a PR whose head branch lives in this repository merges, automatically retarget any open
+# child PR stacked on that branch to the default branch (`main`).
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  retarget:
+    name: Retarget Stacked Child PRs
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.merged == true
+    steps:
+      - name: Retarget open PRs targeting merged branch
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const mergedPr = context.payload.pull_request;
+            const defaultBranch = context.payload.repository?.default_branch || 'main';
+            const here = `${owner}/${repo}`.toLowerCase();
+
+            // Ignore fork branches so a fork branch name cannot collide with a local base branch.
+            if (!mergedPr.head.repo || mergedPr.head.repo.full_name.toLowerCase() !== here) {
+              core.info(`PR #${mergedPr.number} came from a fork; skipping stack retarget.`);
+              return;
+            }
+
+            const baseBranch = mergedPr.head.ref;
+            if (!baseBranch || baseBranch === defaultBranch) {
+              return;
+            }
+
+            const { data: children } = await github.rest.pulls.list({
+              owner,
+              repo,
+              state: 'open',
+              base: baseBranch,
+              per_page: 50,
+            });
+
+            if (children.length === 0) {
+              core.info(`No open PRs stacked on ${baseBranch}.`);
+              return;
+            }
+
+            for (const child of children) {
+              try {
+                await github.rest.pulls.update({
+                  owner,
+                  repo,
+                  pull_number: child.number,
+                  base: defaultBranch,
+                });
+                core.info(`Retargeted PR #${child.number} from ${baseBranch} to ${defaultBranch}.`);
+              } catch (err) {
+                core.warning(`Could not retarget PR #${child.number}: ${err.message}`);
+                continue;
+              }
+
+              try {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: child.number,
+                  body: `Base PR #${mergedPr.number} (\`${baseBranch}\`) merged; retargeted this PR to \`${defaultBranch}\` automatically.`,
+                });
+              } catch (err) {
+                core.warning(`Retargeted PR #${child.number}, but could not post comment: ${err.message}`);
+              }
+            }
