@@ -236,7 +236,10 @@ impl EcsrWorld {
         self.queries
             .structures
             .each_entity(|entity, (serial, root)| {
-                if overlap(root.footprint, footprint)
+                // Two houses of a row share a wall of the map.
+                let share = plan.walls_on_map && root.walls_on_map;
+                if !share
+                    && overlap(root.footprint, footprint)
                     && self.facet_of_entity(entity.id()) == Some(facet)
                 {
                     in_the_way.push(serial.0);

@@ -884,3 +884,27 @@ fn a_leaf_of_the_city_is_in_the_way_of_other_doors_only() -> Result<(), String> 
     assert!(world.raise_structure(LAND, at, 0, &plan).is_ok());
     Ok(())
 }
+
+/// Houses of a row share the tiles of the wall between them, which stands on the map: both can
+/// burn at once. A building with walls of its own shares its ground with none.
+#[test]
+fn houses_of_a_row_go_up_beside_each_other() -> Result<(), String> {
+    let at = Point3D::new(100, 100, 0);
+    let on_map = StructurePlan {
+        walls_on_map: true,
+        ..house()
+    };
+    for (first, second, both) in [
+        (&on_map, &on_map, true),
+        (&on_map, &house(), false),
+        (&house(), &on_map, false),
+    ] {
+        let mut world = EcsrWorld::new();
+        world
+            .raise_structure(LAND, at, 0, first)
+            .map_err(|err| err.to_string())?;
+        let beside = Point3D::new(at.x + 1, at.y, 0);
+        assert_eq!(world.raise_structure(LAND, beside, 0, second).is_ok(), both);
+    }
+    Ok(())
+}
