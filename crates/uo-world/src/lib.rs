@@ -65,6 +65,7 @@ mod hiding;
 mod history;
 mod hurry;
 mod inn_temple;
+mod interactions;
 mod items;
 mod knockout;
 mod law;

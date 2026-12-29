@@ -11,6 +11,7 @@ use uo_net::SessionId;
 use uo_protocol::{ContainedItem, ServerPacket};
 use uo_types::{Layer, Point3D, Serial};
 
+use crate::interactions::{UseTarget, UseTargetHandler};
 use crate::state::ShardState;
 
 /// The backpack every character wears (layer `0x15`).
@@ -101,6 +102,19 @@ pub(crate) fn gump_of(graphic: u16) -> Option<ContainerGump> {
         _ => return None,
     };
     Some(gump)
+}
+
+/// Any item: it opens if it is a container in reach, and nothing else is tried on it.
+pub(crate) struct OpenContainer;
+
+impl UseTargetHandler for OpenContainer {
+    async fn use_target(shard: &mut ShardState, it: UseTarget) -> bool {
+        if !it.target.is_item() {
+            return false;
+        }
+        shard.open_container(it.session, it.target).await;
+        true
+    }
 }
 
 impl ShardState {
