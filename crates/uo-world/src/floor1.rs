@@ -29,7 +29,7 @@ use tracing::warn;
 use uo_data::dungeon::{
     CycleEchoSummary, DungeonFacet, DungeonManifest, SpaceSpec, SynthesizedDungeon, synthesize,
 };
-use uo_data::places::{self, Body, Place, Places};
+use uo_data::places::{self, Body, Places};
 use uo_data::{BlockPos, ClientData};
 use uo_db::WorldDb;
 use uo_ecsr::{
@@ -64,7 +64,7 @@ const CITADEL_BLOCK: BlockPos = BlockPos::new(288, 124);
 
 fn citadel_plan() -> Result<DungeonManifest, String> {
     let places = Places::embedded().map_err(|err| err.to_string())?;
-    let Some(Body::Floor(floor)) = places.get("bloody_citadel").map(Place::body) else {
+    let Some(Body::Floor(floor)) = places.get("bloody_citadel").map(places::Place::body) else {
         return Err("bloody_citadel missing from data/places".to_owned());
     };
     let places::FloorPlan::Rock(manifest) = &floor.plan else {
