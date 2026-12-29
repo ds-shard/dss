@@ -401,7 +401,9 @@ No file cites it.
 
 [People the Shard Plays: Bankers and Vendors](../../rfcs/0026-people-and-vendors.md)
 
+- [`crates/uo-db/src/oplog/economy.rs`](../../../crates/uo-db/src/oplog/economy.rs)
 - [`crates/uo-ecsr/src/command.rs`](../../../crates/uo-ecsr/src/command.rs)
+- [`crates/uo-ecsr/src/command/economy.rs`](../../../crates/uo-ecsr/src/command/economy.rs)
 - [`crates/uo-ecsr/src/world/economy.rs`](../../../crates/uo-ecsr/src/world/economy.rs)
 - [`crates/uo-ecsr/src/world/mod.rs`](../../../crates/uo-ecsr/src/world/mod.rs)
 - [`crates/uo-server/src/main.rs`](../../../crates/uo-server/src/main.rs)
@@ -443,7 +445,9 @@ No file cites it.
 
 [Gathering and Crafting](../../rfcs/0028-gathering-and-crafting.md)
 
+- [`crates/uo-db/src/oplog/economy.rs`](../../../crates/uo-db/src/oplog/economy.rs)
 - [`crates/uo-ecsr/src/command.rs`](../../../crates/uo-ecsr/src/command.rs)
+- [`crates/uo-ecsr/src/command/economy.rs`](../../../crates/uo-ecsr/src/command/economy.rs)
 - [`crates/uo-ecsr/src/world/economy.rs`](../../../crates/uo-ecsr/src/world/economy.rs)
 - [`crates/uo-protocol/src/gump_answers.rs`](../../../crates/uo-protocol/src/gump_answers.rs)
 - [`crates/uo-world/src/alchemy.rs`](../../../crates/uo-world/src/alchemy.rs)
@@ -481,7 +485,9 @@ No file cites it.
 
 [Secure Trade and Parties](../../rfcs/0030-secure-trade-and-parties.md)
 
+- [`crates/uo-db/src/oplog/economy.rs`](../../../crates/uo-db/src/oplog/economy.rs)
 - [`crates/uo-ecsr/src/command.rs`](../../../crates/uo-ecsr/src/command.rs)
+- [`crates/uo-ecsr/src/command/economy.rs`](../../../crates/uo-ecsr/src/command/economy.rs)
 - [`crates/uo-ecsr/src/world/economy.rs`](../../../crates/uo-ecsr/src/world/economy.rs)
 - [`crates/uo-protocol/src/packets.rs`](../../../crates/uo-protocol/src/packets.rs)
 - [`crates/uo-protocol/src/party.rs`](../../../crates/uo-protocol/src/party.rs)
@@ -542,12 +548,14 @@ No file cites it.
 - [`crates/uo-db/src/mapping/labyrinth.rs`](../../../crates/uo-db/src/mapping/labyrinth.rs)
 - [`crates/uo-db/src/mapping/relations.rs`](../../../crates/uo-db/src/mapping/relations.rs)
 - [`crates/uo-db/src/oplog/combat.rs`](../../../crates/uo-db/src/oplog/combat.rs)
+- [`crates/uo-db/src/oplog/economy.rs`](../../../crates/uo-db/src/oplog/economy.rs)
 - [`crates/uo-db/src/oplog/essences.rs`](../../../crates/uo-db/src/oplog/essences.rs)
 - [`crates/uo-db/src/oplog/explorers.rs`](../../../crates/uo-db/src/oplog/explorers.rs)
 - [`crates/uo-db/src/oplog/kind.rs`](../../../crates/uo-db/src/oplog/kind.rs)
 - [`crates/uo-db/src/oplog/labyrinth.rs`](../../../crates/uo-db/src/oplog/labyrinth.rs)
 - [`crates/uo-ecsr/src/command.rs`](../../../crates/uo-ecsr/src/command.rs)
 - [`crates/uo-ecsr/src/command/combat.rs`](../../../crates/uo-ecsr/src/command/combat.rs)
+- [`crates/uo-ecsr/src/command/economy.rs`](../../../crates/uo-ecsr/src/command/economy.rs)
 - [`crates/uo-ecsr/src/components.rs`](../../../crates/uo-ecsr/src/components.rs)
 - [`crates/uo-ecsr/src/fact.rs`](../../../crates/uo-ecsr/src/fact.rs)
 - [`crates/uo-ecsr/src/snapshot.rs`](../../../crates/uo-ecsr/src/snapshot.rs)
@@ -775,6 +783,7 @@ No file cites it.
 - [`crates/uo-db/src/oplog/combat.rs`](../../../crates/uo-db/src/oplog/combat.rs)
 - [`crates/uo-ecsr/src/command.rs`](../../../crates/uo-ecsr/src/command.rs)
 - [`crates/uo-ecsr/src/command/combat.rs`](../../../crates/uo-ecsr/src/command/combat.rs)
+- [`crates/uo-ecsr/src/command/economy.rs`](../../../crates/uo-ecsr/src/command/economy.rs)
 - [`crates/uo-ecsr/src/components.rs`](../../../crates/uo-ecsr/src/components.rs)
 - [`crates/uo-ecsr/src/world/combat.rs`](../../../crates/uo-ecsr/src/world/combat.rs)
 - [`crates/uo-ecsr/src/world/explorers.rs`](../../../crates/uo-ecsr/src/world/explorers.rs)

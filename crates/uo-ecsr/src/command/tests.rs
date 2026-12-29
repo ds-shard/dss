@@ -509,7 +509,7 @@ fn rejection_codes_round_trip() {
 /// its domain's enum, or starts one.
 #[test]
 fn commands_outside_a_domain_only_get_fewer() {
-    const MOST: usize = 112;
+    const MOST: usize = 104;
     let source = include_str!("../command.rs");
     let variants = source
         .split_once("pub enum GameCommand {\n")

@@ -1,6 +1,6 @@
 //! Op-log cases: essences and the fragment stone (RFC-0033, codes 320..=327 and 330..=333).
 
-use uo_ecsr::{CommandRejection, EssenceColor, EssenceProps, GameCommand, UnitsTaken};
+use uo_ecsr::{CommandRejection, EconomyCmd, EssenceColor, EssenceProps, GameCommand, UnitsTaken};
 use uo_types::{Facet, Point3D, Serial};
 
 use super::{Case, record};
@@ -173,11 +173,11 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::AssessAnnualTax {
+                GameCommand::Economy(EconomyCmd::AssessAnnualTax {
                     polity: Serial::new(0x8000_0001),
                     resident: explorer,
                     amount: 250,
-                },
+                }),
                 Ok(()),
             ),
             kind: 332,
@@ -185,7 +185,7 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::PayTax {
+                GameCommand::Economy(EconomyCmd::PayTax {
                     resident: explorer,
                     polity: Serial::new(0x8000_0001),
                     amount: 250,
@@ -193,7 +193,7 @@ pub(super) fn cases() -> Vec<Case> {
                         pile: essence,
                         amount: 250,
                     }],
-                },
+                }),
                 Ok(()),
             ),
             kind: 333,
@@ -204,7 +204,7 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::RepairGear {
+                GameCommand::Economy(EconomyCmd::RepairGear {
                     mobile: explorer,
                     item: Serial::new(0x4000_0009),
                     cost_stones: 7,
@@ -212,7 +212,7 @@ pub(super) fn cases() -> Vec<Case> {
                         pile: essence,
                         amount: 7,
                     }],
-                },
+                }),
                 Ok(()),
             ),
             kind: 334,

@@ -428,14 +428,14 @@ async fn the_bodies_of_the_labyrinth_hold_ore_that_stacks_with_what_is_dug() -> 
     // The same type and hue a miner digs: dropped on a pile, it joins.
     state.ensure_backpack(ann);
     let pack = state.worn_backpack(ann).ok_or("a backpack")?;
-    let dug = GameCommand::Gather {
+    let dug = GameCommand::Economy(EconomyCmd::Gather {
         mobile: ann,
         item_type: lythinium.to_string(),
         amount: 1,
         into: pack,
         joins: None,
         at: Point3D::new(60, 80, 0),
-    };
+    });
     let dug = run(&mut state, dug)?.ok_or("ore")?;
     let lift = GameCommand::LiftItem {
         mobile: ann,

@@ -1,6 +1,6 @@
 //! Op-log cases: Gathering and crafting.
 
-use uo_ecsr::{CommandRejection, GameCommand, ItemMade, UnitsTaken};
+use uo_ecsr::{CommandRejection, EconomyCmd, GameCommand, ItemMade, UnitsTaken};
 use uo_types::{Point3D, Serial};
 
 use super::{Case, record};
@@ -10,14 +10,14 @@ pub(super) fn cases() -> Vec<Case> {
     vec![
         Case {
             record: record(
-                GameCommand::Gather {
+                GameCommand::Economy(EconomyCmd::Gather {
                     mobile,
                     item_type: "IronOre".to_string(),
                     amount: 1,
                     into: Serial::new(0x4000_0001),
                     joins: Some(Serial::new(0x4000_0005)),
                     at: Point3D::new(60, 80, 0),
-                },
+                }),
                 Ok(()),
             ),
             kind: 240,
@@ -28,14 +28,14 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::Gather {
+                GameCommand::Economy(EconomyCmd::Gather {
                     mobile,
                     item_type: "Log".to_string(),
                     amount: 10,
                     into: Serial::new(0x4000_0001),
                     joins: None,
                     at: Point3D::new(44, 65, 0),
-                },
+                }),
                 Err(CommandRejection::Failed),
             ),
             kind: 240,
@@ -46,7 +46,7 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::Craft {
+                GameCommand::Economy(EconomyCmd::Craft {
                     mobile,
                     used: vec![UnitsTaken {
                         pile: Serial::new(0x4000_0003),
@@ -59,7 +59,7 @@ pub(super) fn cases() -> Vec<Case> {
                         joins: None,
                         at: Point3D::new(60, 80, 0),
                     }),
-                },
+                }),
                 Ok(()),
             ),
             kind: 241,
@@ -71,7 +71,7 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::Craft {
+                GameCommand::Economy(EconomyCmd::Craft {
                     mobile,
                     used: vec![UnitsTaken {
                         pile: Serial::new(0x4000_0004),
@@ -84,7 +84,7 @@ pub(super) fn cases() -> Vec<Case> {
                         joins: Some(Serial::new(0x4000_0006)),
                         at: Point3D::new(60, 80, 0),
                     }),
-                },
+                }),
                 Ok(()),
             ),
             kind: 241,
@@ -96,14 +96,14 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::Craft {
+                GameCommand::Economy(EconomyCmd::Craft {
                     mobile,
                     used: vec![UnitsTaken {
                         pile: Serial::new(0x4000_0003),
                         amount: 4,
                     }],
                     made: None,
-                },
+                }),
                 Ok(()),
             ),
             kind: 241,

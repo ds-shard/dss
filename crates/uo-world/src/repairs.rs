@@ -4,7 +4,7 @@
 //!
 //! The word, the range and the price (`uo_ecsr::repair_fee`) are provisional.
 
-use uo_ecsr::GameCommand;
+use uo_ecsr::{EconomyCmd, GameCommand};
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
 use uo_types::Serial;
@@ -66,12 +66,12 @@ impl ShardState {
             .world
             .entity_name(item)
             .unwrap_or_else(|| "gear".to_string());
-        let repair = GameCommand::RepairGear {
+        let repair = GameCommand::Economy(EconomyCmd::RepairGear {
             mobile,
             item,
             cost_stones: fee,
             paid: stones.paid.clone(),
-        };
+        });
         if self.apply_command(repair).is_err() {
             return "The blacksmith cannot mend that now.".to_string();
         }

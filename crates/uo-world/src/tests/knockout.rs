@@ -886,34 +886,34 @@ async fn the_fallen_do_nothing_of_their_own_will() -> Result<(), String> {
             wearer: ann,
             layer: Layer::Helm,
         },
-        GameCommand::Craft {
+        GameCommand::Economy(EconomyCmd::Craft {
             mobile: ann,
             used: vec![one(bread)],
             made: None,
-        },
-        GameCommand::Gather {
+        }),
+        GameCommand::Economy(EconomyCmd::Gather {
             mobile: ann,
             item_type: "Bread".to_string(),
             amount: 1,
             into: pack,
             joins: None,
             at: spot,
-        },
-        GameCommand::Buy {
+        }),
+        GameCommand::Economy(EconomyCmd::Buy {
             buyer: ann,
             vendor: bob,
             paid: vec![one(bread)],
             into: pack,
             wares: vec![new_bread()],
-        },
-        GameCommand::Sell {
+        }),
+        GameCommand::Economy(EconomyCmd::Sell {
             seller: ann,
             vendor: bob,
             sold: vec![one(bread)],
             into: pack,
             paid: vec![new_bread()],
-        },
-        GameCommand::Trade {
+        }),
+        GameCommand::Economy(EconomyCmd::Trade {
             first: uo_ecsr::TradeSide {
                 mobile: bob,
                 pack: bobs_pack,
@@ -924,7 +924,7 @@ async fn the_fallen_do_nothing_of_their_own_will() -> Result<(), String> {
                 pack,
                 gives: vec![bread],
             },
-        },
+        }),
         GameCommand::Tame {
             tamer: ann,
             creature: horse,

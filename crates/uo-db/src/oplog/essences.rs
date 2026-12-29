@@ -135,40 +135,6 @@ struct ChargeFragmentStoneJson {
     result: String,
 }
 
-/// `{"polity": "0x80000001", "resident": "0x00000001", "amount": 250, "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AssessAnnualTaxJson {
-    polity: String,
-    resident: String,
-    amount: u32,
-    result: String,
-}
-
-/// `{"resident": "0x00000001", "polity": "0x80000001", "amount": 250, "paid": [{"pile":
-/// "0x40000003", "amount": 250}], "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PayTaxJson {
-    resident: String,
-    polity: String,
-    amount: u32,
-    paid: Vec<UnitsTakenJson>,
-    result: String,
-}
-
-/// `{"mobile": "0x00000001", "item": "0x40000002", "cost_stones": 7, "paid": [{"pile":
-/// "0x40000003", "amount": 7}], "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RepairGearJson {
-    mobile: String,
-    item: String,
-    cost_stones: u32,
-    paid: Vec<UnitsTakenJson>,
-    result: String,
-}
-
 /// The payload of an essence command, `result` being its stored outcome.
 pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Result<Vec<u8>> {
     match command {
@@ -226,52 +192,6 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             explorer: explorer.to_string(),
             essence: essence.to_string(),
             temple_fee: *temple_fee,
-            paid: paid
-                .iter()
-                .map(|taken| UnitsTakenJson {
-                    pile: taken.pile.to_string(),
-                    amount: taken.amount,
-                })
-                .collect(),
-            result,
-        }),
-        GameCommand::AssessAnnualTax {
-            polity,
-            resident,
-            amount,
-        } => serde_json::to_vec(&AssessAnnualTaxJson {
-            polity: polity.to_string(),
-            resident: resident.to_string(),
-            amount: *amount,
-            result,
-        }),
-        GameCommand::RepairGear {
-            mobile,
-            item,
-            cost_stones,
-            paid,
-        } => serde_json::to_vec(&RepairGearJson {
-            mobile: mobile.to_string(),
-            item: item.to_string(),
-            cost_stones: *cost_stones,
-            paid: paid
-                .iter()
-                .map(|taken| UnitsTakenJson {
-                    pile: taken.pile.to_string(),
-                    amount: taken.amount,
-                })
-                .collect(),
-            result,
-        }),
-        GameCommand::PayTax {
-            resident,
-            polity,
-            amount,
-            paid,
-        } => serde_json::to_vec(&PayTaxJson {
-            resident: resident.to_string(),
-            polity: polity.to_string(),
-            amount: *amount,
             paid: paid
                 .iter()
                 .map(|taken| UnitsTakenJson {
@@ -434,55 +354,6 @@ pub(super) fn decode(
                 explorer: serial(&json.explorer)?,
                 essence: serial(&json.essence)?,
                 temple_fee: json.temple_fee,
-                paid,
-            };
-            (command, json.result)
-        }
-        CommandKind::AssessAnnualTax => {
-            let json: AssessAnnualTaxJson = parse_payload(payload, context)?;
-            let command = GameCommand::AssessAnnualTax {
-                polity: serial(&json.polity)?,
-                resident: serial(&json.resident)?,
-                amount: json.amount,
-            };
-            (command, json.result)
-        }
-        CommandKind::RepairGear => {
-            let json: RepairGearJson = parse_payload(payload, context)?;
-            let paid = json
-                .paid
-                .iter()
-                .map(|taken| {
-                    Ok(UnitsTaken {
-                        pile: serial(&taken.pile)?,
-                        amount: taken.amount,
-                    })
-                })
-                .collect::<Result<_, DbError>>()?;
-            let command = GameCommand::RepairGear {
-                mobile: serial(&json.mobile)?,
-                item: serial(&json.item)?,
-                cost_stones: json.cost_stones,
-                paid,
-            };
-            (command, json.result)
-        }
-        CommandKind::PayTax => {
-            let json: PayTaxJson = parse_payload(payload, context)?;
-            let paid = json
-                .paid
-                .iter()
-                .map(|taken| {
-                    Ok(UnitsTaken {
-                        pile: serial(&taken.pile)?,
-                        amount: taken.amount,
-                    })
-                })
-                .collect::<Result<_, DbError>>()?;
-            let command = GameCommand::PayTax {
-                resident: serial(&json.resident)?,
-                polity: serial(&json.polity)?,
-                amount: json.amount,
                 paid,
             };
             (command, json.result)

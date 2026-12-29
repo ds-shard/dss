@@ -15,6 +15,9 @@ pub(super) fn decode_command(
     if let Some(kind) = CombatKind::from_code(kind) {
         return combat::decode(kind, payload, context);
     }
+    if let Some(kind) = EconomyKind::from_code(kind) {
+        return economy::decode(kind, payload, context);
+    }
     let kind = CommandKind::from_code(kind)
         .ok_or_else(|| context.error(format_args!("unknown op kind {kind}")))?;
     let serial =
@@ -160,136 +163,6 @@ pub(super) fn decode_command(
                     hits: json.hits,
                     stam: json.stam,
                     mana: json.mana,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::Buy => {
-            let json: BuyJson = parse_payload(payload, context)?;
-            let paid = json
-                .paid
-                .iter()
-                .map(|taken| {
-                    Ok(UnitsTaken {
-                        pile: serial(&taken.pile)?,
-                        amount: taken.amount,
-                    })
-                })
-                .collect::<Result<_, DbError>>()?;
-            CommandRecord {
-                command: GameCommand::Buy {
-                    buyer: serial(&json.buyer)?,
-                    vendor: serial(&json.vendor)?,
-                    paid,
-                    into: serial(&json.into)?,
-                    wares: json
-                        .wares
-                        .into_iter()
-                        .map(|ware| NewStack {
-                            item_type: ware.item_type,
-                            amount: ware.amount,
-                            at: ware.at.into(),
-                        })
-                        .collect(),
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::Gather => {
-            let json: GatherJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::Gather {
-                    mobile: serial(&json.mobile)?,
-                    item_type: json.item_type,
-                    amount: json.amount,
-                    into: serial(&json.into)?,
-                    joins: json.joins.as_deref().map(serial).transpose()?,
-                    at: json.at.into(),
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::Sell => {
-            let json: SellJson = parse_payload(payload, context)?;
-            let sold = json
-                .sold
-                .iter()
-                .map(|taken| {
-                    Ok(UnitsTaken {
-                        pile: serial(&taken.pile)?,
-                        amount: taken.amount,
-                    })
-                })
-                .collect::<Result<_, DbError>>()?;
-            CommandRecord {
-                command: GameCommand::Sell {
-                    seller: serial(&json.seller)?,
-                    vendor: serial(&json.vendor)?,
-                    sold,
-                    into: serial(&json.into)?,
-                    paid: json
-                        .paid
-                        .into_iter()
-                        .map(|stack| NewStack {
-                            item_type: stack.item_type,
-                            amount: stack.amount,
-                            at: stack.at.into(),
-                        })
-                        .collect(),
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::Trade => {
-            let json: TradeJson = parse_payload(payload, context)?;
-            let side = |side: &TradeSideJson| -> Result<TradeSide, DbError> {
-                Ok(TradeSide {
-                    mobile: serial(&side.mobile)?,
-                    pack: serial(&side.pack)?,
-                    gives: side
-                        .gives
-                        .iter()
-                        .map(|item| serial(item))
-                        .collect::<Result<_, _>>()?,
-                })
-            };
-            CommandRecord {
-                command: GameCommand::Trade {
-                    first: side(&json.first)?,
-                    second: side(&json.second)?,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::Craft => {
-            let json: CraftJson = parse_payload(payload, context)?;
-            let used = json
-                .used
-                .iter()
-                .map(|taken| {
-                    Ok(UnitsTaken {
-                        pile: serial(&taken.pile)?,
-                        amount: taken.amount,
-                    })
-                })
-                .collect::<Result<_, DbError>>()?;
-            let made = json
-                .made
-                .map(|made| {
-                    Ok::<_, DbError>(ItemMade {
-                        item_type: made.item_type,
-                        amount: made.amount,
-                        into: serial(&made.into)?,
-                        joins: made.joins.as_deref().map(serial).transpose()?,
-                        at: made.at.into(),
-                    })
-                })
-                .transpose()?;
-            CommandRecord {
-                command: GameCommand::Craft {
-                    mobile: serial(&json.mobile)?,
-                    used,
-                    made,
                 },
                 result: result(&json.result)?,
             }
@@ -946,10 +819,7 @@ pub(super) fn decode_command(
         | CommandKind::CastEssenceActive
         | CommandKind::CastInnateActive
         | CommandKind::ChargeFragmentStone
-        | CommandKind::InspectFragmentStone
-        | CommandKind::AssessAnnualTax
-        | CommandKind::PayTax
-        | CommandKind::RepairGear) => essences::decode(kind, payload, context)?,
+        | CommandKind::InspectFragmentStone) => essences::decode(kind, payload, context)?,
         kind @ (CommandKind::SpawnMirrorSpirit
         | CommandKind::EntangleEntities
         | CommandKind::SeverEntanglement

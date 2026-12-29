@@ -732,11 +732,11 @@ async fn stones_paid_leave_the_payers_screen() -> Result<(), String> {
     let crown = state.crown().ok_or("the Crown")?;
     run(
         &mut state,
-        GameCommand::AssessAnnualTax {
+        GameCommand::Economy(EconomyCmd::AssessAnnualTax {
             polity: crown,
             resident: ann,
             amount: 100,
-        },
+        }),
     )?;
     progress(&mut state, ann, |p| p.knockout_charges = 0)?;
     for word in ["recover", "pay tax"] {
