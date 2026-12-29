@@ -19,6 +19,7 @@ use crate::field_of_view::Sight;
 use crate::miasma::{dim, greys};
 use crate::minds::DigestMobile;
 use crate::sky::global_light;
+use crate::spatial::SpatialQuery;
 use crate::state::ShardState;
 
 /// The colour of a shape: black, whatever it wears.
@@ -114,7 +115,7 @@ impl ShardState {
         }
         let place = self.world.entity_placement(viewer);
         let through = place.map_or(1_000, |(facet, pos)| {
-            self.world.structure_sight_between(facet, pos, at)
+            self.spatial().sight_between(facet, pos, at)
         });
         if through == 0 {
             return false;
@@ -231,7 +232,7 @@ impl ShardState {
         }
         // By day nobody is a shape when no building walls stand in the world. This is asked for
         // every viewer of every step.
-        let by_day = !self.world.has_structures()
+        let by_day = !self.spatial().has_structures()
             && self.sessions.get(&session).is_some_and(|state| {
                 let clear = |light| sharp_range(light) >= DEFAULT_AOI_RANGE;
                 state.light.is_some_and(clear) && state.shapes.is_empty()
@@ -254,7 +255,7 @@ impl ShardState {
     /// [`Self::sees_all_clear`], but for whom it does not see at all (`field_of_view.rs`).
     fn makes_all_out(&self, session: SessionId, viewer: Serial) -> bool {
         let state = self.sessions.get(&session);
-        !self.world.has_structures()
+        !self.spatial().has_structures()
             && state.is_none_or(|state| state.shapes.is_empty())
             && self.sharp_sight(viewer) >= DEFAULT_AOI_RANGE
     }

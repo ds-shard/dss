@@ -8,11 +8,12 @@
 
 use uo_types::{Facet, Point3D};
 
-use uo_ecsr::{EcsrWorld, Enclosure, MobileSnapshot};
+use uo_ecsr::{Enclosure, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::Serial;
 
+use crate::spatial::SpatialQuery;
 use crate::state::ShardState;
 
 /// Ticks a storm stays on one stage: thirty seconds at 20 ticks a second (ModernUO's weather
@@ -88,26 +89,23 @@ pub(crate) fn at(tick: u64, facet: Facet, pos: Point3D) -> Option<Weather> {
 /// account: intact `Indoor` rooms keep storms out, `SemiOpen` rooms (porches or breached rooms)
 /// let reduced rain/cold in, and `Outdoor` cells or open ground feel the full storm.
 pub(crate) fn effective_at(
-    world: &EcsrWorld,
+    spatial: &impl SpatialQuery,
     tick: u64,
     facet: Facet,
     pos: Point3D,
 ) -> Option<Weather> {
     let raw = at(tick, facet, pos)?;
-    match world.structure_cell_at(facet, pos) {
-        Some((_, cell)) => match cell.cell.enclosure {
-            Enclosure::Indoor => None,
-            Enclosure::SemiOpen => Some(Weather {
-                density: if raw.density == 0 {
-                    0
-                } else {
-                    (raw.density / 2).max(1)
-                },
-                ..raw
-            }),
-            Enclosure::Outdoor => Some(raw),
-        },
-        None => Some(raw),
+    match spatial.enclosure_at(facet, pos) {
+        Some(Enclosure::Indoor) => None,
+        Some(Enclosure::SemiOpen) => Some(Weather {
+            density: if raw.density == 0 {
+                0
+            } else {
+                (raw.density / 2).max(1)
+            },
+            ..raw
+        }),
+        Some(Enclosure::Outdoor) | None => Some(raw),
     }
 }
 

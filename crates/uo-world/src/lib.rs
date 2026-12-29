@@ -106,6 +106,7 @@ pub mod skills_catalog;
 mod skills_ext;
 mod sky;
 mod smelting;
+mod spatial;
 mod speech;
 mod stables;
 mod stacks;
