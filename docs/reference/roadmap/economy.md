@@ -34,7 +34,7 @@ Crates donas: `uo-ecsr`, `uo-world`
 | Estágio | Estado | Entrega | RFCs | Evidência / Issues |
 | :--- | :--- | :--- | :--- | :--- |
 | **PT1** | ● Pronto | Coleta, veios de minério por tier, fundição e recursos em corpos | [0028](../../rfcs/0028-gathering-and-crafting.md) (Accepted), [0044](../../rfcs/0044-tier-ore-in-veins-and-bodies.md) (Accepted) | [`crates/uo-world/src/harvest.rs`](../../../crates/uo-world/src/harvest.rs)<br>[`crates/uo-world/src/veins.rs`](../../../crates/uo-world/src/veins.rs)<br>[`crates/uo-world/src/lodes.rs`](../../../crates/uo-world/src/lodes.rs)<br>[`crates/uo-world/src/smelting.rs`](../../../crates/uo-world/src/smelting.rs) |
-| **PT3** | · Ideia | Catálogos declarativos de coleta e regeneração de recursos por andar | [0044](../../rfcs/0044-tier-ore-in-veins-and-bodies.md) (Accepted), [0055](../../rfcs/0055-world-data-out-of-the-binary.md) (Proposed) | — |
+| **PT3** | · Ideia | Catálogos declarativos de coleta e regeneração de recursos por andar | [0044](../../rfcs/0044-tier-ore-in-veins-and-bodies.md) (Accepted), [0055](../../rfcs/0055-world-data-out-of-the-binary.md) (Accepted) | — |
 
 <a id="crafting-professions"></a>
 
