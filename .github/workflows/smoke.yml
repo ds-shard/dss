@@ -1,14 +1,22 @@
 name: Smoke (ClassicUO Wire Protocol)
 
+# On `pull_request`, reports SUCCESS immediately because the E2E smoke test is deferred to the
+# batched `merge_group` run in GitHub Merge Queue (keeping the canonical required check green).
+# Runs in full on `merge_group`, `push` to `main`, and `workflow_dispatch`.
 on:
   pull_request:
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
   workflow_dispatch:
 
 concurrency:
   group: smoke-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -18,7 +26,18 @@ jobs:
     name: E2E TCP Handshake, Huffman & Movement Smoke
     runs-on: ubuntu-latest
     steps:
+      - name: Defer E2E smoke to Merge Queue
+        if: github.event_name == 'pull_request'
+        run: |
+          echo "E2E smoke deferred to merge_group (batched Merge Queue gate)."
+          echo "### E2E Smoke" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deferred to \`merge_group\` (batched Merge Queue gate)." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: github.event_name != 'pull_request'
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        if: github.event_name != 'pull_request'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: github.event_name != 'pull_request'
       - run: cargo xtask smoke
+        if: github.event_name != 'pull_request'
