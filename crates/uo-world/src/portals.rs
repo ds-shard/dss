@@ -78,6 +78,12 @@ impl ShardState {
             floor1_seed: floor.seed,
         });
         if opened.is_ok() {
+            if let (Some(db), Some((meaning_hash, source))) =
+                (self.db.as_ref(), crate::cavern::embedded_place_record())
+            {
+                let _ = db.save_place_document(meaning_hash, "floor", "crystal_cavern", source);
+                let _ = db.bind_cycle_place(next, 1, meaning_hash);
+            }
             // First of all, as a replay does: whatever follows happens on this cycle's floor.
             if let Some(land) = floor.land {
                 self.lay_floor1(land);

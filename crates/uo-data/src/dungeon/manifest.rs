@@ -39,14 +39,18 @@ const fn default_sound_transmission_permille() -> u16 {
     DEFAULT_SOUND_TRANSMISSION_PERMILLE
 }
 
-/// Regeneration strategy for a dungeon floor (RFC-0040 §3).
+/// Regeneration strategy for a dungeon floor (RFC-0040 §3, RFC-0067 §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResetMode {
-    /// Floors 1–5: corridors, openings, and portal slots re-roll each cycle around fixed spaces.
+    /// Floors 1–4: corridors, openings, and portal slots re-roll each cycle around fixed spaces.
     CyclicRegeneration,
-    /// Rafdonia and floors 6+: fixed base terrain with continuous ecological regeneration.
+    /// Rafdonia and floors 5+: fixed base terrain with continuous ecological regeneration.
     ContinuousOrganic,
+    /// Fixed floor built once and never regenerated automatically (RFC-0067).
+    Persistent,
+    /// Ephemeral instanced dungeon spawned on demand and discarded when done (RFC-0067).
+    Instanced,
 }
 
 impl ResetMode {
@@ -54,6 +58,8 @@ impl ResetMode {
         match self {
             Self::CyclicRegeneration => 0,
             Self::ContinuousOrganic => 1,
+            Self::Persistent => 2,
+            Self::Instanced => 3,
         }
     }
 }

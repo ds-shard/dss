@@ -55,6 +55,10 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "op-log head indexes",
         sql: SCHEMA_V8,
     },
+    Migration {
+        name: "place documents and cycle bindings",
+        sql: SCHEMA_V9,
+    },
 ];
 
 /// Version 1: the relational graph tables described in the crate documentation.
@@ -246,6 +250,24 @@ const SCHEMA_V8: &str = "
     CREATE INDEX ops_branch_id_idx ON ops (branch, id);
     CREATE INDEX checkpoints_branch_tick_idx ON checkpoints (branch, tick);
     CREATE INDEX checkpoints_branch_last_op_idx ON checkpoints (branch, last_op_id);
+";
+
+/// Version 9: content-addressed place documents (`data/places/` TOML) bound to Labyrinth cycles
+/// so an open cycle finishes with the floor layout it started with (RFC-0055 step 3, RFC-0067 §8).
+const SCHEMA_V9: &str = "
+    CREATE TABLE place_documents (
+        meaning_hash TEXT PRIMARY KEY,
+        kind         TEXT NOT NULL,
+        id           TEXT NOT NULL,
+        toml_source  TEXT NOT NULL
+    );
+
+    CREATE TABLE cycle_places (
+        cycle_id     INTEGER NOT NULL,
+        floor_number INTEGER NOT NULL,
+        meaning_hash TEXT NOT NULL REFERENCES place_documents(meaning_hash),
+        PRIMARY KEY (cycle_id, floor_number)
+    );
 ";
 
 /// One forward-only schema change.

@@ -27,10 +27,11 @@ use std::sync::{Arc, LazyLock};
 
 use tracing::warn;
 use uo_data::dungeon::{
-    CycleEchoSummary, DungeonFacet, DungeonManifest, ManifestError, SpaceSpec, SynthesizedDungeon,
-    synthesize,
+    CycleEchoSummary, DungeonFacet, DungeonManifest, SpaceSpec, SynthesizedDungeon, synthesize,
 };
+use uo_data::places::{self, Body, Place, Places};
 use uo_data::{BlockPos, ClientData};
+use uo_db::WorldDb;
 use uo_ecsr::{
     EcsrWorld, FloorPlan, GameCommand, LabyrinthCycle, MobileSnapshot, NarrowPassage, Opening,
     Space,
@@ -57,11 +58,20 @@ pub(crate) const ESSENCE_FADE_TICKS: u64 = 6_000;
 /// of their own around it (`cavern.rs`).
 pub(crate) const FLOOR1_HOME: Point3D = Point3D::new(1024, 1024, 0);
 
-/// The plan of the citadel a rift leads to.
-const CITADEL: &str = include_str!("../../../data/floors/bloody_citadel.toml");
 /// The block of the facet the citadel's north-west corner lies on: east of the cavern, further
 /// than anyone sees.
 const CITADEL_BLOCK: BlockPos = BlockPos::new(288, 124);
+
+fn citadel_plan() -> Result<DungeonManifest, String> {
+    let places = Places::embedded().map_err(|err| err.to_string())?;
+    let Some(Body::Floor(floor)) = places.get("bloody_citadel").map(Place::body) else {
+        return Err("bloody_citadel missing from data/places".to_owned());
+    };
+    let places::FloorPlan::Rock(manifest) = &floor.plan else {
+        return Err("bloody_citadel is not a rock floor".to_owned());
+    };
+    Ok(manifest.clone())
+}
 
 /// The facet the floor lies on ([`uo_ecsr::floor_facet`] of 1).
 const FLOOR1: Facet = Facet::Trammel;
@@ -131,19 +141,27 @@ fn plan_of(dungeon: &SynthesizedDungeon, (west, north): (u16, u16)) -> FloorPlan
 /// The seed's cavern has a chamber nobody can reach, reported as
 /// [`io::ErrorKind::InvalidData`].
 fn dig(seed: u64) -> io::Result<Floor> {
+    dig_with_plan(seed, None)
+}
+
+fn dig_with_plan(seed: u64, cavern_override: Option<&DungeonManifest>) -> io::Result<Floor> {
     let invalid = |err: &dyn std::fmt::Display| {
         io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}"))
     };
-    let build = |plan: Result<DungeonManifest, ManifestError>| {
+    let build = |plan: Result<DungeonManifest, String>| {
         let plan = plan.map_err(|err| invalid(&err))?;
         synthesize(&plan, seed, &CycleEchoSummary::default()).map_err(|err| invalid(&err))
+    };
+    let cavern_manifest = match cavern_override {
+        Some(plan) => Ok(plan.clone()),
+        None => cavern::plan(),
     };
     let (width, height) = FLOOR1.dimensions();
     let mut land = DungeonFacet::new(width, height);
     let mut built = Built::default();
     for (at, plan) in [
-        (BlockPos::new(0, 0), cavern::plan()),
-        (CITADEL_BLOCK, DungeonManifest::from_toml(CITADEL)),
+        (BlockPos::new(0, 0), cavern_manifest),
+        (CITADEL_BLOCK, citadel_plan()),
     ] {
         let dungeon = build(plan)?;
         let (west, north) = at.origin();
@@ -212,6 +230,42 @@ pub(crate) fn land_of(
         (0, _) | (_, None) => Ok(None),
         (seed, Some(opened)) => dug(opened, seed).map(|(land, _)| Some(land)),
     }
+}
+
+/// Like [`land_of`], but prefers the `crystal_cavern` place document bound to the latest cycle
+/// in `db` (`cycle_places` / `place_documents`) so an open cycle keeps the layout it started with
+/// (RFC-0055 step 3, RFC-0067 §8).
+pub(crate) fn land_of_with_db(
+    world: &EcsrWorld,
+    opened: Option<&ClientData>,
+    db: Option<&WorldDb>,
+) -> io::Result<Option<Arc<ClientData>>> {
+    let Some(opened) = opened else {
+        return Ok(None);
+    };
+    let latest = world
+        .labyrinth_cycles()
+        .into_iter()
+        .map(|(_, cycle)| cycle)
+        .max_by_key(|cycle| cycle.cycle_id);
+    let Some(cycle) = latest else {
+        return Ok(None);
+    };
+    if cycle.floor1_seed == 0 {
+        return Ok(None);
+    }
+    if let Some(db) = db
+        && let Ok(Some((_, _, source))) = db.load_cycle_place(cycle.cycle_id, 1)
+    {
+        let manifest = cavern::plan_from_place_source(&source)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}")))?;
+        let Floor { land, .. } = dig_with_plan(cycle.floor1_seed, Some(&manifest))?;
+        let land = opened
+            .with_land(FLOOR1, Arc::new(land))
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}")))?;
+        return Ok(Some(Arc::new(land)));
+    }
+    dug(opened, cycle.floor1_seed).map(|(land, _)| Some(land))
 }
 
 impl ShardState {

@@ -446,8 +446,16 @@ fn narrow_passage_rects_emitted_for_width_at_most_two() -> Result<(), Box<dyn st
 /// narrow. Seeds 1, 6 and 10 are among those that need a tunnel dug out for it.
 #[test]
 fn a_giant_reaches_every_room_of_the_first_floor() -> Result<(), Box<dyn std::error::Error>> {
-    let plan = include_str!("../../../../data/floors/floor1_crystal_cavern.toml");
-    let plan = DungeonManifest::from_toml(plan)?;
+    let places = crate::places::Places::embedded()?;
+    let Some(crate::places::Body::Floor(floor)) =
+        places.get("crystal_cavern").map(crate::places::Place::body)
+    else {
+        return Err("crystal_cavern missing from data/places".into());
+    };
+    let crate::places::FloorPlan::Rock(plan) = &floor.plan else {
+        return Err("crystal_cavern is not a rock floor".into());
+    };
+    let plan = plan.clone();
     let hall = space_center(&plan.spaces["monument_hall"]);
     for seed in 1..=12 {
         let floor = synthesize(&plan, seed, &CycleEchoSummary::default())?;
@@ -791,8 +799,16 @@ trap_density_permille = 0
 /// not past it: no other room or tunnel touches the fall, so nothing leads around it on the spot.
 #[test]
 fn a_fallen_tunnel_is_blocked_all_across() -> Result<(), Box<dyn std::error::Error>> {
-    let plan = include_str!("../../../../data/floors/floor1_crystal_cavern.toml");
-    let plan = DungeonManifest::from_toml(plan)?;
+    let places = crate::places::Places::embedded()?;
+    let Some(crate::places::Body::Floor(floor)) =
+        places.get("crystal_cavern").map(crate::places::Place::body)
+    else {
+        return Err("crystal_cavern missing from data/places".into());
+    };
+    let crate::places::FloorPlan::Rock(plan) = &floor.plan else {
+        return Err("crystal_cavern is not a rock floor".into());
+    };
+    let plan = plan.clone();
     let mut falls = 0;
     for seed in 1..=12 {
         let floor = synthesize(&plan, seed, &CycleEchoSummary::default())?;

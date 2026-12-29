@@ -33,6 +33,10 @@ enum Renews {
     Cycle,
     /// Little by little.
     Slowly,
+    /// Built once and never regenerated automatically (like Rafdonia and deep floors).
+    Never,
+    /// Spawned on demand as an ephemeral instance.
+    Instance,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -167,6 +171,8 @@ impl File {
         let renews = match self.floor.renews {
             Renews::Cycle => ResetMode::CyclicRegeneration,
             Renews::Slowly => ResetMode::ContinuousOrganic,
+            Renews::Never => ResetMode::Persistent,
+            Renews::Instance => ResetMode::Instanced,
         };
         let plan = match self.floor.ground {
             Between::Rock => FloorPlan::Rock(self.rock(spaces, renews)?),
