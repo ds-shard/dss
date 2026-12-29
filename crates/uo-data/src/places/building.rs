@@ -14,8 +14,11 @@ use crate::rafdonia::{BuildingKind, RoomUse, check_drawing};
 
 const WINDOW: char = '=';
 const ARCH: char = '/';
-/// What stands on the line between two spaces: wall, door, window, arch.
-const ON_THE_LINE: [char; 4] = ['#', '+', WINDOW, ARCH];
+const LOCKED_DOOR: char = 'L';
+const BARRICADE: char = 'X';
+const SIGN: char = 'S';
+/// What stands on the line between two spaces: wall, door, window, arch, locked/barricaded door, sign.
+const ON_THE_LINE: [char; 7] = ['#', '+', WINDOW, ARCH, LOCKED_DOOR, BARRICADE, SIGN];
 /// What is past the edge of a plan.
 const OUTDOORS: char = ' ';
 
@@ -90,9 +93,12 @@ impl File {
 }
 
 impl Storey {
-    /// The plan with only the letters of `city.toml`: a window is wall, an arch is a doorway.
+    /// The plan with only the letters of `city.toml`: windows and signs are wall; arches, locked
+    /// doors and barricades are doorways.
     pub(crate) fn plain(&self) -> String {
-        self.plan.replace(WINDOW, "#").replace(ARCH, "+")
+        self.plan
+            .replace([WINDOW, SIGN], "#")
+            .replace([ARCH, LOCKED_DOOR, BARRICADE], "+")
     }
 
     fn grid(&self) -> Vec<Vec<char>> {

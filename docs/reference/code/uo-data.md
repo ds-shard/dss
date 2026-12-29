@@ -256,6 +256,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `STAIR_RISE` | `(STOREY as i32) / 4` | Elevation rise per stair step (`STOREY / 4 = 5` Z). |
 | `STAIR_STEPS` | `4` | Number of steps per flight. |
+| `SIGN_STATIC_ID` | `0x0B95` | Classic wooden wall sign static id emitted for `S` tiles. |
 | `MAX_MAP_Z` | `127` | Maximum Z coordinate a classic UO map can hold. |
 
 ### `procgen.rs`

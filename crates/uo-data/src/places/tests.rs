@@ -622,3 +622,97 @@ fn only_what_a_document_says_changes_its_hash() -> Tested {
     assert_eq!(pinned, known, "{pinned:#x?}");
     Ok(())
 }
+
+#[test]
+fn building_supports_locked_barricade_and_sign_letters() -> Tested {
+    let src = r#"
+[document]
+format = 1
+kind = "building"
+id = "guarded_shop"
+name = "Guarded Shop"
+
+[building]
+use = "house"
+walls = "fieldstone"
+roof = "shingle"
+
+[[storeys]]
+spaces = { 1 = "hall", 2 = "bedroom" }
+plan = """
+##S######
+#..1.#.2#
+#....#..#
+#....X..#
+#..t.L..#
+#....#..#
+###+#####
+"""
+"#;
+    let place = Place::read("guarded_shop.toml", src)?;
+    let materials = Materials::embedded()?;
+    let projected = place.project_building(&materials, 0)?;
+    assert!(
+        projected
+            .walls
+            .iter()
+            .any(|w| w.opening == Some(WallOpeningKind::LockedDoor)),
+        "expected LockedDoor from `L`"
+    );
+    assert!(
+        projected
+            .walls
+            .iter()
+            .any(|w| w.opening == Some(WallOpeningKind::Barricade)),
+        "expected Barricade from `X`"
+    );
+    assert!(
+        projected
+            .walls
+            .iter()
+            .any(|w| w.opening == Some(WallOpeningKind::Sign)),
+        "expected Sign from `S`"
+    );
+    assert!(
+        projected.statics.iter().any(|s| s.id == 0x0B95),
+        "expected hung sign static 0x0B95"
+    );
+    Ok(())
+}
+
+#[test]
+fn landscape_validates_region_fills() -> Tested {
+    let valid = r#"
+[document]
+format = 1
+kind = "landscape"
+id = "mini_city"
+name = "Mini City"
+
+[landscape]
+size = [64, 64]
+
+[fills.market]
+block = [12, 16]
+walls = ["fieldstone", "plaster"]
+roofs = ["tile", "shingle"]
+weights = { house = 5, bakery = 2 }
+
+[[regions]]
+name = "square"
+fill = "market"
+outline = [[4, 4], [40, 4], [40, 40], [4, 40]]
+"#;
+    let Body::Landscape(land) = Place::read("mini_city.toml", valid)?.body else {
+        return Err("expected landscape".into());
+    };
+    assert!(land.fills.contains_key("market"));
+    assert_eq!(land.regions[0].fill.as_deref(), Some("market"));
+
+    let bad = valid.replace("fill = \"market\"", "fill = \"missing\"");
+    let Err(err) = Place::read("mini_city.toml", &bad) else {
+        return Err("expected missing fill error".into());
+    };
+    assert!(err.to_string().contains("no fill `missing`"), "{err}");
+    Ok(())
+}

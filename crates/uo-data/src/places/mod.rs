@@ -29,7 +29,7 @@ pub use self::building::{Building, Storey};
 pub use self::drainage::{D8_OFFSETS, DrainageGrid, HydrologyKind};
 pub use self::floor::{Floor, FloorPlan};
 pub use self::landscape::{
-    Band, Feature, Front, GroundKind, Hill, Landscape, Point, Region, Shape, Site, Stand,
+    Band, Feature, Fill, Front, GroundKind, Hill, Landscape, Point, Region, Shape, Site, Stand,
     WaterKind, WayKind,
 };
 pub use self::materials::{FloorArt, Materials, RoofMaterial, StairArt, WallMaterial};
