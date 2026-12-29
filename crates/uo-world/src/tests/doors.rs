@@ -230,3 +230,39 @@ async fn the_doors_of_the_city_hang_once() -> Result<(), String> {
     assert!(way(None).is_none());
     Ok(())
 }
+
+#[tokio::test]
+async fn a_doors_first_context_option_is_abrir_then_fechar() -> Result<(), String> {
+    let (mut state, mut rx, _ann, leaf) = before_a_door().await?;
+    state.sessions.entry(ANN).or_default().capabilities = uo_types::Capabilities::MENU_TEXT;
+
+    let first_entry = |packets: &[(SessionId, ServerPacket)]| {
+        packets.iter().find_map(|(to, packet)| match packet {
+            ServerPacket::TextMenu(menu) if *to == ANN => menu.entries.first().cloned(),
+            _ => None,
+        })
+    };
+
+    // Shut door: first option is Abrir (and hinted as `first`).
+    sent(&mut rx);
+    state.handle_menu_request(ANN, leaf).await;
+    let open_entry = first_entry(&sent(&mut rx)).ok_or("a menu for the shut door")?;
+    assert_eq!(open_entry.label, "Abrir");
+    assert!(open_entry.hint.first, "Abrir must be the default action");
+
+    // Picking Abrir opens the door.
+    state.handle_menu_pick(ANN, leaf, open_entry.index).await;
+    assert!(!state.world.is_barrier(leaf), "door should now be open");
+
+    // Open door: first option is Fechar (and hinted as `first`).
+    sent(&mut rx);
+    state.handle_menu_request(ANN, leaf).await;
+    let close_entry = first_entry(&sent(&mut rx)).ok_or("a menu for the open door")?;
+    assert_eq!(close_entry.label, "Fechar");
+    assert!(close_entry.hint.first, "Fechar must be the default action");
+
+    // Picking Fechar shuts the door again.
+    state.handle_menu_pick(ANN, leaf, close_entry.index).await;
+    assert!(state.world.is_barrier(leaf), "door should now be shut");
+    Ok(())
+}
