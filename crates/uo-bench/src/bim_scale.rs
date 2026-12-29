@@ -15,7 +15,7 @@ use std::time::Instant;
 use dss_bim_compiler::{Blueprint, Library, snapshot};
 use serde::{Deserialize, Serialize};
 use uo_data::rafdonia::RafdoniaTerrain;
-use uo_ecsr::GameCommand;
+use uo_ecsr::{GameCommand, StructureCmd};
 use uo_types::{Facet, Point3D};
 use uo_world::{HeadlessShard, ShardConfig, convert_rafdonia_building, raise_building};
 
@@ -258,12 +258,12 @@ pub async fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, 
                 continue;
             };
             let origin = converted.origin;
-            let cmd = GameCommand::RaiseStructure {
+            let cmd = GameCommand::Structure(StructureCmd::RaiseStructure {
                 facet: Facet::Trammel,
                 origin,
                 rotation: 0,
                 plan: converted.plan,
-            };
+            });
             if let Ok(Some(serial)) = shard.apply_command(cmd) {
                 if let Some(s) = shard.world().structure(serial) {
                     total_cells += s.cells.len();
@@ -356,11 +356,11 @@ pub async fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, 
             .and_then(|s| s.cells.first().map(|c| c.serial))
         {
             shard
-                .apply_command(GameCommand::InjectCellAtmosphere {
+                .apply_command(GameCommand::Structure(StructureCmd::InjectCellAtmosphere {
                     cell,
                     smoke_delta: 20_000,
                     heat_delta_milli_c: 200_000,
-                })
+                }))
                 .map_err(|e| format!("inject atmosphere: {e:?}"))?;
         }
     }

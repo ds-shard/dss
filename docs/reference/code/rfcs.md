@@ -1024,6 +1024,7 @@ No file cites it.
 - [`crates/uo-db/src/mapping/structures.rs`](../../../crates/uo-db/src/mapping/structures.rs)
 - [`crates/uo-db/src/oplog/structures.rs`](../../../crates/uo-db/src/oplog/structures.rs)
 - [`crates/uo-ecsr/src/command.rs`](../../../crates/uo-ecsr/src/command.rs)
+- [`crates/uo-ecsr/src/command/structure.rs`](../../../crates/uo-ecsr/src/command/structure.rs)
 - [`crates/uo-ecsr/src/components/structures.rs`](../../../crates/uo-ecsr/src/components/structures.rs)
 - [`crates/uo-ecsr/src/fact.rs`](../../../crates/uo-ecsr/src/fact.rs)
 - [`crates/uo-ecsr/src/snapshot.rs`](../../../crates/uo-ecsr/src/snapshot.rs)

@@ -304,36 +304,36 @@ fn actor_is_the_mobile_that_acts() {
             facet: Facet::Trammel,
             plan: crate::FloorPlan::default(),
         },
-        GameCommand::RaiseStructure {
+        GameCommand::Structure(StructureCmd::RaiseStructure {
             facet: Facet::Trammel,
             origin: Point3D::new(1, 1, 0),
             rotation: 0,
             plan: crate::StructurePlan::default(),
-        },
-        GameCommand::SetWallPortal {
+        }),
+        GameCommand::Structure(StructureCmd::SetWallPortal {
             portal: biter,
             state: crate::WallPortalState::Open,
-        },
-        GameCommand::StrikeWall {
+        }),
+        GameCommand::Structure(StructureCmd::StrikeWall {
             wall: biter,
             damage: 1,
-        },
-        GameCommand::SettleAir,
-        GameCommand::RepairWall {
+        }),
+        GameCommand::Structure(StructureCmd::SettleAir),
+        GameCommand::Structure(StructureCmd::RepairWall {
             wall: biter,
             amount: 1,
-        },
-        GameCommand::DemolishStructure { structure: biter },
-        GameCommand::InjectCellAtmosphere {
+        }),
+        GameCommand::Structure(StructureCmd::DemolishStructure { structure: biter }),
+        GameCommand::Structure(StructureCmd::InjectCellAtmosphere {
             cell: biter,
             smoke_delta: 500,
             heat_delta_milli_c: 100_000,
-        },
-        GameCommand::StepStructureAtmosphere,
-        GameCommand::ApplyAtmosphereHazard {
+        }),
+        GameCommand::Structure(StructureCmd::StepStructureAtmosphere),
+        GameCommand::Structure(StructureCmd::ApplyAtmosphereHazard {
             mobile: biter,
             damage: 4,
-        },
+        }),
         GameCommand::ExpelFloor {
             facet: Facet::Trammel,
             to_facet: Facet::Felucca,
@@ -499,4 +499,24 @@ fn rejection_codes_round_trip() {
         assert_eq!(CommandRejection::parse(rejection.as_str()), Some(rejection));
     }
     assert_eq!(CommandRejection::parse("ok"), None);
+}
+
+/// Commands of a domain with an enum of its own ([`StructureCmd`]) are written, stored and applied
+/// in that domain's files. How many are still outside any only goes down: a new command goes into
+/// its domain's enum, or starts one.
+#[test]
+fn commands_outside_a_domain_only_get_fewer() {
+    const MOST: usize = 124;
+    let source = include_str!("../command.rs");
+    let variants = source
+        .split_once("pub enum GameCommand {\n")
+        .and_then(|(_, rest)| rest.split_once("\n}\n"))
+        .map_or("", |(variants, _)| variants);
+    let of_no_domain = variants
+        .lines()
+        .filter_map(|line| line.strip_prefix("    "))
+        .filter(|line| line.starts_with(|first: char| first.is_ascii_uppercase()))
+        .filter(|line| !line.contains('('))
+        .count();
+    assert_eq!(of_no_domain, MOST, "lower MOST when it goes down");
 }

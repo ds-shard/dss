@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use uo_ecsr::{BoundarySegment, GameCommand, TILE_Q};
+use uo_ecsr::{BoundarySegment, GameCommand, StructureCmd, TILE_Q};
 use uo_types::{Facet, Point3D, Serial, TileRect};
 
 use crate::state::ShardState;
@@ -125,7 +125,10 @@ impl ShardState {
         let mut broken_by_structure: BTreeMap<Serial, (Point3D, Vec<Serial>)> = BTreeMap::new();
         for (wall, s_serial, origin, damage) in hits {
             if self
-                .apply_command(GameCommand::StrikeWall { wall, damage })
+                .apply_command(GameCommand::Structure(StructureCmd::StrikeWall {
+                    wall,
+                    damage,
+                }))
                 .is_err()
             {
                 continue;
@@ -334,10 +337,10 @@ impl ShardState {
 
                 // 1. Finish breaking the unsupported wall if it still has integrity.
                 if wall_rec.wall.hp > 0 {
-                    let _ = self.apply_command(GameCommand::StrikeWall {
+                    let _ = self.apply_command(GameCommand::Structure(StructureCmd::StrikeWall {
                         wall,
                         damage: wall_rec.wall.hp,
-                    });
+                    }));
                 }
 
                 // 2. Spawn rubble on the ground beneath the collapsed wall.
@@ -407,10 +410,12 @@ impl ShardState {
                                 && i32::from(snap.pos.z) < cell_z + 20;
                             if in_xy && in_z {
                                 dropped_mobiles.insert(mobile);
-                                let _ = self.apply_command(GameCommand::ApplyAtmosphereHazard {
-                                    mobile,
-                                    damage: fall_damage,
-                                });
+                                let _ = self.apply_command(GameCommand::Structure(
+                                    StructureCmd::ApplyAtmosphereHazard {
+                                        mobile,
+                                        damage: fall_damage,
+                                    },
+                                ));
                                 let landing =
                                     Point3D::new(snap.pos.x, snap.pos.y, pending.origin.z);
                                 let _ = self.apply_command(GameCommand::Teleport {
@@ -425,10 +430,10 @@ impl ShardState {
             }
 
             for wall in debris_hits {
-                let _ = self.apply_command(GameCommand::StrikeWall {
+                let _ = self.apply_command(GameCommand::Structure(StructureCmd::StrikeWall {
                     wall,
                     damage: DEBRIS_DAMAGE,
-                });
+                }));
             }
         }
     }
