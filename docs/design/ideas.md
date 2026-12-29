@@ -78,3 +78,17 @@ Every weapon has a reach, and the client draws it around the player as a subtle 
 The classic client sends any typed letter to the chat line, so letters cannot be shortcuts. The shard client drops that mode: chat opens with a key (Enter, or `K` / `Y`) and closes after sending, and every other key is free for interface shortcuts (inventory, map, skills, abilities).
 
 - **Touches:** RFC-0017 (client input).
+
+## Gameplay-altering item effects and power-ups
+
+*Noted 2026-12-28.*
+
+Items, equipment and power-ups should carry effects that substantially change how abilities and combat play — not just flat stat or damage bonuses:
+
+- **Skill / ability duration:** extend or shorten how long an active skill, buff or effect lasts.
+- **Skill / ability cooldown:** speed up or alter the cadence between activations.
+- **Area of effect (AoE):** widen or reshape an ability's radius and reach.
+- **Projectile speed:** e.g., a magical quiver granting `+50%` projectile speed to your arrows.
+- **Composable modifiers:** model these levers as data-driven integer modifiers (permille or deltas) on items, talismans and effects — no item-vs-item branches (pillar B1 / ECSR components).
+
+- **Touches:** [RFC-0006](../rfcs/0006-design-pillars.md) (pillar B1), [RFC-0023](../rfcs/0023-combat-and-death.md) (combat), [RFC-0061](../rfcs/0061-magic-traditions-professions-and-ability-layer.md) (magic traditions and ability layer), [RFC-0062](../rfcs/0062-six-material-tiers-numbers-items-and-resonance.md) (numbered items, talismans and set resonance).
