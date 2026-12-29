@@ -11,6 +11,7 @@ use super::building::BuildingKind;
 use super::canvas::Side;
 use super::drawn::{Drawing, Turned};
 use crate::error::DataError;
+use crate::places::{Body, Places};
 use crate::rafdonia::DISTRICT_COUNT;
 
 /// What a block nobody asked anything of becomes.
@@ -105,6 +106,14 @@ pub(super) struct BuildingSpec {
     pub(super) names: Vec<String>,
 }
 
+/// A reference from `city.toml` to a building document in `data/places/` (RFC-0067 §3).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DrawnRef {
+    document: String,
+    district: u8,
+}
+
 /// The whole file.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -117,8 +126,11 @@ pub(super) struct CityManifest {
     pub(super) districts: Vec<DistrictSpec>,
     characters: BTreeMap<String, Character>,
     buildings: BTreeMap<BuildingKind, BuildingSpec>,
-    /// The buildings somebody drew.
-    #[serde(default)]
+    /// References to buildings drawn in `data/places/`.
+    #[serde(default, rename = "drawn")]
+    drawn_refs: Vec<DrawnRef>,
+    /// The resolved buildings drawn for the city.
+    #[serde(skip)]
     drawn: Vec<Drawing>,
     /// Each of them looking to the north, the east, the south and the west.
     #[serde(skip)]
@@ -146,24 +158,36 @@ impl CityManifest {
         let mut manifest: Self =
             toml::from_str(source).map_err(|err| malformed(err.to_string()))?;
         manifest.validate().map_err(malformed)?;
-        for drawing in &manifest.drawn {
-            let name = &drawing.name;
-            if !(1..=DISTRICT_COUNT).contains(&usize::from(drawing.district)) {
-                return Err(malformed(format!(
-                    "{name}: no district {}",
-                    drawing.district
-                )));
+        if !manifest.drawn_refs.is_empty() {
+            let places = Places::embedded().map_err(|err| malformed(err.to_string()))?;
+            for entry in &manifest.drawn_refs {
+                if !(1..=DISTRICT_COUNT).contains(&usize::from(entry.district)) {
+                    return Err(malformed(format!(
+                        "{}: no district {}",
+                        entry.document, entry.district
+                    )));
+                }
+                let Some(place) = places.get(&entry.document) else {
+                    return Err(malformed(format!("no place document {}", entry.document)));
+                };
+                let Body::Building(building) = place.body() else {
+                    return Err(malformed(format!("{} is not a building", entry.document)));
+                };
+                let drawing = Drawing::of(place.name(), building, entry.district);
+                let name = &drawing.name;
+                let turn = |side| {
+                    let read = drawing.turned(side);
+                    let read = read.map_err(|why| malformed(format!("{name}, {side:?}: {why}")));
+                    read.map(Arc::new)
+                };
+                // As it was drawn first, so that what is wrong is told of the drawing as it is
+                // read.
+                turn(Side::South)?;
+                let [north, east, south, west] = Side::ALL.map(turn);
+                let sides = [north?, east?, south?, west?];
+                manifest.drawn.push(drawing);
+                manifest.turned.push(sides);
             }
-            let turn = |side| {
-                let read = drawing.turned(side);
-                let read = read.map_err(|why| malformed(format!("{name}, {side:?}: {why}")));
-                read.map(Arc::new)
-            };
-            // As it was drawn first, so that what is wrong is told of the drawing as it is read.
-            turn(Side::South)?;
-            let [north, east, south, west] = Side::ALL.map(turn);
-            let sides = [north?, east?, south?, west?];
-            manifest.turned.push(sides);
         }
         Ok(manifest)
     }

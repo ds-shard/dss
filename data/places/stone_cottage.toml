@@ -1,0 +1,27 @@
+# A building (RFC-0067 §3), redesigned in tiles from `blueprints/buildings/stone_cottage_v1.toml`.
+
+[document]
+format = 1
+kind = "building"
+id = "stone_cottage"
+name = "Stone Cottage"
+
+[building]
+use = "house"
+walls = "fieldstone"
+inner_walls = "dark_wood"
+roof = "shingle"
+
+[[storeys]]
+spaces = { 1 = "hall", 2 = "bedroom" }
+plan = """
+###==###==###
+#f....#b...d#
+#..1..#..2..#
+#..t..+.....#
+#..q..#....a#
+#.....#.....#
+#n...c#....u#
+#.....#.....#
+###+####==###
+"""

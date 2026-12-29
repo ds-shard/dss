@@ -1,6 +1,5 @@
-# The land outside the walls (RFC-0067 §6), after that round Recife. Until cycle 23 the island is
-# still grown from `data/rafdonia/wilds.toml`, and a test holds the two to the same land. `line`
-# with `width` is a band, `outline` a patch. The coast is the seed's.
+# The land outside the walls (RFC-0067 §6), after that round Recife. `line` with `width` is a
+# band, `outline` a patch. The coast is the seed's.
 
 [document]
 format = 1

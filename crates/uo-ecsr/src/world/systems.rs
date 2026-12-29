@@ -20,7 +20,8 @@ use super::structures::SharedStructureIndex;
 use super::*;
 use crate::command::GameCommand;
 use crate::components::{
-    AirtightDirty, CellAtmosphere, Downed, FLOOR1_EXPULSION_TICKS, PortalGate, PortalKind,
+    ATMOSPHERE_HAZARD_INTERVAL_TICKS, AirtightDirty, CellAtmosphere, Downed,
+    FLOOR1_EXPULSION_TICKS, PortalGate, PortalKind,
 };
 
 /// Commands the systems queued during one `progress`, each with the serial of the entity it
@@ -160,12 +161,20 @@ pub(super) fn register(
             }
         });
 
-    // Hazardous smoke/heat rooms plan ApplyAtmosphereHazard for their O(1) tracked occupants.
-    let (pending, index) = (systems.pending.clone(), structure_index.share());
+    // Hazardous smoke/heat rooms plan ApplyAtmosphereHazard for their O(1) tracked occupants
+    // once per ATMOSPHERE_HAZARD_INTERVAL_TICKS so occupants have time to flee (RFC-0067 Cycle 22).
+    let (clock, pending, index) = (
+        Rc::clone(&systems.clock),
+        systems.pending.clone(),
+        structure_index.share(),
+    );
     world
         .system_named::<(&SerialComponent, &CellAtmosphere)>("PlanAtmosphereHazards")
         .kind(id::<flecs::pipeline::PostUpdate>())
         .each(move |(cell, atmo)| {
+            if clock.get() % ATMOSPHERE_HAZARD_INTERVAL_TICKS != 1 {
+                return;
+            }
             let damage = EcsrWorld::atmosphere_hazard_damage(*atmo);
             if damage == 0 {
                 return;

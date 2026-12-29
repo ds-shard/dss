@@ -74,6 +74,58 @@ impl HeadlessShard {
         self.state.run_tick(dt_secs).await;
     }
 
+    /// Detonates a blast at `center` on `facet`, damaging walls within `radius` and scheduling
+    /// top-down structural collapse for unsupported upper walls (RFC-0067 §7).
+    pub async fn detonate_bomb(
+        &mut self,
+        facet: uo_types::Facet,
+        center: uo_types::Point3D,
+        radius: u16,
+        base_damage: u32,
+    ) -> crate::BlastReport {
+        self.state
+            .detonate_bomb(facet, center, radius, base_damage)
+            .await
+    }
+
+    /// Registers a `data/places/` building asleep as static map data with zero Flecs entities
+    /// (RFC-0067 §7).
+    ///
+    /// # Errors
+    /// Returns a message if `place_id` is unknown, invalid, or leaves the map.
+    pub fn register_sleeping_building(
+        &mut self,
+        place_id: &str,
+        facet: uo_types::Facet,
+        origin: uo_types::Point3D,
+        rotation: u8,
+    ) -> Result<usize, String> {
+        self.state
+            .register_sleeping_building(place_id, facet, origin, rotation)
+    }
+
+    /// Injects smoke/heat at `at` on `facet`, waking a sleeping building only if covered
+    /// (RFC-0067 §7).
+    ///
+    /// # Errors
+    /// Returns a message if compiling or raising the sleeping building fails.
+    pub fn inject_fire_at(
+        &mut self,
+        facet: uo_types::Facet,
+        at: uo_types::Point3D,
+        smoke_delta: u32,
+        heat_delta_milli_c: i32,
+    ) -> Result<Option<Serial>, String> {
+        self.state
+            .inject_fire_at(facet, at, smoke_delta, heat_delta_milli_c)
+    }
+
+    /// Snapshot of currently active ephemeral open-air plumes (Emenda 1 §3).
+    #[must_use]
+    pub fn outdoor_plumes(&self) -> Vec<crate::OutdoorPlume> {
+        self.state.outdoor_plumes.values().copied().collect()
+    }
+
     /// Read-only access to the backing [`WorldDb`], if configured.
     #[must_use]
     pub const fn db(&self) -> Option<&WorldDb> {

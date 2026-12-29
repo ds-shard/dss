@@ -28,6 +28,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`cavern.rs`](../../../crates/uo-world/src/cavern.rs) | Where things stand on the Labyrinth's first floor ([RFC-0045](../../rfcs/0045-labyrinth-floor-size-nests-and-exits.md) §3), read from the plan of the Crystal Cavern: the nests of each species, the great nests its guardian picks one of, where explorers arrive, and the chambers veins lie in. |
 | [`chemistry.rs`](../../../crates/uo-world/src/chemistry.rs) | What chemistry does to the screens ([RFC-0006](../../rfcs/0006-design-pillars.md) B1). |
 | [`chronicler.rs`](../../../crates/uo-world/src/chronicler.rs) | Read-only WAL sidecar Chronicler (`RFC-0018` §7). |
+| [`collapse.rs`](../../../crates/uo-world/src/collapse.rs) | Unified blast damage and top-down structural collapse ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §7, Emenda 1 §2). |
 | [`combat.rs`](../../../crates/uo-world/src/combat.rs) | Combat ([RFC-0023](../../rfcs/0023-combat-and-death.md)): mobiles that swing at their combatant with what they wield, creatures that fight back and chase. |
 | [`command.rs`](../../../crates/uo-world/src/command.rs) | Applying `GameCommand`s to the world ([RFC-0008](../../rfcs/0008-op-log-ledger.md) §2–3). |
 | [`config.rs`](../../../crates/uo-world/src/config.rs) | The shard's configuration: every knob `uo-server` reads from its TOML. |
@@ -136,6 +137,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`veins.rs`](../../../crates/uo-world/src/veins.rs) | Where the metal tiers are mined ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.3, provisional numbers of 2026-12-23). |
 | [`vendors.rs`](../../../crates/uo-world/src/vendors.rs) | Vendors ([RFC-0026](../../rfcs/0026-people-and-vendors.md) §4, §6): people the shard plays who sell wares for gold, and buy back what they list. |
 | [`view.rs`](../../../crates/uo-world/src/view.rs) | What each player sees ([RFC-0014](../../rfcs/0014-mobiles-in-view.md), [RFC-0021](../../rfcs/0021-items-on-the-ground.md)): mobiles and items entering and leaving view, and how they are drawn. |
+| [`wake_sleep.rs`](../../../crates/uo-world/src/wake_sleep.rs) | Wake-on-demand and sleep-when-quiet lifecycle for buildings, plus ephemeral open-air plumes ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §7, Emenda 1 §3). |
 | [`weapons.rs`](../../../crates/uo-world/src/weapons.rs) | Weapons ([RFC-0023](../../rfcs/0023-combat-and-death.md) §7): what the item a mobile wields does in a fight. |
 | [`weather.rs`](../../../crates/uo-world/src/weather.rs) | Weather ([RFC-0024](../../rfcs/0024-a-world-to-walk.md) §3): rain and snow over the island. |
 | [`weight.rs`](../../../crates/uo-world/src/weight.rs) | Carried weight and gold ([RFC-0025](../../rfcs/0025-gold-stacks-weight-bank.md) §2). |
@@ -230,6 +232,16 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `MARGIN` | `4` | How far from a chamber's walls whatever is put in it stays, in tiles. |
 | `CLEAR_OF_NESTS` | `24` | How far explorers arrive from any nest, more than, in tiles ([RFC-0045](../../rfcs/0045-labyrinth-floor-size-nests-and-exits.md), invariant 2). |
 | `LANDING_DRAWS` | `1_024` | How many tiles are drawn for one an explorer can arrive on. About one in twenty-five will do. |
+
+### `collapse.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `COLLAPSE_WARNING_TICKS` | `20` | Warning delay between losing support and top-down collapse (1 s at 20 TPS). |
+| `DEBRIS_DAMAGE` | `200` | Secondary damage dealt by falling debris to adjacent intact walls. |
+| `FALL_DAMAGE_PER_STOREY` | `15` | Fall damage per storey dropped when an upper cell collapses beneath a mobile. |
+| `BLAST_Z_BELOW` | `15` | Vertical reach (in UO Z) around a blast center that catches walls on the same level. |
+| `BLAST_Z_ABOVE` | `15` |  |
 
 ### `combat.rs`
 
@@ -1036,6 +1048,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `DISPLAY_SERIALS` | `0x7F00_0000` | First serial of the items the buy gump shows: the world allocates item serials upward from `0x40000000` and never reaches here. Vendor `n` of the config owns the 256 serials from `DISPLAY_SERIALS + n * 0x100`. |
 | `SHOP_PACK` | `0x0E75` | The shop containers' graphic: a backpack, which ClassicUO reads in reverse order. |
 | `BUY_GUMP` | `0x30` | The buy gump (`0x24`). |
+
+### `wake_sleep.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `SLEEP_IDLE_TICKS` | `10` | Consecutive quiet ticks before a woken building returns to sleep. |
+| `FIRE_WARNING_COOLDOWN_TICKS` | `60` | Cooldown between repeated fire/smoke warning messages to the same occupant (3 s at 20 TPS). |
 
 ### `weather.rs`
 

@@ -297,6 +297,15 @@ Também não valem mais, na RFC-0065:
 | 22 | Fogo seguro no jogo | há tempo de fugir; casa de madeira queimada desaba |
 | 23 | Paisagem e ferramentas | não sobra leitor antigo; a ilha sai idêntica |
 
+### Emenda 1 (2026-12-28) — Spans verticais, sustentação fora de prédios, dissipação ao ar livre e drenagem D8
+
+Em vez de uma RFC concorrente (`GeoBIM-lite`), quatro capacidades que faltavam entram como extensão direta desta RFC — preservando 100% o modelo de **mapa estático por padrão + acorda sob demanda** e **tiles inteiros**:
+
+1. **Spans verticais em masmorra aberta (`floor` / `landscape`):** guardar no mapa estático colunas com múltiplos spans inteiros `(floor_z, ceiling_z: Option<i8>, surface)` (estilo `CompactHeightfield`), sem criar entidade no Flecs enquanto estiver intacto. Destrava pontes naturais sobre cânions e cavernas em vários níveis com o mesmo custo baixo de memória do mapa parado.
+2. **Sustentação (`Supports`) fora de prédios (Ciclo 20):** usar a mesma consulta sob demanda da planta em quebra/desabamento para pilares de ponte natural e arcos de caverna — acordando no Flecs apenas o subgrafo estrutural do trecho atingido.
+3. **Dissipação de fumaça/calor para o ar livre (`ceiling_z == None`, Ciclos 21–22):** quando um incêndio acorda um prédio e encontra uma janela quebrada ou breach dando para fora, tratar o tile externo como um sumidouro efêmero com dissipação alta (sem acordar o bairro/distrito inteiro no Flecs), voltando a dormir assim que a pluma zera.
+4. **Drenagem D8 inteira no gerador `landscape` (Ciclo 23):** rodar o cálculo de escoamento D8 apenas na geração offline de `data/places/` para derivar riachos, vaus e pântanos deterministicamente, gravando só o tile final no mapa estático (custo zero no runtime).
+
 ## Follow-ups
 
 - Tranca, barricada e placa de prédio desenhado ainda não têm letra. Entram no ciclo 23.

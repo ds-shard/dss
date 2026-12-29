@@ -21,6 +21,7 @@ use uo_protocol::{
 use uo_types::{Capabilities, Facet, Point3D, Serial, TileRect};
 
 use crate::DEFAULT_AOI_RANGE;
+use crate::config::StructureSource;
 use crate::state::ShardState;
 
 /// Sound effects when a BIM-lite door or shutter swings open or shut.
@@ -98,6 +99,319 @@ pub fn structure_footprint(
 #[must_use]
 pub fn structure_name(compiled: &[u8]) -> Option<String> {
     snapshot::decode(compiled).ok().map(|it| it.id)
+}
+
+/// Deterministic 64-bit part key combining a building meaning hash, part tag, and ordinal.
+const fn place_part_key(meaning: u64, tag: u8, ordinal: u32) -> u64 {
+    let key = ((tag as u64) << 48) | ((ordinal as u64) << 16) | (meaning & 0xffff);
+    if key == 0 { 1 } else { key }
+}
+
+/// Deterministic 32-byte fingerprint derived from a place document's id and canonical meaning.
+fn place_blueprint_hash(id: &str, meaning: u64) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for (chunk_idx, chunk) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+        let mut h = 0xcbf2_9ce4_8422_2325u64
+            ^ meaning
+            ^ ((chunk_idx as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        for b in id.bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        *chunk = h.to_le_bytes();
+    }
+    out
+}
+
+/// Converts a `data/places/` building document and material table into a [`StructurePlan`]
+/// aligned with the city's tile grid and `STOREY = 20` Z convention (RFC-0067 §3, §4, §7).
+///
+/// # Errors
+/// Returns a message if `place` is not a building, fails validation, or references an unknown
+/// material.
+pub fn place_to_structure_plan(
+    place: &uo_data::places::Place,
+    materials: &uo_data::places::Materials,
+) -> Result<StructurePlan, String> {
+    let projected = place.project_building(materials, 0)?;
+    let storey_h_mm = u32::try_from(i32::from(uo_data::rafdonia::STOREY) * 100)
+        .unwrap_or(2_000)
+        .max(2_000);
+    let door_head_mm = u16::try_from(storey_h_mm.min(1_900)).unwrap_or(1_900);
+    let window_head_mm = u16::try_from(storey_h_mm.min(1_800)).unwrap_or(1_800);
+    let meaning = place.meaning();
+
+    let mut cells = Vec::with_capacity(projected.rooms.len());
+    let mut cell_index: BTreeMap<(u8, u32), u16> = BTreeMap::new();
+    let mut first_cell_on_storey: BTreeMap<u8, u16> = BTreeMap::new();
+
+    for room in &projected.rooms {
+        let [rx0, ry0, rx1, ry1] = room.bounds;
+        if rx0 > rx1 || ry0 > ry1 {
+            return Err(format!(
+                "building `{}` room {} (storey {}) has empty bounds",
+                projected.id, room.id, room.storey
+            ));
+        }
+        let min_q = [rx0 * TILE_Q, ry0 * TILE_Q];
+        let max_q = [(rx1 + 1) * TILE_Q, (ry1 + 1) * TILE_Q];
+        let area_mm2 = i64::from(max_q[0] - min_q[0]) * i64::from(max_q[1] - min_q[1]) * 250 * 250;
+        let volume_dm3 = u32::try_from(area_mm2 * i64::from(storey_h_mm) / 1_000_000)
+            .unwrap_or(u32::MAX)
+            .max(1);
+        let idx = u16::try_from(cells.len()).map_err(|_| "too many rooms".to_owned())?;
+        cell_index.insert((room.storey, room.id), idx);
+        first_cell_on_storey.entry(room.storey).or_insert(idx);
+        cells.push(PlannedCell {
+            key: place_part_key(meaning, 1, u32::from(idx)),
+            name: format!("s{}_r{}", room.storey, room.id),
+            cell: SpaceCell {
+                level: i16::from(room.storey),
+                min_q,
+                max_q,
+                floor_z_mm: i32::from(room.storey) * i32::from(uo_data::rafdonia::STOREY) * 100,
+                clear_height_mm: storey_h_mm,
+                volume_dm3,
+                enclosure: if room.open_air {
+                    Enclosure::SemiOpen
+                } else {
+                    Enclosure::Indoor
+                },
+                playable: true,
+                cutaway_group: u16::from(room.storey) + 1,
+            },
+        });
+    }
+
+    let mut walls = Vec::with_capacity(projected.walls.len());
+    let mut portals = Vec::new();
+    for w in &projected.walls {
+        let Some(mat) = materials.wall(&w.material) else {
+            return Err(format!("unknown wall material `{}`", w.material));
+        };
+        let mut sides = Vec::with_capacity(2);
+        for rid in w.rooms {
+            if rid == 0 {
+                continue;
+            }
+            if let Some(&idx) = cell_index.get(&(w.storey, rid))
+                && !sides.contains(&idx)
+            {
+                sides.push(idx);
+            }
+        }
+        if sides.is_empty() {
+            continue;
+        }
+        let [x, y] = w.at;
+        let (p0_q, p1_q) = if w.south_facing {
+            (
+                [x * TILE_Q, (y + 1) * TILE_Q],
+                [(x + 1) * TILE_Q, (y + 1) * TILE_Q],
+            )
+        } else {
+            (
+                [(x + 1) * TILE_Q, y * TILE_Q],
+                [(x + 1) * TILE_Q, (y + 1) * TILE_Q],
+            )
+        };
+        let wall_idx = u16::try_from(walls.len()).map_err(|_| "too many walls".to_owned())?;
+        walls.push(PlannedWall {
+            key: place_part_key(meaning, 2, u32::from(wall_idx)),
+            wall: BoundarySegment {
+                level: i16::from(w.storey),
+                p0_q,
+                p1_q,
+                thickness_mm: 250,
+                height_mm: storey_h_mm,
+                assembly: if w.exterior { 1 } else { 2 },
+                hp: mat.max_integrity,
+                max_hp: mat.max_integrity,
+                load_bearing: mat.load_bearing,
+                flammability: mat.flammability,
+                through: Permeability {
+                    sight: 0,
+                    sound: 1_000u16.saturating_sub(mat.sound_attenuation_permille),
+                    gas: 0,
+                    heat: 1_000u16.saturating_sub(mat.thermal_resistance),
+                },
+            },
+            cells: sides,
+        });
+        if let Some(opening) = w.opening {
+            let (kind, state, sill_mm, head_mm, leaf) = match opening {
+                uo_data::places::WallOpeningKind::Door => (
+                    WallPortalKind::Door,
+                    WallPortalState::Closed,
+                    0u16,
+                    door_head_mm,
+                    Permeability {
+                        sight: 0,
+                        sound: if w.exterior { 50 } else { 200 },
+                        gas: if w.exterior { 20 } else { 50 },
+                        heat: if w.exterior { 714 } else { 833 },
+                    },
+                ),
+                uo_data::places::WallOpeningKind::Archway => (
+                    WallPortalKind::Archway,
+                    WallPortalState::Open,
+                    0u16,
+                    door_head_mm,
+                    Permeability {
+                        sight: 1_000,
+                        sound: 1_000,
+                        gas: 1_000,
+                        heat: 1_000,
+                    },
+                ),
+                uo_data::places::WallOpeningKind::Window => (
+                    WallPortalKind::Window,
+                    WallPortalState::Open,
+                    900u16,
+                    window_head_mm,
+                    Permeability {
+                        sight: 1_000,
+                        sound: 800,
+                        gas: 800,
+                        heat: 909,
+                    },
+                ),
+            };
+            let p_ord = u32::try_from(portals.len()).map_err(|_| "too many portals".to_owned())?;
+            portals.push(PlannedPortal {
+                key: place_part_key(meaning, 3, p_ord),
+                name: format!("s{}_p{p_ord}", w.storey),
+                wall: wall_idx,
+                portal: WallPortal {
+                    kind,
+                    state,
+                    offset_q: 0,
+                    width_q: u16::try_from(TILE_Q).unwrap_or(4),
+                    sill_mm,
+                    head_mm,
+                    leaf,
+                },
+            });
+        }
+    }
+
+    let mut stairs = Vec::with_capacity(projected.stairs.len());
+    for (s_idx, stair) in projected.stairs.iter().enumerate() {
+        let lower_room = projected
+            .rooms
+            .iter()
+            .find(|r| r.storey == stair.from_storey && r.tiles.contains(&stair.foot))
+            .map(|r| r.id);
+        let head = [stair.foot[0] + stair.dx * 5, stair.foot[1] + stair.dy * 5];
+        let upper_storey = stair.from_storey.saturating_add(1);
+        let upper_room = projected
+            .rooms
+            .iter()
+            .find(|r| r.storey == upper_storey && r.tiles.contains(&head))
+            .map(|r| r.id);
+        let from_cell = lower_room
+            .and_then(|rid| cell_index.get(&(stair.from_storey, rid)).copied())
+            .or_else(|| first_cell_on_storey.get(&stair.from_storey).copied());
+        let to_cell = upper_room
+            .and_then(|rid| cell_index.get(&(upper_storey, rid)).copied())
+            .or_else(|| first_cell_on_storey.get(&upper_storey).copied());
+        if let (Some(from_cell), Some(to_cell)) = (from_cell, to_cell)
+            && from_cell != to_cell
+        {
+            let s_ord = u32::try_from(s_idx).map_err(|_| "too many stairs".to_owned())?;
+            stairs.push(PlannedStair {
+                key: place_part_key(meaning, 4, s_ord),
+                name: format!("stair_{s_idx}"),
+                from_cell,
+                to_cell,
+                link: VerticalLink {
+                    width_q: u16::try_from(TILE_Q).unwrap_or(4),
+                    clear_height_mm: storey_h_mm,
+                    through: Permeability {
+                        sight: 600,
+                        sound: 850,
+                        gas: 800,
+                        heat: 800,
+                    },
+                },
+            });
+        }
+    }
+
+    Ok(StructurePlan {
+        blueprint: projected.id.clone(),
+        blueprint_hash: place_blueprint_hash(&projected.id, meaning),
+        cells,
+        walls,
+        portals,
+        stairs,
+    })
+}
+
+/// Compiles an embedded `data/places/` building document by id into a [`StructurePlan`].
+///
+/// # Errors
+/// Returns a message if the id is unknown, is not a building, or fails validation.
+pub fn compile_place(id: &str) -> Result<StructurePlan, String> {
+    let materials = uo_data::places::Materials::embedded().map_err(|err| err.to_string())?;
+    let places = uo_data::places::Places::embedded().map_err(|err| err.to_string())?;
+    let place = places
+        .get(id)
+        .ok_or_else(|| format!("unknown place document `{id}`"))?;
+    place_to_structure_plan(place, &materials)
+}
+
+/// Reads and compiles a `data/places/` building TOML file from disk into a [`StructurePlan`].
+///
+/// # Errors
+/// Returns a message if the file cannot be read, fails to parse or validate, or is not a building.
+pub fn compile_place_file(path: &Path) -> Result<StructurePlan, String> {
+    let named = path.display().to_string();
+    let text = std::fs::read_to_string(path).map_err(|err| format!("{named}: {err}"))?;
+    let place = uo_data::places::Place::read(&named, &text).map_err(|err| err.to_string())?;
+    let materials = uo_data::places::Materials::embedded().map_err(|err| err.to_string())?;
+    place_to_structure_plan(&place, &materials)
+}
+
+/// The tiles a [`StructurePlan`] occupies when raised at `origin`, turned `rotation` quarters
+/// clockwise.
+///
+/// # Errors
+/// Returns a message if `rotation > 3`, the plan has no cells, or it reaches off the map.
+pub fn plan_footprint(
+    plan: &StructurePlan,
+    origin: Point3D,
+    rotation: u8,
+) -> Result<TileRect, String> {
+    if rotation > 3 {
+        return Err(format!("{rotation} is no number of quarter turns"));
+    }
+    if plan.cells.is_empty() {
+        return Err("building has no rooms".to_owned());
+    }
+    let corner = [i32::from(origin.x) * TILE_Q, i32::from(origin.y) * TILE_Q];
+    let turn = |[x, y]: [i32; 2]| match rotation {
+        0 => [corner[0] + x, corner[1] + y],
+        1 => [corner[0] - y, corner[1] + x],
+        2 => [corner[0] - x, corner[1] - y],
+        _ => [corner[0] + y, corner[1] - x],
+    };
+    let (mut low, mut high) = ([i32::MAX; 2], [i32::MIN; 2]);
+    for cell in &plan.cells {
+        let a = turn(cell.cell.min_q);
+        let b = turn(cell.cell.max_q);
+        let min = [a[0].min(b[0]), a[1].min(b[1])];
+        let max = [a[0].max(b[0]), a[1].max(b[1])];
+        low = [low[0].min(min[0]), low[1].min(min[1])];
+        high = [high[0].max(max[0]), high[1].max(max[1])];
+    }
+    let ([Ok(west), Ok(north)], [Ok(east), Ok(south)]) = (
+        low.map(|it| u16::try_from(it.div_euclid(TILE_Q))),
+        high.map(|it| u16::try_from((it - 1).div_euclid(TILE_Q))),
+    ) else {
+        return Err("some of it lies off the map".to_owned());
+    };
+    Ok(TileRect::new(west, north, east, south))
 }
 
 /// AOI radius (in tiles from building footprint) at which a building enters a client's stream.
@@ -371,26 +685,54 @@ impl ShardState {
             let placements = self.config.structures.clone();
             let existing = self.world.structures();
             for placement in placements {
-                let name = match snapshot::decode(&placement.compiled) {
-                    Ok(building) => building.id,
-                    Err(err) => {
-                        tracing::warn!(
-                            %err,
-                            facet = ?placement.facet,
-                            x = placement.origin.x,
-                            y = placement.origin.y,
-                            z = placement.origin.z,
-                            rotation = placement.rotation,
-                            "skipping invalid configured .dssbim structure"
-                        );
-                        continue;
+                let (name, hash, command) = match placement.source {
+                    StructureSource::Compiled(compiled) => {
+                        let name = match snapshot::decode(&compiled) {
+                            Ok(building) => building.id,
+                            Err(err) => {
+                                tracing::warn!(
+                                    %err,
+                                    facet = ?placement.facet,
+                                    x = placement.origin.x,
+                                    y = placement.origin.y,
+                                    z = placement.origin.z,
+                                    rotation = placement.rotation,
+                                    "skipping invalid configured .dssbim structure"
+                                );
+                                continue;
+                            }
+                        };
+                        let hash = match snapshot::hash(&compiled) {
+                            Ok(hash) => hash,
+                            Err(err) => {
+                                tracing::warn!(%err, %name, "skipping invalid configured .dssbim structure");
+                                continue;
+                            }
+                        };
+                        let command = match raise_building(
+                            &compiled,
+                            placement.facet,
+                            placement.origin,
+                            placement.rotation,
+                        ) {
+                            Ok(cmd) => cmd,
+                            Err(err) => {
+                                tracing::warn!(%err, blueprint = %name, "failed to decode configured structure at boot");
+                                continue;
+                            }
+                        };
+                        (name, hash, command)
                     }
-                };
-                let hash = match snapshot::hash(&placement.compiled) {
-                    Ok(hash) => hash,
-                    Err(err) => {
-                        tracing::warn!(%err, %name, "skipping invalid configured .dssbim structure");
-                        continue;
+                    StructureSource::Plan(plan) => {
+                        let name = plan.blueprint.clone();
+                        let hash = plan.blueprint_hash;
+                        let command = GameCommand::RaiseStructure {
+                            facet: placement.facet,
+                            origin: placement.origin,
+                            rotation: placement.rotation,
+                            plan,
+                        };
+                        (name, hash, command)
                     }
                 };
                 let already_standing = existing.iter().any(|s| {
@@ -402,50 +744,37 @@ impl ShardState {
                 if already_standing {
                     continue;
                 }
-                match raise_building(
-                    &placement.compiled,
-                    placement.facet,
-                    placement.origin,
-                    placement.rotation,
-                ) {
-                    Ok(command) => {
-                        if let GameCommand::RaiseStructure {
-                            facet,
-                            origin,
-                            rotation,
-                            plan,
-                        } = &command
-                            && let Err(why) =
-                                self.world.check_structure(*facet, *origin, *rotation, plan)
-                        {
-                            tracing::warn!(
-                                blueprint = %name,
-                                facet = ?placement.facet,
-                                x = placement.origin.x,
-                                y = placement.origin.y,
-                                z = placement.origin.z,
-                                rotation = placement.rotation,
-                                %why,
-                                "configured building does not fit here and was not raised"
-                            );
-                            continue;
-                        }
-                        if let Err(why) = self.apply_command(command) {
-                            tracing::warn!(
-                                blueprint = %name,
-                                facet = ?placement.facet,
-                                x = placement.origin.x,
-                                y = placement.origin.y,
-                                z = placement.origin.z,
-                                rotation = placement.rotation,
-                                ?why,
-                                "failed to raise configured structure at boot"
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        tracing::warn!(%err, blueprint = %name, "failed to decode configured structure at boot");
-                    }
+                if let GameCommand::RaiseStructure {
+                    facet,
+                    origin,
+                    rotation,
+                    plan,
+                } = &command
+                    && let Err(why) = self.world.check_structure(*facet, *origin, *rotation, plan)
+                {
+                    tracing::warn!(
+                        blueprint = %name,
+                        facet = ?placement.facet,
+                        x = placement.origin.x,
+                        y = placement.origin.y,
+                        z = placement.origin.z,
+                        rotation = placement.rotation,
+                        %why,
+                        "configured building does not fit here and was not raised"
+                    );
+                    continue;
+                }
+                if let Err(why) = self.apply_command(command) {
+                    tracing::warn!(
+                        blueprint = %name,
+                        facet = ?placement.facet,
+                        x = placement.origin.x,
+                        y = placement.origin.y,
+                        z = placement.origin.z,
+                        rotation = placement.rotation,
+                        ?why,
+                        "failed to raise configured structure at boot"
+                    );
                 }
             }
         }
