@@ -11,11 +11,13 @@ on:
     paths:
       - "docs/**"
       - "xtask/src/wiki*"
+      - "xtask/src/roadmap*"
       - ".github/workflows/wiki.yml"
   pull_request:
     paths:
       - "docs/**"
       - "xtask/src/wiki*"
+      - "xtask/src/roadmap*"
       - ".github/workflows/wiki.yml"
   workflow_dispatch:
 
