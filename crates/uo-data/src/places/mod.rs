@@ -53,14 +53,6 @@ const DOCUMENTS: [(&str, &str); 10] = [
         include_str!("../../../../data/places/bloody_citadel.toml"),
     ),
     (
-        "data/places/crystal_cavern.toml",
-        include_str!("../../../../data/places/crystal_cavern.toml"),
-    ),
-    (
-        "data/places/open_lands.toml",
-        include_str!("../../../../data/places/open_lands.toml"),
-    ),
-    (
         "data/places/rafdonia_island.toml",
         include_str!("../../../../data/places/rafdonia_island.toml"),
     ),
@@ -83,6 +75,14 @@ const DOCUMENTS: [(&str, &str); 10] = [
     (
         "data/places/watchtower_gatehouse.toml",
         include_str!("../../../../data/places/watchtower_gatehouse.toml"),
+    ),
+    (
+        "data/places/crystal_cavern.toml",
+        include_str!("../../../../data/places/crystal_cavern.toml"),
+    ),
+    (
+        "data/places/open_lands.toml",
+        include_str!("../../../../data/places/open_lands.toml"),
     ),
 ];
 
