@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Check PR gates and enqueue in Merge Queue if eligible
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          MERGE_QUEUE_TOKEN: ${{ secrets.MERGE_QUEUE_TOKEN }}
         with:
           script: |
             const { owner, repo } = context.repo;
@@ -99,23 +101,39 @@ jobs:
                   continue;
                 }
 
+                // Events caused by GITHUB_TOKEN start no workflows. An entry it enqueues gets no
+                // `merge_group` run, so it holds the head of the queue until the check timeout
+                // drops it (#552: 20 minutes, `checks_timed_out`). Enqueue as someone else, or not.
+                const token = process.env.MERGE_QUEUE_TOKEN;
+                if (!token) {
+                  core.warning(`PR #${pr.number} passed all Tier 1 gates, but the secret MERGE_QUEUE_TOKEN is not set; enqueue it by hand (\`gh pr merge ${pr.number}\`).`);
+                  continue;
+                }
                 core.info(`PR #${pr.number} passed all Tier 1 gates! Enqueuing in Merge Queue...`);
-                const res = await github.graphql(
-                  `mutation($id: ID!) {
-                    enqueuePullRequest(input: { pullRequestId: $id }) {
-                      mergeQueueEntry { id position state }
-                    }
-                  }`,
-                  { id: pr.node_id },
-                );
-                const queued = res.enqueuePullRequest.mergeQueueEntry;
+                const res = await fetch(context.graphqlUrl, {
+                  method: 'POST',
+                  headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+                  body: JSON.stringify({
+                    query: `mutation($id: ID!) {
+                      enqueuePullRequest(input: { pullRequestId: $id }) {
+                        mergeQueueEntry { id position state }
+                      }
+                    }`,
+                    variables: { id: pr.node_id },
+                  }),
+                });
+                const answer = await res.json();
+                const queued = answer.data?.enqueuePullRequest?.mergeQueueEntry;
+                if (!queued) {
+                  throw new Error(answer.errors?.map((e) => e.message).join('; ') || answer.message || `HTTP ${res.status}`);
+                }
                 core.info(`Enqueued PR #${pr.number} (position ${queued.position}, state ${queued.state}).`);
               } catch (err) {
                 core.warning(`Could not enqueue PR #${pr.number}: ${err.message}`);
               }
             }
 
-            // GitHub Merge Queue merges natively (not via GITHUB_TOKEN pulls.merge),
+            // GitHub Merge Queue merges in the name of who enqueued, never GITHUB_TOKEN here,
             // so closing keywords (`Closes #N`) are applied automatically and real
             // `push` events fire on `main` for ci.yml, smoke.yml, wiki.yml and
             // project-sync.yml without manual dispatch or issue-closing loops.
