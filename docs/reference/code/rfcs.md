@@ -612,6 +612,7 @@ No file cites it.
 - [`crates/uo-world/src/inn_temple.rs`](../../../crates/uo-world/src/inn_temple.rs)
 - [`crates/uo-world/src/knockout.rs`](../../../crates/uo-world/src/knockout.rs)
 - [`crates/uo-world/src/law.rs`](../../../crates/uo-world/src/law.rs)
+- [`crates/uo-world/src/ledger.rs`](../../../crates/uo-world/src/ledger.rs)
 - [`crates/uo-world/src/metal_tiers.rs`](../../../crates/uo-world/src/metal_tiers.rs)
 - [`crates/uo-world/src/miasma.rs`](../../../crates/uo-world/src/miasma.rs)
 - [`crates/uo-world/src/npcs.rs`](../../../crates/uo-world/src/npcs.rs)

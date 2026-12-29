@@ -13,6 +13,7 @@ use uo_types::Serial;
 
 use crate::essences::color_name;
 use crate::guide;
+use crate::ledger::EconomyLedger;
 use crate::npcs::{self, NpcRole};
 use crate::requests::Want;
 use crate::state::ShardState;
@@ -77,7 +78,7 @@ impl ShardState {
             return;
         };
         let look = look(essence);
-        let stones = self.stones_for(explorer, fee);
+        let stones = self.ledger().stones_for(explorer, fee);
         if stones.amount < fee {
             self.tell_mobile(
                 explorer,
@@ -117,7 +118,7 @@ impl ShardState {
             return;
         }
         let fee = uo_ecsr::temple_fee(progress.temple_recoveries);
-        let stones = self.stones_for(explorer, fee);
+        let stones = self.ledger().stones_for(explorer, fee);
         if stones.amount < fee || want == Want::Price {
             self.tell_mobile(
                 explorer,

@@ -14,6 +14,7 @@ use uo_net::SessionId;
 use uo_protocol::{RenameRequest, TargetFlags};
 use uo_types::Serial;
 
+use crate::ledger::EconomyLedger;
 use crate::npcs::{self, NpcRole};
 use crate::requests::{Request, Want};
 use crate::state::ShardState;
@@ -136,7 +137,7 @@ impl ShardState {
         if self.world.stabled_pets_of(master).len() >= self.stalls_of(master) {
             return refusal("You have too many pets in the stables!");
         }
-        let stones = self.stones_for(master, STABLE_FEE);
+        let stones = self.ledger().stones_for(master, STABLE_FEE);
         if stones.amount < STABLE_FEE {
             return format!("I ask {STABLE_FEE} magic stones to keep an animal for thee.");
         }

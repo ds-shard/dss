@@ -8,6 +8,7 @@
 use uo_ecsr::{EconomyCmd, GameCommand, RuleKey};
 use uo_types::Serial;
 
+use crate::ledger::{EconomyLedger, Payment};
 use crate::requests::Want;
 use crate::state::ShardState;
 
@@ -29,6 +30,42 @@ pub(crate) const COLLECTOR_RANGE: u16 = 4;
 pub(crate) const DUES: &[&str] = &[
     "imposto", "impostos", "tax", "taxes", "coroa", "da", "crown",
 ];
+
+/// What comes of an explorer's visit to the collector.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Due {
+    /// It owes nothing.
+    Nothing,
+    /// It asked what it owes: this much.
+    Told(u32),
+    /// It owes this much and carries no stone to pay with.
+    Unpaid(u32),
+    /// It owes this much and pays that, all of it or what it carries.
+    Paid(u32, Payment),
+}
+
+impl Due {
+    /// What `ledger` says `explorer`, who came for `want`, owes `crown` and can pay.
+    pub(crate) fn of(
+        ledger: &impl EconomyLedger,
+        explorer: Serial,
+        crown: Serial,
+        want: Want,
+    ) -> Self {
+        let owed = ledger.debt(explorer, crown);
+        if owed == 0 {
+            return Self::Nothing;
+        }
+        if want == Want::Price {
+            return Self::Told(owed);
+        }
+        let stones = ledger.stones_for(explorer, owed);
+        if stones.amount == 0 {
+            return Self::Unpaid(owed);
+        }
+        Self::Paid(owed, stones)
+    }
+}
 
 impl ShardState {
     /// The Crown's collective, made the first time it is needed.
@@ -73,27 +110,26 @@ impl ShardState {
         let Some(crown) = self.crown() else {
             return;
         };
-        let owed = self.world.owes(explorer, crown).ok().flatten().unwrap_or(0);
-        if owed == 0 {
-            self.tell_mobile(explorer, "You owe the Crown nothing.")
-                .await;
-            return;
-        }
-        if want == Want::Price {
-            let owed = format!("You owe the Crown {owed} magic stones. Say \"pay tax\" to pay.");
-            self.tell_mobile(explorer, &owed).await;
-            return;
-        }
-        let stones = self.stones_for(explorer, owed);
+        let (owed, stones) = match Due::of(self.ledger(), explorer, crown, want) {
+            Due::Nothing => {
+                self.tell_mobile(explorer, "You owe the Crown nothing.")
+                    .await;
+                return;
+            }
+            Due::Told(owed) => {
+                let owed =
+                    format!("You owe the Crown {owed} magic stones. Say \"pay tax\" to pay.");
+                self.tell_mobile(explorer, &owed).await;
+                return;
+            }
+            Due::Unpaid(owed) => {
+                let owed = format!("You owe the Crown {owed} magic stones and carry none.");
+                self.tell_mobile(explorer, &owed).await;
+                return;
+            }
+            Due::Paid(owed, stones) => (owed, stones),
+        };
         let amount = stones.amount;
-        if amount == 0 {
-            self.tell_mobile(
-                explorer,
-                &format!("You owe the Crown {owed} magic stones and carry none."),
-            )
-            .await;
-            return;
-        }
         if self
             .apply_command(GameCommand::Economy(EconomyCmd::PayTax {
                 resident: explorer,
