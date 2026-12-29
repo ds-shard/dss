@@ -9,5 +9,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-dss-bim-compiler.workspace = true
 toml.workspace = true
+uo-data.workspace = true
