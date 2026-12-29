@@ -679,7 +679,6 @@ No file cites it.
 - [`crates/uo-data/src/dungeon/niches.rs`](../../../crates/uo-data/src/dungeon/niches.rs)
 - [`crates/uo-data/src/dungeon/synth.rs`](../../../crates/uo-data/src/dungeon/synth.rs)
 - [`crates/uo-data/src/rafdonia/chart.rs`](../../../crates/uo-data/src/rafdonia/chart.rs)
-- [`crates/uo-data/src/rafdonia/city/drawn.rs`](../../../crates/uo-data/src/rafdonia/city/drawn.rs)
 - [`crates/uo-data/src/rafdonia/city/layout.rs`](../../../crates/uo-data/src/rafdonia/city/layout.rs)
 - [`crates/uo-data/src/rafdonia/city/manifest.rs`](../../../crates/uo-data/src/rafdonia/city/manifest.rs)
 - [`crates/uo-data/src/rafdonia/city/mod.rs`](../../../crates/uo-data/src/rafdonia/city/mod.rs)
@@ -1068,3 +1067,4 @@ No file cites it.
 - [`crates/uo-data/src/places/meaning.rs`](../../../crates/uo-data/src/places/meaning.rs)
 - [`crates/uo-data/src/places/mod.rs`](../../../crates/uo-data/src/places/mod.rs)
 - [`crates/uo-data/src/rafdonia/city/drawn.rs`](../../../crates/uo-data/src/rafdonia/city/drawn.rs)
+- [`crates/uo-data/src/rafdonia/city/manifest.rs`](../../../crates/uo-data/src/rafdonia/city/manifest.rs)

@@ -1,13 +1,11 @@
-//! Buildings drawn by hand in `city.toml` (RFC-0040 §4), a letter a tile: where each room is, each
-//! door, each piece of furniture and the stairs.
+//! Buildings drawn by hand from `data/places/` documents (RFC-0067 §3), a letter a tile: where
+//! each room is, each door, each piece of furniture and the stairs.
 //!
 //! A drawing has its walls on tiles of their own, as a plan on paper does. The door to the street
 //! is at the bottom; the city turns the drawing to look at whatever street it gets, so it is read
 //! once for each side ([`Drawing::turned`]) and refused when it makes no sense on any of them.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-
-use serde::Deserialize;
 
 use super::art::{self, Furniture, RoofSet, WallSet};
 use super::building::{BuildingKind, HALL, WING};
@@ -16,25 +14,21 @@ use super::plan::RoomUse;
 use super::upstairs::Flight;
 use crate::places::{self, Building};
 
-/// A building as `city.toml` has it.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A building from a `data/places/` document, placed in a district of the city.
+#[derive(Debug, Clone)]
 pub(super) struct Drawing {
     pub(super) name: String,
     pub(super) kind: BuildingKind,
     /// The number of the district it stands in.
     pub(super) district: u8,
     /// What it is built of, and roofed with; the district's when it does not say.
-    #[serde(default)]
     walls: Option<String>,
-    #[serde(default)]
     roof: Option<String>,
     storeys: Vec<Sheet>,
 }
 
 /// One storey of a drawing.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct Sheet {
     /// What each room is for, by the number it has in the plan.
     rooms: BTreeMap<String, RoomUse>,

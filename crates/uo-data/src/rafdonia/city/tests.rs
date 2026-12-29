@@ -10,7 +10,7 @@ use super::canvas::{Side, moved};
 use super::drawn::Drawing;
 use super::*;
 use crate::atlas::BuildingPiece;
-use crate::places::{Body, Places};
+use crate::places::{Body, Place, Places};
 use crate::rafdonia::RafdoniaTerrain;
 use crate::rafdonia::chart::Ward;
 
@@ -588,11 +588,10 @@ fn a_drawn_building_stands_as_it_was_drawn() -> Result<(), DataError> {
     Ok(())
 }
 
-/// `data/places/aurora_house.toml` (RFC-0067) draws the building of the same name of `city.toml`:
-/// the same rooms, doors, stairs and furniture whichever way it looks. When the city takes it from
-/// there, the drawing in `city.toml` and this test go.
+/// `CityManifest::embedded()` resolves `Sobrado da Aurora` from `data/places/aurora_house.toml`
+/// (RFC-0067 §3), matching `Drawing::of` on every side.
 #[test]
-fn the_document_of_a_building_draws_the_same_one() -> Result<(), Box<dyn std::error::Error>> {
+fn the_city_resolves_drawn_buildings_from_places() -> Result<(), Box<dyn std::error::Error>> {
     let manifest = CityManifest::embedded()?;
     let places = Places::embedded()?;
     let house = places.get("aurora_house").ok_or("no such document")?;
@@ -600,31 +599,61 @@ fn the_document_of_a_building_draws_the_same_one() -> Result<(), Box<dyn std::er
         return Err("it is no building".into());
     };
     let district = 4;
-    let (old, looks) = manifest.drawn_in(district)[0];
-    assert_eq!(old.name, house.name());
-    let new = Drawing::of(house.name(), building, district);
-    assert_eq!((new.kind, new.size()), (old.kind, old.size()));
+    let (resolved, looks) = manifest.drawn_in(district)[0];
+    assert_eq!(resolved.name, house.name());
+    let from_place = Drawing::of(house.name(), building, district);
+    assert_eq!(
+        (resolved.kind, resolved.size()),
+        (from_place.kind, from_place.size())
+    );
     let named = |it: &Drawing| {
         let roof = it.roof().flatten().map(|set| set.name);
         (it.wall().map(|set| set.name), roof)
     };
-    assert_eq!(named(&new), named(old));
-    for (side, old) in Side::ALL.into_iter().zip(looks) {
-        assert_eq!(new.turned(side)?, **old, "{side:?}");
+    assert_eq!(named(resolved), named(&from_place));
+    for (side, look) in Side::ALL.into_iter().zip(looks) {
+        assert_eq!(**look, from_place.turned(side)?, "{side:?}");
     }
     Ok(())
 }
 
-/// A drawing that makes no sense is refused, with what is wrong and where.
+/// A bad `[[drawn]]` reference in `city.toml` or a drawing that makes no sense in `data/places/`
+/// is refused, with what is wrong and where.
 #[test]
 fn a_drawing_that_makes_no_sense_is_refused() {
-    let good = include_str!("../../../../../data/rafdonia/city.toml");
-    let at = good.find("\n[[drawn]]").unwrap_or(0);
+    let good_city = include_str!("../../../../../data/rafdonia/city.toml");
+    let at = good_city.find("\n[[drawn]]").unwrap_or(0);
     for (from, to, why) in [
         ("district = 4", "district = 14", "no district 14"),
         (
-            "kind = \"house\"",
-            "kind = \"temple\"",
+            "document = \"aurora_house\"",
+            "document = \"no_such_house\"",
+            "no place document",
+        ),
+        (
+            "document = \"aurora_house\"",
+            "document = \"bloody_citadel\"",
+            "is not a building",
+        ),
+    ] {
+        let bad = format!(
+            "{}{}",
+            &good_city[..at],
+            good_city[at..].replacen(from, to, 1)
+        );
+        assert_ne!(bad, good_city, "{from}");
+        let Err(err) = CityManifest::from_toml(&bad) else {
+            panic!("{to} is let through");
+        };
+        let err = err.to_string();
+        assert!(err.contains(why), "{to}: {err}");
+    }
+
+    let good = include_str!("../../../../../data/places/aurora_house.toml");
+    for (from, to, why) in [
+        (
+            "use = \"house\"",
+            "use = \"temple\"",
             "only a home or a shop",
         ),
         (
@@ -671,9 +700,9 @@ fn a_drawing_that_makes_no_sense_is_refused() {
         ("#..1...t......#", "#..1@..t......#", "nobody serves"),
         ("#B...a#", "#Bx..a#", "no room for `B`"),
     ] {
-        let bad = format!("{}{}", &good[..at], good[at..].replacen(from, to, 1));
+        let bad = good.replacen(from, to, 1);
         assert_ne!(bad, good, "{from}");
-        let Err(err) = CityManifest::from_toml(&bad) else {
+        let Err(err) = Place::read("aurora_house.toml", &bad) else {
             panic!("{to} is let through");
         };
         let err = err.to_string();
