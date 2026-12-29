@@ -34,6 +34,7 @@ use uo_types::Serial;
 use crate::{
     containers::{self, ContainerGump},
     drag_drop::CONTAINER_TOO_HEAVY,
+    interactions::{UseTarget, UseTargetHandler},
     state::ShardState,
     weight,
 };
@@ -165,6 +166,15 @@ impl Trades {
             },
         );
         id
+    }
+}
+
+/// Something offered in a trade: looked into, never used.
+pub(crate) struct LookIntoOffer;
+
+impl UseTargetHandler for LookIntoOffer {
+    async fn use_target(shard: &mut ShardState, it: UseTarget) -> bool {
+        shard.open_offered(it.session, it.target).await
     }
 }
 

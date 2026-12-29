@@ -108,7 +108,7 @@ fn run_check(root: &Path, skip_smoke: bool) -> Result<(), String> {
         ],
         &[],
     )?;
-    run_cmd(root, "cargo", &["test", "--workspace"], &[])?;
+    run_workspace_tests(root)?;
     run_cmd(
         root,
         "cargo",
@@ -121,6 +121,28 @@ fn run_check(root: &Path, skip_smoke: bool) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Runs workspace unit/integration tests via `cargo-nextest` when available (faster, parallel
+/// per-process execution), plus doctests (which nextest does not run). Falls back to
+/// `cargo test --workspace` when `cargo-nextest` is not installed.
+fn run_workspace_tests(root: &Path) -> Result<(), String> {
+    let has_nextest = Command::new("cargo")
+        .args(["nextest", "--version"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if has_nextest {
+        println!("[xtask] Running workspace tests via cargo-nextest (+ doctests)...");
+        run_cmd(
+            root,
+            "cargo",
+            &["nextest", "run", "--workspace", "--no-tests=pass"],
+            &[],
+        )?;
+        run_cmd(root, "cargo", &["test", "--workspace", "--doc"], &[])
+    } else {
+        run_cmd(root, "cargo", &["test", "--workspace"], &[])
+    }
 }
 
 /// Holds the dependencies to `deny.toml`: their licenses, where they come from, no wildcard

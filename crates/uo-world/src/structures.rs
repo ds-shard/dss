@@ -19,6 +19,9 @@ use uo_types::{Capabilities, Facet, Point3D, Serial, TileRect};
 
 use crate::DEFAULT_AOI_RANGE;
 use crate::config::StructureSource;
+use crate::doors;
+use crate::interactions::{AheadAction, AheadActionHandler, UseTarget, UseTargetHandler};
+use crate::spatial::SpatialQuery;
 use crate::state::ShardState;
 
 /// Sound effects when a BIM-lite door or shutter swings open or shut.
@@ -518,6 +521,63 @@ pub(crate) fn structure_atmosphere_message(structure: &Structure) -> Option<BimS
     }
 }
 
+/// A door or window in a wall of rooms, by its own serial.
+pub(crate) struct UseWallPortal;
+
+impl UseTargetHandler for UseWallPortal {
+    async fn use_target(shard: &mut ShardState, it: UseTarget) -> bool {
+        shard
+            .use_wall_portal_by_serial(it.session, it.own, it.target)
+            .await
+    }
+}
+
+/// The door or window in the wall between a mobile and the tile ahead. A player swings it either
+/// way; a mobile on its way only opens a shut door.
+pub(crate) struct SwingWallPortalAhead;
+
+impl AheadActionHandler for SwingWallPortalAhead {
+    async fn act_ahead(shard: &mut ShardState, it: AheadAction) -> bool {
+        let Some(session) = it.session else {
+            let Some(portal) = doors::before_wall_portal(&shard.world, it.actor, it.way) else {
+                return false;
+            };
+            shard
+                .toggle_wall_portal(None, it.actor, portal, WallPortalState::Closed)
+                .await;
+            return true;
+        };
+        let Ok(me) = shard.world.mobile_snapshot(it.actor) else {
+            return false;
+        };
+        let (width, height) = me.facet.dimensions();
+        let ahead = me.pos.stepped(it.way, width, height);
+        let portal = shard.spatial().portal_between(me.facet, me.pos, ahead);
+        let Some(portal) = portal.filter(|portal| portal.has_leaf) else {
+            return false;
+        };
+        if shard.refuse_the_fallen(session).await {
+            return false;
+        }
+        shard
+            .toggle_wall_portal(Some(session), it.actor, portal.serial, portal.state)
+            .await;
+        true
+    }
+}
+
+/// The stair a player stands on, with nothing to open ahead. A mobile on its way takes none.
+pub(crate) struct TakeStairAhead;
+
+impl AheadActionHandler for TakeStairAhead {
+    async fn act_ahead(shard: &mut ShardState, it: AheadAction) -> bool {
+        match it.session {
+            Some(session) => shard.use_stair_ahead(session).await,
+            None => false,
+        }
+    }
+}
+
 impl ShardState {
     /// Raises every building in [`crate::ShardConfig::structures`] — and, when
     /// [`crate::ShardConfig::rafdonia_bim_structures`] is enabled with a loaded Rafdonia terrain,
@@ -628,7 +688,7 @@ impl ShardState {
 
     /// Opens or closes a BIM-lite [`WallPortal`] with a leaf (`Door` or `Window`) via a logged
     /// `SetWallPortal`, playing the swing sound to nearby sessions.
-    pub(crate) async fn toggle_wall_portal(
+    async fn toggle_wall_portal(
         &mut self,
         session: Option<SessionId>,
         actor: Serial,
@@ -694,9 +754,10 @@ impl ShardState {
 
     /// Handles a `0x06` double-click targeting a BIM-lite [`WallPortal`] serial directly.
     /// Returns `true` when `portal_serial` belongs to a BIM-lite portal (even if out of reach).
-    pub(crate) async fn use_wall_portal_by_serial(
+    async fn use_wall_portal_by_serial(
         &mut self,
         session: SessionId,
+        own: Serial,
         portal_serial: Serial,
     ) -> bool {
         let Some(structure_serial) = self.world.structure_serial_of_part(portal_serial) else {
@@ -711,9 +772,6 @@ impl ShardState {
         if !portal.portal.kind.has_leaf() {
             return false;
         }
-        let Some(&own) = self.session_to_serial.get(&session) else {
-            return true;
-        };
         if self.refuse_the_fallen(session).await {
             return true;
         }
@@ -738,8 +796,7 @@ impl ShardState {
         let Ok(me) = self.world.mobile_snapshot(mobile) else {
             return false;
         };
-        let stairs = self.world.structure_stairs_at(me.facet, me.pos);
-        let Some(&(_target_cell, target_pos)) = stairs.first() else {
+        let Some(target_pos) = self.spatial().vertical_transition_at(me.facet, me.pos) else {
             return false;
         };
         self.apply_command(GameCommand::Teleport {

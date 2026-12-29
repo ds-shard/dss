@@ -12,10 +12,40 @@ use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::Serial;
 
+use crate::interactions::{UseTarget, UseTargetHandler};
 use crate::state::ShardState;
 
 /// How near, in tiles, a rider must stand to mount.
 pub(crate) const MOUNT_RANGE: u16 = 1;
+
+/// Riding is a deed: whoever lies knocked out neither mounts nor gets off.
+pub(crate) struct RefuseFallenRider;
+
+impl UseTargetHandler for RefuseFallenRider {
+    async fn use_target(shard: &mut ShardState, it: UseTarget) -> bool {
+        shard.rides_or_gets_off(it.own, it.target) && shard.refuse_the_fallen(it.session).await
+    }
+}
+
+/// The rider itself: gets off.
+pub(crate) struct GetOff;
+
+impl UseTargetHandler for GetOff {
+    async fn use_target(shard: &mut ShardState, it: UseTarget) -> bool {
+        it.target == it.own && shard.try_dismount(it.own).await
+    }
+}
+
+/// An animal in view that can be ridden: its master gets on.
+pub(crate) struct GetOn;
+
+impl UseTargetHandler for GetOn {
+    async fn use_target(shard: &mut ShardState, it: UseTarget) -> bool {
+        it.target != it.own
+            && shard.visible_to(it.session, it.target).is_some()
+            && shard.try_mount(it.session, it.own, it.target).await
+    }
+}
 
 impl ShardState {
     /// Whether `own` double-clicking `target` is about riding: its own mount's back, or getting
