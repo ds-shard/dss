@@ -2,6 +2,8 @@
 //! there, each a line some tiles wide or an outline. The coast, the woods and the rocks are the
 //! seed's.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::building::Building;
@@ -126,6 +128,21 @@ pub struct Feature<K> {
     pub shape: Shape,
 }
 
+/// How a landscape region is filled with blocks and buildings (`[fills.*]`, RFC-0067 §6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fill {
+    /// Block footprint `[width, height]` in tiles.
+    pub block: [i32; 2],
+    /// Allowed wall material names.
+    pub walls: Vec<String>,
+    /// Allowed roof material names.
+    pub roofs: Vec<String>,
+    /// Relative weights per building use.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub weights: BTreeMap<String, u32>,
+}
+
 /// A piece of land with a name: a district, a wood.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,6 +151,9 @@ pub struct Region {
     pub name: String,
     /// Where it lies.
     pub outline: Vec<Point>,
+    /// Optional `[fills.<name>]` rule controlling procedural fill inside this region.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
 }
 
 /// The way a building looks: where its door is.
@@ -210,6 +230,8 @@ pub(super) struct File {
     ways: Vec<Written<WayKind>>,
     #[serde(default)]
     regions: Vec<Region>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    fills: BTreeMap<String, Fill>,
     #[serde(default)]
     buildings: Vec<Put>,
 }
@@ -229,6 +251,8 @@ pub struct Landscape {
     pub ways: Vec<Feature<WayKind>>,
     /// Its regions.
     pub regions: Vec<Region>,
+    /// Named fill rules referenced by regions.
+    pub fills: BTreeMap<String, Fill>,
     /// The buildings put there.
     pub buildings: Vec<Site>,
 }
@@ -255,8 +279,30 @@ impl File {
                 return Err(Fault::new(at, why));
             }
         }
+        for (name, fill) in &self.fills {
+            if fill.block[0] <= 0 || fill.block[1] <= 0 {
+                return Err(Fault::new(
+                    format!("fills.{name}"),
+                    "block dimensions must be positive",
+                ));
+            }
+            if fill.walls.is_empty() || fill.roofs.is_empty() {
+                return Err(Fault::new(
+                    format!("fills.{name}"),
+                    "walls and roofs must not be empty",
+                ));
+            }
+        }
         for it in &self.regions {
             shape(&format!("region `{}`", it.name), size, &it.outline, 3)?;
+            if let Some(fill_name) = &it.fill
+                && !self.fills.contains_key(fill_name)
+            {
+                return Err(Fault::new(
+                    format!("region `{}`", it.name),
+                    format!("there is no fill `{fill_name}`"),
+                ));
+            }
         }
         all_different(
             "hills",
@@ -271,6 +317,7 @@ impl File {
             grounds: features("grounds", size, self.grounds)?,
             ways: features("ways", size, self.ways)?,
             regions: self.regions,
+            fills: self.fills,
             buildings: sites?,
         };
         land.bridges()?;

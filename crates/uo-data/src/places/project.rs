@@ -11,6 +11,8 @@ use crate::rafdonia::{RoomUse, STOREY, project_drawing};
 const STAIR_RISE: i32 = (STOREY as i32) / 4;
 /// Number of steps per flight.
 const STAIR_STEPS: i32 = 4;
+/// Classic wooden wall sign static id emitted for `S` tiles.
+const SIGN_STATIC_ID: u16 = 0x0B95;
 /// Maximum Z coordinate a classic UO map can hold.
 const MAX_MAP_Z: i32 = 127;
 
@@ -52,10 +54,16 @@ pub struct ProjectedDoor {
 pub enum WallOpeningKind {
     /// Hinged door (`+`).
     Door,
+    /// Locked hinged door (`L`).
+    LockedDoor,
+    /// Barricaded hinged door (`B`).
+    Barricade,
     /// Open archway without a leaf (`/`).
     Archway,
     /// Window (`=`).
     Window,
+    /// Solid wall carrying a hung sign (`S`).
+    Sign,
 }
 
 /// One tile-wide wall edge of a projected building (RFC-0067 §7).
@@ -250,12 +258,19 @@ impl Place {
                     }
                     let ch = raw_at(x, y);
                     let is_window = ch == '=';
+                    let is_sign = ch == 'S';
                     let door_dir = door_map.get(&(x, y)).copied();
                     let is_arch = ch == '/';
 
                     if let Some(south_facing) = door_dir {
                         let other = if south_facing { south_room } else { east_room };
                         let exterior = here == 0 || other == 0;
+                        let opening_kind = match ch {
+                            '/' => WallOpeningKind::Archway,
+                            'L' => WallOpeningKind::LockedDoor,
+                            'B' => WallOpeningKind::Barricade,
+                            _ => WallOpeningKind::Door,
+                        };
                         walls.push(ProjectedWall {
                             storey: storey_u8,
                             at: [x, y],
@@ -267,11 +282,7 @@ impl Place {
                                 inner_name.to_string()
                             },
                             exterior,
-                            opening: Some(if is_arch {
-                                WallOpeningKind::Archway
-                            } else {
-                                WallOpeningKind::Door
-                            }),
+                            opening: Some(opening_kind),
                         });
                         if !is_arch {
                             doors.push(ProjectedDoor {
@@ -288,6 +299,13 @@ impl Place {
                         continue;
                     }
 
+                    let edge_opening = if is_window {
+                        Some(WallOpeningKind::Window)
+                    } else if is_sign {
+                        Some(WallOpeningKind::Sign)
+                    } else {
+                        None
+                    };
                     if south_diff {
                         let exterior = here == 0 || south_room == 0;
                         walls.push(ProjectedWall {
@@ -301,7 +319,7 @@ impl Place {
                                 inner_name.to_string()
                             },
                             exterior,
-                            opening: is_window.then_some(WallOpeningKind::Window),
+                            opening: edge_opening,
                         });
                     }
                     if east_diff {
@@ -317,7 +335,7 @@ impl Place {
                                 inner_name.to_string()
                             },
                             exterior,
-                            opening: is_window.then_some(WallOpeningKind::Window),
+                            opening: edge_opening,
                         });
                     }
 
@@ -342,6 +360,16 @@ impl Place {
                         id,
                         hue: 0,
                     });
+                    if is_sign {
+                        let sign_z =
+                            i8::try_from(base_z + 12).map_err(|_| "sign z out of range")?;
+                        statics.push(ProjectedStatic {
+                            at: [x, y],
+                            z: sign_z,
+                            id: SIGN_STATIC_ID,
+                            hue: 0,
+                        });
+                    }
                 }
             }
 
