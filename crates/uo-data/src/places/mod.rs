@@ -9,11 +9,13 @@
 //! the generators read the older one, and a test holds the two to the same place.
 
 mod building;
+mod drainage;
 mod floor;
 mod landscape;
 mod materials;
 mod meaning;
 mod project;
+mod spans;
 #[cfg(test)]
 mod tests;
 
@@ -24,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use self::building::{Building, Storey};
+pub use self::drainage::{D8_OFFSETS, DrainageGrid, HydrologyKind};
 pub use self::floor::{Floor, FloorPlan};
 pub use self::landscape::{
     Band, Feature, Front, GroundKind, Hill, Landscape, Point, Region, Shape, Site, Stand,
@@ -34,6 +37,7 @@ pub use self::project::{
     DoorSide, ProjectedBuilding, ProjectedDoor, ProjectedRoom, ProjectedStair, ProjectedStatic,
     ProjectedWall, WallOpeningKind,
 };
+pub use self::spans::{ColumnSpans, SpanGrid, VerticalSpan};
 
 /// The format of the documents this reader knows.
 const FORMAT: u32 = 1;

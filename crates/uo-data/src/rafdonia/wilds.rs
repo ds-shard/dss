@@ -1,16 +1,15 @@
-//! `data/rafdonia/wilds.toml`: the hills, rivers, mangroves and roads outside the walls, after the
-//! land round Recife (RFC-0040 §4).
+//! The hills, rivers, mangroves and roads outside the walls, read from
+//! `data/places/rafdonia_island.toml` (RFC-0067 §6).
 //!
 //! Like the city's chart it is worked out once, in integers, and is the same on every island. The
 //! coast, the woods and what grows and lies about are still the seed's.
 
 use std::sync::{Arc, OnceLock};
 
-use serde::Deserialize;
-
 use super::ISLAND_SIDE;
 use super::chart::{Course, Tile, fill, stroke};
 use crate::error::DataError;
+use crate::places::{self, Body, GroundKind, Landscape, Place, Places, Shape, WaterKind, WayKind};
 
 const SIDE: i32 = ISLAND_SIDE as i32;
 /// Tiles between two points the height of the land is worked out at.
@@ -58,23 +57,20 @@ pub(super) struct Lie {
     pub(super) ease: i32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Hill {
     height: i32,
     width: i32,
     line: Vec<Tile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Patch {
     outline: Vec<Tile>,
 }
 
-/// The whole file.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// The landscape converted into drawable courses and patches.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct WildsMap {
     hills: Vec<Hill>,
     rivers: Vec<Course>,
@@ -86,17 +82,54 @@ struct WildsMap {
     roads: Vec<Course>,
 }
 
-const WILDS: &str = include_str!("../../../../data/rafdonia/wilds.toml");
-
 impl WildsMap {
+    /// Converts a validated `rafdonia_island` [`Landscape`] document into the drawable wilds map.
+    ///
     /// # Errors
-    /// The TOML does not parse, or something lies off the island or makes no sense.
-    fn from_toml(source: &str) -> Result<Self, DataError> {
-        let malformed = |what: String| DataError::Malformed {
-            what: format!("map of the wilds: {what}"),
+    /// Returns [`DataError::Malformed`] if the landscape dimensions do not match [`ISLAND_SIDE`].
+    fn from_landscape(island: &Landscape) -> Result<Self, DataError> {
+        if island.size != [SIDE; 2] {
+            return Err(DataError::Malformed {
+                what: format!(
+                    "map of the wilds: expected size [{SIDE}, {SIDE}], got {:?}",
+                    island.size
+                ),
+            });
+        }
+        let band = |shape: &Shape| match shape {
+            Shape::Band(it) => Some(it.course()),
+            Shape::Patch(_) => None,
         };
-        let mut map: Self = toml::from_str(source).map_err(|err| malformed(err.to_string()))?;
-        map.validate().map_err(malformed)?;
+        let patch = |shape: &Shape| match shape {
+            Shape::Patch(it) => Some(Patch {
+                outline: it.clone(),
+            }),
+            Shape::Band(_) => None,
+        };
+        let waters = |kind| island.waters.iter().filter(move |it| it.kind == kind);
+        let grounds = |kind| island.grounds.iter().filter(move |it| it.kind == kind);
+        let hill = |it: &places::Hill| Hill {
+            height: it.height,
+            width: it.width,
+            line: it.line.clone(),
+        };
+        let courses = |all: &mut dyn Iterator<Item = &Shape>| all.filter_map(band).collect();
+        let patches = |all: &mut dyn Iterator<Item = &Shape>| all.filter_map(patch).collect();
+        let mut map = Self {
+            hills: island.hills.iter().map(hill).collect(),
+            rivers: courses(&mut waters(WaterKind::River).map(|it| &it.shape)),
+            basins: patches(&mut waters(WaterKind::Basin).map(|it| &it.shape)),
+            mangroves: patches(&mut grounds(GroundKind::Mangrove).map(|it| &it.shape)),
+            sands: patches(&mut grounds(GroundKind::Sand).map(|it| &it.shape)),
+            reefs: courses(&mut grounds(GroundKind::Reef).map(|it| &it.shape)),
+            roads: courses(
+                &mut island
+                    .ways
+                    .iter()
+                    .filter(|it| it.kind == WayKind::Road)
+                    .map(|it| &it.shape),
+            ),
+        };
         let lines = map.rivers.iter_mut().chain(&mut map.roads);
         for it in lines.chain(&mut map.reefs) {
             it.line = wind(&it.line);
@@ -105,33 +138,6 @@ impl WildsMap {
             it.outline = wind(&it.outline);
         }
         Ok(map)
-    }
-
-    fn validate(&self) -> Result<(), String> {
-        let shape = |points: &[Tile], least: usize| {
-            let on = |&(x, y): &Tile| (0..=SIDE).contains(&x) && (0..=SIDE).contains(&y);
-            if points.len() < least || !points.iter().all(on) {
-                return Err(format!("{points:?} is no shape on the island"));
-            }
-            Ok(())
-        };
-        for it in &self.hills {
-            shape(&it.line, 2)?;
-            // No steeper than one walks up: half the width is slope on each side.
-            if !(1..=60).contains(&it.height) || it.width < 3 * it.height {
-                return Err(format!("no hill is {} by {}", it.height, it.width));
-            }
-        }
-        for it in self.rivers.iter().chain(&self.reefs).chain(&self.roads) {
-            shape(&it.line, 2)?;
-            if !(1..=80).contains(&it.width) {
-                return Err(format!("a line {} tiles wide", it.width));
-            }
-        }
-        for it in self.mangroves.iter().chain(&self.sands).chain(&self.basins) {
-            shape(&it.outline, 3)?;
-        }
-        Ok(())
     }
 }
 
@@ -157,7 +163,16 @@ impl Wilds {
         let drawn = match DRAWN.get() {
             Some(drawn) => drawn,
             None => {
-                let drawn = Drawn::of(&WildsMap::from_toml(WILDS)?);
+                let places = Places::embedded().map_err(|err| DataError::Malformed {
+                    what: format!("map of the wilds: {err}"),
+                })?;
+                let Some(Body::Landscape(island)) = places.get("rafdonia_island").map(Place::body)
+                else {
+                    return Err(DataError::Malformed {
+                        what: "map of the wilds: missing landscape `rafdonia_island`".to_owned(),
+                    });
+                };
+                let drawn = Drawn::of(&WildsMap::from_landscape(island)?);
                 DRAWN.get_or_init(|| Arc::new(drawn))
             }
         };
@@ -284,7 +299,6 @@ fn distance_to(line: &[Tile], (x, y): Tile) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::places::{self, Body, GroundKind, Place, Places, Shape, WaterKind, WayKind};
 
     #[test]
     fn the_hills_close_the_plain_and_the_rivers_cut_them() -> Result<(), DataError> {
@@ -302,71 +316,20 @@ mod tests {
         Ok(())
     }
 
-    /// `data/places/rafdonia_island.toml` (RFC-0067) is the same land, line by line. When the
-    /// island is grown from it, this file and this test go.
     #[test]
-    fn the_document_of_the_island_is_the_same_land() -> Result<(), Box<dyn std::error::Error>> {
+    fn the_island_is_loaded_from_places_landscape() -> Result<(), Box<dyn std::error::Error>> {
         let places = Places::embedded()?;
         let island = places.get("rafdonia_island").map(Place::body);
         let Some(Body::Landscape(island)) = island else {
             return Err("no landscape is the island".into());
         };
         assert_eq!(island.size, [SIDE; 2]);
-        let band = |shape: &Shape| match shape {
-            Shape::Band(it) => Some(it.course()),
-            Shape::Patch(_) => None,
-        };
-        let patch = |shape: &Shape| match shape {
-            Shape::Patch(it) => Some(Patch {
-                outline: it.clone(),
-            }),
-            Shape::Band(_) => None,
-        };
-        let waters = |kind| island.waters.iter().filter(move |it| it.kind == kind);
-        let grounds = |kind| island.grounds.iter().filter(move |it| it.kind == kind);
-        let hill = |it: &places::Hill| Hill {
-            height: it.height,
-            width: it.width,
-            line: it.line.clone(),
-        };
-        let mut roads = island.ways.iter().filter(|it| it.kind == WayKind::Road);
-        let courses = |all: &mut dyn Iterator<Item = &Shape>| all.filter_map(band).collect();
-        let patches = |all: &mut dyn Iterator<Item = &Shape>| all.filter_map(patch).collect();
-        let same = WildsMap {
-            hills: island.hills.iter().map(hill).collect(),
-            rivers: courses(&mut waters(WaterKind::River).map(|it| &it.shape)),
-            basins: patches(&mut waters(WaterKind::Basin).map(|it| &it.shape)),
-            mangroves: patches(&mut grounds(GroundKind::Mangrove).map(|it| &it.shape)),
-            sands: patches(&mut grounds(GroundKind::Sand).map(|it| &it.shape)),
-            reefs: courses(&mut grounds(GroundKind::Reef).map(|it| &it.shape)),
-            roads: courses(&mut roads.by_ref().map(|it| &it.shape)),
-        };
-        assert_eq!(same, toml::from_str(WILDS)?);
-        // And nothing in the document was left out of the comparison.
-        assert_eq!(island.waters.len(), same.rivers.len() + same.basins.len());
-        let grounds = same.mangroves.len() + same.sands.len() + same.reefs.len();
+        let map = WildsMap::from_landscape(island)?;
+        assert_eq!(island.waters.len(), map.rivers.len() + map.basins.len());
+        let grounds = map.mangroves.len() + map.sands.len() + map.reefs.len();
         assert_eq!(island.grounds.len(), grounds);
-        assert_eq!(island.ways.len(), same.roads.len());
+        assert_eq!(island.ways.len(), map.roads.len());
         assert!(island.regions.is_empty() && island.buildings.is_empty());
         Ok(())
-    }
-
-    #[test]
-    fn a_map_that_makes_no_sense_is_refused() {
-        assert!(WildsMap::from_toml(WILDS).is_ok());
-        for (from, to, why) in [
-            ("height = 34", "height = 340", "no hill"),
-            ("width = 170", "width = 60", "no hill"),
-            ("[1540, 250]", "[1540, -250]", "no shape"),
-            ("[[reefs]]", "[[reef]]", "unknown field"),
-        ] {
-            let bad = WILDS.replacen(from, to, 1);
-            assert_ne!(bad, WILDS, "{from}");
-            let Err(err) = WildsMap::from_toml(&bad) else {
-                panic!("{to} is let through");
-            };
-            let err = err.to_string();
-            assert!(err.contains(why), "{to}: {err}");
-        }
     }
 }
