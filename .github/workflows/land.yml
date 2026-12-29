@@ -2,7 +2,8 @@ name: Land (Autonomous Merge)
 
 on:
   pull_request:
-    types: [labeled, unlabeled, synchronize, ready_for_review]
+    # `edited` fires when stack-retarget.yml changes a child PR's base branch to `main`.
+    types: [labeled, unlabeled, synchronize, ready_for_review, edited]
   workflow_run:
     workflows: ["CI", "Smoke (ClassicUO Wire Protocol)"]
     types: [completed]
