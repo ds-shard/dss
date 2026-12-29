@@ -11,7 +11,7 @@ Crates donas: `uo-ecsr`, `uo-world`
 | Estágio | Estado | Entrega | RFCs | Evidência / Issues |
 | :--- | :--- | :--- | :--- | :--- |
 | **PT1** | ● Pronto | Bestiário, spawns em ninhos, fauna, perambulação, reflexos e saque | [0019](../../rfcs/0019-creatures-that-wander.md) (Accepted), [0020](../../rfcs/0020-reflexes.md) (Accepted), [0045](../../rfcs/0045-labyrinth-floor-size-nests-and-exits.md) (Accepted), [0051](../../rfcs/0051-threat-and-how-creatures-fight.md) (Proposed) | [`crates/uo-world/src/creatures.rs`](../../../crates/uo-world/src/creatures.rs)<br>[`crates/uo-world/src/bestiary.rs`](../../../crates/uo-world/src/bestiary.rs)<br>[`crates/uo-world/src/fauna.rs`](../../../crates/uo-world/src/fauna.rs)<br>[`crates/uo-world/src/loot.rs`](../../../crates/uo-world/src/loot.rs) |
-| **A3** | ◌ Papel | Categorias canônicas de monstros (boss, riftBoss, elite, layerLord, deity) | [0057](../../rfcs/0057-dungeon-and-stone-canon-roadmap.md) (Suggested), [0063](../../rfcs/0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) (Suggested) | — |
+| **A3** | ◌ Papel | Categorias canônicas de monstros (boss, riftBoss, elite, layerLord, deity) | [0057](../../rfcs/0057-dungeon-and-stone-canon-roadmap.md) (Suggested), [0063](../../rfcs/0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) (Suggested) | [#598](https://github.com/ds-shard/dss/issues/598)<br>[#604](https://github.com/ds-shard/dss/issues/604) |
 
 <a id="labyrinth-floors"></a>
 
@@ -22,7 +22,7 @@ Crates donas: `uo-data`, `uo-ecsr`, `uo-world`
 | Estágio | Estado | Entrega | RFCs | Evidência / Issues |
 | :--- | :--- | :--- | :--- | :--- |
 | **PT1** | ● Pronto | Andares 1 e 2 declarativos, portais Azul/Vermelho, ninhos e saída da cidadela | [0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) (Accepted), [0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) (Accepted), [0043](../../rfcs/0043-smith-temple-trades-falls-and-the-citadel-exit.md) (Accepted), [0045](../../rfcs/0045-labyrinth-floor-size-nests-and-exits.md) (Accepted) | [`crates/uo-world/src/floor1.rs`](../../../crates/uo-world/src/floor1.rs)<br>[`crates/uo-world/src/floor2.rs`](../../../crates/uo-world/src/floor2.rs)<br>[`crates/uo-world/src/portals.rs`](../../../crates/uo-world/src/portals.rs)<br>[`data/places/crystal_cavern.toml`](../../../data/places/crystal_cavern.toml)<br>[`data/places/open_lands.toml`](../../../data/places/open_lands.toml) |
-| **A3** | ◌ Papel | Labirinto em 10 andares (+ B1) e efeitos de campo | [0057](../../rfcs/0057-dungeon-and-stone-canon-roadmap.md) (Suggested), [0063](../../rfcs/0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) (Suggested) | — |
+| **A3** | ◌ Papel | Labirinto em 10 andares (+ B1) e efeitos de campo | [0057](../../rfcs/0057-dungeon-and-stone-canon-roadmap.md) (Suggested), [0063](../../rfcs/0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) (Suggested) | [#598](https://github.com/ds-shard/dss/issues/598)<br>[#604](https://github.com/ds-shard/dss/issues/604) |
 
 <a id="cracks-secrets"></a>
 
@@ -33,7 +33,7 @@ Crates donas: `uo-ecsr`, `uo-world`
 | Estágio | Estado | Entrega | RFCs | Evidência / Issues |
 | :--- | :--- | :--- | :--- | :--- |
 | **PT1** | ● Pronto | Base de fenda/rift e brechas iniciais no ciclo do Labirinto | [0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) (Accepted), [0045](../../rfcs/0045-labyrinth-floor-size-nests-and-exits.md) (Accepted) | [`crates/uo-world/src/rift.rs`](../../../crates/uo-world/src/rift.rs)<br>[`crates/uo-world/src/breaches.rs`](../../../crates/uo-world/src/breaches.rs) |
-| **A3** | ◌ Papel | 25 fendas, 31 peças ocultas/gatilhos e 63 conquistas permanentes | [0057](../../rfcs/0057-dungeon-and-stone-canon-roadmap.md) (Suggested), [0063](../../rfcs/0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) (Suggested) | — |
+| **A3** | ◌ Papel | 25 fendas, 31 peças ocultas/gatilhos e 63 conquistas permanentes | [0057](../../rfcs/0057-dungeon-and-stone-canon-roadmap.md) (Suggested), [0063](../../rfcs/0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) (Suggested) | [#598](https://github.com/ds-shard/dss/issues/598)<br>[#604](https://github.com/ds-shard/dss/issues/604) |
 
 <a id="minds-ai"></a>
 
