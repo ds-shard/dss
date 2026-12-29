@@ -2,13 +2,12 @@ name: Smoke (ClassicUO Wire Protocol)
 
 # On `pull_request`, reports SUCCESS immediately because the E2E smoke test is deferred to the
 # batched `merge_group` run in GitHub Merge Queue (keeping the canonical required check green).
-# Runs in full on `merge_group`, `push` to `main`, and `workflow_dispatch`.
+# Runs in full on `merge_group` and `workflow_dispatch`. `push` to `main` is omitted because
+# Merge Queue already validates every commit on `merge_group`.
 on:
   pull_request:
   merge_group:
     types: [checks_requested]
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -20,6 +19,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
 
 jobs:
   smoke:
@@ -39,5 +40,8 @@ jobs:
         if: github.event_name != 'pull_request'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: github.event_name != 'pull_request'
+      - name: Install mold linker
+        if: github.event_name != 'pull_request'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang mold
       - run: cargo xtask smoke
         if: github.event_name != 'pull_request'
