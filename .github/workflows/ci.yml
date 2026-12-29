@@ -3,8 +3,9 @@ name: CI
 # Tiered CI under the canonical check names required by `Protect main`:
 # - Tier 1 (`pull_request`): structural ratchets + affected-only fmt/clippy/nextest/doctests
 #   (docs/meta-only PRs skip Rust build and tests while still reporting SUCCESS).
-# - Tier 2 (`merge_group`, batched by GitHub Merge Queue), `push` to `main`, and `workflow_dispatch`:
+# - Tier 2 (`merge_group`, batched by GitHub Merge Queue) and `workflow_dispatch`:
 #   full `cargo xtask check --skip-smoke` (guards + fmt + cargo-deny + clippy + nextest + doctests + rustdoc).
+#   `push` to `main` is omitted because Merge Queue already validates every commit on `merge_group`.
 #
 # Note: `crates/uo-oplog-core` is not on `main` yet. Once it lands, add `merge_group:` to
 # `.github/workflows/kani-oplog.yml` so Kani proofs also run on batched queue commits.
@@ -12,8 +13,6 @@ on:
   pull_request:
   merge_group:
     types: [checks_requested]
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -26,6 +25,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTDOCFLAGS: "-D warnings"
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
 
 jobs:
   guards:
@@ -42,6 +43,8 @@ jobs:
           fetch-depth: 0 # the audit register is compared with main (RFC-0054)
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Install mold linker
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang mold
       - run: cargo xtask guards
       - name: Compute affected crates
         id: scope
@@ -237,6 +240,9 @@ jobs:
         if: github.event_name != 'pull_request' || needs.guards.outputs.run_rust == 'true'
         with:
           tool: cargo-deny@0.22.2, nextest
+      - name: Install mold linker
+        if: github.event_name != 'pull_request' || needs.guards.outputs.run_rust == 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang mold
       - name: Tier 1 — Fmt, Clippy & Affected Nextest
         if: github.event_name == 'pull_request' && needs.guards.outputs.run_rust == 'true'
         env:
