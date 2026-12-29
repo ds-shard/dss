@@ -130,11 +130,10 @@ async fn burning_wooden_house_gives_time_to_flee_and_collapses() -> Result<(), S
     // Flee outside the building footprint: no more smoke/heat damage.
     let outside = Point3D::new(at.x - 5, at.y + 4, 0);
     shard
-        .apply_command(GameCommand::MoveMobile {
+        .apply_command(GameCommand::Teleport {
             mobile: occupant,
+            facet: Facet::Felucca,
             to: outside,
-            facing: uo_types::Direction::West,
-            running: true,
         })
         .map_err(|err| format!("{err:?}"))?;
     let hits_fled = shard

@@ -36,7 +36,7 @@ pub fn blast_damage_at(base_damage: u32, dist: u16, radius: u16) -> u32 {
     base_damage.saturating_mul(weight) / span
 }
 
-/// Summary returned by [`ShardState::detonate_bomb`] and [`crate::HeadlessShard::detonate_bomb`].
+/// Summary returned by [`crate::HeadlessShard::detonate_bomb`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BlastReport {
     /// Number of intact walls struck by the blast.
