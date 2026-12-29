@@ -193,7 +193,10 @@ async fn commands_are_logged_with_the_facts_they_caused() -> Result<(), String> 
     let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
     let (tx, _rx) = mpsc::channel(64);
     let mut state = ShardState::new(
-        ShardConfig::default(),
+        ShardConfig {
+            starter_horse: false,
+            ..ShardConfig::default()
+        },
         SocketAddr::from(([127, 0, 0, 1], 2593)),
         Ipv4Addr::LOCALHOST,
         tx,

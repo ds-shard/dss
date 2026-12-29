@@ -198,7 +198,10 @@ mod tests {
     fn shard(db: WorldDb, world: EcsrWorld, tick: u64) -> ShardState {
         let (tx, _rx) = mpsc::channel(256);
         ShardState::new(
-            ShardConfig::default(),
+            ShardConfig {
+                starter_horse: false,
+                ..ShardConfig::default()
+            },
             SocketAddr::from(([127, 0, 0, 1], 2593)),
             Ipv4Addr::LOCALHOST,
             tx,

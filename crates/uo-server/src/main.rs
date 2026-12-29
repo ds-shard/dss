@@ -111,6 +111,9 @@ struct FileConfig {
     weather: Option<bool>,
     /// Whether a player sees only whom it looks at or is close to (RFC-0066): yes unless `false`.
     field_of_view: Option<bool>,
+    /// Whether every newly created character gets a tamed, mountable horse (issue #512): yes
+    /// unless `false`.
+    starter_horse: Option<bool>,
     /// `minds`, checked by [`FileConfig::parse`]. On a `[test]` shard nobody thinks unless it
     /// says who.
     #[serde(skip)]
@@ -857,6 +860,8 @@ struct CliOptions {
     sky: SkyConfig,
     /// Whether a player sees only whom it looks at or is close to (RFC-0066).
     field_of_view: bool,
+    /// Whether every newly created character gets a tamed, mountable horse (issue #512).
+    starter_horse: bool,
     /// Whether the tester's box lies by the birth tile.
     tester_box: bool,
     /// Whether the townsfolk of the plaza leave their posts by the hour.
@@ -1053,6 +1058,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         minds: file.minds_config,
         sky: file.sky,
         field_of_view: file.field_of_view.unwrap_or(true),
+        starter_horse: file.starter_horse.unwrap_or(true),
         // A test shard lays no box unless it asks, so testers find only what is theirs.
         tester_box: file.tester_box.unwrap_or(file.test.is_none()),
         // Its testers go to each post whatever the hour.
@@ -1274,6 +1280,7 @@ async fn main() -> ExitCode {
     config.minds = opts.minds;
     config.sky = opts.sky;
     config.field_of_view = opts.field_of_view;
+    config.starter_horse = opts.starter_horse;
     config.keep_posts = !opts.routines;
     config.live_map = opts.live_map;
     config.atlas = opts.atlas;

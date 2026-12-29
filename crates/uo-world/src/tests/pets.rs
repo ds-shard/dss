@@ -1,6 +1,8 @@
 //! Taming, pets and mounts.
 
 use super::*;
+use crate::command::CommandRules;
+use crate::replay::replay;
 
 #[tokio::test]
 async fn a_master_mounts_its_horse_by_double_click_and_gets_off_again() -> Result<(), String> {
@@ -403,5 +405,139 @@ async fn a_tamer_tames_a_horse_that_then_follows_it() -> Result<(), String> {
         .await;
     assert_eq!(state.world.controlled_by(horse), None);
     assert_eq!(state.world.combatant(horse), None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_account_character_gets_a_tamed_mountable_horse_without_duplicates()
+-> Result<(), String> {
+    let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+    let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+    let (tx, _rx) = mpsc::channel(65_536);
+    let mut state = ShardState::new(
+        all_in_sight(),
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: Some(db),
+            world,
+            tick,
+        },
+    );
+    let session = SessionId(11);
+    state.sessions.entry(session).or_default().account = Some(42);
+    state
+        .handle_create_character(session, creation("Novice"))
+        .await;
+    let player = *state
+        .session_to_serial
+        .get(&session)
+        .ok_or("the new player is in the world")?;
+    let me = state
+        .world
+        .mobile_snapshot(player)
+        .map_err(|e| e.to_string())?;
+
+    let pets = state.world.followers_of(player);
+    assert_eq!(pets.len(), 1, "exactly one starter pet");
+    let horse = pets[0];
+    let horse_snap = state
+        .world
+        .mobile_snapshot(horse)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(horse_snap.body, 0x00C8);
+    assert_eq!(uo_ecsr::mount_item(horse_snap.body), Some(0x3E9F));
+    assert_eq!(horse_snap.facet, me.facet);
+    assert_eq!(horse_snap.pos, me.pos);
+    assert_eq!(state.world.controlled_by(horse), Some(player));
+    assert_eq!(
+        state.world.pet_order(horse),
+        Some(uo_ecsr::PetOrder::Follow(player))
+    );
+
+    // Mount and dismount work immediately.
+    assert!(state.try_mount(session, player, horse).await);
+    assert_eq!(state.world.ridden_by(horse), Some(player));
+    assert!(state.try_dismount(player).await);
+    assert_eq!(state.world.ridden_by(horse), None);
+
+    // Reconnecting must not duplicate the starter horse.
+    state.handle_disconnect(session).await;
+    state.sessions.entry(session).or_default().account = Some(42);
+    state
+        .handle_login_character(session, "Novice".to_string(), 0)
+        .await;
+    assert_eq!(
+        state.world.followers_of(player),
+        vec![horse],
+        "reconnect keeps the single starter horse"
+    );
+
+    // Saving and replaying the op-log keeps the same starter horse without duplicates.
+    assert!(state.save_world());
+    let source = state
+        .db
+        .as_ref()
+        .ok_or("database")?
+        .load_replay()
+        .map_err(|e| e.to_string())?
+        .ok_or("replay checkpoint")?;
+    let rules = CommandRules {
+        terrain: None,
+        spawn: state.config.spawn,
+        tick: 0,
+    };
+    let (report, replayed) = replay(&source, rules)?;
+    assert_eq!(report.divergence, None, "{report}");
+    assert_eq!(
+        replayed.followers_of(player),
+        vec![horse],
+        "replay preserves the single starter horse"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_guest_entering_the_world_gets_a_tamed_mountable_horse() -> Result<(), String> {
+    let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
+    let (tx, _rx) = mpsc::channel(65_536);
+    let mut state = ShardState::new(
+        all_in_sight(),
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: None,
+            world,
+            tick,
+        },
+    );
+    let session = SessionId(12);
+    state
+        .handle_login_character(session, "GuestRider".to_string(), 0)
+        .await;
+    let guest = *state
+        .session_to_serial
+        .get(&session)
+        .ok_or("the guest is in the world")?;
+    let me = state
+        .world
+        .mobile_snapshot(guest)
+        .map_err(|e| e.to_string())?;
+    let pets = state.world.followers_of(guest);
+    assert_eq!(pets.len(), 1, "guest gets one starter horse");
+    let horse = pets[0];
+    let horse_snap = state
+        .world
+        .mobile_snapshot(horse)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(horse_snap.body, 0x00C8);
+    assert_eq!(uo_ecsr::mount_item(horse_snap.body), Some(0x3E9F));
+    assert_eq!(horse_snap.facet, me.facet);
+    assert_eq!(horse_snap.pos, me.pos);
+    assert_eq!(state.world.controlled_by(horse), Some(guest));
+    assert!(state.try_mount(session, guest, horse).await);
+    assert_eq!(state.world.ridden_by(horse), Some(guest));
     Ok(())
 }

@@ -280,6 +280,7 @@ async fn names_paperdolls_and_status_bars_answer_what_is_in_view() -> Result<(),
     let (dir, path) = temp_db("names")?;
     let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
     cfg.db_path = Some(path);
+    cfg.starter_horse = false;
     let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
     let ver = ClientVersion::DEFAULT_CLASSIC_UO;
 

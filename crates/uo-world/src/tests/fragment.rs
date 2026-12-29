@@ -34,6 +34,7 @@ impl Reader {
         let mut state = ShardState::new(
             ShardConfig {
                 explorers: true,
+                starter_horse: false,
                 db_path: Some(path),
                 ..ShardConfig::default()
             },

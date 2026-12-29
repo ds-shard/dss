@@ -117,6 +117,9 @@ pub struct ShardConfig {
     /// (`field_of_view.rs`, RFC-0066). `true` by default; without it, it sees everyone in its
     /// view range.
     pub field_of_view: bool,
+    /// Whether every newly created character (and guest entering the world) gets a tamed,
+    /// mountable horse beside it (issue #512). `true` by default.
+    pub starter_horse: bool,
     /// Where the tester's box lies, a test aid: a box of bags with tools, resources, weapons,
     /// armor, bandages, potions, food and gold, with an anvil and a forge beside it, kept full
     /// (`tester_box.rs`). `None` by default; [`crate::TESTER_BOX_POS`] puts it by the birth tile.
@@ -235,6 +238,7 @@ impl Default for ShardConfig {
             seed_accounts: Vec::new(),
             sky: SkyConfig::default(),
             field_of_view: true,
+            starter_horse: true,
             tester_box: None,
             explorers: false,
             labyrinth: None,

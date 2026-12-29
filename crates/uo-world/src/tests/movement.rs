@@ -4,7 +4,8 @@ use super::*;
 
 #[tokio::test]
 async fn multiplayer_aoi_broadcasts_movement_speech_and_disconnect_remove() -> Result<(), String> {
-    let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+    let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+    cfg.starter_horse = false;
     let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
     let ver = ClientVersion::DEFAULT_CLASSIC_UO;
 
@@ -99,6 +100,7 @@ async fn walking_out_of_view_and_back_removes_and_shows_both() -> Result<(), Str
     cfg.db_path = Some(path);
     // How far one sees, and not where one looks.
     cfg.field_of_view = false;
+    cfg.starter_horse = false;
     let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
     let (mut alice_reader, alice) = login_entry(
         shard.local_addr,
@@ -173,6 +175,7 @@ async fn walking_out_of_view_and_back_removes_and_shows_both() -> Result<(), Str
 async fn items_on_the_ground_are_shown_on_entry_and_follow_the_view() -> Result<(), String> {
     let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
     cfg.tick_interval = Duration::from_millis(5);
+    cfg.starter_horse = false;
     let (facet, spawn) = cfg.spawn;
     cfg.item_types = vec![ItemType {
         item_type: "GoldCoin".to_string(),
