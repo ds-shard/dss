@@ -295,7 +295,7 @@ issues = [205]
 id = "buildings-bim"
 group = "world"
 name = "Edificações BIM-Lite & Lugares"
-owner_crates = ["dss-bim-compiler", "uo-protocol", "uo-world"]
+owner_crates = ["uo-data", "uo-protocol", "uo-world"]
 
 [[subsystems.slices]]
 stage = "pt1"
@@ -303,8 +303,8 @@ title = "Compilador BIM-Lite (blueprints TOML → .dssbim, SVG e 8 guards)"
 state = "done"
 rfcs = [65]
 evidence = [
-  "crates/dss-bim-compiler/src/compile.rs",
-  "blueprints/buildings/blacksmith_v1.toml",
+  "crates/uo-data/src/places/project.rs",
+  "data/places/blacksmith.toml",
   "crates/uo-protocol/src/bim_structures.rs",
 ]
 
