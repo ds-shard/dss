@@ -33,7 +33,7 @@ use crate::status::has_paperdoll;
 use crate::targeting::Picked;
 use crate::uses::{self, ItemUse};
 use crate::windows::Window;
-use crate::{containers, gains, guards, healing, mounts, npcs, packs, taming};
+use crate::{containers, doors, gains, guards, healing, mounts, npcs, packs, taming};
 
 /// What a player reads when it picks what is there no more, or in grey.
 const NOT_NOW: &str = "Agora não dá para fazer isso.";
@@ -186,6 +186,8 @@ acts! {
     Bandage: "Enfaixar";
     /// Strikes a vein or a barrier with a pickaxe.
     Mine: "Golpear com a picareta";
+    /// Shuts an open door.
+    Close: "Fechar";
 }
 
 impl Act {
@@ -216,6 +218,7 @@ impl Act {
     const fn is_harmless(self) -> bool {
         match self {
             Self::Open
+            | Self::Close
             | Self::Use
             | Self::Take
             | Self::TakeOff
@@ -290,6 +293,7 @@ impl Act {
     fn reach(self) -> Option<u16> {
         match self {
             Self::Open => Some(containers::REACH),
+            Self::Close => Some(doors::REACH),
             Self::Eat | Self::Drink | Self::Use => Some(uses::USE_REACH),
             Self::Absorb | Self::ReadPast | Self::Take | Self::Wear | Self::AnimalPack => {
                 Some(ITEM_REACH)
@@ -650,6 +654,16 @@ impl ShardState {
                 offers.push((Act::Hours, When::Now));
             }
         }
+        if let Some(door) = self.world.door(item) {
+            let act = if self.world.is_barrier(item) {
+                Act::Open
+            } else {
+                Act::Close
+            };
+            let near = away <= doors::REACH
+                && me.pos.z.abs_diff(door.at.z) < uo_data::rafdonia::STOREY.unsigned_abs();
+            offers.push(at(act, near));
+        }
         if self.vein(item).is_some() || self.world.is_barrier(item) {
             let near = away <= Resource::Ore.definition().max_range;
             offers.push(at(Act::Mine, near));
@@ -874,6 +888,7 @@ impl ShardState {
         let picked = Picked::Object(serial);
         match act {
             Act::Open
+            | Act::Close
             | Act::Eat
             | Act::Drink
             | Act::Use
