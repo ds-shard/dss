@@ -8,6 +8,7 @@ members = [
     "crates/uo-db",
     "crates/uo-protocol",
     "crates/uo-net",
+    "crates/uo-oplog-core",
     "crates/uo-ecsr",
     "crates/uo-mind",
     "crates/uo-world",
@@ -62,6 +63,8 @@ uo-smoke = { path = "crates/uo-smoke" }
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"
 unreachable_pub = "warn"
+# `cargo kani` sets it to build the proofs of `uo-oplog-core`.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
