@@ -15,6 +15,7 @@ use uo_types::{Direction, Facet, Point3D, Serial};
 use crate::DEFAULT_AOI_RANGE;
 use crate::bodies::BodyKind;
 use crate::creatures::{mix, snapped};
+use crate::spatial::SpatialQuery;
 use crate::state::ShardState;
 
 /// The type of every leaf: wood.
@@ -88,7 +89,7 @@ fn before_wall_portal(world: &EcsrWorld, mobile: Serial, way: Direction) -> Opti
     let me = world.mobile_snapshot(mobile).ok()?;
     let (width, height) = me.facet.dimensions();
     let at = me.pos.stepped(way, width, height);
-    world.structure_closed_door_between(me.facet, me.pos, at)
+    world.closed_door_between(me.facet, me.pos, at)
 }
 
 /// Whether `mobile` can take a step to `way`, if need be through a door it opens.
@@ -224,11 +225,11 @@ impl ShardState {
         }
         let (width, height) = me.facet.dimensions();
         let ahead = me.pos.stepped(me.direction, width, height);
-        if let Some(portal) = self.world.structure_portal_between(me.facet, me.pos, ahead)
-            && portal.portal.kind.has_leaf()
+        if let Some(portal) = self.spatial().portal_between(me.facet, me.pos, ahead)
+            && portal.has_leaf
             && !self.refuse_the_fallen(session).await
         {
-            self.toggle_wall_portal(Some(session), own, portal.serial, portal.portal.state)
+            self.toggle_wall_portal(Some(session), own, portal.serial, portal.state)
                 .await;
             return;
         }
@@ -273,10 +274,10 @@ pub(crate) fn way_round(
             if bar.is_some_and(|bar| !opens || world.door(bar).is_none()) {
                 return true;
             }
-            world.structure_blocks_step(facet, step_from, step_to, ghost)
+            world.blocks_step(facet, step_from, step_to, ghost)
                 && (!opens
                     || world
-                        .structure_closed_door_between(facet, step_from, step_to)
+                        .closed_door_between(facet, step_from, step_to)
                         .is_none())
         };
         terrain.find_path_around_steps(facet, from, to, nodes, barred)

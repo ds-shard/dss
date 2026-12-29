@@ -24,6 +24,10 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+
 concurrency:
   group: wiki-${{ github.ref }}
   cancel-in-progress: true
@@ -44,6 +48,8 @@ jobs:
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: mdbook@0.5.4
+      - name: Install mold linker
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang mold
       - run: cargo xtask wiki
       - name: Ask whether Pages is on
         id: pages
