@@ -1,6 +1,6 @@
 //! Op-log cases: explorers, knockouts, executions and first kills (RFC-0033, codes 300..=306).
 
-use uo_ecsr::{CommandRejection, GameCommand};
+use uo_ecsr::{CombatCmd, CommandRejection, GameCommand};
 use uo_types::Serial;
 
 use super::{Case, record};
@@ -11,11 +11,11 @@ pub(super) fn cases() -> Vec<Case> {
     vec![
         Case {
             record: record(
-                GameCommand::KnockoutMobile {
+                GameCommand::Combat(CombatCmd::KnockoutMobile {
                     mobile,
                     attacker: Some(goblin),
                     wake_tick: 900,
-                },
+                }),
                 Ok(()),
             ),
             kind: 300,
@@ -23,11 +23,11 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::KnockoutMobile {
+                GameCommand::Combat(CombatCmd::KnockoutMobile {
                     mobile,
                     attacker: None,
                     wake_tick: 1_800,
-                },
+                }),
                 Err(CommandRejection::Failed),
             ),
             kind: 300,
@@ -35,10 +35,10 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::ReviveDowned {
+                GameCommand::Combat(CombatCmd::ReviveDowned {
                     mobile,
                     rescuer: Serial::new(2),
-                },
+                }),
                 Ok(()),
             ),
             kind: 301,
@@ -46,10 +46,10 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::ExecuteDowned {
+                GameCommand::Combat(CombatCmd::ExecuteDowned {
                     attacker: Serial::new(2),
                     victim: mobile,
-                },
+                }),
                 Err(CommandRejection::Failed),
             ),
             kind: 302,
@@ -57,11 +57,11 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::RecoverKnockoutCharge {
+                GameCommand::Combat(CombatCmd::RecoverKnockoutCharge {
                     mobile,
                     cost_stones: 0,
                     paid: Vec::new(),
-                },
+                }),
                 Ok(()),
             ),
             kind: 303,
@@ -69,14 +69,14 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::RecoverKnockoutCharge {
+                GameCommand::Combat(CombatCmd::RecoverKnockoutCharge {
                     mobile,
                     cost_stones: 100,
                     paid: vec![uo_ecsr::UnitsTaken {
                         pile: Serial::new(0x4000_0003),
                         amount: 100,
                     }],
-                },
+                }),
                 Ok(()),
             ),
             kind: 303,

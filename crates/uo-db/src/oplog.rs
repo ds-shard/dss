@@ -47,6 +47,7 @@ use crate::mapping::{
 use crate::world::{check_format_version, read_world, write_world};
 
 mod body_scale;
+mod combat;
 mod consumption;
 mod decode;
 mod documents;
@@ -58,7 +59,6 @@ mod kind;
 mod labyrinth;
 mod mirror;
 mod physical_verbs;
-mod poison;
 mod read;
 mod rule_keys;
 mod sql;
@@ -66,6 +66,7 @@ mod stables;
 mod structures;
 mod tales;
 
+pub(crate) use combat::CombatKind;
 use decode::decode_command;
 use encode::Row;
 pub(crate) use facts::RelationJson;
@@ -678,52 +679,6 @@ struct MoveJson {
     mobile: String,
     direction: u8,
     running: bool,
-    result: String,
-}
-
-/// `{"mobile": "0x00000001", "war_mode": true, "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SetWarModeJson {
-    mobile: String,
-    war_mode: bool,
-    result: String,
-}
-
-/// `{"mobile": "0x00000001", "target": "0x00000002", "result": "ok"}`; `target` is `null`
-/// when the mobile stops fighting.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AttackJson {
-    mobile: String,
-    target: Option<String>,
-    result: String,
-}
-
-/// `{"attacker": "0x00000001", "defender": "0x00000002", "damage": 5, "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StrikeJson {
-    attacker: String,
-    defender: String,
-    damage: u16,
-    result: String,
-}
-
-/// `{"mobile": "0x00000001", "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ResurrectJson {
-    mobile: String,
-    result: String,
-}
-
-/// `{"murderer": "0x00000001", "victim": "0x00000002", "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CountMurderJson {
-    murderer: String,
-    victim: String,
     result: String,
 }
 

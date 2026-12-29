@@ -8,7 +8,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
 use uo_db::{CommandRecord, LogEntry};
-use uo_ecsr::{CommandRejection, Fact, GameCommand};
+use uo_ecsr::{CombatCmd, CommandRejection, Fact, GameCommand};
 use uo_types::Serial;
 
 use crate::boot::compact;
@@ -329,7 +329,7 @@ impl ShardState {
                 _ => false,
             };
             let woken = match &command {
-                GameCommand::ReviveDowned { mobile, .. } => Some(*mobile),
+                GameCommand::Combat(CombatCmd::ReviveDowned { mobile, .. }) => Some(*mobile),
                 _ => None,
             };
             if self.apply_command(command).is_ok() {

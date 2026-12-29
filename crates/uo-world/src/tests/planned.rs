@@ -44,11 +44,11 @@ async fn planned_wakes_and_portal_ticks_are_logged_and_replay() -> Result<(), St
     let now = state.tick;
     apply(
         &mut state,
-        GameCommand::KnockoutMobile {
+        GameCommand::Combat(CombatCmd::KnockoutMobile {
             mobile: ann,
             attacker: None,
             wake_tick: now + 3,
-        },
+        }),
     )?;
     apply(
         &mut state,

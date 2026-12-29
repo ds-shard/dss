@@ -249,11 +249,11 @@ async fn a_shove_or_a_death_ends_a_hold() -> Result<(), String> {
     let wolf = beast(&mut state, spawn, Temper::Calm, 5)?;
     asks(&mut state, &mut rx, "grapple", Pick::Thing(wolf)).await;
     assert_eq!(state.world.grappled_by(wolf), Some(ann));
-    let blow = GameCommand::Strike {
+    let blow = GameCommand::Combat(CombatCmd::Strike {
         attacker: bob,
         defender: wolf,
         damage: 50,
-    };
+    });
     run(&mut state, blow)?;
     state.run_tick(0.05).await;
     assert_eq!(state.world.holds(), []);

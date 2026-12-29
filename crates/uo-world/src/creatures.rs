@@ -26,7 +26,9 @@ use crate::doors::way_round;
 use crate::state::ShardState;
 use crate::{floor1, npcs, pets};
 use uo_data::ClientData;
-use uo_ecsr::{Creature, CreatureStats, EcsrWorld, GameCommand, MobileSnapshot, RuleKey, Temper};
+use uo_ecsr::{
+    CombatCmd, Creature, CreatureStats, EcsrWorld, GameCommand, MobileSnapshot, RuleKey, Temper,
+};
 use uo_net::SessionId;
 use uo_types::{Direction, Facet, Point3D, Serial};
 
@@ -955,10 +957,10 @@ impl ShardState {
             self.announce_move(mobile, &in_view_before).await;
         }
         for (pet, foe) in pets::guard_attacks(&self.world) {
-            let _ = self.apply_command(GameCommand::Attack {
+            let _ = self.apply_command(GameCommand::Combat(CombatCmd::Attack {
                 mobile: pet,
                 target: Some(foe),
-            });
+            }));
         }
     }
 }

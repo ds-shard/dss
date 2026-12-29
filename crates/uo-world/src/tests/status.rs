@@ -90,11 +90,11 @@ async fn only_ghosts_and_manifest_ghosts_are_seen() -> Result<(), String> {
         .mobile_snapshot(bob)
         .map_err(|e| e.to_string())?;
     let corpse = state
-        .apply_command(GameCommand::Strike {
+        .apply_command(GameCommand::Combat(CombatCmd::Strike {
             attacker: ann,
             defender: bob,
             damage: hits(&state, bob)?,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("Bob died")?;
     state.announce_death(&fallen, corpse).await;
@@ -115,11 +115,11 @@ async fn only_ghosts_and_manifest_ghosts_are_seen() -> Result<(), String> {
     // Cy dies too and sees Bob's ghost; Bob sees Cy's.
     let fallen = state.world.mobile_snapshot(cy).map_err(|e| e.to_string())?;
     let corpse = state
-        .apply_command(GameCommand::Strike {
+        .apply_command(GameCommand::Combat(CombatCmd::Strike {
             attacker: ann,
             defender: cy,
             damage: hits(&state, cy)?,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("Cy died")?;
     state.announce_death(&fallen, corpse).await;
@@ -511,10 +511,10 @@ async fn a_hider_vanishes_and_shows_itself_again() -> Result<(), String> {
     // Nobody hides from someone fighting them close by.
     state.tick += crate::hiding::SKILL_DELAY_TICKS;
     state
-        .apply_command(GameCommand::Attack {
+        .apply_command(GameCommand::Combat(CombatCmd::Attack {
             mobile: watcher,
             target: Some(hider),
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     state.handle_use_skill(hider_session, skill).await;
     assert!(state.world.hidden(hider).is_none());
@@ -522,10 +522,10 @@ async fn a_hider_vanishes_and_shows_itself_again() -> Result<(), String> {
 
     // Out of the fight it hides again, and war mode shows it.
     state
-        .apply_command(GameCommand::Attack {
+        .apply_command(GameCommand::Combat(CombatCmd::Attack {
             mobile: watcher,
             target: None,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     state.tick += crate::hiding::SKILL_DELAY_TICKS;
     state.handle_use_skill(hider_session, skill).await;
@@ -669,11 +669,11 @@ async fn a_click_names_a_corpse_and_an_item_on_the_ground_in_view() -> Result<()
     .ok_or("a rat")?;
     let corpse = portals::run(
         &mut state,
-        GameCommand::Strike {
+        GameCommand::Combat(CombatCmd::Strike {
             attacker: ann,
             defender: rat,
             damage: u16::MAX,
-        },
+        }),
     )?
     .ok_or("a corpse")?;
 

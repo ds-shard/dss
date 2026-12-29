@@ -31,6 +31,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`collapse.rs`](../../../crates/uo-world/src/collapse.rs) | Unified blast damage and top-down structural collapse ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §7, Emenda 1 §2). |
 | [`combat.rs`](../../../crates/uo-world/src/combat.rs) | Combat ([RFC-0023](../../rfcs/0023-combat-and-death.md)): mobiles that swing at their combatant with what they wield, creatures that fight back and chase. |
 | [`command.rs`](../../../crates/uo-world/src/command.rs) | Applying `GameCommand`s to the world ([RFC-0008](../../rfcs/0008-op-log-ledger.md) §2–3). |
+| [`command/combat.rs`](../../../crates/uo-world/src/command/combat.rs) | What the commands of fighting do to the world: blows, poison, knockouts and executions. |
 | [`config.rs`](../../../crates/uo-world/src/config.rs) | The shard's configuration: every knob `uo-server` reads from its TOML. |
 | [`containers.rs`](../../../crates/uo-world/src/containers.rs) | Containers a client can open: which gump each container graphic shows, and where in that gump an item may lie. |
 | [`context_menu.rs`](../../../crates/uo-world/src/context_menu.rs) | Context menus (`0xBF` `0x13` to `0x15`, [RFC-0010](../../rfcs/0010-server-driven-ui-and-client-fork.md) §3): what a player can do with what it points at, and doing it. |

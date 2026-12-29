@@ -8,7 +8,7 @@
 //! The rest's length, the ranges and the priest's words are provisional (Clara, 2026-12-20,
 //! and RFC-0043); the fee is hers (`uo_ecsr::temple_fee`).
 
-use uo_ecsr::{GameCommand, InnRest, MobileSnapshot};
+use uo_ecsr::{CombatCmd, GameCommand, InnRest, MobileSnapshot};
 use uo_types::Serial;
 
 use crate::essences::color_name;
@@ -127,11 +127,11 @@ impl ShardState {
             return;
         }
         if self
-            .apply_command(GameCommand::RecoverKnockoutCharge {
+            .apply_command(GameCommand::Combat(CombatCmd::RecoverKnockoutCharge {
                 mobile: explorer,
                 cost_stones: fee,
                 paid: stones.paid.clone(),
-            })
+            }))
             .is_ok()
         {
             self.show_stones_paid(explorer, &stones).await;
@@ -238,11 +238,11 @@ impl ShardState {
                 continue;
             }
             if self
-                .apply_command(GameCommand::RecoverKnockoutCharge {
+                .apply_command(GameCommand::Combat(CombatCmd::RecoverKnockoutCharge {
                     mobile: explorer,
                     cost_stones: 0,
                     paid: Vec::new(),
-                })
+                }))
                 .is_ok()
             {
                 self.tell_mobile(explorer, "You wake rested and can survive one more fall.")

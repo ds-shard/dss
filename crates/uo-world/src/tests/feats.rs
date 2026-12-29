@@ -74,15 +74,18 @@ pub(super) fn fells(state: &mut ShardState, mobile: Serial, name: &str) -> Resul
     };
     let attacker = run(state, spawn)?.ok_or("a killer")?;
     while state.world.permadead(mobile).is_none() {
-        let blow = GameCommand::Strike {
+        let blow = GameCommand::Combat(CombatCmd::Strike {
             attacker,
             defender: mobile,
             damage: 10_000,
-        };
+        });
         run(state, blow)?;
         if state.world.downed(mobile).is_some() {
             let rescuer = attacker;
-            run(state, GameCommand::ReviveDowned { mobile, rescuer })?;
+            run(
+                state,
+                GameCommand::Combat(CombatCmd::ReviveDowned { mobile, rescuer }),
+            )?;
         }
     }
     Ok(())
@@ -216,11 +219,11 @@ async fn a_return_counts_for_whoever_comes_back() -> Result<(), String> {
     progress(&mut state, ann, |p| p.cycles_entered = 5)?;
     progress(&mut state, bob, |p| p.cycles_entered = 5)?;
     both_below(&mut state, ann, bob)?;
-    let blow = GameCommand::Strike {
+    let blow = GameCommand::Combat(CombatCmd::Strike {
         attacker: ann,
         defender: bob,
         damage: 10_000,
-    };
+    });
     run(&mut state, blow)?;
     assert!(state.world.downed(bob).is_some());
     state.handle_disconnect(ANN).await;

@@ -206,23 +206,23 @@ async fn shove_knocks_target_back_and_interrupts_execution_cast() {
         .apply_command(GameCommand::EnlistExplorer { mobile: victim })
         .expect("enlist");
     shard
-        .apply_command(GameCommand::KnockoutMobile {
+        .apply_command(GameCommand::Combat(CombatCmd::KnockoutMobile {
             mobile: victim,
             attacker: Some(caster),
             wake_tick: 1_000,
-        })
+        }))
         .expect("knockout");
     shard
-        .apply_command(GameCommand::SetWarMode {
+        .apply_command(GameCommand::Combat(CombatCmd::SetWarMode {
             mobile: caster,
             war_mode: true,
-        })
+        }))
         .expect("war mode");
     shard
-        .apply_command(GameCommand::Attack {
+        .apply_command(GameCommand::Combat(CombatCmd::Attack {
             mobile: caster,
             target: Some(victim),
-        })
+        }))
         .expect("attack downed");
 
     // Begin execution cast.
@@ -1058,23 +1058,23 @@ async fn wire_shove_player_interrupts_execution_resyncs_0x20_and_resets_move_seq
         .apply_command(GameCommand::EnlistExplorer { mobile: victim })
         .expect("enlist");
     shard
-        .apply_command(GameCommand::KnockoutMobile {
+        .apply_command(GameCommand::Combat(CombatCmd::KnockoutMobile {
             mobile: victim,
             attacker: Some(caster),
             wake_tick: 1_000,
-        })
+        }))
         .expect("ko");
     shard
-        .apply_command(GameCommand::SetWarMode {
+        .apply_command(GameCommand::Combat(CombatCmd::SetWarMode {
             mobile: caster,
             war_mode: true,
-        })
+        }))
         .expect("war");
     shard
-        .apply_command(GameCommand::Attack {
+        .apply_command(GameCommand::Combat(CombatCmd::Attack {
             mobile: caster,
             target: Some(victim),
-        })
+        }))
         .expect("attack");
     shard.run_executions().await;
     let _ = drain_sent(&mut rx);

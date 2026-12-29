@@ -12,6 +12,7 @@ Entity-Component-System-Relationship ("Not-a-Tree") RPG world backed by Flecs v4
 | --- | --- |
 | [`chemistry.rs`](../../../crates/uo-ecsr/src/chemistry.rs) | Multiplicative material physics & forensic terrain marks ([RFC-0006](../../rfcs/0006-design-pillars.md) Pillar B1, [RFC-0009](../../rfcs/0009-terrain-cells-biomes.md)). |
 | [`command.rs`](../../../crates/uo-ecsr/src/command.rs) | Commands: the world-changing intents the shard loop applies at tick boundaries ([RFC-0008](../../rfcs/0008-op-log-ledger.md)). |
+| [`command/combat.rs`](../../../crates/uo-ecsr/src/command/combat.rs) | The commands of fighting ([RFC-0023](../../rfcs/0023-combat-and-death.md)), poison ([RFC-0029](../../rfcs/0029-poison-and-paralysis.md)) and lying knocked out ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §6). |
 | [`command/physical.rs`](../../../crates/uo-ecsr/src/command/physical.rs) | What `GameCommand::PerformAction` does: the physical verbs ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §3). |
 | [`command/structure.rs`](../../../crates/uo-ecsr/src/command/structure.rs) | The commands on buildings of rooms ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4), and the first domain of `GameCommand` with an enum of its own: what `uo-db` stores of them is in its `oplog/structures.rs`, and what they do to the world in `uo-world`'s `structures.rs`. |
 | [`components.rs`](../../../crates/uo-ecsr/src/components.rs) | Flecs v4 components and Entity-Entity relationship markers for `dss`. |

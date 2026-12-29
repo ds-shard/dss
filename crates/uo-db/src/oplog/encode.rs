@@ -35,6 +35,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         Err(rejection) => rejection.as_str().to_string(),
     };
     let json = match &record.command {
+        GameCommand::Combat(command) => super::combat::encode(command, result),
         GameCommand::EnterWorld { name } => serde_json::to_vec(&EnterWorldJson {
             name: name.clone(),
             result,
@@ -51,30 +52,6 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             mobile: mobile.to_string(),
             direction: *direction as u8,
             running: *running,
-            result,
-        }),
-        GameCommand::SetWarMode { mobile, war_mode } => serde_json::to_vec(&SetWarModeJson {
-            mobile: mobile.to_string(),
-            war_mode: *war_mode,
-            result,
-        }),
-        GameCommand::Attack { mobile, target } => serde_json::to_vec(&AttackJson {
-            mobile: mobile.to_string(),
-            target: target.map(|target| target.to_string()),
-            result,
-        }),
-        GameCommand::Strike {
-            attacker,
-            defender,
-            damage,
-        } => serde_json::to_vec(&StrikeJson {
-            attacker: attacker.to_string(),
-            defender: defender.to_string(),
-            damage: *damage,
-            result,
-        }),
-        GameCommand::Resurrect { mobile } => serde_json::to_vec(&ResurrectJson {
-            mobile: mobile.to_string(),
             result,
         }),
         GameCommand::Teleport { mobile, facet, to } => serde_json::to_vec(&TeleportJson {
@@ -99,11 +76,6 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         }),
         GameCommand::DecayCorpse { item } => serde_json::to_vec(&DecayCorpseJson {
             item: item.to_string(),
-            result,
-        }),
-        GameCommand::CountMurder { murderer, victim } => serde_json::to_vec(&CountMurderJson {
-            murderer: murderer.to_string(),
-            victim: victim.to_string(),
             result,
         }),
         GameCommand::DespawnCreature { mobile } => serde_json::to_vec(&DespawnCreatureJson {
@@ -136,9 +108,6 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             rider: rider.to_string(),
             result,
         }),
-        command @ (GameCommand::Poison { .. }
-        | GameCommand::PoisonDamage { .. }
-        | GameCommand::CurePoison { .. }) => poison::encode(command, result),
         command @ (GameCommand::StablePet { .. }
         | GameCommand::ClaimPet { .. }
         | GameCommand::RenamePet { .. }) => stables::encode(command, result),
@@ -737,11 +706,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::DestroyDocument { .. }
         | GameCommand::ForgeDocument { .. }
         | GameCommand::VerifyClaim { .. }) => documents::encode(command, result),
-        command @ (GameCommand::KnockoutMobile { .. }
-        | GameCommand::ReviveDowned { .. }
-        | GameCommand::ExecuteDowned { .. }
-        | GameCommand::RecoverKnockoutCharge { .. }
-        | GameCommand::RecordFirstKill { .. }
+        command @ (GameCommand::RecordFirstKill { .. }
         | GameCommand::CountSpeciesKill { .. }
         | GameCommand::AwardAchievement { .. }
         | GameCommand::EnlistExplorer { .. }

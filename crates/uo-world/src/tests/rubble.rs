@@ -313,10 +313,10 @@ async fn a_creature_goes_round_fallen_rock() -> Result<(), String> {
     raise(&mut state, "FallenRock", &row)?;
     let wolf = wolf(&mut state, Point3D::new(16, 20, 0))?;
     let target = Some(ann);
-    let attack = GameCommand::Attack {
+    let attack = GameCommand::Combat(CombatCmd::Attack {
         mobile: wolf,
         target,
-    };
+    });
     run(&mut state, attack)?;
     let mut arrived = false;
     for _ in 0..120 {

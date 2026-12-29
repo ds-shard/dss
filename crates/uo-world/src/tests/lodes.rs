@@ -398,11 +398,11 @@ async fn slain(
     };
     run(state, beside)?;
     let creature = state.world.creature(prey);
-    let blow = GameCommand::Strike {
+    let blow = GameCommand::Combat(CombatCmd::Strike {
         attacker: killer,
         defender: prey,
         damage: 10_000,
-    };
+    });
     let corpse = run(state, blow)?.ok_or("a corpse")?;
     state
         .fall(&fallen, creature, corpse, None, Cause::Blow(killer))

@@ -363,10 +363,12 @@ async fn a_fragment_stone_tells_of_falls_deaths_and_waking() -> Result<(), Strin
             stats: None,
         })?
         .ok_or("a rat")?;
-    let strike = |defender| GameCommand::Strike {
-        attacker: ann,
-        defender,
-        damage: 500,
+    let strike = |defender| {
+        GameCommand::Combat(CombatCmd::Strike {
+            attacker: ann,
+            defender,
+            damage: 500,
+        })
     };
     r.apply(strike(rat))?;
     assert!(
@@ -378,21 +380,21 @@ async fn a_fragment_stone_tells_of_falls_deaths_and_waking() -> Result<(), Strin
     while r.state.tick < downed.wake_tick {
         r.state.tick += 100;
     }
-    r.apply(GameCommand::ReviveDowned {
+    r.apply(GameCommand::Combat(CombatCmd::ReviveDowned {
         mobile: bob,
         rescuer: bob,
-    })?;
+    }))?;
     r.state.world.set_hits(eve, 1).map_err(|e| e.to_string())?;
-    r.apply(GameCommand::Poison {
+    r.apply(GameCommand::Combat(CombatCmd::Poison {
         actor: ann,
         mobile: eve,
         level: 0,
-    })?;
-    r.apply(GameCommand::PoisonDamage {
+    }))?;
+    r.apply(GameCommand::Combat(CombatCmd::PoisonDamage {
         mobile: eve,
         damage: 5,
         source: Some(ann),
-    })?;
+    }))?;
     assert_eq!(
         r.read().await?,
         [
@@ -740,33 +742,33 @@ async fn a_fragment_stone_places_the_dead_by_their_corpse() -> Result<(), String
     r.hide(eve, 0)?;
     for &mobile in &rats {
         // From afar, and so only the rat says where that was.
-        r.apply(GameCommand::Attack {
+        r.apply(GameCommand::Combat(CombatCmd::Attack {
             mobile: dan,
             target: Some(mobile),
-        })?;
-        r.apply(GameCommand::Poison {
+        }))?;
+        r.apply(GameCommand::Combat(CombatCmd::Poison {
             actor: ann,
             mobile,
             level: 0,
-        })?;
-        r.apply(GameCommand::PoisonDamage {
+        }))?;
+        r.apply(GameCommand::Combat(CombatCmd::PoisonDamage {
             mobile,
             damage: 500,
             source: None,
-        })?;
+        }))?;
         assert!(r.state.world.mobile_snapshot(mobile).is_err(), "it died");
     }
     // Eve stood here too, and was carried off after she died.
-    r.apply(GameCommand::Poison {
+    r.apply(GameCommand::Combat(CombatCmd::Poison {
         actor: eve,
         mobile: eve,
         level: 0,
-    })?;
-    r.apply(GameCommand::PoisonDamage {
+    }))?;
+    r.apply(GameCommand::Combat(CombatCmd::PoisonDamage {
         mobile: eve,
         damage: 500,
         source: None,
-    })?;
+    }))?;
     r.put(eve, facet, far)?;
     assert_eq!(
         r.read().await?,

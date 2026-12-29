@@ -71,7 +71,10 @@ fn beast(
     let beast = run(state, spawn)?.ok_or_else(|| name.to_string())?;
     let target = Some(foe);
     let mobile = beast;
-    run(state, GameCommand::Attack { mobile, target })?;
+    run(
+        state,
+        GameCommand::Combat(CombatCmd::Attack { mobile, target }),
+    )?;
     Ok(beast)
 }
 
@@ -158,10 +161,10 @@ async fn a_goblin_casts_a_poison_dart_after_a_wind_up() -> Result<(), String> {
     // With the poison out of her, it is the recharge that holds it.
     run(
         &mut state,
-        GameCommand::CurePoison {
+        GameCommand::Combat(CombatCmd::CurePoison {
             actor: ann,
             mobile: ann,
-        },
+        }),
     )?;
     while state.tick < began + GOBLIN_RECHARGE - 1 {
         state.run_tick(0.05).await;
@@ -281,11 +284,11 @@ async fn a_hurt_ghoul_drains_its_foe() -> Result<(), String> {
     ticks(&mut state, LOOK).await;
     assert!(!state.has_pending_essence_cast(ghoul), "unhurt");
     let full = hits(&state, ann);
-    let strike = GameCommand::Strike {
+    let strike = GameCommand::Combat(CombatCmd::Strike {
         attacker: ann,
         defender: ghoul,
         damage: 50,
-    };
+    });
     place(&mut state, ghoul, off(1))?;
     run(&mut state, strike)?;
     place(&mut state, ghoul, off(7))?;

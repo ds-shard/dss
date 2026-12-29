@@ -219,11 +219,11 @@ async fn what_burns_away_on_a_corpse_leaves_the_screens() -> Result<(), String> 
     let thief = run(&mut state, thief)?.ok_or("a thief")?;
     let dress = state.world.equip_item(cloak, thief, Layer::Cloak);
     dress.map_err(|e| e.to_string())?;
-    let blow = GameCommand::Strike {
+    let blow = GameCommand::Combat(CombatCmd::Strike {
         attacker: ann,
         defender: thief,
         damage: u16::MAX,
-    };
+    });
     let corpse = run(&mut state, blow)?.ok_or("the thief dies")?;
     let worn = state.world.corpse_clothing(corpse);
     assert!(worn.is_ok_and(|worn| worn.contains(&(cloak, Layer::Cloak))));

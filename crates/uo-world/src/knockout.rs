@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use uo_ecsr::{GameCommand, MobileSnapshot};
+use uo_ecsr::{CombatCmd, GameCommand, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::{ClientPacket, LiftRejectReason, PacketReader, ServerPacket, SkillsExtClient};
 use uo_types::Serial;
@@ -184,10 +184,10 @@ impl ShardState {
             self.tell_mobile(healer, &text).await;
             return;
         }
-        let revive = GameCommand::ReviveDowned {
+        let revive = GameCommand::Combat(CombatCmd::ReviveDowned {
             mobile: fallen.serial,
             rescuer: healer,
-        };
+        });
         if self.apply_command(revive).is_err() {
             return;
         }
@@ -270,14 +270,15 @@ impl ShardState {
                 Step::Land(victim) => {
                     self.executions.0.remove(&caster);
                     let before = self.world.mobile_snapshot(victim);
-                    let landed = self.apply_command(GameCommand::ExecuteDowned {
-                        attacker: caster,
-                        victim,
-                    });
-                    let _ = self.apply_command(GameCommand::Attack {
+                    let landed =
+                        self.apply_command(GameCommand::Combat(CombatCmd::ExecuteDowned {
+                            attacker: caster,
+                            victim,
+                        }));
+                    let _ = self.apply_command(GameCommand::Combat(CombatCmd::Attack {
                         mobile: caster,
                         target: None,
-                    });
+                    }));
                     if landed.is_ok() {
                         // RFC-0033 inv. 5: weighed by Rafdonia's law, suppressed in the Labyrinth.
                         self.harm(caster, victim).await;
