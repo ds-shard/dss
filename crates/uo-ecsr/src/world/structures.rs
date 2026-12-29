@@ -113,8 +113,8 @@ impl EcsrWorld {
     /// `origin` and turned `rotation` quarters clockwise about it. Yields the building.
     ///
     /// # Errors
-    /// [`EcsrError::Structure`] when the plan does not hold together, or another building or a
-    /// [`Door`] is in the way; [`EcsrError::OutOfFacet`] when some of it lies off the facet: both before
+    /// [`EcsrError::Structure`] when the plan does not hold together, or another building or, for
+    /// one with doors of its own, a [`Door`] is in the way; [`EcsrError::OutOfFacet`] when some of it lies off the facet: both before
     /// anything changes. Or the social serial space is full.
     pub fn raise_structure(
         &mut self,
@@ -136,6 +136,7 @@ impl EcsrWorld {
             origin,
             rotation,
             footprint,
+            walls_on_map: plan.walls_on_map,
         };
         self.set_component(building, id, SnapshotComponent::StructureRoot(root));
         self.relate(building, id, RelationKind::InFacet, ground);
@@ -205,8 +206,8 @@ impl EcsrWorld {
     /// clockwise, without changing the world. Same refusals as [`Self::raise_structure`].
     ///
     /// # Errors
-    /// [`EcsrError::Structure`] when the plan does not hold together, or another building or a
-    /// [`Door`] is in the way; [`EcsrError::OutOfFacet`] when some of it lies off the facet.
+    /// [`EcsrError::Structure`] when the plan does not hold together, or another building or, for
+    /// one with doors of its own, a [`Door`] is in the way; [`EcsrError::OutOfFacet`] when some of it lies off the facet.
     pub fn check_structure(
         &self,
         facet: Facet,
@@ -246,6 +247,9 @@ impl EcsrWorld {
             return Err(EcsrError::Structure(why));
         }
         // One doorway, one state: where a leaf of the city hangs, that leaf is the door.
+        if plan.walls_on_map {
+            return Ok(placed);
+        }
         let doors = self.doors(facet);
         if let Some((leaf, _)) = doors
             .iter()
@@ -753,6 +757,9 @@ impl EcsrWorld {
         let mut targets = Vec::new();
         let point_rect = TileRect::new(pos.x, pos.y, pos.x, pos.y);
         for serial in self.structure_index.serials_in_rect(facet, point_rect) {
+            if self.walls_on_map(serial) {
+                continue;
+            }
             let Some(s) = self.structure(serial) else {
                 continue;
             };
@@ -936,8 +943,21 @@ impl EcsrWorld {
         }
     }
 
+    /// Whether `building` is one whose walls and doors stand on the map
+    /// ([`StructureRoot::walls_on_map`]).
+    #[must_use]
+    pub fn walls_on_map(&self, building: Serial) -> bool {
+        let Ok(id) = self.lookup_id(building) else {
+            return false;
+        };
+        let root = self.world.entity_from_id(id);
+        root.try_get::<&StructureRoot>(|it| it.walls_on_map)
+            .unwrap_or_default()
+    }
+
     /// Buildings on `facet` whose footprint (with a 1-tile margin for perimeter walls) overlaps the
-    /// bounding box of `a` and `b`, sorted by serial.
+    /// bounding box of `a` and `b`, sorted by serial. Those whose walls stand on the map are left
+    /// out before anything of them is read: the map answers for them.
     fn structures_near(&self, facet: Facet, a: Point3D, b: Point3D) -> Vec<Structure> {
         let query = expand_one_tile(TileRect::new(
             a.x.min(b.x),
@@ -948,6 +968,7 @@ impl EcsrWorld {
         self.structure_index
             .serials_in_rect(facet, query)
             .into_iter()
+            .filter(|&serial| !self.walls_on_map(serial))
             .filter_map(|serial| self.structure(serial))
             .collect()
     }

@@ -20,6 +20,9 @@ pub(super) struct StructureRootJson {
     origin: (u16, u16, i8),
     rotation: u8,
     footprint: [u16; 4],
+    /// Written only when it is so: a building that keeps its own walls is stored as it always was.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    walls_on_map: bool,
 }
 
 /// `{"key": "00000000000000ff"}`: 16 hexadecimal digits.
@@ -168,6 +171,7 @@ impl ComponentJson for StructureRootJson {
             origin: (value.origin.x, value.origin.y, value.origin.z),
             rotation: value.rotation,
             footprint: value.footprint.edges(),
+            walls_on_map: value.walls_on_map,
         }
     }
 
@@ -180,6 +184,7 @@ impl ComponentJson for StructureRootJson {
             origin: Point3D::new(x, y, z),
             rotation: self.rotation,
             footprint,
+            walls_on_map: self.walls_on_map,
         })
     }
 }
@@ -371,8 +376,19 @@ pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
                 origin: Point3D::new(10, 20, -5),
                 rotation: 1,
                 footprint: TileRect::new(7, 20, 10, 27),
+                walls_on_map: false,
             }),
             r#"{"blueprint_hash":"ab00000000000000000000000000000000000000000000000000000000000000","origin":[10,20,-5],"rotation":1,"footprint":[7,20,10,27]}"#,
+        ),
+        (
+            Stored::StructureRoot(StructureRoot {
+                blueprint_hash,
+                origin: Point3D::new(10, 20, 0),
+                rotation: 0,
+                footprint: TileRect::new(10, 20, 17, 23),
+                walls_on_map: true,
+            }),
+            r#"{"blueprint_hash":"ab00000000000000000000000000000000000000000000000000000000000000","origin":[10,20,0],"rotation":0,"footprint":[10,20,17,23],"walls_on_map":true}"#,
         ),
         (
             Stored::BlueprintKey(BlueprintKey(0xF0_0000_00FF)),

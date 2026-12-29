@@ -376,6 +376,7 @@ pub fn place_to_structure_plan(
         cells,
         walls,
         portals,
+        walls_on_map: false,
         stairs,
     })
 }
@@ -686,6 +687,7 @@ pub fn raise_building(
         cells: cells.collect(),
         walls: walls.collect(),
         portals: portals.collect(),
+        walls_on_map: false,
         stairs: stairs.collect(),
     };
     Ok(GameCommand::Structure(StructureCmd::RaiseStructure {

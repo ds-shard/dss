@@ -266,6 +266,7 @@ async fn bridge_pillar_collapse_uses_same_supports_graph() -> Result<(), String>
             },
         ],
         portals: Vec::new(),
+        walls_on_map: false,
         stairs: Vec::new(),
     };
 

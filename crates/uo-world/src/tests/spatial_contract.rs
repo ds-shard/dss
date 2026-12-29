@@ -200,6 +200,7 @@ fn minimal_two_storey_plan() -> StructurePlan {
                 ..WallPortal::default()
             },
         }],
+        walls_on_map: false,
         stairs: vec![PlannedStair {
             key: 6,
             name: "stair".to_owned(),
