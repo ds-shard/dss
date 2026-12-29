@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use uo_data::{ClientData, RafdoniaTerrain};
 use uo_db::Retention;
-use uo_ecsr::Door;
+use uo_ecsr::{Door, StructurePlan};
 use uo_net::NetConfig;
 use uo_types::{Facet, Point3D};
 
@@ -144,7 +144,16 @@ pub struct ShardConfig {
     pub labyrinth_landing: Option<Landing>,
 }
 
-/// A compiled BIM-lite building (`.dssbim`) placed on a facet at shard boot (RFC-0065 §4).
+/// Source of a configured building raised at shard boot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StructureSource {
+    /// Compiled `.dssbim` bytes (RFC-0065 §4, kept until Cycle 23).
+    Compiled(Vec<u8>),
+    /// Ready `StructurePlan` produced from a `data/places/` building document (RFC-0067 §3, §7).
+    Plan(StructurePlan),
+}
+
+/// A configured building placed on a facet at shard boot (RFC-0065 §4 / RFC-0067 §7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StructurePlacement {
     /// Facet where the building stands.
@@ -153,8 +162,8 @@ pub struct StructurePlacement {
     pub origin: Point3D,
     /// Quarter turns clockwise about `origin` (`0..=3`).
     pub rotation: u8,
-    /// Compiled `.dssbim` bytes.
-    pub compiled: Vec<u8>,
+    /// Where the building's geometry comes from.
+    pub(crate) source: StructureSource,
 }
 
 impl StructurePlacement {
@@ -170,7 +179,24 @@ impl StructurePlacement {
             facet,
             origin,
             rotation,
-            compiled,
+            source: StructureSource::Compiled(compiled),
+        }
+    }
+
+    /// Creates a placement from a [`StructurePlan`] already produced from a `data/places/`
+    /// building document.
+    #[must_use]
+    pub const fn from_plan(
+        plan: StructurePlan,
+        facet: Facet,
+        origin: Point3D,
+        rotation: u8,
+    ) -> Self {
+        Self {
+            facet,
+            origin,
+            rotation,
+            source: StructureSource::Plan(plan),
         }
     }
 

@@ -1,0 +1,28 @@
+# A building (RFC-0067 §3), redesigned in tiles from `blueprints/buildings/temple_v1.toml`.
+
+[document]
+format = 1
+kind = "building"
+id = "temple"
+name = "Temple"
+
+[building]
+use = "temple"
+walls = "fieldstone"
+inner_walls = "granite"
+roof = "stone"
+
+[[storeys]]
+spaces = { 1 = "hall", 2 = "hall", 3 = "study" }
+open_air = [1]
+plan = """
+######==######=##
+#...#.......#...#
+#.1./...2.../.3.#
+#...#..t.t..#...#
+#p.u#.......#c.k#
+#...#..q.q..#...#
+#...#.......#...#
+#...#.......#...#
+##+####==#####=##
+"""

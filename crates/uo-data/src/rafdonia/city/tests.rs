@@ -10,7 +10,7 @@ use super::canvas::{Side, moved};
 use super::drawn::Drawing;
 use super::*;
 use crate::atlas::BuildingPiece;
-use crate::places::{Body, Place, Places};
+use crate::places::{Body, Materials, Place, Places};
 use crate::rafdonia::RafdoniaTerrain;
 use crate::rafdonia::chart::Ward;
 
@@ -653,8 +653,8 @@ fn a_drawing_that_makes_no_sense_is_refused() {
     for (from, to, why) in [
         (
             "use = \"house\"",
-            "use = \"temple\"",
-            "only a home or a shop",
+            "use = \"bank\"",
+            "building use Bank cannot be drawn",
         ),
         (
             "walls = \"plaster\"",
@@ -708,4 +708,36 @@ fn a_drawing_that_makes_no_sense_is_refused() {
         let err = err.to_string();
         assert!(err.contains(why), "{to}: {err}");
     }
+}
+
+/// Every wall and roof set in `art.rs` exists in `data/places/materials.toml` with the same ids.
+#[test]
+fn materials_table_matches_city_art() -> Result<(), Box<dyn std::error::Error>> {
+    let materials = Materials::embedded()?;
+    assert_eq!(materials.walls.len(), super::art::WALLS.len());
+    for wall in &super::art::WALLS {
+        let entry = materials
+            .wall(wall.name)
+            .ok_or_else(|| format!("missing wall {}", wall.name))?;
+        assert_eq!(entry.south, wall.south, "{}", wall.name);
+        assert_eq!(entry.corner, wall.corner, "{}", wall.name);
+        assert_eq!(entry.east, wall.east, "{}", wall.name);
+        assert_eq!(entry.post, wall.post, "{}", wall.name);
+        assert_eq!(entry.window_south, wall.window_south, "{}", wall.name);
+        assert_eq!(entry.window_east, wall.window_east, "{}", wall.name);
+        assert_eq!(entry.parapet, wall.parapet, "{}", wall.name);
+    }
+    assert_eq!(materials.roofs.len(), super::art::ROOFS.len());
+    for roof in &super::art::ROOFS {
+        let entry = materials
+            .roof(roof.name)
+            .ok_or_else(|| format!("missing roof {}", roof.name))?;
+        assert_eq!(entry.north, roof.north, "{}", roof.name);
+        assert_eq!(entry.east, roof.east, "{}", roof.name);
+        assert_eq!(entry.south, roof.south, "{}", roof.name);
+        assert_eq!(entry.west, roof.west, "{}", roof.name);
+        assert_eq!(entry.ridge_ns, roof.ridge_ns, "{}", roof.name);
+        assert_eq!(entry.ridge_ew, roof.ridge_ew, "{}", roof.name);
+    }
+    Ok(())
 }

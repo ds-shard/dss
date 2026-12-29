@@ -38,8 +38,10 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 | [`places/building.rs`](../../../crates/uo-data/src/places/building.rs) | Building documents ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §3): a drawing a storey, a letter a tile. |
 | [`places/floor.rs`](../../../crates/uo-data/src/places/floor.rs) | Floor documents ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §5): the spaces of a floor of the labyrinth that stay where they are, and the ways between them. |
 | [`places/landscape.rs`](../../../crates/uo-data/src/places/landscape.rs) | Landscape documents ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §6): hills, waters, grounds, ways, regions and the buildings put there, each a line some tiles wide or an outline. The coast, the woods and the rocks are the seed's. |
+| [`places/materials.rs`](../../../crates/uo-data/src/places/materials.rs) | Single table of building materials (`data/places/materials.toml`, [RFC-0067](../../rfcs/0067-one-language-for-places.md) §4). |
 | [`places/meaning.rs`](../../../crates/uo-data/src/places/meaning.rs) | The hash of what a document says, whatever way it is written ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §8). |
 | [`places/mod.rs`](../../../crates/uo-data/src/places/mod.rs) | One language for buildings, dungeon floors and landscape, and the one reader of it ([RFC-0067](../../rfcs/0067-one-language-for-places.md)). |
+| [`places/project.rs`](../../../crates/uo-data/src/places/project.rs) | Projection of a `data/places/` building document into classic UO statics, door leaves, room graph and stair links ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §7). |
 | [`procgen.rs`](../../../crates/uo-data/src/procgen.rs) | Reference procedural generator: seeded fractal value noise turned into UO land and statics. |
 | [`rafdonia/bridges.rs`](../../../crates/uo-data/src/rafdonia/bridges.rs) | Bridge planning: where each deck crosses the water, decided once when the generator is built. |
 | [`rafdonia/chart.rs`](../../../crates/uo-data/src/rafdonia/chart.rs) | `data/rafdonia/chart.toml`: the ground plan of the city, traced over the plan of Recife of 1906 ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4), and the grid it is worked out into. |
@@ -238,6 +240,14 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `FORMAT` | `1` | The format of the documents this reader knows. |
+
+### `places/project.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `STAIR_RISE` | `(STOREY as i32) / 4` | Elevation rise per stair step (`STOREY / 4 = 5` Z). |
+| `STAIR_STEPS` | `4` | Number of steps per flight. |
+| `MAX_MAP_Z` | `127` | Maximum Z coordinate a classic UO map can hold. |
 
 ### `procgen.rs`
 

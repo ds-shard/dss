@@ -11,7 +11,9 @@
 mod building;
 mod floor;
 mod landscape;
+mod materials;
 mod meaning;
+mod project;
 #[cfg(test)]
 mod tests;
 
@@ -27,12 +29,17 @@ pub use self::landscape::{
     Band, Feature, Front, GroundKind, Hill, Landscape, Point, Region, Shape, Site, Stand,
     WaterKind, WayKind,
 };
+pub use self::materials::{FloorArt, Materials, RoofMaterial, StairArt, WallMaterial};
+pub use self::project::{
+    DoorSide, ProjectedBuilding, ProjectedDoor, ProjectedRoom, ProjectedStair, ProjectedStatic,
+    ProjectedWall, WallOpeningKind,
+};
 
 /// The format of the documents this reader knows.
 const FORMAT: u32 = 1;
 
 /// The documents compiled in, each with its path in the repository.
-const DOCUMENTS: [(&str, &str); 3] = [
+const DOCUMENTS: [(&str, &str); 8] = [
     (
         "data/places/aurora_house.toml",
         include_str!("../../../../data/places/aurora_house.toml"),
@@ -44,6 +51,26 @@ const DOCUMENTS: [(&str, &str); 3] = [
     (
         "data/places/rafdonia_island.toml",
         include_str!("../../../../data/places/rafdonia_island.toml"),
+    ),
+    (
+        "data/places/stone_cottage.toml",
+        include_str!("../../../../data/places/stone_cottage.toml"),
+    ),
+    (
+        "data/places/blacksmith.toml",
+        include_str!("../../../../data/places/blacksmith.toml"),
+    ),
+    (
+        "data/places/inn_tavern.toml",
+        include_str!("../../../../data/places/inn_tavern.toml"),
+    ),
+    (
+        "data/places/temple.toml",
+        include_str!("../../../../data/places/temple.toml"),
+    ),
+    (
+        "data/places/watchtower_gatehouse.toml",
+        include_str!("../../../../data/places/watchtower_gatehouse.toml"),
     ),
 ];
 

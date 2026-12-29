@@ -178,6 +178,19 @@ impl Grid {
     }
 }
 
+/// Whether a building kind may be written as a hand-drawn plan.
+const fn is_drawable(kind: BuildingKind) -> bool {
+    kind.is_home()
+        || kind.is_trade()
+        || matches!(
+            kind,
+            BuildingKind::Smithy
+                | BuildingKind::Inn
+                | BuildingKind::Temple
+                | BuildingKind::Barracks
+        )
+}
+
 impl Drawing {
     /// What the document of a building draws (RFC-0067), for a district to put up.
     pub(super) fn of(name: &str, building: &Building, district: u8) -> Self {
@@ -233,8 +246,8 @@ impl Drawing {
                 return Err(format!("nothing is built of {name}"));
             }
         }
-        if !self.kind.is_home() && !self.kind.is_trade() {
-            return Err("only a home or a shop is drawn".to_string());
+        if !is_drawable(self.kind) {
+            return Err(format!("building use {:?} cannot be drawn", self.kind));
         }
         let quarters = match front {
             Side::South => 0,
@@ -263,7 +276,7 @@ impl Drawing {
                 return Err(within("not as big as the ground floor".to_string()));
             }
             let last = nth + 1 == self.storeys.len();
-            let serves = nth == 0 && !self.kind.is_home();
+            let serves = nth == 0 && self.kind.is_trade();
             let reader = Reader {
                 grid,
                 below: read.stairs.last().copied(),
@@ -277,6 +290,105 @@ impl Drawing {
         }
         Ok(read)
     }
+}
+
+/// One rotated storey ready for projection to statics or a structure plan.
+#[derive(Debug, Clone)]
+pub(crate) struct DrawnStorey {
+    /// Original characters (`=`, `/`, `#`, `+`, `:`, `^>v<`, etc.) rotated to face the street.
+    pub(crate) raw_grid: Vec<char>,
+    /// Room id of every tile belonging to the building (`0` = outdoors).
+    pub(crate) rooms: BTreeMap<Tile, u32>,
+    /// Floor tiles (excluding walls and empty shaft tiles).
+    pub(crate) floors: BTreeSet<Tile>,
+    /// What each room number is for.
+    pub(crate) uses: BTreeMap<u32, RoomUse>,
+    /// Doorway/archway tiles and whether they face south (`true`) or east (`false`).
+    pub(crate) doors: Vec<(Tile, bool)>,
+    /// Furniture items placed in rooms `(tile, z_offset, static_id)`.
+    pub(crate) things: Vec<(Tile, i32, u16)>,
+}
+
+/// A rotated, validated building drawing ready for projection.
+#[derive(Debug, Clone)]
+pub(crate) struct DrawnPlan {
+    pub(crate) wide: i32,
+    pub(crate) deep: i32,
+    /// Street tile right outside the front door.
+    pub(crate) step: Tile,
+    pub(crate) storeys: Vec<DrawnStorey>,
+    /// Stairs from each storey to the next: `(foot_x, foot_y, dx, dy)`.
+    pub(crate) stairs: Vec<(i32, i32, i32, i32)>,
+}
+
+/// Reads and rotates a `data/places/` building document for projection (RFC-0067 §3, §7).
+///
+/// # Errors
+/// Returns a message describing what is wrong with the drawing.
+pub(crate) fn project_drawing(
+    name: &str,
+    building: &Building,
+    rotation: u8,
+) -> Result<DrawnPlan, String> {
+    let front = match rotation {
+        0 => Side::South,
+        1 => Side::West,
+        2 => Side::North,
+        3 => Side::East,
+        _ => return Err(format!("{rotation} is no number of quarter turns")),
+    };
+    let quarters = match front {
+        Side::South => 0,
+        Side::West => 1,
+        Side::North => 2,
+        Side::East => 3,
+    };
+    let drawing = Drawing::of(name, building, 1);
+    let turned = drawing.turned(front)?;
+    let mut wide = 0;
+    let mut deep = 0;
+    let mut storeys = Vec::with_capacity(turned.storeys.len());
+    for (src, storey) in building.storeys.iter().zip(turned.storeys) {
+        let mut raw = Grid::read(&src.plan)?;
+        for _ in 0..quarters {
+            raw = raw.turned();
+        }
+        wide = raw.wide;
+        deep = raw.deep;
+        let floors: BTreeSet<Tile> = raw
+            .tiles()
+            .filter(|&tile| raw.is_floor(tile) && raw.at(tile) != SHAFT)
+            .collect();
+        let doors = storey
+            .doors
+            .into_iter()
+            .map(|(tile, side)| (tile, side == Side::South))
+            .collect();
+        let rooms = storey.rooms.into_iter().collect();
+        storeys.push(DrawnStorey {
+            raw_grid: raw.cells,
+            rooms,
+            floors,
+            uses: storey.uses,
+            doors,
+            things: storey.things,
+        });
+    }
+    let stairs = turned
+        .stairs
+        .into_iter()
+        .map(|flight| {
+            let (dx, dy) = moved((0, 0), flight.up, 1);
+            (flight.foot.0, flight.foot.1, dx, dy)
+        })
+        .collect();
+    Ok(DrawnPlan {
+        wide,
+        deep,
+        step: turned.step,
+        storeys,
+        stairs,
+    })
 }
 
 /// Checks the document of a building by the rules of a drawing, whichever way it looks.
