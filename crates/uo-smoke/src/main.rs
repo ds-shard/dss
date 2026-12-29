@@ -499,7 +499,7 @@ async fn run_smoke_protocol(login_addr: SocketAddr, expect: CharacterStep) -> Re
     game_client
         .send_packet(&ClientPacket::Ping { sequence: PING_SEQ })
         .await?;
-    let (_frame, ping_pkt) = game_client.next_game_packet().await?;
+    let ping_pkt = next_non_ambient_packet(&mut game_client, confirm_serial).await?;
     match ping_pkt {
         ServerPacket::PingAck { sequence } if sequence == PING_SEQ => {}
         other => {
@@ -528,7 +528,7 @@ async fn run_smoke_protocol(login_addr: SocketAddr, expect: CharacterStep) -> Re
         .await?;
 
     for expected_seq in [0u8, 1u8] {
-        let (_frame, ack_pkt) = game_client.next_game_packet().await?;
+        let ack_pkt = next_non_ambient_packet(&mut game_client, confirm_serial).await?;
         match ack_pkt {
             ServerPacket::MoveAck { sequence, .. } if sequence == expected_seq => {}
             other => {
@@ -547,7 +547,7 @@ async fn run_smoke_protocol(login_addr: SocketAddr, expect: CharacterStep) -> Re
             fastwalk_key: 0,
         })
         .await?;
-    let (_frame, reject_pkt) = game_client.next_game_packet().await?;
+    let reject_pkt = next_non_ambient_packet(&mut game_client, confirm_serial).await?;
     let reject_pos = match reject_pkt {
         ServerPacket::MoveReject {
             sequence: 99,
@@ -581,7 +581,7 @@ async fn run_smoke_protocol(login_addr: SocketAddr, expect: CharacterStep) -> Re
             fastwalk_key: 0,
         })
         .await?;
-    let (_frame, recover_pkt) = game_client.next_game_packet().await?;
+    let recover_pkt = next_non_ambient_packet(&mut game_client, confirm_serial).await?;
     match recover_pkt {
         ServerPacket::MoveAck { sequence: 0, .. } => {}
         other => {
@@ -604,7 +604,7 @@ async fn run_smoke_protocol(login_addr: SocketAddr, expect: CharacterStep) -> Re
             text: SMOKE_SPEECH.to_string(),
         })
         .await?;
-    let (_frame, speech_pkt) = game_client.next_game_packet().await?;
+    let speech_pkt = next_non_ambient_packet(&mut game_client, confirm_serial).await?;
     match speech_pkt {
         ServerPacket::UnicodeMessage { text, .. } if text.contains(SMOKE_SPEECH) => {
             println!("[smoke] (i) Verified 0xAD -> 0xAE Unicode speech echo: '{text}'");
@@ -619,6 +619,21 @@ async fn run_smoke_protocol(login_addr: SocketAddr, expect: CharacterStep) -> Re
     // Step (j): Cleanly close Game TCP connection.
     game_client.shutdown().await;
     Ok(())
+}
+
+/// Reads the next game packet while skipping ambient `0x77 MobileMoving` updates from other
+/// mobiles (such as a following starter horse).
+async fn next_non_ambient_packet(
+    client: &mut WireClient,
+    own: Serial,
+) -> Result<ServerPacket, String> {
+    loop {
+        let (_frame, packet) = client.next_game_packet().await?;
+        if matches!(packet, ServerPacket::MobileMoving { serial, .. } if serial != own) {
+            continue;
+        }
+        return Ok(packet);
+    }
 }
 
 /// Runs the protocol twice more against a shard with a fresh database: the first login finds
