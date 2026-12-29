@@ -1,0 +1,25 @@
+name: Kani Op-Log Verification
+
+# Reports, never gates: kept out of `cargo xtask check` / ci.yml (RFC-0003 parity). The crate depends
+# on no other, so only its own changes can change a proof.
+on:
+  pull_request:
+    paths:
+      - 'crates/uo-oplog-core/**'
+      - '.github/workflows/kani-oplog.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kani-oplog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Run Kani proofs on uo-oplog-core
+        uses: model-checking/kani-github-action@69d357bade1eb7b32bc3fc3d5c3d173c5bfa5237 # v1
+        with:
+          args: -p uo-oplog-core

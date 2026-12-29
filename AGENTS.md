@@ -37,6 +37,7 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 | `uo-crypto` | UO wire Huffman (`S -> C` compress & test decompress), Login XOR encryption, Twofish+MD5 game stream cipher | `uo-types` |
 | `uo-data` | Read-only client data (UOP/MUL maps, statics, tiledata) with walk Z (slopes, stairs, headroom, diagonal corners) and 3D LOS | `uo-types` |
 | `uo-db` | Relational-graph SQLite (WAL) persistence: versioned migrations, accounts, lossless `WorldSnapshot` save/reload | `uo-types`, `uo-ecsr` |
+| `uo-oplog-core` | Pure model of the op-log for proofs and exhaustive tests: command frames, timeline branches and rewind, snapshot plus tail; the shard does not use it | *(none)* |
 | `uo-protocol` | Safe big-endian/mixed-endian `PacketReader`/`PacketWriter` and typed UO login & game packets | `uo-types` |
 | `uo-net` | Async TCP listener, `NetState` protocol state machine, seed detection, framing, backpressure, Huffman hook | `uo-types`, `uo-crypto`, `uo-protocol` |
 | `uo-ecsr` | Flecs v4 world, components, Entity-Entity relationships, `Serial <-> Entity` index, movement & AOI queries | `uo-types` |

@@ -1368,6 +1368,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "uo-oplog-core"
+version = "0.1.0"
+
+[[package]]
 name = "uo-protocol"
 version = "0.1.0"
 dependencies = [

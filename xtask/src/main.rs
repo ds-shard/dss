@@ -725,6 +725,7 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
     let allowed: BTreeMap<&str, &[&str]> = BTreeMap::from([
         ("uo-types", &[][..]),
         ("dss-bim-compiler", &[][..]),
+        ("uo-oplog-core", &[][..]),
         ("uo-crypto", &["uo-types"][..]),
         ("uo-data", &["uo-types"][..]),
         ("uo-db", &["uo-types", "uo-ecsr"][..]),
