@@ -281,7 +281,7 @@ fn the_example_config_parses() -> Result<(), String> {
     let file = FileConfig::parse(&lines.collect::<Vec<_>>().join("\n"), &root)?;
     let made = |rule: &CreatureSpawn| rule.stats.is_some();
     assert!(!file.creature_spawns.is_empty() && file.creature_spawns.iter().all(made));
-    assert_eq!(file.structure_placements.len(), 2);
+    assert_eq!(file.structure_placements.len(), 1);
     assert!(!file.guarded_areas.is_empty());
     assert!(!file.ground_items.placements.is_empty());
     assert!(
@@ -417,7 +417,7 @@ fn structures_are_placed_from_places_documents_and_validated() -> Result<(), Str
             "unknown place document",
         ),
         (
-            "[[structures]]\nplace = \"stone_cottage\"\nblueprint = \"x.toml\"\nx = 1000\ny = 1000\n"
+            "[[structures]]\nplace = \"stone_cottage\"\nplace_file = \"x.toml\"\nx = 1000\ny = 1000\n"
                 .to_owned(),
             "give exactly one of",
         ),
