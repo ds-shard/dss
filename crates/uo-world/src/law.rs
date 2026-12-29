@@ -28,6 +28,7 @@ use uo_types::{Facet, Notoriety, Point3D, Serial};
 
 use crate::bodies::BodyKind;
 use crate::death::Cause;
+use crate::events::{DomainEvent, Listener};
 use crate::guards;
 use crate::npcs::{self, NpcRole};
 use crate::party::Parties;
@@ -624,6 +625,22 @@ impl Law {
         calls.retain(|&mobile| !self.is_callable(mobile, tick) && !self.is_charged(mobile, tick));
         expired.calls.extend(calls);
         expired
+    }
+}
+
+/// Somebody broke into what is somebody's (RFC-0040 §4): in a town that is a crime, which whoever
+/// sees it knows of.
+pub(crate) struct JudgeVandals;
+
+impl Listener for JudgeVandals {
+    async fn hear(shard: &mut ShardState, event: &DomainEvent) {
+        let DomainEvent::CityWallStruck { doer } = *event else {
+            return;
+        };
+        if shard.in_town(doer) {
+            let act = shard.law.vandal(doer, shard.tick);
+            shard.after_act(doer, act, None).await;
+        }
     }
 }
 

@@ -223,6 +223,7 @@ impl ShardState {
                 ShardEvent::Password(check) => self.handle_password_check(check).await,
                 ShardEvent::Reading(reading) => self.show_reading(*reading).await,
             }
+            self.deliver_events().await;
         }
         self.metrics.lap("events", &mut lap);
         self.run_trades().await;
@@ -289,6 +290,8 @@ impl ShardState {
         self.metrics.lap("filling", &mut lap);
         self.run_live_map().await;
         self.metrics.lap("live_map", &mut lap);
+        // Whatever the steps above published is heard before the tick is logged.
+        self.deliver_events().await;
         self.tick += 1;
         self.elapsed += 1;
         self.flush_tick();

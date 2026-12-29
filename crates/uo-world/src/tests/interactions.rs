@@ -77,7 +77,7 @@ async fn handlers_are_asked_in_order_up_to_the_first_whose_act_it_is() -> Result
 }
 
 /// The names of the handlers in the list `H`, first to last.
-fn names<H>() -> Vec<&'static str> {
+pub(super) fn names<H>() -> Vec<&'static str> {
     type_name::<H>()
         .split(['(', ')', ',', ' '])
         .filter(|part| !part.is_empty())

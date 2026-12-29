@@ -16,8 +16,8 @@ use uo_ecsr::{
 };
 use uo_types::{Facet, Point3D, Serial, TileRect};
 
-use crate::collapse::wall_midpoint_tile;
 use crate::state::ShardState;
+use crate::structures::wall_midpoint_tile;
 use crate::structures::{compile_place, plan_footprint};
 
 /// Consecutive quiet ticks before a woken building returns to sleep.

@@ -17,6 +17,7 @@ mod bank;
 mod bearings;
 mod bestiary;
 mod blacksmithy;
+mod blast;
 mod bodies;
 mod body_scale;
 mod boot;
@@ -41,6 +42,7 @@ mod drag_drop;
 #[cfg(test)]
 mod equivalence;
 mod essences;
+mod events;
 mod exchange;
 mod fauna;
 mod feats;
@@ -142,13 +144,12 @@ mod words;
 
 pub use accounts::{SeedAccount, add_account, reset_password};
 pub use atlas::write_atlas;
+pub use blast::{BlastReport, blast_damage_at};
 pub use boot::ShardHandle;
 pub use boot::spawn_shard;
 pub use boot::{lay_map_edits, open_rafdonia};
 pub use chronicler::{CausalAudit, ChroniclerSidecar, verify_causal_record};
-pub use collapse::{
-    BlastReport, COLLAPSE_WARNING_TICKS, DEBRIS_DAMAGE, FALL_DAMAGE_PER_STOREY, blast_damage_at,
-};
+pub use collapse::{COLLAPSE_WARNING_TICKS, DEBRIS_DAMAGE, FALL_DAMAGE_PER_STOREY};
 pub use command::MAX_MIND_STALENESS_TICKS;
 pub use config::{LabyrinthPlaza, Landing, ShardConfig, StructurePlacement};
 pub use creature_file::CreatureFile;

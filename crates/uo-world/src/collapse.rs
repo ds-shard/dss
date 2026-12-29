@@ -1,17 +1,19 @@
-//! Unified blast damage and top-down structural collapse (RFC-0067 §7, Emenda 1 §2).
+//! Top-down structural collapse (RFC-0067 §7, Emenda 1 §2).
 //!
-//! Explosions strike every intact wall within range using pure integer linear attenuation. When
-//! a load-bearing wall breaks and leaves upper-storey walls (or bridge decks/cave arches using the
+//! When a load-bearing wall breaks, by a blast ([`DomainEvent::BearingWallsBroke`]) or burned
+//! down, and leaves upper-storey walls (or bridge decks/cave arches using the
 //! same Flecs `Supports` graph) with no intact support below them, a short warning is issued and
 //! a [`PendingCollapse`] brings the unsupported section down top-down, leaving `WallRubble`,
 //! damaging adjacent walls with debris, and dropping mobiles standing in affected upper cells.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use uo_ecsr::{BoundarySegment, GameCommand, StructureCmd, TILE_Q};
-use uo_types::{Facet, Point3D, Serial, TileRect};
+use uo_ecsr::{GameCommand, StructureCmd, TILE_Q};
+use uo_types::{Facet, Point3D, Serial};
 
+use crate::events::{DomainEvent, Listener};
 use crate::state::ShardState;
+use crate::structures::wall_midpoint_tile;
 
 /// Warning delay between losing support and top-down collapse (1 s at 20 TPS).
 pub const COLLAPSE_WARNING_TICKS: u64 = 20;
@@ -21,32 +23,6 @@ pub const DEBRIS_DAMAGE: u32 = 200;
 pub const FALL_DAMAGE_PER_STOREY: u16 = 15;
 /// Rubble item type placed where a wall collapses (shared with `breaches.rs`).
 const RUBBLE_ITEM_TYPE: &str = "WallRubble";
-/// Vertical reach (in UO Z) around a blast center that catches walls on the same level.
-const BLAST_Z_BELOW: i32 = 15;
-const BLAST_Z_ABOVE: i32 = 15;
-
-/// Deterministic integer linear attenuation for blast damage (`0` outside `radius`).
-#[must_use]
-pub fn blast_damage_at(base_damage: u32, dist: u16, radius: u16) -> u32 {
-    if dist > radius {
-        return 0;
-    }
-    let span = u32::from(radius) + 1;
-    let weight = span - u32::from(dist);
-    base_damage.saturating_mul(weight) / span
-}
-
-/// Summary returned by [`crate::HeadlessShard::detonate_bomb`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct BlastReport {
-    /// Number of intact walls struck by the blast.
-    pub walls_hit: usize,
-    /// Number of walls brought to `0` HP by the blast.
-    pub walls_broken: usize,
-    /// Number of upper-storey walls queued for top-down collapse.
-    pub collapses_scheduled: usize,
-}
-
 /// Queued top-down structural collapse waiting for its warning window to elapse.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PendingCollapse {
@@ -58,112 +34,43 @@ pub(crate) struct PendingCollapse {
     pub(crate) walls_top_down: Vec<Serial>,
 }
 
-/// Midpoint world tile `(wx, wy)` of a placed [`BoundarySegment`].
-pub(crate) fn wall_midpoint_tile(seg: &BoundarySegment) -> Option<(u16, u16)> {
-    let mx_q = (i64::from(seg.p0_q[0]) + i64::from(seg.p1_q[0])) / 2;
-    let my_q = (i64::from(seg.p0_q[1]) + i64::from(seg.p1_q[1])) / 2;
-    let wx = u16::try_from(mx_q.div_euclid(i64::from(TILE_Q))).ok()?;
-    let wy = u16::try_from(my_q.div_euclid(i64::from(TILE_Q))).ok()?;
-    Some((wx, wy))
-}
+/// Walls that bore others broke: what they held up comes down after a warning.
+pub(crate) struct BringDownUnsupported;
 
-fn wall_z(origin: Point3D, level: i16) -> i32 {
-    i32::from(origin.z) + i32::from(level) * i32::from(uo_data::rafdonia::STOREY)
+impl Listener for BringDownUnsupported {
+    async fn hear(shard: &mut ShardState, event: &DomainEvent) {
+        let DomainEvent::BearingWallsBroke {
+            structure,
+            walls,
+            at,
+            heard_within,
+        } = event
+        else {
+            return;
+        };
+        let Some(building) = shard.world.structure(*structure) else {
+            return;
+        };
+        shard
+            .schedule_collapses_for_broken_walls(
+                building.facet,
+                *structure,
+                building.root.origin,
+                walls,
+                *at,
+                *heard_within,
+            )
+            .await;
+    }
 }
 
 impl ShardState {
-    /// Detonates a blast at `center` on `facet`, damaging every intact wall within Chebyshev
-    /// distance `radius` and scheduling top-down collapse for any unsupported upper walls.
-    pub(crate) async fn detonate_bomb(
-        &mut self,
-        facet: Facet,
-        center: Point3D,
-        radius: u16,
-        base_damage: u32,
-    ) -> BlastReport {
-        let mut report = BlastReport::default();
-        if base_damage == 0 {
-            return report;
-        }
-        let (width, height) = facet.dimensions();
-        let min_x = center.x.saturating_sub(radius);
-        let min_y = center.y.saturating_sub(radius);
-        let max_x = center.x.saturating_add(radius).min(width.saturating_sub(1));
-        let max_y = center
-            .y
-            .saturating_add(radius)
-            .min(height.saturating_sub(1));
-        let rect = TileRect::new(min_x, min_y, max_x, max_y);
-
-        let structure_serials = self.world.structure_footprints_in_rect(facet, rect);
-        let mut hits: Vec<(Serial, Serial, Point3D, u32)> = Vec::new();
-        for (s_serial, _) in structure_serials {
-            let Some(structure) = self.world.structure(s_serial) else {
-                continue;
-            };
-            let origin = structure.root.origin;
-            for wall in &structure.walls {
-                if wall.wall.hp == 0 {
-                    continue;
-                }
-                let Some((wx, wy)) = wall_midpoint_tile(&wall.wall) else {
-                    continue;
-                };
-                let dist = wx.abs_diff(center.x).max(wy.abs_diff(center.y));
-                let dz = wall_z(origin, wall.wall.level) - i32::from(center.z);
-                if dist > radius || !(-BLAST_Z_BELOW..=BLAST_Z_ABOVE).contains(&dz) {
-                    continue;
-                }
-                let damage = blast_damage_at(base_damage, dist, radius);
-                if damage > 0 {
-                    hits.push((wall.serial, s_serial, origin, damage));
-                }
-            }
-        }
-        hits.sort_unstable_by_key(|&(wall, ..)| wall);
-
-        let mut broken_by_structure: BTreeMap<Serial, (Point3D, Vec<Serial>)> = BTreeMap::new();
-        for (wall, s_serial, origin, damage) in hits {
-            if self
-                .apply_command(GameCommand::Structure(StructureCmd::StrikeWall {
-                    wall,
-                    damage,
-                }))
-                .is_err()
-            {
-                continue;
-            }
-            report.walls_hit += 1;
-            let now_broken = self.world.structure(s_serial).is_some_and(|s| {
-                s.walls
-                    .iter()
-                    .find(|w| w.serial == wall)
-                    .is_some_and(|w| w.wall.hp == 0 && w.wall.load_bearing)
-            });
-            if now_broken {
-                report.walls_broken += 1;
-                broken_by_structure
-                    .entry(s_serial)
-                    .or_insert_with(|| (origin, Vec::new()))
-                    .1
-                    .push(wall);
-            }
-        }
-
-        for (s_serial, (origin, broken_walls)) in broken_by_structure {
-            report.collapses_scheduled += self
-                .schedule_collapses_for_broken_walls(
-                    facet,
-                    s_serial,
-                    origin,
-                    &broken_walls,
-                    center,
-                    radius.saturating_add(6),
-                )
-                .await;
-        }
-
-        report
+    /// How many walls are queued to come down.
+    pub(crate) fn walls_coming_down(&self) -> usize {
+        self.pending_collapses
+            .iter()
+            .map(|it| it.walls_top_down.len())
+            .sum()
     }
 
     /// Schedules top-down collapses for walls that lost all load-bearing support due to
@@ -176,7 +83,7 @@ impl ShardState {
         broken_walls: &[Serial],
         warn_center: Point3D,
         warn_radius: u16,
-    ) -> usize {
+    ) {
         let already_queued: BTreeSet<Serial> = self
             .pending_collapses
             .iter()
@@ -189,9 +96,8 @@ impl ShardState {
             .filter(|w| !already_queued.contains(w))
             .collect();
         if unsupported.is_empty() {
-            return 0;
+            return;
         }
-        let count = unsupported.len();
         self.pending_collapses.push(PendingCollapse {
             due_tick: self.tick.saturating_add(COLLAPSE_WARNING_TICKS),
             facet,
@@ -203,7 +109,6 @@ impl ShardState {
             self.tell_mobile(player, "A estrutura estala acima de você!")
                 .await;
         }
-        count
     }
 
     /// Checks active or woken buildings for load-bearing walls burned down to `0` HP whose

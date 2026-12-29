@@ -304,6 +304,8 @@ pub(crate) struct ShardState {
     pub(crate) open_doors: Option<BTreeMap<Serial, u64>>,
     /// Whether configured BIM-lite structures have been raised on this shard boot.
     pub(crate) structures_booted: bool,
+    /// What subsystems did this tick that others have yet to hear of (`events.rs`).
+    pub(crate) domain_events: crate::events::DomainEvents,
     /// Queued top-down structural collapses awaiting their warning delay (RFC-0067 §7).
     pub(crate) pending_collapses: Vec<crate::collapse::PendingCollapse>,
     /// Buildings sleeping as static map data until fire/smoke wakes them (RFC-0067 §7).
@@ -468,6 +470,7 @@ impl ShardState {
             next_item_check: 0,
             open_doors: None,
             structures_booted: false,
+            domain_events: crate::events::DomainEvents::default(),
             pending_collapses: Vec::new(),
             sleeping_buildings: Vec::new(),
             woken_buildings: BTreeMap::new(),

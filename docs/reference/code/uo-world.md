@@ -20,6 +20,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`bearings.rs`](../../../crates/uo-world/src/bearings.rs) | What the people of the city know of its plan ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): which room somebody stands in, where the nearest bakery is, and whose bedroom a stranger just walked into. |
 | [`bestiary.rs`](../../../crates/uo-world/src/bestiary.rs) | What a player asks the shard about its explorer ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.1, §6.3), by typing a word after a `[`: `[progresso`, `[bestiario`, `[epitafios`, `[boatos` (`hearsay.rs`) and `[labirinto` (`guide.rs`). Only the one who asks sees the question and the answer: a window on a client that draws them (`windows.rs`, `sheets.rs`), system messages on any other, or when there is nothing to show. |
 | [`blacksmithy.rs`](../../../crates/uo-world/src/blacksmithy.rs) | Blacksmithy (basic parity front 15, [RFC-0028](../../rfcs/0028-gathering-and-crafting.md) §5): the smith's tools, the anvil and the forge it must stand by, and what it makes of iron ingots. |
+| [`blast.rs`](../../../crates/uo-world/src/blast.rs) | Unified blast damage ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §7, Emenda 1 §2): an explosion strikes every intact wall within range using pure integer linear attenuation, and says which walls that bore others it broke. What comes of that is for whoever hears it (`events.rs`). |
 | [`bodies.rs`](../../../crates/uo-world/src/bodies.rs) | What a body looks and sounds like in a fight ([RFC-0023](../../rfcs/0023-combat-and-death.md) §5): which animation group it uses, which action plays a swing or a blow taken, and its sounds. |
 | [`body_scale.rs`](../../../crates/uo-world/src/body_scale.rs) | How big a body is, who is told, and how far it reaches ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §1). |
 | [`boot.rs`](../../../crates/uo-world/src/boot.rs) | Booting a shard: client data, the database, the world it loads, and the handle that stops it. |
@@ -28,7 +29,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`cavern.rs`](../../../crates/uo-world/src/cavern.rs) | Where things stand on the Labyrinth's first floor ([RFC-0045](../../rfcs/0045-labyrinth-floor-size-nests-and-exits.md) §3), read from the plan of the Crystal Cavern: the nests of each species, the great nests its guardian picks one of, where explorers arrive, and the chambers veins lie in. |
 | [`chemistry.rs`](../../../crates/uo-world/src/chemistry.rs) | What chemistry does to the screens ([RFC-0006](../../rfcs/0006-design-pillars.md) B1). |
 | [`chronicler.rs`](../../../crates/uo-world/src/chronicler.rs) | Read-only WAL sidecar Chronicler (`RFC-0018` §7). |
-| [`collapse.rs`](../../../crates/uo-world/src/collapse.rs) | Unified blast damage and top-down structural collapse ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §7, Emenda 1 §2). |
+| [`collapse.rs`](../../../crates/uo-world/src/collapse.rs) | Top-down structural collapse ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §7, Emenda 1 §2). |
 | [`combat.rs`](../../../crates/uo-world/src/combat.rs) | Combat ([RFC-0023](../../rfcs/0023-combat-and-death.md)): mobiles that swing at their combatant with what they wield, creatures that fight back and chase. |
 | [`command.rs`](../../../crates/uo-world/src/command.rs) | Applying `GameCommand`s to the world ([RFC-0008](../../rfcs/0008-op-log-ledger.md) §2–3). |
 | [`command/combat.rs`](../../../crates/uo-world/src/command/combat.rs) | What the commands of fighting do to the world: blows, poison, knockouts and executions. |
@@ -47,6 +48,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`drag_drop.rs`](../../../crates/uo-world/src/drag_drop.rs) | Dragging and dropping ([RFC-0021](../../rfcs/0021-items-on-the-ground.md)): lifting items, dropping them on the ground, in containers or on stacks, and wearing them. |
 | [`equivalence.rs`](../../../crates/uo-world/src/equivalence.rs) | [RFC-0008](../../rfcs/0008-op-log-ledger.md) end to end: a long random game, played through the shard's own entry points, ends in the same world whichever way the world is rebuilt. |
 | [`essences.rs`](../../../crates/uo-world/src/essences.rs) | Essence combat loop ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3, §7 front 9): a drop fading on the ground or absorbed with a double click, speech/macro activation, brief wind-up interruptible by `Shove`/damage, cooldowns, wire visual effects (`0x70`/`0xC0`), and `0x11` status sync after `SoulPower` expenditure. |
+| [`events.rs`](../../../crates/uo-world/src/events.rs) | What one subsystem does that others answer to: the queue of domain events, and the ordered list of the subsystems that hear them. |
 | [`exchange.rs`](../../../crates/uo-world/src/exchange.rs) | Rafdonia's Exchange House NPC ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.1, §7 front 6): converts `MagicStone` stacks in a speaker's backpack into gold coins through logged `EconomyCmd::Sell` commands. |
 | [`fauna.rs`](../../../crates/uo-world/src/fauna.rs) | The tamable fauna of Rafdonia's wild ring ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1, Phase 2): herds of horses, llamas and forest ostards to tame and ride ([RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md)), and pack horses and pack llamas, beasts of burden for the stones and the loot an explorer brings back. |
 | [`feats.rs`](../../../crates/uo-world/src/feats.rs) | Experience ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.1): the first kill of each species and feats. A level gives a place for one more essence and more soul power (`uo_ecsr::xp_for_level`). |
@@ -215,6 +217,14 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `ANVIL_REACH` | `2` | How far, in tiles, the anvil and the forge may be (ModernUO's range of 2). |
 | `NOT_NEAR_CLILOC` | `1_044_267` | Cliloc "You must be near an anvil and a forge to smith items." |
 
+### `blast.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `HEARD_BEYOND` | `6` | How many tiles past its radius a blast is heard to break a wall. |
+| `BLAST_Z_BELOW` | `15` | Vertical reach (in UO Z) around a blast center that catches walls on the same level. |
+| `BLAST_Z_ABOVE` | `15` |  |
+
 ### `breaches.rs`
 
 | Number | Value | What it is |
@@ -246,8 +256,6 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `COLLAPSE_WARNING_TICKS` | `20` | Warning delay between losing support and top-down collapse (1 s at 20 TPS). |
 | `DEBRIS_DAMAGE` | `200` | Secondary damage dealt by falling debris to adjacent intact walls. |
 | `FALL_DAMAGE_PER_STOREY` | `15` | Fall damage per storey dropped when an upper cell collapses beneath a mobile. |
-| `BLAST_Z_BELOW` | `15` | Vertical reach (in UO Z) around a blast center that catches walls on the same level. |
-| `BLAST_Z_ABOVE` | `15` |  |
 
 ### `combat.rs`
 
