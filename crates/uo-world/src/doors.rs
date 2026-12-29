@@ -27,7 +27,7 @@ pub(crate) const DOOR: u16 = 0x06A5;
 /// Ticks a door stands open: 20 seconds, as in the classic game.
 const STANDS_OPEN: u64 = 200;
 /// How near a door one opens it from.
-const REACH: u16 = 2;
+pub(crate) const REACH: u16 = 2;
 /// The sounds of a wooden door.
 const OPENS: u16 = 0x00EA;
 const SHUTS: u16 = 0x00F1;
