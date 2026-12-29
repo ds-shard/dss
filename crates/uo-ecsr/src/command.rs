@@ -17,8 +17,10 @@ use crate::components::{
 use crate::snapshot::RelationKind;
 
 mod physical;
+mod structure;
 
 pub use physical::PhysicalAction;
+pub use structure::StructureCmd;
 
 /// Where a held item is dropped by [`GameCommand::DropItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1333,72 +1335,8 @@ pub enum GameCommand {
         /// The plan.
         plan: crate::FloorPlan,
     },
-    /// Raises a building of rooms with its origin at the north-west corner of a tile
-    /// (`CommandKind = 380`, RFC-0065 §4). Yields the building.
-    RaiseStructure {
-        /// The facet it goes up on.
-        facet: Facet,
-        /// The tile of its origin.
-        origin: Point3D,
-        /// Quarter turns about that corner, clockwise on the map: `0..=3`.
-        rotation: u8,
-        /// What it consists of.
-        plan: crate::StructurePlan,
-    },
-    /// A door or a window of a building is opened, shut, locked or barred
-    /// (`CommandKind = 381`, RFC-0065 §4).
-    SetWallPortal {
-        /// Which.
-        portal: Serial,
-        /// How it stands from now on.
-        state: crate::WallPortalState,
-    },
-    /// A wall of a building takes `damage`; one with nothing left is broken through
-    /// (`CommandKind = 382`, RFC-0065 §4). Yields the breach, if it made one.
-    StrikeWall {
-        /// Which.
-        wall: Serial,
-        /// How much of it goes.
-        damage: u32,
-    },
-    /// The rooms whose walls were broken through are found to be open to the weather, or not
-    /// (`CommandKind = 383`, RFC-0065 §4).
-    SettleAir,
-    /// A damaged or breached wall of a building is repaired by `amount` (`CommandKind = 384`,
-    /// RFC-0065 §4). Restoring a breached wall to full hit points seals its breaches and marks
-    /// adjacent rooms for [`Self::SettleAir`].
-    RepairWall {
-        /// Which wall.
-        wall: Serial,
-        /// How many hit points are restored.
-        amount: u32,
-    },
-    /// Demolishes a building of rooms and every cell, wall and portal belonging to it
-    /// (`CommandKind = 385`, RFC-0065 §4).
-    DemolishStructure {
-        /// Which building.
-        structure: Serial,
-    },
-    /// Adds smoke and/or heat to a building's [`SpaceCell`](crate::SpaceCell) (`CommandKind = 386`, RFC-0065 §4).
-    InjectCellAtmosphere {
-        /// Which room.
-        cell: Serial,
-        /// Smoke units to add.
-        smoke_delta: u32,
-        /// Temperature change in millidegrees Celsius (positive heats, negative cools).
-        heat_delta_milli_c: i32,
-    },
-    /// Advances smoke diffusion, thermal conduction, cooling and flammable wall ignition across
-    /// every building with an active [`CellAtmosphere`](crate::CellAtmosphere) (`CommandKind = 387`, RFC-0065 §4).
-    StepStructureAtmosphere,
-    /// Applies deterministic environmental smoke/heat damage to `mobile`'s [`Vitals`](crate::Vitals)
-    /// (`CommandKind = 388`, RFC-0065 §4).
-    ApplyAtmosphereHazard {
-        /// Affected mobile serial.
-        mobile: Serial,
-        /// Hit points deducted (clamped at zero).
-        damage: u16,
-    },
+    /// A change to a building of rooms or to the air in it (RFC-0065 §4).
+    Structure(StructureCmd),
     /// `teller` says something of somebody to `hearers`, and stands by it as `stance`
     /// (`CommandKind = 360`, RFC-0038 §7). With no hearers it gives its word and has told nobody
     /// yet, as a witness does. Yields the tale.
@@ -1683,15 +1621,7 @@ impl GameCommand {
             | Self::SetDoor { .. }
             | Self::ClearAway { .. }
             | Self::SetFloorPlan { .. }
-            | Self::RaiseStructure { .. }
-            | Self::SetWallPortal { .. }
-            | Self::StrikeWall { .. }
-            | Self::SettleAir
-            | Self::RepairWall { .. }
-            | Self::DemolishStructure { .. }
-            | Self::InjectCellAtmosphere { .. }
-            | Self::StepStructureAtmosphere
-            | Self::ApplyAtmosphereHazard { .. }
+            | Self::Structure(_)
             | Self::SetRuleKey { .. }
             | Self::DefineEssence { .. }
             | Self::DefineMagicStone { .. }

@@ -11,8 +11,8 @@
 use std::collections::BTreeMap;
 
 use uo_ecsr::{
-    AMBIENT_HEAT_MILLI_C, GameCommand, HEAT_WARNING_MILLI_C, SMOKE_WARNING_THRESHOLD, TILE_Q,
-    WallPortalState,
+    AMBIENT_HEAT_MILLI_C, GameCommand, HEAT_WARNING_MILLI_C, SMOKE_WARNING_THRESHOLD, StructureCmd,
+    TILE_Q, WallPortalState,
 };
 use uo_types::{Facet, Point3D, Serial, TileRect};
 
@@ -141,12 +141,12 @@ impl ShardState {
                 }
             }
             let serial = self
-                .apply_command(GameCommand::RaiseStructure {
+                .apply_command(GameCommand::Structure(StructureCmd::RaiseStructure {
                     facet: entry.facet,
                     origin: entry.origin,
                     rotation: entry.rotation,
                     plan,
-                })
+                }))
                 .map_err(|err| format!("failed to wake `{}`: {err:?}", entry.place_id))?
                 .ok_or_else(|| format!("waking `{}` returned no serial", entry.place_id))?;
             if !rebreak_ordinals.is_empty()
@@ -154,10 +154,11 @@ impl ShardState {
             {
                 for ord in rebreak_ordinals {
                     if let Some(wall) = structure.walls.get(ord) {
-                        let _ = self.apply_command(GameCommand::StrikeWall {
-                            wall: wall.serial,
-                            damage: 1,
-                        });
+                        let _ =
+                            self.apply_command(GameCommand::Structure(StructureCmd::StrikeWall {
+                                wall: wall.serial,
+                                damage: 1,
+                            }));
                     }
                 }
             }
@@ -193,11 +194,12 @@ impl ShardState {
             .or_else(|| structure.cells.first())
             .map(|c| c.serial);
         if let Some(cell) = cell {
-            let _ = self.apply_command(GameCommand::InjectCellAtmosphere {
-                cell,
-                smoke_delta,
-                heat_delta_milli_c,
-            });
+            let _ =
+                self.apply_command(GameCommand::Structure(StructureCmd::InjectCellAtmosphere {
+                    cell,
+                    smoke_delta,
+                    heat_delta_milli_c,
+                }));
         }
         Ok(Some(structure_serial))
     }
@@ -357,7 +359,9 @@ impl ShardState {
                 }
             }
             if self
-                .apply_command(GameCommand::DemolishStructure { structure: serial })
+                .apply_command(GameCommand::Structure(StructureCmd::DemolishStructure {
+                    structure: serial,
+                }))
                 .is_ok()
             {
                 self.woken_buildings.remove(&serial);

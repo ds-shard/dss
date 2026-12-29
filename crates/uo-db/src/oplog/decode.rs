@@ -9,6 +9,9 @@ pub(super) fn decode_command(
     payload: &[u8],
     context: OpContext,
 ) -> Result<CommandRecord, DbError> {
+    if let Some(kind) = StructureKind::from_code(kind) {
+        return structures::decode(kind, payload, context);
+    }
     let kind = CommandKind::from_code(kind)
         .ok_or_else(|| context.error(format_args!("unknown op kind {kind}")))?;
     let serial =
@@ -1014,15 +1017,6 @@ pub(super) fn decode_command(
         | CommandKind::ClearAway
         | CommandKind::SetFloorPlan => body_scale::decode(kind, payload, context)?,
         CommandKind::SetRuleKey => rule_keys::decode(kind, payload, context)?,
-        CommandKind::RaiseStructure
-        | CommandKind::SetWallPortal
-        | CommandKind::StrikeWall
-        | CommandKind::SettleAir
-        | CommandKind::RepairWall
-        | CommandKind::DemolishStructure
-        | CommandKind::InjectCellAtmosphere
-        | CommandKind::StepStructureAtmosphere
-        | CommandKind::ApplyAtmosphereHazard => structures::decode(kind, payload, context)?,
         CommandKind::Tell => tales::decode(kind, payload, context)?,
         CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })

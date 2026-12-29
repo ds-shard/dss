@@ -17,8 +17,8 @@ pub use chemistry::{
 };
 pub use command::{
     CausalRecord, CharacterLook, CommandRejection, DocumentPlacement, DropTarget, GameCommand,
-    ItemMade, MindAction, NewStack, PhysicalAction, SocialRelation, TradeSide, UnitsTaken,
-    WornLook,
+    ItemMade, MindAction, NewStack, PhysicalAction, SocialRelation, StructureCmd, TradeSide,
+    UnitsTaken, WornLook,
 };
 pub use components::{
     AMBIENT_HEAT_MILLI_C, AMBIENT_TEMPERATURE_C, ATMOSPHERE_HAZARD_INTERVAL_TICKS, AbsorbedEssence,

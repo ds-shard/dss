@@ -2,7 +2,10 @@
 
 use uo_ecsr::GameCommand;
 
-/// The stored code of each [`GameCommand`] variant in `ops.kind`.
+use super::StructureKind;
+
+/// The stored code of each [`GameCommand`] variant in `ops.kind`, but for the domains that keep
+/// their own beside their JSON ([`StructureKind`]).
 ///
 /// Codes are part of the on-disk format: never renumber one. Command codes start at
 /// [`FIRST_COMMAND_KIND`](super::FIRST_COMMAND_KIND). RFC-0033 (Dungeon and Stone) owns
@@ -134,20 +137,13 @@ pub(crate) enum CommandKind {
     ClearAway = 357,
     Tell = 360,
     SetRuleKey = 370,
-    RaiseStructure = 380,
-    SetWallPortal = 381,
-    StrikeWall = 382,
-    SettleAir = 383,
-    RepairWall = 384,
-    DemolishStructure = 385,
-    InjectCellAtmosphere = 386,
-    StepStructureAtmosphere = 387,
-    ApplyAtmosphereHazard = 388,
 }
 
 impl CommandKind {
-    pub(super) const fn of(command: &GameCommand) -> Self {
-        match command {
+    /// The stored code of `command`.
+    pub(super) const fn code_of(command: &GameCommand) -> i64 {
+        let kind = match command {
+            GameCommand::Structure(command) => return StructureKind::of(command) as i64,
             GameCommand::EnterWorld { .. } => Self::EnterWorld,
             GameCommand::LeaveWorld { .. } => Self::LeaveWorld,
             GameCommand::Move { .. } => Self::Move,
@@ -273,21 +269,9 @@ impl CommandKind {
             GameCommand::ClearAway { .. } => Self::ClearAway,
             GameCommand::Tell { .. } => Self::Tell,
             GameCommand::SetRuleKey { .. } => Self::SetRuleKey,
-            GameCommand::RaiseStructure { .. } => Self::RaiseStructure,
-            GameCommand::SetWallPortal { .. } => Self::SetWallPortal,
-            GameCommand::StrikeWall { .. } => Self::StrikeWall,
-            GameCommand::SettleAir => Self::SettleAir,
-            GameCommand::RepairWall { .. } => Self::RepairWall,
-            GameCommand::DemolishStructure { .. } => Self::DemolishStructure,
-            GameCommand::InjectCellAtmosphere { .. } => Self::InjectCellAtmosphere,
-            GameCommand::StepStructureAtmosphere => Self::StepStructureAtmosphere,
-            GameCommand::ApplyAtmosphereHazard { .. } => Self::ApplyAtmosphereHazard,
             GameCommand::PerformAction { .. } => Self::PerformAction,
-        }
-    }
-
-    pub(super) const fn code(self) -> i64 {
-        self as i64
+        };
+        kind as i64
     }
 
     pub(crate) const fn from_code(code: i64) -> Option<Self> {
@@ -416,15 +400,6 @@ impl CommandKind {
             357 => Self::ClearAway,
             360 => Self::Tell,
             370 => Self::SetRuleKey,
-            380 => Self::RaiseStructure,
-            381 => Self::SetWallPortal,
-            382 => Self::StrikeWall,
-            383 => Self::SettleAir,
-            384 => Self::RepairWall,
-            385 => Self::DemolishStructure,
-            386 => Self::InjectCellAtmosphere,
-            387 => Self::StepStructureAtmosphere,
-            388 => Self::ApplyAtmosphereHazard,
             _ => return None,
         })
     }

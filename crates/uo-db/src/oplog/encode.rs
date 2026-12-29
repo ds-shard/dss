@@ -21,7 +21,7 @@ impl Row {
 
     pub(super) fn command(record: &CommandRecord) -> Result<Self, DbError> {
         Ok(Self {
-            kind: CommandKind::of(&record.command).code(),
+            kind: CommandKind::code_of(&record.command),
             payload: encode_command(record)?,
             caused: false,
         })
@@ -784,15 +784,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::ClearAway { .. }
         | GameCommand::SetFloorPlan { .. }) => super::body_scale::encode(command, result),
         command @ GameCommand::SetRuleKey { .. } => super::rule_keys::encode(command, result),
-        command @ (GameCommand::RaiseStructure { .. }
-        | GameCommand::SetWallPortal { .. }
-        | GameCommand::StrikeWall { .. }
-        | GameCommand::SettleAir
-        | GameCommand::RepairWall { .. }
-        | GameCommand::DemolishStructure { .. }
-        | GameCommand::InjectCellAtmosphere { .. }
-        | GameCommand::StepStructureAtmosphere
-        | GameCommand::ApplyAtmosphereHazard { .. }) => super::structures::encode(command, result),
+        GameCommand::Structure(command) => super::structures::encode(command, result),
         command @ GameCommand::Tell { .. } => super::tales::encode(command, result),
         command @ GameCommand::PerformAction { .. } => {
             super::physical_verbs::encode(command, result)

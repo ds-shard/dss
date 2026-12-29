@@ -18,7 +18,7 @@ use super::labyrinth::floor_facet;
 use super::observers::Facets;
 use super::structures::SharedStructureIndex;
 use super::*;
-use crate::command::GameCommand;
+use crate::command::{GameCommand, StructureCmd};
 use crate::components::{
     ATMOSPHERE_HAZARD_INTERVAL_TICKS, AirtightDirty, CellAtmosphere, Downed,
     FLOOR1_EXPULSION_TICKS, PortalGate, PortalKind,
@@ -142,7 +142,10 @@ pub(super) fn register(
             let now = clock.get();
             if last_air_tick.get() != Some(now) {
                 last_air_tick.set(Some(now));
-                pending.push(Serial::ZERO, GameCommand::SettleAir);
+                pending.push(
+                    Serial::ZERO,
+                    GameCommand::Structure(StructureCmd::SettleAir),
+                );
             }
         });
 
@@ -157,7 +160,10 @@ pub(super) fn register(
             let now = clock.get();
             if last_atmo_tick.get() != Some(now) {
                 last_atmo_tick.set(Some(now));
-                pending.push(Serial::ZERO, GameCommand::StepStructureAtmosphere);
+                pending.push(
+                    Serial::ZERO,
+                    GameCommand::Structure(StructureCmd::StepStructureAtmosphere),
+                );
             }
         });
 
@@ -182,7 +188,7 @@ pub(super) fn register(
             for mobile in index.mobiles_in_cell(cell.0) {
                 pending.push(
                     mobile,
-                    GameCommand::ApplyAtmosphereHazard { mobile, damage },
+                    GameCommand::Structure(StructureCmd::ApplyAtmosphereHazard { mobile, damage }),
                 );
             }
         });
