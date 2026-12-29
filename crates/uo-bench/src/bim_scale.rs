@@ -262,9 +262,10 @@ pub async fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, 
             }
         }
     } else {
-        // Lay buildings out on a non-overlapping grid across Trammel (spacing 24 tiles).
+        // Lay buildings out on a non-overlapping grid across Trammel (spacing 40 tiles to clear
+        // rotated data/places footprints up to 17 tiles wide).
         let cols = 50usize;
-        let spacing = 24u16;
+        let spacing = 40u16;
         for idx in 0..options.buildings {
             let (_, plan) = &catalog[idx % catalog.len()];
             let col = (idx % cols) as u16;
