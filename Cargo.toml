@@ -1,7 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/dss-bim-compiler",
     "crates/uo-types",
     "crates/uo-crypto",
     "crates/uo-data",
@@ -46,7 +45,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 
-dss-bim-compiler = { path = "crates/dss-bim-compiler" }
 uo-types = { path = "crates/uo-types" }
 uo-crypto = { path = "crates/uo-crypto" }
 uo-data = { path = "crates/uo-data" }
