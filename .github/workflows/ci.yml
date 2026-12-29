@@ -216,10 +216,66 @@ jobs:
           emit(True, False, packages_args, summary)
           PY
 
+  tier2-lint:
+    name: Tier 2 — Fmt, Deny & Clippy
+    runs-on: ubuntu-latest
+    needs: [guards]
+    if: github.event_name != 'pull_request'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: cargo-deny@0.22.2
+      - name: Install mold linker
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang mold
+      - name: Fmt, Cargo Deny & Clippy
+        run: |
+          cargo fmt --all -- --check
+          cargo deny --log-level error check bans licenses sources
+          cargo clippy --workspace --all-targets -- -D warnings
+
+  tier2-tests:
+    name: Tier 2 — Workspace Nextest & Doctests
+    runs-on: ubuntu-latest
+    needs: [guards]
+    if: github.event_name != 'pull_request'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: nextest
+      - name: Install mold linker
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang mold
+      - name: Nextest & Doctests
+        run: |
+          cargo nextest run --workspace --no-tests=pass
+          cargo test --workspace --doc
+
+  tier2-docs:
+    name: Tier 2 — Rustdoc
+    runs-on: ubuntu-latest
+    needs: [guards]
+    if: github.event_name != 'pull_request'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Install mold linker
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang mold
+      - name: Build Rustdoc
+        run: cargo doc --workspace --no-deps
+
   check:
     name: Rust Fmt, Clippy, Tests & Docs
     runs-on: ubuntu-latest
-    needs: [guards]
+    needs: [guards, tier2-lint, tier2-tests, tier2-docs]
+    if: always() && needs.guards.result == 'success'
     steps:
       - name: Skip Rust checks for docs/meta-only PR
         if: github.event_name == 'pull_request' && needs.guards.outputs.run_rust != 'true'
@@ -229,19 +285,19 @@ jobs:
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "Skipped for docs/meta-only PR. Full workspace gate runs in \`merge_group\`." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: github.event_name != 'pull_request' || needs.guards.outputs.run_rust == 'true'
+        if: github.event_name == 'pull_request' && needs.guards.outputs.run_rust == 'true'
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        if: github.event_name != 'pull_request' || needs.guards.outputs.run_rust == 'true'
+        if: github.event_name == 'pull_request' && needs.guards.outputs.run_rust == 'true'
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        if: github.event_name != 'pull_request' || needs.guards.outputs.run_rust == 'true'
+        if: github.event_name == 'pull_request' && needs.guards.outputs.run_rust == 'true'
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
-        if: github.event_name != 'pull_request' || needs.guards.outputs.run_rust == 'true'
+        if: github.event_name == 'pull_request' && needs.guards.outputs.run_rust == 'true'
         with:
-          tool: cargo-deny@0.22.2, nextest
+          tool: nextest
       - name: Install mold linker
-        if: github.event_name != 'pull_request' || needs.guards.outputs.run_rust == 'true'
+        if: github.event_name == 'pull_request' && needs.guards.outputs.run_rust == 'true'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang mold
       - name: Tier 1 — Fmt, Clippy & Affected Nextest
         if: github.event_name == 'pull_request' && needs.guards.outputs.run_rust == 'true'
@@ -264,6 +320,15 @@ jobs:
             # shellcheck disable=SC2086
             cargo test --doc $PACKAGES_ARGS
           fi
-      - name: Tier 2 — Full Workspace Gate
+      - name: Tier 2 — Verify parallel jobs
         if: github.event_name != 'pull_request'
-        run: cargo xtask check --skip-smoke
+        env:
+          LINT_RESULT: ${{ needs.tier2-lint.result }}
+          TESTS_RESULT: ${{ needs.tier2-tests.result }}
+          DOCS_RESULT: ${{ needs.tier2-docs.result }}
+        run: |
+          echo "tier2-lint=$LINT_RESULT tier2-tests=$TESTS_RESULT tier2-docs=$DOCS_RESULT"
+          if [ "$LINT_RESULT" != "success" ] || [ "$TESTS_RESULT" != "success" ] || [ "$DOCS_RESULT" != "success" ]; then
+            echo "::error::One or more parallel Tier 2 jobs failed."
+            exit 1
+          fi
