@@ -1,42 +1,291 @@
 name: CI
 
+# Tiered CI under the canonical check names required by `Protect main`:
+# - Tier 1 (`pull_request`): structural ratchets + affected-only fmt/clippy/nextest/doctests
+#   (docs/meta-only PRs skip Rust build and tests while still reporting SUCCESS).
+# - Tier 2 (`merge_group`, batched by GitHub Merge Queue) and `workflow_dispatch`:
+#   full `cargo xtask check --skip-smoke` (guards + fmt + cargo-deny + clippy + nextest + doctests + rustdoc).
+# - `push` to `main` only keeps the build caches of `main` warm, since the queue has already run the
+#   gate on that commit. A PR can restore no caches but its own and those of `main`. rust-cache keeps
+#   dependencies only, under a key of job, environment and manifests, so a run that finds its key
+#   ends in seconds and one that does not builds without testing. It lives in these jobs, not in a
+#   workflow of its own, because the job id and `env` are part of the key.
+#
+# Note: `crates/uo-oplog-core` is not on `main` yet. Once it lands, add `merge_group:` to
+# `.github/workflows/kani-oplog.yml` so Kani proofs also run on batched queue commits.
 on:
   pull_request:
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
   workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
   RUSTDOCFLAGS: "-D warnings"
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
 
 jobs:
   guards:
     name: Structural Ratchets (xtask guards)
     runs-on: ubuntu-latest
+    outputs:
+      run_rust: ${{ steps.scope.outputs.run_rust }}
+      workspace_all: ${{ steps.scope.outputs.workspace_all }}
+      packages_args: ${{ steps.scope.outputs.packages_args }}
+      summary: ${{ steps.scope.outputs.summary }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0 # the audit register is compared with main (RFC-0054)
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        id: cache
+        with:
+          lookup-only: ${{ github.event_name == 'push' }}
+      - name: Install mold linker
+        if: github.event_name != 'push' || steps.cache.outputs.cache-hit != 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang mold
+      - name: Warm the cache of main
+        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        run: cargo build -p xtask
       - run: cargo xtask guards
+        if: github.event_name != 'push'
+      - name: Compute affected crates
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from collections import deque
+
+          WORKSPACE_GLOBAL_FILES = {
+              "Cargo.toml",
+              "Cargo.lock",
+              "rust-toolchain.toml",
+              "rustfmt.toml",
+              "deny.toml",
+              "flake.nix",
+              "flake.lock",
+              ".github/workflows/ci.yml",
+              ".github/workflows/smoke.yml",
+          }
+          WORKSPACE_GLOBAL_PREFIXES = (".cargo/",)
+          EXTRA_DIR_TO_CRATE = {
+              "blueprints/": "dss-bim-compiler",
+              "data/": "uo-data",
+          }
+
+          def emit(run_rust, workspace_all, packages_args, summary):
+              gh_out = os.environ.get("GITHUB_OUTPUT")
+              lines = [
+                  f"run_rust={'true' if run_rust else 'false'}",
+                  f"workspace_all={'true' if workspace_all else 'false'}",
+                  f"packages_args={packages_args}",
+                  f"summary={summary}",
+              ]
+              if gh_out:
+                  with open(gh_out, "a", encoding="utf-8") as fh:
+                      fh.write("\n".join(lines) + "\n")
+              for line in lines:
+                  print(line)
+              gh_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+              if gh_summary:
+                  with open(gh_summary, "a", encoding="utf-8") as fh:
+                      fh.write(f"### CI Scope\n\n{summary}\n")
+                      if packages_args:
+                          fh.write(f"\nFlags: `{packages_args}`\n")
+
+          event_name = os.environ.get("EVENT_NAME", "")
+          if event_name != "pull_request":
+              emit(True, True, "", f"{event_name} (full workspace)")
+              raise SystemExit(0)
+
+          base_sha = os.environ.get("BASE_SHA", "").strip()
+          head_sha = os.environ.get("HEAD_SHA", "").strip()
+          base_ref = os.environ.get("BASE_REF", "main").strip() or "main"
+
+          diff_cmd = None
+          if base_sha and head_sha:
+              res = subprocess.run(
+                  ["git", "diff", "--name-only", f"{base_sha}...{head_sha}"],
+                  capture_output=True,
+                  text=True,
+              )
+              if res.returncode == 0:
+                  diff_cmd = res
+          if diff_cmd is None:
+              diff_cmd = subprocess.run(
+                  ["git", "diff", "--name-only", f"origin/{base_ref}...HEAD"],
+                  capture_output=True,
+                  text=True,
+                  check=True,
+              )
+
+          changed_files = [
+              line.strip().replace("\\", "/")
+              for line in diff_cmd.stdout.splitlines()
+              if line.strip()
+          ]
+
+          meta = json.loads(
+              subprocess.check_output(
+                  ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+                  text=True,
+              )
+          )
+          repo_root = os.path.realpath(meta["workspace_root"])
+          member_ids = set(meta["workspace_members"])
+          id_to_name = {}
+          dir_to_name = {}
+          rev_deps = {}
+
+          for pkg in meta["packages"]:
+              if pkg["id"] not in member_ids:
+                  continue
+              name = pkg["name"]
+              id_to_name[pkg["id"]] = name
+              pkg_dir = os.path.relpath(
+                  os.path.dirname(os.path.realpath(pkg["manifest_path"])),
+                  repo_root,
+              ).replace("\\", "/")
+              dir_to_name[pkg_dir] = name
+              rev_deps.setdefault(name, set())
+
+          member_names = set(id_to_name.values())
+          for pkg in meta["packages"]:
+              if pkg["id"] not in member_ids:
+                  continue
+              src = pkg["name"]
+              for dep in pkg["dependencies"]:
+                  dep_name = dep["name"]
+                  if dep_name in member_names:
+                      rev_deps.setdefault(dep_name, set()).add(src)
+
+          workspace_all = False
+          direct = set()
+
+          for path in changed_files:
+              if path in WORKSPACE_GLOBAL_FILES or any(
+                  path.startswith(p) for p in WORKSPACE_GLOBAL_PREFIXES
+              ):
+                  workspace_all = True
+                  break
+              matched = False
+              for prefix, crate in EXTRA_DIR_TO_CRATE.items():
+                  if path.startswith(prefix) and crate in member_names:
+                      direct.add(crate)
+                      matched = True
+              if matched:
+                  continue
+              for pkg_dir, crate in dir_to_name.items():
+                  if pkg_dir == ".":
+                      continue
+                  if path == pkg_dir or path.startswith(pkg_dir + "/"):
+                      direct.add(crate)
+
+          if workspace_all:
+              emit(
+                  True,
+                  True,
+                  "",
+                  f"workspace-global change detected ({len(changed_files)} files) — running full workspace",
+              )
+              raise SystemExit(0)
+
+          if not direct:
+              emit(False, False, "", "docs/meta only — Rust build & tests skipped")
+              raise SystemExit(0)
+
+          affected = set(direct)
+          queue = deque(sorted(direct))
+          while queue:
+              cur = queue.popleft()
+              for dep in sorted(rev_deps.get(cur, ())):
+                  if dep not in affected:
+                      affected.add(dep)
+                      queue.append(dep)
+
+          ordered = sorted(affected)
+          packages_args = " ".join(f"-p {name}" for name in ordered)
+          summary = (
+              f"direct: {', '.join(sorted(direct))} | "
+              f"affected (+rev-deps): {', '.join(ordered)}"
+          )
+          emit(True, False, packages_args, summary)
+          PY
 
   check:
     name: Rust Fmt, Clippy, Tests & Docs
     runs-on: ubuntu-latest
     needs: [guards]
     steps:
+      - name: Skip Rust checks for docs/meta-only PR
+        if: github.event_name == 'pull_request' && needs.guards.outputs.run_rust != 'true'
+        run: |
+          echo "Docs/meta-only PR — Rust build, clippy and tests skipped; full check runs in Merge Queue."
+          echo "### Rust Fmt, Clippy, Tests & Docs" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Skipped for docs/meta-only PR. Full workspace gate runs in \`merge_group\`." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: github.event_name != 'pull_request' || needs.guards.outputs.run_rust == 'true'
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        if: github.event_name != 'pull_request' || needs.guards.outputs.run_rust == 'true'
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        id: cache
+        if: github.event_name != 'pull_request' || needs.guards.outputs.run_rust == 'true'
         with:
-          tool: cargo-deny@0.22.2
-      - run: cargo xtask check --skip-smoke
+          lookup-only: ${{ github.event_name == 'push' }}
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        if: (github.event_name != 'pull_request' || needs.guards.outputs.run_rust == 'true') && (github.event_name != 'push' || steps.cache.outputs.cache-hit != 'true')
+        with:
+          tool: cargo-deny@0.22.2, nextest
+      - name: Install mold linker
+        if: (github.event_name != 'pull_request' || needs.guards.outputs.run_rust == 'true') && (github.event_name != 'push' || steps.cache.outputs.cache-hit != 'true')
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang mold
+      - name: Tier 1 — Fmt, Clippy & Affected Nextest
+        if: github.event_name == 'pull_request' && needs.guards.outputs.run_rust == 'true'
+        env:
+          WORKSPACE_ALL: ${{ needs.guards.outputs.workspace_all }}
+          PACKAGES_ARGS: ${{ needs.guards.outputs.packages_args }}
+          SCOPE_SUMMARY: ${{ needs.guards.outputs.summary }}
+        run: |
+          echo "Scope: $SCOPE_SUMMARY"
+          cargo fmt --all -- --check
+          if [ "$WORKSPACE_ALL" = "true" ]; then
+            cargo clippy --workspace --all-targets -- -D warnings
+            cargo nextest run --workspace --no-tests=pass
+            cargo test --workspace --doc
+          else
+            # shellcheck disable=SC2086
+            cargo clippy $PACKAGES_ARGS --all-targets -- -D warnings
+            # shellcheck disable=SC2086
+            cargo nextest run $PACKAGES_ARGS --no-tests=pass
+            # shellcheck disable=SC2086
+            cargo test --doc $PACKAGES_ARGS
+          fi
+      - name: Warm the cache of main
+        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          cargo clippy --workspace --all-targets
+          cargo nextest run --workspace --no-run
+      - name: Tier 2 — Full Workspace Gate
+        if: github.event_name != 'pull_request' && github.event_name != 'push'
+        run: cargo xtask check --skip-smoke
