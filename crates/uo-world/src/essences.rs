@@ -20,6 +20,7 @@ use uo_types::{Point3D, Serial};
 
 use crate::combat::retaliation;
 use crate::death::Cause;
+use crate::interactions::{UseTarget, UseTargetHandler};
 use crate::physical_verbs::in_sight;
 use crate::state::ShardState;
 use crate::words;
@@ -181,6 +182,19 @@ fn absorb_refusal(refusal: &EcsrError) -> String {
             format!("That essence needs {needed} soul power, and you have {left}.")
         }
         _ => "You cannot absorb that.".to_string(),
+    }
+}
+
+/// An essence still to be absorbed, by what it is.
+pub(crate) struct AbsorbEssence;
+
+impl UseTargetHandler for AbsorbEssence {
+    async fn use_target(shard: &mut ShardState, it: UseTarget) -> bool {
+        if shard.world.essence_drop(it.target).is_none() {
+            return false;
+        }
+        shard.absorb(it.session, it.own, it.target).await;
+        true
     }
 }
 

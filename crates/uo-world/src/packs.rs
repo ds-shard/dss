@@ -12,6 +12,7 @@ use uo_net::SessionId;
 use uo_types::{Layer, Serial};
 
 use crate::ITEM_REACH;
+use crate::interactions::{UseTarget, UseTargetHandler};
 use crate::state::ShardState;
 
 /// The most stones a pack animal's pack holds (ModernUO `StrongBackpack.MaxWeight`).
@@ -20,6 +21,16 @@ pub(crate) const PACK_MAX_WEIGHT: u32 = 1_600;
 /// Whether a creature of `body` carries a pack: the pack horse and the pack llama.
 pub(crate) const fn is_pack_animal(body: u16) -> bool {
     matches!(body, 0x0123 | 0x0124)
+}
+
+/// A pack animal in view: its master's side opens its pack.
+pub(crate) struct OpenAnimalPack;
+
+impl UseTargetHandler for OpenAnimalPack {
+    async fn use_target(shard: &mut ShardState, it: UseTarget) -> bool {
+        shard.visible_to(it.session, it.target).is_some()
+            && shard.try_open_pack(it.session, it.own, it.target).await
+    }
 }
 
 impl ShardState {

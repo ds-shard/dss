@@ -5,8 +5,9 @@
 //! types share a graphic, never a class). An item is used only from the player's own pack or
 //! from the ground within [`USE_REACH`] tiles, and only by the living.
 //!
-//! Fragment stones ([`crate::fragment`]) and essences ([`crate::essences`]) go by what they are,
-//! never by their graphic.
+//! What else a double click may do is listed in [`crate::interactions`]: fragment stones
+//! ([`crate::fragment`]) and essences ([`crate::essences`]) go by what they are, never by their
+//! graphic.
 //!
 //! Bandages ask for a target (`0x6C`, beneficial), use one bandage up when the work begins and
 //! heal when it ends ([`crate::healing`]): Healing and Anatomy on people, Veterinary and Animal
@@ -23,6 +24,7 @@ use crate::bodies::{self, BodyKind};
 use crate::containers::{self, ContainerGump};
 use crate::food::{self, Potion};
 use crate::healing::{self, Outcome};
+use crate::interactions::{UseTarget, UseTargetHandler, UseTargetHandlers};
 use crate::items::ItemType;
 use crate::status::has_paperdoll;
 use crate::targeting::{Picked, Purpose};
@@ -148,31 +150,12 @@ impl ShardState {
         .await;
     }
 
-    /// `0x06` on an item: opens a container in reach, or uses an item that does something.
-    /// Returns whether the item was one to use (in reach or not).
+    /// `0x06` on an item: uses one that does something by its graphic. Returns whether the item
+    /// was one to use (in reach or not).
     pub(crate) async fn use_item(&mut self, session: SessionId, item: Serial) -> bool {
         let Some(&own) = self.session_to_serial.get(&session) else {
             return false;
         };
-        if self.world.fragment_stone(item).is_some() {
-            if self.world.dead(own).is_some() {
-                self.tell(session, "You cannot do that while you are dead.")
-                    .await;
-            } else if !self.refuse_the_fallen(session).await {
-                self.read_fragment_stone(session, own, item).await;
-            }
-            return true;
-        }
-        if self.world.essence_drop(item).is_some() {
-            self.absorb(session, own, item).await;
-            return true;
-        }
-        if self.world.door(item).is_some() {
-            if self.world.dead(own).is_none() && !self.refuse_the_fallen(session).await {
-                self.use_door(session, own, item).await;
-            }
-            return true;
-        }
         let used = self.world.item_stack(item).ok().and_then(|stack| {
             let item_type = stack.item_type.unwrap_or_default();
             use_of(stack.graphic, &item_type)
@@ -793,53 +776,39 @@ impl ShardState {
     }
 }
 
+/// An item that does something by its graphic.
+pub(crate) struct UseItem;
+
+impl UseTargetHandler for UseItem {
+    async fn use_target(shard: &mut ShardState, it: UseTarget) -> bool {
+        shard.use_item(it.session, it.target).await
+    }
+}
+
 impl ShardState {
-    /// `0x06`: double-clicking a person in view, or the paperdoll button, opens a paperdoll;
-    /// double-clicking a container opens it, and an item that does something is used.
+    /// `0x06`: a double click does what the first of [`UseTargetHandlers`] to know its target
+    /// does with it. On anything else, or by the paperdoll button, it opens a paperdoll.
     pub(crate) async fn handle_double_click(
         &mut self,
         session: SessionId,
         serial: Serial,
         paperdoll: bool,
     ) {
-        let own = self.session_to_serial.get(&session).copied();
-        let deed = own.is_some_and(|own| self.rides_or_gets_off(own, serial));
-        if !paperdoll && deed && self.refuse_the_fallen(session).await {
+        let Some(&own) = self.session_to_serial.get(&session) else {
             return;
-        }
-        if !paperdoll && serial.is_item() {
-            if self.open_offered(session, serial).await {
-                return;
-            }
-            if !self.use_item(session, serial).await {
-                self.open_container(session, serial).await;
-            }
-            return;
-        }
-        if !paperdoll && let Some(&own) = self.session_to_serial.get(&session) {
-            if serial == own && self.try_dismount(own).await {
-                return;
-            }
-            if serial != own
-                && self.visible_to(session, serial).is_some()
-                && (self.try_mount(session, own, serial).await
-                    || self.try_open_pack(session, own, serial).await)
-            {
-                return;
-            }
-        }
-        if !paperdoll && self.use_wall_portal_by_serial(session, serial).await {
-            return;
-        }
-        let target = if paperdoll {
-            match self.session_to_serial.get(&session) {
-                Some(&own) => own,
-                None => return,
-            }
-        } else {
-            serial
         };
-        self.open_paperdoll(session, target).await;
+        if paperdoll {
+            self.open_paperdoll(session, own).await;
+            return;
+        }
+        let it = UseTarget {
+            session,
+            own,
+            target: serial,
+        };
+        if !UseTargetHandlers::use_target(self, it).await {
+            self.open_paperdoll(session, serial).await;
+        }
     }
 
     /// Opens the paperdoll of `target` for `session`'s player, if it makes out who that is.

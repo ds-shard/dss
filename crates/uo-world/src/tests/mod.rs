@@ -39,6 +39,7 @@ mod guide;
 mod healing;
 mod hurry;
 mod inn_temple;
+mod interactions;
 mod items;
 mod knockout;
 mod labyrinth;

@@ -166,7 +166,9 @@ impl Reader {
 
     /// Asks the stone, and returns its reading of the log before anyone is shown it.
     async fn ask(&mut self) -> Result<crate::fragment::Reading, String> {
-        assert!(self.state.use_item(self.session, self.stone).await);
+        self.state
+            .handle_double_click(self.session, self.stone, false)
+            .await;
         self.state.run_tick(0.05).await;
         let reading = self.state.readings.done_rx.recv().await;
         reading.ok_or_else(|| "a reading".to_string())
@@ -186,7 +188,9 @@ impl Reader {
     /// Reads the stone and returns what Ann is told, without when.
     async fn read(&mut self) -> Result<Vec<String>, String> {
         let _ = self.said();
-        assert!(self.state.use_item(self.session, self.stone).await);
+        self.state
+            .handle_double_click(self.session, self.stone, false)
+            .await;
         // Asked before the tick starts it: afterwards, a thread that already sent its reading may
         // still be winding down, and would pass for one to wait for.
         let asked = self.state.readings.asked();
@@ -809,7 +813,7 @@ async fn a_fragment_stone_waits_its_turn() -> Result<(), String> {
     let bob = r.person("Bob", facet, here)?;
     r.hide(bob, 0)?;
     for _ in 0..3 {
-        assert!(r.state.use_item(r.session, stone).await);
+        r.state.handle_double_click(r.session, stone, false).await;
     }
     assert_eq!(charges(&r), Some(0));
     r.state.run_tick(0.05).await;
@@ -840,7 +844,7 @@ async fn a_fragment_stone_waits_its_turn() -> Result<(), String> {
         lookback_ticks: 100,
     })?;
     for _ in 0..3 {
-        assert!(r.state.use_item(r.session, stone).await);
+        r.state.handle_double_click(r.session, stone, false).await;
     }
     r.state.run_tick(0.05).await;
     assert_eq!(charges(&r), Some(0));

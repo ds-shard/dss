@@ -38,6 +38,7 @@ use uo_net::SessionId;
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::containers::{self, ContainerGump};
+use crate::interactions::{UseTarget, UseTargetHandler};
 use crate::items::ItemType;
 use crate::state::ShardState;
 use past::{Act, Home, Verb};
@@ -189,6 +190,27 @@ const fn moved_by(fact: &Fact) -> Option<Serial> {
 struct Seen {
     tick: u64,
     line: String,
+}
+
+/// A fragment stone, by what it is: the living read it.
+pub(crate) struct ReadFragmentStone;
+
+impl UseTargetHandler for ReadFragmentStone {
+    async fn use_target(shard: &mut ShardState, it: UseTarget) -> bool {
+        if shard.world.fragment_stone(it.target).is_none() {
+            return false;
+        }
+        if shard.world.dead(it.own).is_some() {
+            shard
+                .tell(it.session, "You cannot do that while you are dead.")
+                .await;
+        } else if !shard.refuse_the_fallen(it.session).await {
+            shard
+                .read_fragment_stone(it.session, it.own, it.target)
+                .await;
+        }
+        true
+    }
 }
 
 impl ShardState {
