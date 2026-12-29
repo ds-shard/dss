@@ -669,18 +669,19 @@ impl EcsrWorld {
         self.structure_index.mobiles_in_cell(cell)
     }
 
-    /// Computes smoke/heat damage per tick for a cell atmosphere, or `0` when below thresholds.
+    /// Computes smoke/heat damage per hazard pulse for a cell atmosphere, or `0` when below
+    /// thresholds (calibrated so a 100 HP occupant has at least 10 s to flee at peak fire).
     #[must_use]
     pub(crate) fn atmosphere_hazard_damage(atmo: CellAtmosphere) -> u16 {
         let smoke_dmg = if atmo.smoke >= SMOKE_HAZARD_THRESHOLD {
-            (atmo.smoke / SMOKE_HAZARD_THRESHOLD).min(10)
+            (atmo.smoke / SMOKE_HAZARD_THRESHOLD).min(4)
         } else {
             0
         };
         let heat_dmg = if atmo.heat_milli_c >= HEAT_HAZARD_MILLI_C {
-            u32::try_from((atmo.heat_milli_c - 55_000) / 20_000)
+            u32::try_from((atmo.heat_milli_c - 55_000) / 40_000)
                 .unwrap_or(0)
-                .min(15)
+                .clamp(1, 6)
         } else {
             0
         };

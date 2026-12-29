@@ -1070,6 +1070,8 @@ No file cites it.
 - [`crates/uo-data/src/places/project.rs`](../../../crates/uo-data/src/places/project.rs)
 - [`crates/uo-data/src/rafdonia/city/drawn.rs`](../../../crates/uo-data/src/rafdonia/city/drawn.rs)
 - [`crates/uo-data/src/rafdonia/city/manifest.rs`](../../../crates/uo-data/src/rafdonia/city/manifest.rs)
+- [`crates/uo-ecsr/src/components/structures.rs`](../../../crates/uo-ecsr/src/components/structures.rs)
+- [`crates/uo-ecsr/src/world/systems.rs`](../../../crates/uo-ecsr/src/world/systems.rs)
 - [`crates/uo-server/src/main.rs`](../../../crates/uo-server/src/main.rs)
 - [`crates/uo-world/src/collapse.rs`](../../../crates/uo-world/src/collapse.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)

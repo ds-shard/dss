@@ -1054,6 +1054,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `SLEEP_IDLE_TICKS` | `10` | Consecutive quiet ticks before a woken building returns to sleep. |
+| `FIRE_WARNING_COOLDOWN_TICKS` | `60` | Cooldown between repeated fire/smoke warning messages to the same occupant (3 s at 20 TPS). |
 
 ### `weather.rs`
 

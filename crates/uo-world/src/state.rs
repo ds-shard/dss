@@ -312,6 +312,8 @@ pub(crate) struct ShardState {
     pub(crate) woken_buildings: BTreeMap<Serial, crate::wake_sleep::WokenBuilding>,
     /// Ephemeral open-air smoke/heat sinks vented from open/breached exterior walls (Emenda 1 §3).
     pub(crate) outdoor_plumes: BTreeMap<(Facet, u16, u16, i8), crate::wake_sleep::OutdoorPlume>,
+    /// Last tick each mobile received a fire/smoke warning message (RFC-0067 Cycle 22).
+    pub(crate) fire_warned_at: BTreeMap<Serial, u64>,
     /// The walls of the city that were struck (`breaches.rs`); `None` until they are looked for.
     pub(crate) breaches: Option<Breaches>,
     /// Strangers who were told to leave a private room (`bearings.rs`).
@@ -470,6 +472,7 @@ impl ShardState {
             sleeping_buildings: Vec::new(),
             woken_buildings: BTreeMap::new(),
             outdoor_plumes: BTreeMap::new(),
+            fire_warned_at: BTreeMap::new(),
             breaches: None,
             intrusions: Intrusions::default(),
             next_tester_box_check: 0,

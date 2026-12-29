@@ -148,28 +148,116 @@ impl ShardState {
         }
 
         for (s_serial, (origin, broken_walls)) in broken_by_structure {
-            let unsupported = self.collect_unsupported_walls(s_serial, &broken_walls);
-            if unsupported.is_empty() {
-                continue;
-            }
-            report.collapses_scheduled += unsupported.len();
-            self.pending_collapses.push(PendingCollapse {
-                due_tick: self.tick.saturating_add(COLLAPSE_WARNING_TICKS),
-                facet,
-                structure: s_serial,
-                origin,
-                walls_top_down: unsupported,
-            });
-            for player in self
-                .world
-                .mobiles_in_range(facet, center, radius.saturating_add(6))
-            {
-                self.tell_mobile(player, "A estrutura estala acima de você!")
-                    .await;
-            }
+            report.collapses_scheduled += self
+                .schedule_collapses_for_broken_walls(
+                    facet,
+                    s_serial,
+                    origin,
+                    &broken_walls,
+                    center,
+                    radius.saturating_add(6),
+                )
+                .await;
         }
 
         report
+    }
+
+    /// Schedules top-down collapses for walls that lost all load-bearing support due to
+    /// `broken_walls`, skipping any wall already queued in [`ShardState::pending_collapses`].
+    pub(crate) async fn schedule_collapses_for_broken_walls(
+        &mut self,
+        facet: Facet,
+        s_serial: Serial,
+        origin: Point3D,
+        broken_walls: &[Serial],
+        warn_center: Point3D,
+        warn_radius: u16,
+    ) -> usize {
+        let already_queued: BTreeSet<Serial> = self
+            .pending_collapses
+            .iter()
+            .filter(|p| p.structure == s_serial)
+            .flat_map(|p| p.walls_top_down.iter().copied())
+            .collect();
+        let unsupported: Vec<Serial> = self
+            .collect_unsupported_walls(s_serial, broken_walls)
+            .into_iter()
+            .filter(|w| !already_queued.contains(w))
+            .collect();
+        if unsupported.is_empty() {
+            return 0;
+        }
+        let count = unsupported.len();
+        self.pending_collapses.push(PendingCollapse {
+            due_tick: self.tick.saturating_add(COLLAPSE_WARNING_TICKS),
+            facet,
+            structure: s_serial,
+            origin,
+            walls_top_down: unsupported,
+        });
+        for player in self.world.mobiles_in_range(facet, warn_center, warn_radius) {
+            self.tell_mobile(player, "A estrutura estala acima de você!")
+                .await;
+        }
+        count
+    }
+
+    /// Checks active or woken buildings for load-bearing walls burned down to `0` HP whose
+    /// supported upper walls are still intact, scheduling top-down collapse (RFC-0067 Cycle 22).
+    pub(crate) async fn tick_fire_collapses(&mut self) {
+        if !self.world.has_active_atmosphere() && self.woken_buildings.is_empty() {
+            return;
+        }
+        let mut active: BTreeSet<Serial> = self
+            .world
+            .structures_with_active_atmosphere()
+            .into_iter()
+            .collect();
+        active.extend(self.woken_buildings.keys().copied());
+
+        for s_serial in active {
+            let already_queued: BTreeSet<Serial> = self
+                .pending_collapses
+                .iter()
+                .filter(|p| p.structure == s_serial)
+                .flat_map(|p| p.walls_top_down.iter().copied())
+                .collect();
+            let Some(structure) = self.world.structure(s_serial) else {
+                continue;
+            };
+            let facet = structure.facet;
+            let origin = structure.root.origin;
+            let intact: BTreeSet<Serial> = structure
+                .walls
+                .iter()
+                .filter(|w| w.wall.hp > 0)
+                .map(|w| w.serial)
+                .collect();
+            let broken_walls: Vec<Serial> = structure
+                .walls
+                .iter()
+                .filter(|w| w.wall.load_bearing && w.wall.hp == 0)
+                .filter(|w| {
+                    self.world
+                        .supported_walls(w.serial)
+                        .into_iter()
+                        .any(|u| intact.contains(&u) && !already_queued.contains(&u))
+                })
+                .map(|w| w.serial)
+                .collect();
+            if !broken_walls.is_empty() {
+                self.schedule_collapses_for_broken_walls(
+                    facet,
+                    s_serial,
+                    origin,
+                    &broken_walls,
+                    origin,
+                    16,
+                )
+                .await;
+            }
+        }
     }
 
     /// Collects walls that transitively lost all intact load-bearing supports below them, sorted

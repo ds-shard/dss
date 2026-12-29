@@ -193,7 +193,9 @@ pub use uo_ecsr::{
 };
 pub use uo_mind::Simulated;
 pub use vendors::{MAX_WARES, Purchase, Ware};
-pub use wake_sleep::{OutdoorPlume, SLEEP_IDLE_TICKS, SleepingBuilding};
+pub use wake_sleep::{
+    FIRE_WARNING_COOLDOWN_TICKS, OutdoorPlume, SLEEP_IDLE_TICKS, SleepingBuilding,
+};
 
 /// Where characters are born on flat ground. On Rafdonia it is the plaza.
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);

@@ -24,6 +24,7 @@ mod expulsion;
 mod feats;
 mod field_of_view;
 mod filling;
+mod fire;
 mod floor1;
 mod floor1_fights;
 mod floor1_shape;

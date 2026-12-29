@@ -10,7 +10,10 @@
 
 use std::collections::BTreeMap;
 
-use uo_ecsr::{AMBIENT_HEAT_MILLI_C, GameCommand, TILE_Q, WallPortalState};
+use uo_ecsr::{
+    AMBIENT_HEAT_MILLI_C, GameCommand, HEAT_WARNING_MILLI_C, SMOKE_WARNING_THRESHOLD, TILE_Q,
+    WallPortalState,
+};
 use uo_types::{Facet, Point3D, Serial, TileRect};
 
 use crate::collapse::wall_midpoint_tile;
@@ -19,6 +22,9 @@ use crate::structures::{compile_place, plan_footprint};
 
 /// Consecutive quiet ticks before a woken building returns to sleep.
 pub const SLEEP_IDLE_TICKS: u64 = 10;
+
+/// Cooldown between repeated fire/smoke warning messages to the same occupant (3 s at 20 TPS).
+pub const FIRE_WARNING_COOLDOWN_TICKS: u64 = 60;
 
 /// Registry entry for a building that sleeps as static map data until fire or smoke wakes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -194,6 +200,44 @@ impl ShardState {
             });
         }
         Ok(Some(structure_serial))
+    }
+
+    /// Warns occupants standing in smoky or superheated cells so they have time to flee before
+    /// hazard damage escalates (RFC-0067 Cycle 22).
+    pub(crate) async fn tick_fire_warnings(&mut self) {
+        if !self.world.has_active_atmosphere() {
+            if !self.fire_warned_at.is_empty() {
+                self.fire_warned_at.clear();
+            }
+            return;
+        }
+        let structures = self.world.structures_with_active_atmosphere();
+        let mut to_warn = Vec::new();
+        for s_serial in structures {
+            let Some(structure) = self.world.structure(s_serial) else {
+                continue;
+            };
+            for cell in &structure.cells {
+                if cell.atmosphere.smoke < SMOKE_WARNING_THRESHOLD
+                    && cell.atmosphere.heat_milli_c < HEAT_WARNING_MILLI_C
+                {
+                    continue;
+                }
+                for mobile in self.world.mobiles_in_cell(cell.serial) {
+                    let due = self.fire_warned_at.get(&mobile).is_none_or(|&last| {
+                        self.tick.saturating_sub(last) >= FIRE_WARNING_COOLDOWN_TICKS
+                    });
+                    if due {
+                        self.fire_warned_at.insert(mobile, self.tick);
+                        to_warn.push(mobile);
+                    }
+                }
+            }
+        }
+        for mobile in to_warn {
+            self.tell_mobile(mobile, "Fumaça e calor tomam o cômodo! Saia do prédio!")
+                .await;
+        }
     }
 
     /// Vents open/breached exterior walls into ephemeral [`OutdoorPlume`] sinks, decays active
