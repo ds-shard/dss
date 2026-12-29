@@ -1,0 +1,26 @@
+# A building (RFC-0067 §3), redesigned in tiles from `blueprints/buildings/blacksmith_v1.toml`.
+
+[document]
+format = 1
+kind = "building"
+id = "blacksmith"
+name = "Blacksmith"
+
+[building]
+use = "smithy"
+walls = "fieldstone"
+inner_walls = "dark_wood"
+roof = "shingle"
+
+[[storeys]]
+spaces = { 1 = "workroom", 2 = "store" }
+plan = """
+###==###==###
+#o....#g...x#
+#..1..#..2..#
+#..t..+.....#
+#..q..#...s.#
+#g...x#....z#
+#.....#.....#
+###+####==###
+"""

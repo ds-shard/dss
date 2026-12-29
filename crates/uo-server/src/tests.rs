@@ -281,7 +281,7 @@ fn the_example_config_parses() -> Result<(), String> {
     let file = FileConfig::parse(&lines.collect::<Vec<_>>().join("\n"), &root)?;
     let made = |rule: &CreatureSpawn| rule.stats.is_some();
     assert!(!file.creature_spawns.is_empty() && file.creature_spawns.iter().all(made));
-    assert_eq!(file.structure_placements.len(), 1);
+    assert_eq!(file.structure_placements.len(), 2);
     assert!(!file.guarded_areas.is_empty());
     assert!(!file.ground_items.placements.is_empty());
     assert!(
@@ -369,14 +369,14 @@ fn structures_are_placed_from_blueprints_and_refused_when_they_do_not_fit() -> R
         ),
         (
             "[[structures]]\nx = 1000\ny = 1000\n".to_owned(),
-            "give a `blueprint`",
+            "give exactly one of",
         ),
         (
             format!(
                 "[[structures]]\nblueprint = \"{c}\"\nfile = \"{c}\"\nx = 1000\ny = 1000\n",
                 c = cottage.display()
             ),
-            "not both",
+            "give exactly one of",
         ),
     ] {
         let why = FileConfig::parse(&text, Path::new("."))
@@ -413,6 +413,49 @@ async fn structures_from_the_config_file_raise_on_a_shard() -> Result<(), String
         .collect();
     names.sort();
     assert_eq!(names, ["inn_tavern_v2", "stone_cottage_v1"]);
+    Ok(())
+}
+
+/// Converged Cycle 17 (RFC-0067 §3, §7): `[[structures]]` accepts `place` and `place_file`,
+/// validates conflicts, unknown ids, bounds and overlaps, and raises them on a shard.
+#[test]
+fn structures_are_placed_from_places_documents_and_validated() -> Result<(), String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tavern_file = root.join("data/places/inn_tavern.toml");
+    let config = format!(
+        "[[structures]]\nplace = \"stone_cottage\"\nfacet = 0\nx = 1000\ny = 1000\nz = 0\n\
+         [[structures]]\nplace_file = \"{}\"\nfacet = 0\nx = 1020\ny = 1000\nz = 0\n",
+        tavern_file.display()
+    );
+    let opts = resolve(args(&[])?, FileConfig::parse(&config, Path::new("."))?);
+    assert_eq!(opts.structures.len(), 2);
+
+    for (text, expected) in [
+        (
+            "[[structures]]\nplace = \"no_such_building\"\nx = 1000\ny = 1000\n".to_owned(),
+            "unknown place document",
+        ),
+        (
+            "[[structures]]\nplace = \"stone_cottage\"\nblueprint = \"x.toml\"\nx = 1000\ny = 1000\n"
+                .to_owned(),
+            "give exactly one of",
+        ),
+        (
+            "[[structures]]\nplace = \"stone_cottage\"\nx = 7164\ny = 1000\n".to_owned(),
+            "does not fit",
+        ),
+        (
+            "[[structures]]\nplace = \"stone_cottage\"\nx = 1000\ny = 1000\n\
+             [[structures]]\nplace = \"blacksmith\"\nx = 1004\ny = 1000\n"
+                .to_owned(),
+            "overlaps",
+        ),
+    ] {
+        let why = FileConfig::parse(&text, Path::new("."))
+            .err()
+            .unwrap_or_default();
+        assert!(why.contains(expected), "{expected:?}: {why}");
+    }
     Ok(())
 }
 

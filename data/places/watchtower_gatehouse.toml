@@ -1,0 +1,27 @@
+# A building (RFC-0067 §3), redesigned in tiles from `blueprints/buildings/watchtower_gatehouse_v1.toml`.
+
+[document]
+format = 1
+kind = "building"
+id = "watchtower_gatehouse"
+name = "Watchtower Gatehouse"
+
+[building]
+use = "barracks"
+walls = "fieldstone"
+inner_walls = "dark_wood"
+roof = "stone"
+
+[[storeys]]
+spaces = { 1 = "hall", 2 = "workroom" }
+open_air = [1]
+plan = """
+#######==####
+#...#.......#
+#.1.#...2...#
+#...+...t...#
+#p..#...q..x#
+#...#......g#
+#...#.......#
+##+####==####
+"""

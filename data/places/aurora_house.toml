@@ -1,6 +1,5 @@
-# A building (RFC-0067 §3). Until cycle 18 the city still puts up the one of the same name in
-# `data/rafdonia/city.toml`, and a test holds the two to the same rooms and furniture. The
-# district it stands in is not here: a landscape puts a building in its place.
+# A building (RFC-0067 §3). Referenced from `data/rafdonia/city.toml` by id and district until
+# cycle 23 moves placement into a landscape document.
 
 [document]
 format = 1

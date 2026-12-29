@@ -161,8 +161,13 @@ fn one_reader_reads_a_real_document_of_each_kind() -> Tested {
     let all: Vec<(&str, &str)> = places.iter().map(|it| (it.id(), it.name())).collect();
     let known = [
         ("aurora_house", "Sobrado da Aurora"),
+        ("blacksmith", "Blacksmith"),
         ("bloody_citadel", "Cidadela Sangrenta"),
+        ("inn_tavern", "Inn and Tavern"),
         ("rafdonia_island", "Ilha de Rafdonia"),
+        ("stone_cottage", "Stone Cottage"),
+        ("temple", "Temple"),
+        ("watchtower_gatehouse", "Watchtower Gatehouse"),
     ];
     assert_eq!(all, known);
     let body = |id: &str| places.get(id).map(Place::body);
@@ -318,9 +323,9 @@ fn a_building_that_makes_no_sense_is_refused() {
             "nothing is built of cheese",
         ),
         (
-            ("use = \"house\"", "use = \"temple\""),
+            ("use = \"house\"", "use = \"bank\""),
             drawing,
-            "only a home or a shop",
+            "building use Bank cannot be drawn",
         ),
         (
             (

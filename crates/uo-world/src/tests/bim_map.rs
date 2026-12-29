@@ -213,3 +213,186 @@ fn the_street_reaches_every_room_of_every_blueprint_at_ground_0_10_40() -> Resul
     }
     Ok(())
 }
+
+fn materials_flags(materials: &uo_data::places::Materials) -> BTreeMap<u16, (u64, u8)> {
+    let mut found = BTreeMap::new();
+    let wall = (TileFlags::IMPASSABLE | TileFlags::WALL).bits();
+    let floor = TileFlags::SURFACE.bits();
+    for entry in materials.walls.values() {
+        for id in [
+            entry.south,
+            entry.corner,
+            entry.east,
+            entry.post,
+            entry.window_south,
+            entry.window_east,
+        ]
+        .into_iter()
+        .chain(entry.parapet)
+        {
+            found.insert(id, (wall, 20));
+        }
+    }
+    for entry in materials.roofs.values() {
+        for id in [
+            entry.north,
+            entry.east,
+            entry.south,
+            entry.west,
+            entry.ridge_ns,
+            entry.ridge_ew,
+        ] {
+            found.insert(id, (floor, 0));
+        }
+    }
+    for &id in materials
+        .floors
+        .ground
+        .iter()
+        .chain(&materials.floors.upper)
+    {
+        found.insert(id, (floor, 0));
+    }
+    found.insert(materials.stairs.block, (floor, 5));
+    let step = (TileFlags::SURFACE | TileFlags::BRIDGE).bits();
+    for id in [
+        materials.stairs.north,
+        materials.stairs.west,
+        materials.stairs.south,
+        materials.stairs.east,
+    ] {
+        found.insert(id, (step, 5));
+    }
+    found
+}
+
+fn places_facet_images(
+    projected: &uo_data::places::ProjectedBuilding,
+    ground: i8,
+) -> Result<FacetImages, String> {
+    let mut map_bytes = Vec::new();
+    for _bx in 0..W / 8 {
+        for _by in 0..H / 8 {
+            map_bytes.extend_from_slice(&[0u8; 4]);
+            for _ in 0..64 {
+                map_bytes.extend_from_slice(&3u16.to_le_bytes());
+                map_bytes.push(ground as u8);
+            }
+        }
+    }
+    let blocks = (W / 8) * (H / 8);
+    let mut buckets: Vec<Vec<[u8; 7]>> = vec![Vec::new(); blocks];
+    for piece in &projected.statics {
+        let x = OX + piece.at[0];
+        let y = OY + piece.at[1];
+        if !(0..W as i32).contains(&x) || !(0..H as i32).contains(&y) {
+            return Err(format!("static {piece:?} is off the synthetic map"));
+        }
+        let z = i32::from(ground) + i32::from(piece.z);
+        let z = i8::try_from(z).map_err(|_| format!("static z {z} does not fit i8"))?;
+        let block = (x as usize / 8) * (H / 8) + y as usize / 8;
+        let mut record = [0u8; 7];
+        record[0..2].copy_from_slice(&piece.id.to_le_bytes());
+        record[2] = (x as usize % 8) as u8;
+        record[3] = (y as usize % 8) as u8;
+        record[4] = z as u8;
+        record[5..7].copy_from_slice(&piece.hue.to_le_bytes());
+        buckets[block].push(record);
+    }
+    let mut staidx = Vec::new();
+    let mut statics = Vec::new();
+    for records in &buckets {
+        if records.is_empty() {
+            staidx.extend_from_slice(&u32::MAX.to_le_bytes());
+            staidx.extend_from_slice(&0u32.to_le_bytes());
+            staidx.extend_from_slice(&0u32.to_le_bytes());
+        } else {
+            let lookup = u32::try_from(statics.len()).map_err(|_| "statics too large")?;
+            let length = u32::try_from(records.len() * 7).map_err(|_| "static block too large")?;
+            staidx.extend_from_slice(&lookup.to_le_bytes());
+            staidx.extend_from_slice(&length.to_le_bytes());
+            staidx.extend_from_slice(&0u32.to_le_bytes());
+            for record in records {
+                statics.extend_from_slice(record);
+            }
+        }
+    }
+    Ok(FacetImages {
+        facet: Facet::Felucca,
+        width: W as u16,
+        height: H as u16,
+        map: map_bytes,
+        staidx,
+        statics,
+    })
+}
+
+/// Converged Cycle 16 (RFC-0067 §3, §4, §7): every embedded `data/places/` building is walkable
+/// from the street tile right outside its front door to every room of every storey at Z 0, 10, 40.
+#[test]
+fn places_buildings_are_walkable_from_street_to_every_room() -> Result<(), String> {
+    let materials = uo_data::places::Materials::embedded().map_err(|err| err.to_string())?;
+    let places = uo_data::places::Places::embedded().map_err(|err| err.to_string())?;
+    let flags = materials_flags(&materials);
+    let tiledata = tiledata(&flags);
+    let mut count = 0usize;
+    for place in places.iter() {
+        if !matches!(place.body(), uo_data::places::Body::Building(_)) {
+            continue;
+        }
+        count += 1;
+        let projected = place.project_building(&materials, 0)?;
+        for ground in [0i8, 10, 40] {
+            let images = places_facet_images(&projected, ground)?;
+            let data =
+                ClientData::from_memory(&tiledata, vec![images]).map_err(|err| err.to_string())?;
+            let street = Point3D::new(
+                u16::try_from(OX + projected.step[0]).map_err(|_| "street x off map")?,
+                u16::try_from(OY + projected.step[1]).map_err(|_| "street y off map")?,
+                ground,
+            );
+            assert!(
+                data.top_z(Facet::Felucca, street.x, street.y)
+                    .map_err(|err| err.to_string())?
+                    .is_some(),
+                "{}: street at {street:?} is not standable",
+                projected.id
+            );
+            for room in &projected.rooms {
+                let target_z = i8::try_from(i32::from(ground) + i32::from(room.z))
+                    .map_err(|_| format!("target z overflow for {}", projected.id))?;
+                let mut reached = false;
+                for tile in &room.tiles {
+                    let wx = u16::try_from(OX + tile[0]).map_err(|_| "x off map")?;
+                    let wy = u16::try_from(OY + tile[1]).map_err(|_| "y off map")?;
+                    let rest = data
+                        .rest_z(Facet::Felucca, wx, wy, target_z)
+                        .map_err(|err| err.to_string())?;
+                    if rest != Some(target_z) {
+                        continue;
+                    }
+                    let path = data
+                        .find_path(
+                            Facet::Felucca,
+                            street,
+                            Point3D::new(wx, wy, target_z),
+                            16_384,
+                        )
+                        .map_err(|err| err.to_string())?;
+                    if path.is_some() {
+                        reached = true;
+                        break;
+                    }
+                }
+                if !reached {
+                    return Err(format!(
+                        "{} at ground Z {ground}: no way from the street to room {} (storey {})",
+                        projected.id, room.id, room.storey
+                    ));
+                }
+            }
+        }
+    }
+    assert_eq!(count, 6, "aurora_house plus the 5 redesigned buildings");
+    Ok(())
+}

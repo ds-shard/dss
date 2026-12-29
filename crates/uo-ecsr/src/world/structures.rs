@@ -416,6 +416,41 @@ impl EcsrWorld {
         self.targets(wall, RelationKind::Supports)
     }
 
+    /// Returns intact (`hp > 0`) lower-storey wall serials supporting `upper_wall` via Flecs
+    /// [`Supports`].
+    #[must_use]
+    pub fn supporting_walls(&self, upper_wall: Serial) -> Vec<Serial> {
+        let Ok(upper_id) = self.lookup_id(upper_wall) else {
+            return Vec::new();
+        };
+        let Some(building_id) = self
+            .world
+            .entity_from_id(upper_id)
+            .target(PartOfStructure::id(), 0)
+        else {
+            return Vec::new();
+        };
+        let Some(building) = self.serial_of(building_id.id()) else {
+            return Vec::new();
+        };
+        let Some(structure) = self.structure(building) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for w in &structure.walls {
+            if w.wall.hp > 0
+                && w.serial != upper_wall
+                && self
+                    .targets(w.serial, RelationKind::Supports)
+                    .contains(&upper_wall)
+            {
+                out.push(w.serial);
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
     /// Restores `amount` hit points to `wall`, up to its `max_hp`. When a wall that had been
     /// broken through is made whole again, any [`WallPortalKind::Breach`] in it is removed,
     /// portals that fell with it return to service (shut if they have a leaf, open otherwise), and
@@ -634,18 +669,19 @@ impl EcsrWorld {
         self.structure_index.mobiles_in_cell(cell)
     }
 
-    /// Computes smoke/heat damage per tick for a cell atmosphere, or `0` when below thresholds.
+    /// Computes smoke/heat damage per hazard pulse for a cell atmosphere, or `0` when below
+    /// thresholds (calibrated so a 100 HP occupant has at least 10 s to flee at peak fire).
     #[must_use]
     pub(crate) fn atmosphere_hazard_damage(atmo: CellAtmosphere) -> u16 {
         let smoke_dmg = if atmo.smoke >= SMOKE_HAZARD_THRESHOLD {
-            (atmo.smoke / SMOKE_HAZARD_THRESHOLD).min(10)
+            (atmo.smoke / SMOKE_HAZARD_THRESHOLD).min(4)
         } else {
             0
         };
         let heat_dmg = if atmo.heat_milli_c >= HEAT_HAZARD_MILLI_C {
-            u32::try_from((atmo.heat_milli_c - 55_000) / 20_000)
+            u32::try_from((atmo.heat_milli_c - 55_000) / 40_000)
                 .unwrap_or(0)
-                .min(15)
+                .clamp(1, 6)
         } else {
             0
         };

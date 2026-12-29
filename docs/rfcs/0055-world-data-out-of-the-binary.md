@@ -1,6 +1,6 @@
 # RFC-0055: Os Dados do Mundo Fora do Binário (pt-BR)
 
-- **Status:** Proposed (2026-12-26)
+- **Status:** Accepted (2026-12-28)
 - **Amends:** [RFC-0008](0008-op-log-ledger.md) invariante 2 ("o mesmo build" passa a ser "o mesmo código e o conteúdo que o log registrou")
 - **Owner:** `uo-world` (`content/`, o valor `Content`), `uo-server` (de onde ele vem), `uo-db` (o conteúdo guardado com o mundo)
 - **Depends on:** [RFC-0021](0021-items-on-the-ground.md) (tipos de item), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) (planta dos andares), [RFC-0046](0046-original-skills-catalog.md) (perícias), [RFC-0053](0053-a-name-is-only-text.md) (chaves)

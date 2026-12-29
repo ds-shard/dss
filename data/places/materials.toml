@@ -1,0 +1,284 @@
+# Single table of building materials (RFC-0067 §4).
+#
+# Physical numbers match `crates/uo-world/src/breaches.rs`, and classic client art ids match
+# `crates/uo-data/src/rafdonia/city/art.rs`. Fractions are in permille (0..=1000).
+
+[floors]
+ground = [1305, 1306, 1307, 1308]
+upper = [1228, 1230, 1233, 1235]
+
+[stairs]
+block = 1848
+north = 1849
+west = 1850
+south = 1851
+east = 1852
+
+# --- Walls (13) ---
+
+[walls.dark_wood]
+max_integrity = 700
+flammability = 700
+thermal_resistance = 200
+load_bearing = true
+max_span = 4
+sound_attenuation_permille = 550
+south = 7
+corner = 6
+east = 8
+post = 9
+window_south = 14
+window_east = 15
+parapet = [489, 488, 490, 491]
+
+[walls.light_wood]
+max_integrity = 700
+flammability = 700
+thermal_resistance = 200
+load_bearing = true
+max_span = 4
+sound_attenuation_permille = 550
+south = 168
+corner = 166
+east = 167
+post = 169
+window_south = 186
+window_east = 185
+parapet = [105, 107, 106, 108]
+
+[walls.log]
+max_integrity = 700
+flammability = 700
+thermal_resistance = 200
+load_bearing = true
+max_span = 4
+sound_attenuation_permille = 550
+south = 146
+corner = 144
+east = 145
+post = 147
+window_south = 152
+window_east = 153
+parapet = [489, 488, 490, 491]
+
+[walls.fieldstone]
+max_integrity = 1000
+flammability = 0
+thermal_resistance = 950
+load_bearing = true
+max_span = 5
+sound_attenuation_permille = 800
+south = 28
+corner = 26
+east = 27
+post = 29
+window_south = 34
+window_east = 35
+parapet = [489, 488, 490, 491]
+
+[walls.weathered]
+max_integrity = 1000
+flammability = 0
+thermal_resistance = 950
+load_bearing = true
+max_span = 5
+sound_attenuation_permille = 800
+south = 464
+corner = 463
+east = 465
+post = 466
+window_south = 467
+window_east = 468
+parapet = [489, 488, 490, 491]
+
+[walls.granite]
+max_integrity = 1000
+flammability = 0
+thermal_resistance = 950
+load_bearing = true
+max_span = 5
+sound_attenuation_permille = 800
+south = 200
+corner = 199
+east = 201
+post = 204
+window_south = 202
+window_east = 203
+parapet = [222, 220, 221, 223]
+
+[walls.grey_brick]
+max_integrity = 1000
+flammability = 0
+thermal_resistance = 950
+load_bearing = true
+max_span = 5
+sound_attenuation_permille = 800
+south = 52
+corner = 51
+east = 53
+post = 54
+window_south = 59
+window_east = 60
+parapet = [222, 220, 221, 223]
+
+[walls.light_brick]
+max_integrity = 1000
+flammability = 0
+thermal_resistance = 950
+load_bearing = true
+max_span = 5
+sound_attenuation_permille = 800
+south = 88
+corner = 89
+east = 87
+post = 90
+window_south = 92
+window_east = 93
+parapet = [105, 107, 106, 108]
+
+[walls.tan_marble]
+max_integrity = 1000
+flammability = 0
+thermal_resistance = 950
+load_bearing = true
+max_span = 5
+sound_attenuation_permille = 800
+south = 249
+corner = 248
+east = 250
+post = 251
+window_south = 252
+window_east = 253
+parapet = [271, 270, 272, 273]
+
+[walls.white_marble]
+max_integrity = 1000
+flammability = 0
+thermal_resistance = 950
+load_bearing = true
+max_span = 5
+sound_attenuation_permille = 800
+south = 658
+corner = 657
+east = 659
+post = 660
+window_south = 661
+window_east = 662
+parapet = [698, 697, 699, 700]
+
+[walls.sandstone]
+max_integrity = 1000
+flammability = 0
+thermal_resistance = 950
+load_bearing = true
+max_span = 5
+sound_attenuation_permille = 800
+south = 345
+corner = 344
+east = 346
+post = 347
+window_south = 348
+window_east = 349
+parapet = [271, 270, 272, 273]
+
+[walls.plaster]
+max_integrity = 800
+flammability = 0
+thermal_resistance = 950
+load_bearing = true
+max_span = 4
+sound_attenuation_permille = 650
+south = 310
+corner = 309
+east = 311
+post = 298
+window_south = 314
+window_east = 315
+parapet = [105, 107, 106, 108]
+
+[walls.timbered]
+max_integrity = 800
+flammability = 250
+thermal_resistance = 850
+load_bearing = true
+max_span = 4
+sound_attenuation_permille = 650
+south = 336
+corner = 332
+east = 334
+post = 298
+window_south = 342
+window_east = 343
+parapet = [105, 107, 106, 108]
+
+# --- Roofs (7) ---
+
+[roofs.tile]
+flammability = 0
+max_span = 5
+north = 11314
+east = 11301
+south = 11313
+west = 11302
+ridge_ns = 11300
+ridge_ew = 11312
+
+[roofs.shingle]
+flammability = 700
+max_span = 4
+north = 11329
+east = 11316
+south = 11328
+west = 11317
+ridge_ns = 11315
+ridge_ew = 11327
+
+[roofs.log]
+flammability = 700
+max_span = 4
+north = 11344
+east = 11331
+south = 11343
+west = 11332
+ridge_ns = 11330
+ridge_ew = 11342
+
+[roofs.thatch]
+flammability = 700
+max_span = 4
+north = 11350
+east = 11345
+south = 11348
+west = 11347
+ridge_ns = 11346
+ridge_ew = 11349
+
+[roofs.stone]
+flammability = 0
+max_span = 5
+north = 11389
+east = 11376
+south = 11388
+west = 11377
+ridge_ns = 11375
+ridge_ew = 11387
+
+[roofs.slate]
+flammability = 0
+max_span = 5
+north = 10436
+east = 10419
+south = 10435
+west = 10420
+ridge_ns = 10418
+ridge_ew = 10434
+
+[roofs.slats]
+flammability = 700
+max_span = 4
+north = 10458
+east = 10441
+south = 10457
+west = 10442
+ridge_ns = 10440
+ridge_ew = 10456

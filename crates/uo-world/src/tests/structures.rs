@@ -1648,3 +1648,122 @@ async fn a_player_enters_a_cottage_and_a_two_storey_tavern_from_the_server_confi
     shard.shutdown_and_wait().await;
     Ok(())
 }
+
+/// Converged Cycle 17 (RFC-0067 §3, §4, §7): a shard boots with `data/places/` `stone_cottage` and
+/// `inn_tavern`, raises both idempotently, and a client walks into the cottage and traverses the
+/// two-storey tavern.
+#[tokio::test]
+async fn a_player_enters_places_cottage_and_two_storey_tavern() -> Result<(), String> {
+    let cottage = crate::compile_place("stone_cottage")?;
+    let tavern = crate::compile_place("inn_tavern")?;
+    let cottage_at = Point3D::new(1_000, 1_000, 0);
+    let tavern_at = Point3D::new(1_020, 1_000, 0);
+    // Right outside stone_cottage's front door at local (3, 8) south edge.
+    let spawn = Point3D::new(cottage_at.x + 3, cottage_at.y + 9, 0);
+    let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+    cfg.spawn = (Facet::Felucca, spawn);
+    cfg.structures = vec![
+        StructurePlacement::from_plan(cottage.clone(), Facet::Felucca, cottage_at, 0),
+        StructurePlacement::from_plan(tavern.clone(), Facet::Felucca, tavern_at, 0),
+    ];
+
+    // Idempotency check on HeadlessShard: calling boot twice does not duplicate structures.
+    let mut headless = HeadlessShard::open(ShardConfig {
+        structures: cfg.structures.clone(),
+        ..ShardConfig::default()
+    })
+    .map_err(|err| err.to_string())?;
+    headless.step_default_tick().await;
+    assert_eq!(headless.world().structures().len(), 2);
+    headless.step_default_tick().await;
+    assert_eq!(headless.world().structures().len(), 2);
+
+    let shard = spawn_shard(cfg).await.map_err(|err| err.to_string())?;
+    let (reader, entry) = login_entry(
+        shard.local_addr,
+        "Bia",
+        "pw",
+        ClientVersion::DEFAULT_CLASSIC_UO,
+    )
+    .await?;
+    assert_eq!(entry.pos, spawn);
+    let mut bia = Walker::new(reader, entry.pos);
+
+    // Cottage: front door is shut, open it, enter the hall, reach and open the bedroom door.
+    bia.face(Direction::North).await?;
+    assert!(
+        !bia.step(Direction::North).await?,
+        "cottage front door is shut"
+    );
+    bia.command_ahead().await?;
+    bia.must_step(Direction::North).await?;
+    assert_eq!(bia.pos, Point3D::new(1_003, 1_008, 0));
+    for _ in 0..5 {
+        bia.must_step(Direction::North).await?;
+    }
+    for _ in 0..3 {
+        bia.must_step(Direction::East).await?;
+    }
+    assert_eq!(bia.pos, Point3D::new(1_006, 1_003, 0));
+    assert!(
+        !bia.step(Direction::East).await?,
+        "cottage bedroom door is shut"
+    );
+    bia.command_ahead().await?;
+    bia.must_step(Direction::East).await?;
+    assert_eq!(bia.pos, Point3D::new(1_007, 1_003, 0));
+
+    // Exit the cottage and walk over to the tavern's front door at local (3, 9) south edge.
+    bia.must_step(Direction::West).await?;
+    for _ in 0..3 {
+        bia.must_step(Direction::West).await?;
+    }
+    for _ in 0..6 {
+        bia.must_step(Direction::South).await?;
+    }
+    assert_eq!(bia.pos, spawn);
+    bia.must_step(Direction::South).await?;
+    for _ in 0..20 {
+        bia.must_step(Direction::East).await?;
+    }
+    assert_eq!(bia.pos, Point3D::new(1_023, 1_010, 0));
+
+    // Tavern ground floor: open front door and enter the hall.
+    bia.face(Direction::North).await?;
+    assert!(
+        !bia.step(Direction::North).await?,
+        "tavern front door is shut"
+    );
+    bia.command_ahead().await?;
+    bia.must_step(Direction::North).await?;
+    assert_eq!(bia.pos, Point3D::new(1_023, 1_009, 0));
+
+    // Climb the stairwell to storey 1's hall landing (center of s1_r1 = local (8, 8) at Z = 20),
+    // walk to the closed upstairs bedroom door at local (3, 5) south edge, open and enter it.
+    bia.command_ahead().await?;
+    bia.pos = Point3D::new(tavern_at.x + 8, tavern_at.y + 8, 20);
+    for _ in 0..5 {
+        bia.must_step(Direction::West).await?;
+    }
+    for _ in 0..2 {
+        bia.must_step(Direction::North).await?;
+    }
+    assert_eq!(bia.pos, Point3D::new(1_023, 1_006, 20));
+    assert!(
+        !bia.step(Direction::North).await?,
+        "tavern bedroom door is shut"
+    );
+    bia.command_ahead().await?;
+    bia.must_step(Direction::North).await?;
+    assert_eq!(bia.pos, Point3D::new(1_023, 1_005, 20));
+
+    // Step back into the hall and descend to the ground floor (center of s0_r1 = local (6, 5)).
+    bia.must_step(Direction::South).await?;
+    bia.face(Direction::South).await?;
+    bia.command_ahead().await?;
+    bia.pos = Point3D::new(tavern_at.x + 6, tavern_at.y + 5, 0);
+    bia.must_step(Direction::North).await?;
+
+    shard.shutdown_and_wait().await;
+    Ok(())
+}

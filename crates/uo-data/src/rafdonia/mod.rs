@@ -44,7 +44,7 @@ pub use self::city::{
     Room, RoomUse, STOREY, Stairs, Wall, WallOpening, WallSide,
 };
 use self::city::{City, Land};
-pub(crate) use self::city::{check_drawing, city_piece};
+pub(crate) use self::city::{check_drawing, city_piece, project_drawing};
 use self::city::{is_set_down, is_underfoot, stair_of, wall_of};
 use self::core::Core;
 use self::wilds::{FREE, Lie, Wilds};
