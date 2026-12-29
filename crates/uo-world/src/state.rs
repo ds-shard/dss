@@ -384,7 +384,7 @@ impl ShardState {
             world.set_fact_recording(true);
         }
         let opened_land = config.terrain.clone();
-        match crate::floor1::land_of(&world, opened_land.as_deref()) {
+        match crate::floor1::land_of_with_db(&world, opened_land.as_deref(), db.as_ref()) {
             Ok(Some(land)) => {
                 if !config.live_map {
                     warn!(

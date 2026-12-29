@@ -239,8 +239,8 @@ pub fn place_to_structure_plan(
             cells: sides,
         });
         if let Some(opening) = w.opening {
-            let (kind, state, sill_mm, head_mm, leaf) = match opening {
-                uo_data::places::WallOpeningKind::Door => (
+            let portal_spec = match opening {
+                uo_data::places::WallOpeningKind::Door => Some((
                     WallPortalKind::Door,
                     WallPortalState::Closed,
                     0u16,
@@ -251,8 +251,32 @@ pub fn place_to_structure_plan(
                         gas: if w.exterior { 20 } else { 50 },
                         heat: if w.exterior { 714 } else { 833 },
                     },
-                ),
-                uo_data::places::WallOpeningKind::Archway => (
+                )),
+                uo_data::places::WallOpeningKind::LockedDoor => Some((
+                    WallPortalKind::Door,
+                    WallPortalState::Locked,
+                    0u16,
+                    door_head_mm,
+                    Permeability {
+                        sight: 0,
+                        sound: if w.exterior { 50 } else { 200 },
+                        gas: if w.exterior { 20 } else { 50 },
+                        heat: if w.exterior { 714 } else { 833 },
+                    },
+                )),
+                uo_data::places::WallOpeningKind::Barricade => Some((
+                    WallPortalKind::Door,
+                    WallPortalState::Barricaded,
+                    0u16,
+                    door_head_mm,
+                    Permeability {
+                        sight: 100,
+                        sound: 300,
+                        gas: 200,
+                        heat: 800,
+                    },
+                )),
+                uo_data::places::WallOpeningKind::Archway => Some((
                     WallPortalKind::Archway,
                     WallPortalState::Open,
                     0u16,
@@ -263,8 +287,8 @@ pub fn place_to_structure_plan(
                         gas: 1_000,
                         heat: 1_000,
                     },
-                ),
-                uo_data::places::WallOpeningKind::Window => (
+                )),
+                uo_data::places::WallOpeningKind::Window => Some((
                     WallPortalKind::Window,
                     WallPortalState::Open,
                     900u16,
@@ -275,23 +299,28 @@ pub fn place_to_structure_plan(
                         gas: 800,
                         heat: 909,
                     },
-                ),
+                )),
+                // A sign hangs on a solid wall and opens no portal.
+                uo_data::places::WallOpeningKind::Sign => None,
             };
-            let p_ord = u32::try_from(portals.len()).map_err(|_| "too many portals".to_owned())?;
-            portals.push(PlannedPortal {
-                key: place_part_key(meaning, 3, p_ord),
-                name: format!("s{}_p{p_ord}", w.storey),
-                wall: wall_idx,
-                portal: WallPortal {
-                    kind,
-                    state,
-                    offset_q: 0,
-                    width_q: u16::try_from(TILE_Q).unwrap_or(4),
-                    sill_mm,
-                    head_mm,
-                    leaf,
-                },
-            });
+            if let Some((kind, state, sill_mm, head_mm, leaf)) = portal_spec {
+                let p_ord =
+                    u32::try_from(portals.len()).map_err(|_| "too many portals".to_owned())?;
+                portals.push(PlannedPortal {
+                    key: place_part_key(meaning, 3, p_ord),
+                    name: format!("s{}_p{p_ord}", w.storey),
+                    wall: wall_idx,
+                    portal: WallPortal {
+                        kind,
+                        state,
+                        offset_q: 0,
+                        width_q: u16::try_from(TILE_Q).unwrap_or(4),
+                        sill_mm,
+                        head_mm,
+                        leaf,
+                    },
+                });
+            }
         }
     }
 

@@ -1,6 +1,6 @@
 //! Integration tests for the declarative Crystal Cavern Floor 1 manifest (RFC-0040, RFC-0045).
 //!
-//! Validates `data/floors/floor1_crystal_cavern.toml` against the `uo-data` manifest parser,
+//! Validates `data/places/crystal_cavern.toml` against the `uo-data` manifest parser,
 //! canonical hashing, deterministic synthesis, BIM-lite clash detection (BFS, walk-Z, LOS),
 //! Nix-like hermetic `derivation_hash` reproducibility across seeds and cycle echoes, and the
 //! time it takes to cross the floor (RFC-0045 §1).
@@ -12,10 +12,20 @@ use uo_data::dungeon::{
     CycleEchoSummary, DungeonManifest, MAX_NARROW_WIDTH, ResetMode, SYNTH_SCHEMA_VERSION,
     SpaceSpec, SynthesizedDungeon, TunnelState, synthesize,
 };
+use uo_data::places::{Body, FloorPlan, Place, Places};
 use uo_data::{BlockPos, DataError, TerrainSource};
 use uo_types::TileRect;
 
-const CRYSTAL_CAVERN_TOML: &str = include_str!("../../../data/floors/floor1_crystal_cavern.toml");
+fn crystal_cavern_manifest() -> Result<DungeonManifest, Box<dyn std::error::Error>> {
+    let places = Places::embedded()?;
+    let Some(Body::Floor(floor)) = places.get("crystal_cavern").map(Place::body) else {
+        return Err("crystal_cavern is missing from data/places".into());
+    };
+    let FloorPlan::Rock(manifest) = &floor.plan else {
+        return Err("crystal_cavern is not a rock floor".into());
+    };
+    Ok(manifest.clone())
+}
 
 /// The floor's side in tiles (RFC-0045 §1).
 const FLOOR_SIDE: u16 = 2048;
@@ -128,7 +138,7 @@ fn echo_variants() -> Vec<(&'static str, CycleEchoSummary)> {
 #[test]
 fn parses_crystal_cavern_manifest_and_validates_bim_structure()
 -> Result<(), Box<dyn std::error::Error>> {
-    let manifest = DungeonManifest::from_toml(CRYSTAL_CAVERN_TOML)?;
+    let manifest = crystal_cavern_manifest()?;
     assert_eq!(manifest.floor_id, "crystal_cavern");
     assert_eq!(manifest.reset_mode, ResetMode::CyclicRegeneration);
     assert_eq!(manifest.dimensions, [FLOOR_SIDE, FLOOR_SIDE]);
@@ -317,7 +327,7 @@ fn area(chamber: &SpaceSpec) -> TileRect {
 /// Whoever stands anywhere on the floor stands in a chamber or a tunnel that has a name.
 #[test]
 fn the_chambers_and_the_corridors_are_the_whole_floor() -> Result<(), Box<dyn std::error::Error>> {
-    let manifest = DungeonManifest::from_toml(CRYSTAL_CAVERN_TOML)?;
+    let manifest = crystal_cavern_manifest()?;
     let dungeon = synthesize(&manifest, 3, &CycleEchoSummary::default())?;
     let mut named = vec![false; usize::from(FLOOR_SIDE) * usize::from(FLOOR_SIDE)];
     let chambers = manifest.spaces.values().map(area);
@@ -344,7 +354,7 @@ fn the_chambers_and_the_corridors_are_the_whole_floor() -> Result<(), Box<dyn st
 }
 
 fn synthesizes_cleanly(seeds: Range<u64>) -> Result<(), Box<dyn std::error::Error>> {
-    let manifest = DungeonManifest::from_toml(CRYSTAL_CAVERN_TOML)?;
+    let manifest = crystal_cavern_manifest()?;
     let variants = echo_variants();
 
     for seed in seeds {
@@ -412,7 +422,7 @@ fn synthesizes_cleanly(seeds: Range<u64>) -> Result<(), Box<dyn std::error::Erro
 #[test]
 fn hermetic_reproducibility_and_derivation_hash_invariants()
 -> Result<(), Box<dyn std::error::Error>> {
-    let manifest = DungeonManifest::from_toml(CRYSTAL_CAVERN_TOML)?;
+    let manifest = crystal_cavern_manifest()?;
     let empty_echo = CycleEchoSummary::default();
     let mut south_echo = CycleEchoSummary::default();
     south_echo
@@ -544,7 +554,7 @@ fn crossing_the_cavern_takes_five_to_ten_minutes() -> Result<(), Box<dyn std::er
 
     // Through the tunnels, from the west wall of the westmost chamber to the east wall of the
     // eastmost one, whatever the cycle made of them.
-    let manifest = DungeonManifest::from_toml(CRYSTAL_CAVERN_TOML)?;
+    let manifest = crystal_cavern_manifest()?;
     let west = &manifest.spaces["west_gnomes"];
     let east = &manifest.spaces["east_bladewolves"];
     for seed in 0u64..4 {

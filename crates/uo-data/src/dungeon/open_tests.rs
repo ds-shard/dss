@@ -15,7 +15,6 @@ use crate::tiledata::TileFlags;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-const FLOOR2: &str = include_str!("../../../../data/floors/floor2_open_lands.toml");
 /// A player's running pace on foot, in milliseconds a tile.
 const RUN_MS_PER_TILE: u32 = 200;
 /// How near a player wakes a creature: `uo-world`'s `WAKE_RANGE`.
@@ -28,8 +27,27 @@ const SPECIES: [(&str, [&str; 2]); 4] = [
     ("desert", ["kobolds", "stone_golems"]),
 ];
 
+fn open_lands_manifest() -> Result<OpenManifest, DataError> {
+    let places = crate::places::Places::embedded().map_err(|err| DataError::Malformed {
+        what: format!("open_lands: {err}"),
+    })?;
+    let Some(crate::places::Body::Floor(floor)) =
+        places.get("open_lands").map(crate::places::Place::body)
+    else {
+        return Err(DataError::Malformed {
+            what: "open_lands missing from data/places".to_owned(),
+        });
+    };
+    let crate::places::FloorPlan::Open(manifest) = &floor.plan else {
+        return Err(DataError::Malformed {
+            what: "open_lands is not an open floor".to_owned(),
+        });
+    };
+    Ok(manifest.clone())
+}
+
 fn floor2(seed: u64) -> Result<(OpenManifest, OpenFloor), DataError> {
-    let manifest = OpenManifest::from_toml(FLOOR2)?;
+    let manifest = open_lands_manifest()?;
     let floor = OpenFloor::new(&manifest, seed)?;
     Ok((manifest, floor))
 }
@@ -52,7 +70,7 @@ fn mounted(floor: OpenFloor) -> Result<ClientData, DataError> {
 
 #[test]
 fn the_second_floor_goes_from_the_forest_to_the_desert() -> TestResult {
-    let manifest = OpenManifest::from_toml(FLOOR2)?;
+    let manifest = open_lands_manifest()?;
     let regions: Vec<(&str, Ground)> = manifest
         .regions
         .iter()
@@ -76,7 +94,7 @@ fn the_second_floor_goes_from_the_forest_to_the_desert() -> TestResult {
 
 #[test]
 fn every_species_has_three_nests_in_its_region_and_arrivals_keep_off_them() -> TestResult {
-    let manifest = OpenManifest::from_toml(FLOOR2)?;
+    let manifest = open_lands_manifest()?;
     let nests = |owner: &str| {
         let spaces = manifest.spaces.values();
         let own = spaces.filter(|s| s.owner_tag.as_deref() == Some(owner));

@@ -95,7 +95,7 @@ pub(crate) struct CatalogCreature {
     spawn: CreatureSpawn,
     /// The essence kind its kill may leave.
     pub(crate) essence: Option<String>,
-    /// The tag its nests have in the floor's plan (`data/floors/`, RFC-0045 §3). The guardian
+    /// The tag its nests have in the floor's plan (`data/places/`, RFC-0045 §3, RFC-0067 §5). The guardian
     /// of the first floor has none: it rises in one of the great nests.
     pub(crate) nest: Option<String>,
 }

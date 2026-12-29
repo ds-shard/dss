@@ -29,7 +29,7 @@ pub use self::building::{Building, Storey};
 pub use self::drainage::{D8_OFFSETS, DrainageGrid, HydrologyKind};
 pub use self::floor::{Floor, FloorPlan};
 pub use self::landscape::{
-    Band, Feature, Front, GroundKind, Hill, Landscape, Point, Region, Shape, Site, Stand,
+    Band, Feature, Fill, Front, GroundKind, Hill, Landscape, Point, Region, Shape, Site, Stand,
     WaterKind, WayKind,
 };
 pub use self::materials::{FloorArt, Materials, RoofMaterial, StairArt, WallMaterial};
@@ -43,7 +43,7 @@ pub use self::spans::{ColumnSpans, SpanGrid, VerticalSpan};
 const FORMAT: u32 = 1;
 
 /// The documents compiled in, each with its path in the repository.
-const DOCUMENTS: [(&str, &str); 8] = [
+const DOCUMENTS: [(&str, &str); 10] = [
     (
         "data/places/aurora_house.toml",
         include_str!("../../../../data/places/aurora_house.toml"),
@@ -75,6 +75,14 @@ const DOCUMENTS: [(&str, &str); 8] = [
     (
         "data/places/watchtower_gatehouse.toml",
         include_str!("../../../../data/places/watchtower_gatehouse.toml"),
+    ),
+    (
+        "data/places/crystal_cavern.toml",
+        include_str!("../../../../data/places/crystal_cavern.toml"),
+    ),
+    (
+        "data/places/open_lands.toml",
+        include_str!("../../../../data/places/open_lands.toml"),
     ),
 ];
 
@@ -267,6 +275,16 @@ impl Places {
     /// One of them makes no sense.
     pub fn embedded() -> Result<Self, PlaceError> {
         Self::read(&DOCUMENTS)
+    }
+
+    /// Raw TOML source of the embedded document with `id`, if compiled in.
+    #[must_use]
+    pub fn raw_source(id: &str) -> Option<&'static str> {
+        let suffix = format!("/{id}.toml");
+        DOCUMENTS
+            .iter()
+            .find(|(path, _)| path.ends_with(&suffix))
+            .map(|(_, src)| *src)
     }
 
     /// Reads documents, each a file and its text.
