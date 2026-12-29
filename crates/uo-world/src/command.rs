@@ -448,50 +448,9 @@ pub(crate) fn execute(
             .set_floor_plan(*facet, plan)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
-        GameCommand::RaiseStructure {
-            facet,
-            origin,
-            rotation,
-            plan,
-        } => world
-            .raise_structure(*facet, *origin, *rotation, plan)
-            .map(Some)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::SetWallPortal { portal, state } => world
-            .set_wall_portal(*portal, *state)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::StrikeWall { wall, damage } => world
-            .strike_wall(*wall, *damage)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::SettleAir => world
-            .settle_air()
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::RepairWall { wall, amount } => world
-            .repair_wall(*wall, *amount)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::DemolishStructure { structure } => world
-            .demolish_structure(*structure)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::InjectCellAtmosphere {
-            cell,
-            smoke_delta,
-            heat_delta_milli_c,
-        } => world
-            .inject_cell_atmosphere(*cell, *smoke_delta, *heat_delta_milli_c)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::StepStructureAtmosphere => world
-            .step_structure_atmosphere()
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::ApplyAtmosphereHazard { mobile, damage } => world
-            .apply_atmosphere_hazard_damage(*mobile, *damage)
-            .map(|_| None)
-            .map_err(|err| failed(command, &err)),
+        GameCommand::Structure(change) => {
+            crate::structures::execute(world, change).map_err(|err| failed(command, &err))
+        }
         GameCommand::Tell {
             teller,
             hearers,

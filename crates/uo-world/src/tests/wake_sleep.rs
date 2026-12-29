@@ -3,7 +3,7 @@
 //! across 20 simultaneous fires, and vent open/breached exterior walls into ephemeral
 //! [`OutdoorPlume`] sinks without waking neighbouring buildings.
 
-use uo_ecsr::GameCommand;
+use uo_ecsr::{GameCommand, StructureCmd};
 use uo_types::{Facet, Point3D};
 
 use crate::{HeadlessShard, SLEEP_IDLE_TICKS, ShardConfig};
@@ -32,7 +32,10 @@ async fn sleeping_building_has_zero_entities_wakes_on_fire_preserves_damage_and_
         .and_then(|s| s.walls.iter().find(|w| w.wall.hp > 100).map(|w| w.serial))
         .ok_or("expected an intact wall")?;
     shard
-        .apply_command(GameCommand::StrikeWall { wall, damage: 150 })
+        .apply_command(GameCommand::Structure(StructureCmd::StrikeWall {
+            wall,
+            damage: 150,
+        }))
         .map_err(|err| format!("{err:?}"))?;
     let damaged_hp = shard
         .world()

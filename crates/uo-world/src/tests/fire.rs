@@ -3,7 +3,7 @@
 //! leaving rubble, and a stone building stays standing under the same heat.
 
 use uo_data::places::{Materials, Place};
-use uo_ecsr::{GameCommand, Temper};
+use uo_ecsr::{GameCommand, StructureCmd, Temper};
 use uo_types::{Facet, Point3D};
 
 use crate::{
@@ -102,11 +102,11 @@ async fn burning_wooden_house_gives_time_to_flee_and_collapses() -> Result<(), S
         .and_then(|s| s.cell_at(inside).map(|c| c.serial))
         .ok_or("hall cell missing")?;
     shard
-        .apply_command(GameCommand::InjectCellAtmosphere {
+        .apply_command(GameCommand::Structure(StructureCmd::InjectCellAtmosphere {
             cell: hall,
             smoke_delta: 10_000,
             heat_delta_milli_c: 350_000,
-        })
+        }))
         .map_err(|err| format!("{err:?}"))?;
 
     // After 60 ticks (3 seconds) the occupant must still have plenty of HP to flee.
@@ -213,11 +213,11 @@ async fn stone_building_does_not_burn_or_collapse_under_fire() -> Result<(), Str
         .and_then(|s| s.cells.first().map(|c| c.serial))
         .ok_or("temple has no cells")?;
     shard
-        .apply_command(GameCommand::InjectCellAtmosphere {
+        .apply_command(GameCommand::Structure(StructureCmd::InjectCellAtmosphere {
             cell,
             smoke_delta: 5_000,
             heat_delta_milli_c: 350_000,
-        })
+        }))
         .map_err(|err| format!("{err:?}"))?;
 
     for _ in 0..80 {

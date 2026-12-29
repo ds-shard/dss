@@ -5,7 +5,8 @@ use std::path::Path;
 
 use dss_bim_compiler::{Blueprint, Library, snapshot};
 use uo_ecsr::{
-    AMBIENT_HEAT_MILLI_C, Enclosure, Structure, StructureCell, WallPortalKind, WallPortalState,
+    AMBIENT_HEAT_MILLI_C, Enclosure, Structure, StructureCell, StructureCmd, WallPortalKind,
+    WallPortalState,
 };
 
 use super::*;
@@ -56,7 +57,7 @@ fn read(shard: &HeadlessShard, serial: Serial) -> Result<Structure, String> {
 }
 
 fn set(shard: &mut HeadlessShard, portal: Serial, state: WallPortalState) -> Result<(), String> {
-    let command = GameCommand::SetWallPortal { portal, state };
+    let command = GameCommand::Structure(StructureCmd::SetWallPortal { portal, state });
     let set = shard.apply_command(command);
     set.map(|_| ()).map_err(|err| format!("{err:?}"))
 }
@@ -102,9 +103,11 @@ async fn sound_and_smoke_reach_the_bedroom_by_the_door_and_by_the_hole() -> Resu
     // Blow by blow, the partition holds until it does not.
     let wall = house.walls.iter().find(|it| it.serial == partition);
     let hp = wall.ok_or("a partition")?.wall.hp;
-    let strike = |damage| GameCommand::StrikeWall {
-        wall: partition,
-        damage,
+    let strike = |damage| {
+        GameCommand::Structure(StructureCmd::StrikeWall {
+            wall: partition,
+            damage,
+        })
     };
     let struck = shard.apply_command(strike(hp - 1));
     assert_eq!(struck, Ok(None));
@@ -130,10 +133,10 @@ async fn sound_and_smoke_reach_the_bedroom_by_the_door_and_by_the_hole() -> Resu
     // A hole in an outer wall lets the weather into the bedroom, and by the partition the hall.
     let bedroom = house.cell("bedroom").ok_or("a bedroom")?.serial;
     let outer = house.walls.iter().find(|it| it.cells == [bedroom]);
-    let command = GameCommand::StrikeWall {
+    let command = GameCommand::Structure(StructureCmd::StrikeWall {
         wall: outer.ok_or("an outer wall")?.serial,
         damage: u32::MAX,
-    };
+    });
     assert!(shard.apply_command(command).is_ok_and(|it| it.is_some()));
     shard.step_default_tick().await;
     let house = read(&shard, cottage)?;
@@ -209,10 +212,10 @@ async fn a_breached_wall_can_be_repaired_and_a_building_demolished_and_replayed(
 
     // Breach bedroom's outer wall -> bedroom becomes SemiOpen while hall remains Indoor.
     shard
-        .apply_command(GameCommand::StrikeWall {
+        .apply_command(GameCommand::Structure(StructureCmd::StrikeWall {
             wall: outer_serial,
             damage: max_hp,
-        })
+        }))
         .map_err(|err| format!("{err:?}"))?;
     shard.step_default_tick().await;
     let mid = read(&shard, cottage)?;
@@ -227,10 +230,10 @@ async fn a_breached_wall_can_be_repaired_and_a_building_demolished_and_replayed(
 
     // Repair outer wall back to full hp -> breach removed, rooms return to Indoor on next tick.
     shard
-        .apply_command(GameCommand::RepairWall {
+        .apply_command(GameCommand::Structure(StructureCmd::RepairWall {
             wall: outer_serial,
             amount: max_hp,
-        })
+        }))
         .map_err(|err| format!("{err:?}"))?;
     shard.step_default_tick().await;
     let house = read(&shard, cottage)?;
@@ -249,7 +252,9 @@ async fn a_breached_wall_can_be_repaired_and_a_building_demolished_and_replayed(
 
     // Demolish structure -> footprint becomes available again, and full op-log replays cleanly.
     shard
-        .apply_command(GameCommand::DemolishStructure { structure: cottage })
+        .apply_command(GameCommand::Structure(StructureCmd::DemolishStructure {
+            structure: cottage,
+        }))
         .map_err(|err| format!("{err:?}"))?;
     assert!(shard.world().structure(cottage).is_none());
     let rebuilt = raise(&mut shard)?;
@@ -432,10 +437,10 @@ async fn a_wolf_in_the_bedroom_hears_steps_through_the_partition_according_to_do
     set(&mut shard, bedroom_door, WallPortalState::Closed)?;
     assert_eq!(hearers(shard.world(), None, running_step, ann), vec![]);
     shard
-        .apply_command(GameCommand::StrikeWall {
+        .apply_command(GameCommand::Structure(StructureCmd::StrikeWall {
             wall: partition,
             damage: u32::MAX,
-        })
+        }))
         .map_err(|err| format!("{err:?}"))?;
     assert_eq!(hearers(shard.world(), None, running_step, ann), vec![wolf]);
     Ok(())
@@ -630,11 +635,11 @@ async fn hall_fire_spreads_to_bedroom_breaches_timber_and_spares_stone() -> Resu
     );
 
     shard
-        .apply_command(GameCommand::InjectCellAtmosphere {
+        .apply_command(GameCommand::Structure(StructureCmd::InjectCellAtmosphere {
             cell: hall,
             smoke_delta: 20_000,
             heat_delta_milli_c: 400_000,
-        })
+        }))
         .map_err(|err| format!("{err:?}"))?;
     assert!(shard.world().has_active_atmosphere());
 
@@ -718,10 +723,10 @@ async fn weather_respects_enclosure_across_breach_and_repair() -> Result<(), Str
         .serial;
 
     shard
-        .apply_command(GameCommand::StrikeWall {
+        .apply_command(GameCommand::Structure(StructureCmd::StrikeWall {
             wall: ext_wall,
             damage: 5_000,
-        })
+        }))
         .map_err(|err| format!("{err:?}"))?;
     shard.state.run_structures();
     assert_eq!(
@@ -739,10 +744,10 @@ async fn weather_respects_enclosure_across_breach_and_repair() -> Result<(), Str
     assert!(breached.density > 0 && breached.density < raw.density);
 
     shard
-        .apply_command(GameCommand::RepairWall {
+        .apply_command(GameCommand::Structure(StructureCmd::RepairWall {
             wall: ext_wall,
             amount: 5_000,
-        })
+        }))
         .map_err(|err| format!("{err:?}"))?;
     shard.state.run_structures();
     assert_eq!(
@@ -796,11 +801,11 @@ async fn two_storey_house_propagates_sound_smoke_and_heat_across_stairs() -> Res
 
     // Smoke and heat injected on the ground floor rise into the upper storey through the stair.
     shard
-        .apply_command(GameCommand::InjectCellAtmosphere {
+        .apply_command(GameCommand::Structure(StructureCmd::InjectCellAtmosphere {
             cell: hall,
             smoke_delta: 10_000,
             heat_delta_milli_c: 120_000,
-        })
+        }))
         .map_err(|err| format!("{err:?}"))?;
     for _ in 0..4 {
         shard.state.run_structures();
@@ -859,12 +864,12 @@ async fn rafdonia_city_buildings_convert_and_raise_with_vertical_propagation() -
     );
     let mut isolated = shard(None)?;
     let serial = isolated
-        .apply_command(GameCommand::RaiseStructure {
+        .apply_command(GameCommand::Structure(StructureCmd::RaiseStructure {
             facet: Facet::Trammel,
             origin: converted.origin,
             rotation: 0,
             plan: converted.plan,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("raised multi-storey Rafdonia building")?;
     let built = read(&isolated, serial)?;
@@ -876,11 +881,11 @@ async fn rafdonia_city_buildings_convert_and_raise_with_vertical_propagation() -
         "sound should propagate across Rafdonia stairwell"
     );
     isolated
-        .apply_command(GameCommand::InjectCellAtmosphere {
+        .apply_command(GameCommand::Structure(StructureCmd::InjectCellAtmosphere {
             cell: ground,
             smoke_delta: 12_000,
             heat_delta_milli_c: 120_000,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     for _ in 0..4 {
         isolated.state.run_structures();
@@ -956,11 +961,11 @@ async fn smoke_and_heat_in_burning_room_damage_mobile_vitals_and_stairs_resolve_
     assert!(hits_before > 0);
 
     shard
-        .apply_command(GameCommand::InjectCellAtmosphere {
+        .apply_command(GameCommand::Structure(StructureCmd::InjectCellAtmosphere {
             cell: hall,
             smoke_delta: 20_000,
             heat_delta_milli_c: 150_000,
-        })
+        }))
         .map_err(|err| format!("{err:?}"))?;
     shard.run_structures();
 
@@ -1015,11 +1020,11 @@ async fn stairs_and_atmosphere_messages_roundtrip_over_0xbf_4e5b() -> Result<(),
 
     let hall = house.cell("hall").ok_or("hall")?.serial;
     shard
-        .apply_command(GameCommand::InjectCellAtmosphere {
+        .apply_command(GameCommand::Structure(StructureCmd::InjectCellAtmosphere {
             cell: hall,
             smoke_delta: 8_500,
             heat_delta_milli_c: 95_000,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     let hot_house = read(&shard, serial)?;
     let atmo_msg = crate::structures::structure_atmosphere_message(&hot_house)
@@ -1195,7 +1200,9 @@ async fn flecs_observer_structure_index_and_part_lookup_track_raise_and_demolish
 
     // Demolishing removes the building from the spatial index automatically.
     shard
-        .apply_command(GameCommand::DemolishStructure { structure: serial })
+        .apply_command(GameCommand::Structure(StructureCmd::DemolishStructure {
+            structure: serial,
+        }))
         .map_err(|e| format!("{e:?}"))?;
     assert!(
         shard
@@ -1237,11 +1244,11 @@ async fn atmosphere_hazard_damage_replays_cleanly_from_oplog() -> Result<(), Str
         .hits;
 
     shard
-        .apply_command(GameCommand::InjectCellAtmosphere {
+        .apply_command(GameCommand::Structure(StructureCmd::InjectCellAtmosphere {
             cell: hall,
             smoke_delta: 20_000,
             heat_delta_milli_c: 150_000,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     shard.step_default_tick().await;
 
@@ -1333,10 +1340,10 @@ async fn flecs_supports_relation_cascades_collapse_and_observer_tracks_mobile_ce
         .hp;
 
     shard
-        .apply_command(GameCommand::StrikeWall {
+        .apply_command(GameCommand::Structure(StructureCmd::StrikeWall {
             wall: supporting.serial,
             damage: supporting.wall.max_hp,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     let after = read(&shard, serial)?;
     let upper_after = after

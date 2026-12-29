@@ -74,6 +74,7 @@ pub(crate) use kind::CommandKind;
 use read::{OpFilter, read_facts_after, read_ops};
 pub(crate) use read::{read_all_ops, read_facts_through, visit_all_ops};
 pub(crate) use sql::{from_sql_int, to_sql_int};
+pub(crate) use structures::StructureKind;
 
 /// `ops.kind` codes below this hold facts; codes from it hold commands.
 const FIRST_COMMAND_KIND: i64 = 100;

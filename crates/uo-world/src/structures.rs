@@ -9,9 +9,9 @@ use dss_bim_compiler::{
     snapshot::{self, SnapshotError},
 };
 use uo_ecsr::{
-    BoundarySegment, Enclosure, GameCommand, Permeability, PlannedCell, PlannedPortal,
-    PlannedStair, PlannedWall, SpaceCell, Structure, StructurePlan, StructurePortal, TILE_Q,
-    VerticalLink, WallPortal, WallPortalKind, WallPortalState,
+    BoundarySegment, EcsrError, EcsrWorld, Enclosure, GameCommand, Permeability, PlannedCell,
+    PlannedPortal, PlannedStair, PlannedWall, SpaceCell, Structure, StructureCmd, StructurePlan,
+    StructurePortal, TILE_Q, VerticalLink, WallPortal, WallPortalKind, WallPortalState,
 };
 use uo_net::SessionId;
 use uo_protocol::{
@@ -688,12 +688,12 @@ pub fn raise_building(
         portals: portals.collect(),
         stairs: stairs.collect(),
     };
-    Ok(GameCommand::RaiseStructure {
+    Ok(GameCommand::Structure(StructureCmd::RaiseStructure {
         facet,
         origin,
         rotation,
         plan,
-    })
+    }))
 }
 
 const fn permeability(it: Transmission) -> Permeability {
@@ -702,6 +702,46 @@ const fn permeability(it: Transmission) -> Permeability {
         sound: it.sound,
         gas: it.gas,
         heat: it.heat,
+    }
+}
+
+/// Applies `change` to the buildings of `world`, live or on replay. Returns the building it raised
+/// or the breach it made, if any.
+pub(crate) fn execute(
+    world: &mut EcsrWorld,
+    change: &StructureCmd,
+) -> Result<Option<Serial>, EcsrError> {
+    match change {
+        StructureCmd::RaiseStructure {
+            facet,
+            origin,
+            rotation,
+            plan,
+        } => world
+            .raise_structure(*facet, *origin, *rotation, plan)
+            .map(Some),
+        StructureCmd::SetWallPortal { portal, state } => {
+            world.set_wall_portal(*portal, *state).map(|()| None)
+        }
+        StructureCmd::StrikeWall { wall, damage } => world.strike_wall(*wall, *damage),
+        StructureCmd::SettleAir => world.settle_air().map(|()| None),
+        StructureCmd::RepairWall { wall, amount } => {
+            world.repair_wall(*wall, *amount).map(|()| None)
+        }
+        StructureCmd::DemolishStructure { structure } => {
+            world.demolish_structure(*structure).map(|()| None)
+        }
+        StructureCmd::InjectCellAtmosphere {
+            cell,
+            smoke_delta,
+            heat_delta_milli_c,
+        } => world
+            .inject_cell_atmosphere(*cell, *smoke_delta, *heat_delta_milli_c)
+            .map(|()| None),
+        StructureCmd::StepStructureAtmosphere => world.step_structure_atmosphere().map(|()| None),
+        StructureCmd::ApplyAtmosphereHazard { mobile, damage } => world
+            .apply_atmosphere_hazard_damage(*mobile, *damage)
+            .map(|_| None),
     }
 }
 
@@ -815,12 +855,12 @@ impl ShardState {
                     StructureSource::Plan(plan) => {
                         let name = plan.blueprint.clone();
                         let hash = plan.blueprint_hash;
-                        let command = GameCommand::RaiseStructure {
+                        let command = GameCommand::Structure(StructureCmd::RaiseStructure {
                             facet: placement.facet,
                             origin: placement.origin,
                             rotation: placement.rotation,
                             plan,
-                        };
+                        });
                         (name, hash, command)
                     }
                 };
@@ -833,12 +873,12 @@ impl ShardState {
                 if already_standing {
                     continue;
                 }
-                if let GameCommand::RaiseStructure {
+                if let GameCommand::Structure(StructureCmd::RaiseStructure {
                     facet,
                     origin,
                     rotation,
                     plan,
-                } = &command
+                }) = &command
                     && let Err(why) = self.world.check_structure(*facet, *origin, *rotation, plan)
                 {
                     tracing::warn!(
@@ -890,12 +930,12 @@ impl ShardState {
                 if already_standing {
                     continue;
                 }
-                let cmd = GameCommand::RaiseStructure {
+                let cmd = GameCommand::Structure(StructureCmd::RaiseStructure {
                     facet: Facet::Felucca,
                     origin: converted.origin,
                     rotation: 0,
                     plan: converted.plan,
-                };
+                });
                 match self.apply_command(cmd) {
                     Ok(Some(_)) => raised += 1,
                     Ok(None) | Err(_) => skipped += 1,
@@ -938,10 +978,10 @@ impl ShardState {
             WallPortalState::Destroyed => return false,
         };
         if self
-            .apply_command(GameCommand::SetWallPortal {
+            .apply_command(GameCommand::Structure(StructureCmd::SetWallPortal {
                 portal,
                 state: next,
-            })
+            }))
             .is_err()
         {
             return false;
@@ -1078,10 +1118,10 @@ impl ShardState {
         let Some(wall) = self.world.structure_wall_between(me.facet, me.pos, ahead) else {
             return false;
         };
-        let outcome = self.apply_command(GameCommand::StrikeWall {
+        let outcome = self.apply_command(GameCommand::Structure(StructureCmd::StrikeWall {
             wall: wall.serial,
             damage,
-        });
+        }));
         match outcome {
             Ok(breach_serial) => {
                 if let Some(structure) = self
@@ -1156,10 +1196,10 @@ impl ShardState {
             })
             .unwrap_or_default();
         if self
-            .apply_command(GameCommand::RepairWall {
+            .apply_command(GameCommand::Structure(StructureCmd::RepairWall {
                 wall: wall.serial,
                 amount,
-            })
+            }))
             .is_ok()
         {
             if let Some(structure) = structure_serial.and_then(|s| self.world.structure(s)) {
@@ -1330,13 +1370,17 @@ impl ShardState {
             self.raise_configured_structures();
         }
         if self.world.has_active_atmosphere() {
-            let _ = self.apply_command(GameCommand::StepStructureAtmosphere);
+            let _ = self.apply_command(GameCommand::Structure(
+                StructureCmd::StepStructureAtmosphere,
+            ));
             for (mobile, damage) in self.world.structure_atmosphere_hazards() {
-                let _ = self.apply_command(GameCommand::ApplyAtmosphereHazard { mobile, damage });
+                let _ = self.apply_command(GameCommand::Structure(
+                    StructureCmd::ApplyAtmosphereHazard { mobile, damage },
+                ));
             }
         }
         if self.world.air_is_unsettled() {
-            let _ = self.apply_command(GameCommand::SettleAir);
+            let _ = self.apply_command(GameCommand::Structure(StructureCmd::SettleAir));
         }
     }
 }
