@@ -15,10 +15,13 @@
 //! - `cargo xtask wiki` — the pages of `docs/` as a site with a menu and a search box, in `target/wiki/book/` (RFC-0056)
 //! - `cargo xtask fuzz [target]... [--time <secs>] [--build-only]` — libFuzzer targets for the wire layers (`fuzz/`)
 
+#[cfg(feature = "data")]
 mod bim;
+#[cfg(feature = "data")]
 mod carta;
 mod code_docs;
 mod fuzz;
+#[cfg(feature = "data")]
 mod matter;
 mod perf;
 mod rfcs;
@@ -57,8 +60,14 @@ fn main() -> ExitCode {
         "swarm" => swarm::run(&args[1..]),
         "perf" => perf::run_perf(&root, &args[1..]),
         "fuzz" => fuzz::run_fuzz(&root, &args[1..]),
+        #[cfg(feature = "data")]
         "carta" => carta::run(&root, &args[1..]),
+        #[cfg(not(feature = "data"))]
+        "carta" => Err("xtask was built with --no-default-features; rebuild with default features for `carta`".to_string()),
+        #[cfg(feature = "data")]
         "matter" => matter::run(&root, &args[1..]),
+        #[cfg(not(feature = "data"))]
+        "matter" => Err("xtask was built with --no-default-features; rebuild with default features for `matter`".to_string()),
         "docs" => run_docs(&root),
         "roadmap" => roadmap::run(&root),
         "tables" => tables::run(&root),
@@ -215,7 +224,22 @@ fn run_smoke(root: &Path) -> Result<(), String> {
     )
 }
 
+fn require_data(cmd: &str) -> Result<(), String> {
+    #[cfg(feature = "data")]
+    {
+        let _ = cmd;
+        Ok(())
+    }
+    #[cfg(not(feature = "data"))]
+    {
+        Err(format!(
+            "xtask was built with --no-default-features; rebuild with default features for `{cmd}`"
+        ))
+    }
+}
+
 fn run_guards(root: &Path) -> Result<(), String> {
+    require_data("guards")?;
     println!("[xtask] Running structural ratchets...");
     guard_claude_pointer(root)?;
     guard_doc_sizes(root)?;
@@ -224,6 +248,7 @@ fn run_guards(root: &Path) -> Result<(), String> {
     code_docs::guard_code_reference(root)?;
     roadmap::guard_roadmap(root)?;
     wiki::guard_wiki(root)?;
+    #[cfg(feature = "data")]
     bim::guard_blueprints(root)?;
     guard_catalog_sync(root)?;
     guard_crate_boundaries(root)?;

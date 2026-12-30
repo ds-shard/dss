@@ -6,7 +6,10 @@ name: CI
 #   the author's `cargo xtask check` ran them, and Tier 2 runs them all before anything merges.
 # - Tier 2 (`merge_group`, batched by GitHub Merge Queue) and `workflow_dispatch`:
 #   parallel `guards`, `tier2-lint`, `tier2-tests` (hash-partitioned), `tier2-docs`, fanned in by
-#   `check` (issue #645: Tier 2 starts beside `guards` instead of waiting ~95 s behind it).
+#   `check` (issue #645: Tier 2 starts beside `guards` instead of waiting ~95 s behind it). On
+#   `merge_group`, each Tier 2 job runs `cargo run -p xtask --no-default-features -- scope` (~3 s,
+#   single owner `xtask/src/scope.rs`) and skips Rust builds/tests/docs when the batch affects no
+#   crate (docs/RFC/script fast-path, issue #671).
 # - `push` to `main` only keeps the build caches of `main` warm, since the queue has already run the
 #   gate on that commit. A PR can restore no caches but its own and those of `main`. rust-cache keeps
 #   dependencies only, under a key of shared-key, environment and manifests, so a run that finds its key
@@ -81,6 +84,8 @@ jobs:
     if: github.event_name != 'pull_request' && github.event_name != 'push'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # needed for merge_group base..head scope diff
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
@@ -92,7 +97,15 @@ jobs:
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-deny@0.22.2, mold
+      - name: Compute merge_group scope
+        id: scope
+        if: github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: cargo run -p xtask --no-default-features -- scope --base "$BASE_SHA" --head "$HEAD_SHA"
       - name: Fmt, Cargo Deny & Clippy
+        if: github.event_name != 'merge_group' || steps.scope.outputs.run_rust == 'true'
         run: |
           cargo fmt --all -- --check
           cargo deny --log-level error check bans licenses sources
@@ -108,6 +121,8 @@ jobs:
         slice: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # needed for merge_group base..head scope diff
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -117,10 +132,18 @@ jobs:
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: nextest, mold
+      - name: Compute merge_group scope
+        id: scope
+        if: github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: cargo run -p xtask --no-default-features -- scope --base "$BASE_SHA" --head "$HEAD_SHA"
       - name: Nextest
+        if: github.event_name != 'merge_group' || steps.scope.outputs.run_rust == 'true'
         run: cargo nextest run --workspace --partition hash:${{ matrix.slice }}/2
       - name: Doctests
-        if: matrix.slice == 1
+        if: matrix.slice == 1 && (github.event_name != 'merge_group' || steps.scope.outputs.run_rust == 'true')
         run: cargo test --workspace --doc
 
   tier2-docs:
@@ -129,6 +152,8 @@ jobs:
     if: github.event_name != 'pull_request' && github.event_name != 'push'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # needed for merge_group base..head scope diff
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -138,7 +163,15 @@ jobs:
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: mold
+      - name: Compute merge_group scope
+        id: scope
+        if: github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: cargo run -p xtask --no-default-features -- scope --base "$BASE_SHA" --head "$HEAD_SHA"
       - name: Build Rustdoc
+        if: github.event_name != 'merge_group' || steps.scope.outputs.run_rust == 'true'
         run: cargo doc --workspace --no-deps
 
   check:
@@ -150,10 +183,10 @@ jobs:
       - name: Skip Rust checks for docs/meta-only PR
         if: github.event_name == 'pull_request' && needs.guards.outputs.run_rust != 'true'
         run: |
-          echo "Docs/meta-only PR — fmt and clippy skipped; full check runs in Merge Queue."
+          echo "Docs/meta-only PR — fmt and clippy skipped."
           echo "### Rust Fmt, Clippy, Tests & Docs" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Skipped for docs/meta-only PR. Full workspace gate runs in \`merge_group\`." >> "$GITHUB_STEP_SUMMARY"
+          echo "Skipped for docs/meta-only PR (\`merge_group\` also skips Rust jobs when the batch affects no crate)." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: github.event_name == 'push' || (github.event_name == 'pull_request' && needs.guards.outputs.run_rust == 'true')
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -189,6 +222,7 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets
           cargo nextest run --workspace --no-run
+          cargo build -p uo-smoke
       - name: Tier 2 — Verify parallel jobs
         if: github.event_name != 'pull_request' && github.event_name != 'push'
         env:
