@@ -6,13 +6,16 @@
 //! applies through `ShardState::apply_command`, so every type and every item is in the op-log
 //! and the command replay re-runs it (RFC-0008 invariant 2).
 
-use tracing::warn;
+use tracing::{info, warn};
 use uo_data::ClientData;
 use uo_ecsr::{Body, EcsrWorld, GameCommand, Hue, Name, SnapshotComponent, Weight};
 use uo_types::{Facet, Point3D};
 
-use crate::creatures;
+use crate::catalog::EssenceKind;
+use crate::command::{self, CommandRules};
+use crate::harvest::builtin_command;
 use crate::state::ShardState;
+use crate::{creatures, tick};
 
 /// Whether the shard defines `item_type` itself, with what an [`ItemType`] cannot carry: the
 /// grade of a magic stone, the grade and colour of an essence, or the matter of a metal. A shard
@@ -52,6 +55,17 @@ impl ItemType {
             SnapshotComponent::Weight(Weight(self.weight)),
         ]
     }
+
+    /// The command that defines this type.
+    pub(crate) fn define(&self) -> GameCommand {
+        GameCommand::DefineItemType {
+            item_type: self.item_type.clone(),
+            name: self.name.clone(),
+            graphic: self.graphic,
+            hue: self.hue,
+            weight: self.weight,
+        }
+    }
 }
 
 /// A placement rule: keep one item of `item_type` lying on `at`.
@@ -81,14 +95,33 @@ pub(crate) fn define_commands(world: &EcsrWorld, types: &[ItemType]) -> Vec<Game
     types
         .iter()
         .filter(|t| world.prefab_definition(&t.item_type) != Some(t.components()))
-        .map(|t| GameCommand::DefineItemType {
-            item_type: t.item_type.clone(),
-            name: t.name.clone(),
-            graphic: t.graphic,
-            hue: t.hue,
-            weight: t.weight,
-        })
+        .map(ItemType::define)
         .collect()
+}
+
+/// The commands that make the types and the essences `world` already has match what the shard
+/// defines now (RFC-0055, decision 5): one for each that differs, by name. A type `world` lacks is
+/// defined when something first needs it, and one that the configuration lists is the
+/// configuration's ([`define_commands`]).
+fn redefine_commands(
+    world: &EcsrWorld,
+    rules: CommandRules<'_>,
+    configured: &[ItemType],
+) -> Vec<GameCommand> {
+    let catalog = &rules.content.catalog;
+    // What each command defines is read back from a world where nothing else happened, so what is
+    // compared is always what the command would leave.
+    let mut fresh = EcsrWorld::new();
+    let saved = world.snapshot().prefabs.into_iter();
+    let ours = saved.filter(|it| !configured.iter().any(|t| t.item_type == it.name));
+    let differing = ours.filter_map(|it| {
+        let essence = catalog.essence(&it.name).map(EssenceKind::define);
+        let define = essence.or_else(|| builtin_command(catalog, &it.name))?;
+        command::execute(&mut fresh, rules, &define).ok()?;
+        let now = fresh.prefab_definition(&it.name)?;
+        (now != it.components).then_some(define)
+    });
+    differing.collect()
 }
 
 /// The [`GameCommand::SpawnItem`]s for every placement whose tile has no item of its type
@@ -156,6 +189,24 @@ pub(crate) fn place_commands(
 }
 
 impl ShardState {
+    /// As the shard boots, the types and essences of a saved world become what the shard defines
+    /// now, by logged commands: whatever has a type shares the new numbers, and what is a piece's
+    /// own, like its wear, stays. A world that already matches logs nothing.
+    pub(crate) fn follow_the_content(&mut self) {
+        let rules = tick::rules(&self.config, self.tick);
+        let commands = redefine_commands(&self.world, rules, &self.config.item_types);
+        let mut followed = 0;
+        for command in commands {
+            match self.apply_command(command.clone()) {
+                Ok(_) => followed += 1,
+                Err(rejection) => warn!(?command, ?rejection, "a saved type keeps its old numbers"),
+            }
+        }
+        if followed > 0 {
+            info!(followed, "types of the saved world follow the content");
+        }
+    }
+
     /// Defines the configured item types and fills the placements whose tile lacks their item
     /// (RFC-0021), on the creature spawner's cadence (a few placements per tick while many are
     /// due). Both go through [`Self::apply_command`], so they are logged and replayed, and
