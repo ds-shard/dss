@@ -18,6 +18,9 @@ pub(super) fn decode_command(
     if let Some(kind) = EconomyKind::from_code(kind) {
         return economy::decode(kind, payload, context);
     }
+    if let Some(kind) = DragKind::from_code(kind) {
+        return drag::decode(kind, payload, context);
+    }
     if let Some(kind) = LabyrinthKind::from_code(kind) {
         return labyrinth::decode(kind, payload, context);
     }
@@ -701,7 +704,6 @@ pub(super) fn decode_command(
         | CommandKind::ClearAway
         | CommandKind::SetFloorPlan => body_scale::decode(kind, payload, context)?,
         CommandKind::SetRuleKey => rule_keys::decode(kind, payload, context)?,
-        CommandKind::SwapWorn => wearing::decode(kind, payload, context)?,
         CommandKind::Tell => tales::decode(kind, payload, context)?,
         CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })

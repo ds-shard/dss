@@ -3,7 +3,7 @@
 
 use tracing::debug;
 use uo_data::TileFlags;
-use uo_ecsr::{ClaimControl, DropTarget, GameCommand, ItemRoot, MobileSnapshot};
+use uo_ecsr::{ClaimControl, DragCmd, DropTarget, GameCommand, ItemRoot, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::{LiftRejectReason, PacketReader, ServerPacket};
 use uo_types::{Layer, Point3D, Serial};
@@ -534,12 +534,12 @@ impl ShardState {
                 layer,
             }
         } else {
-            GameCommand::SwapWorn {
+            GameCommand::Drag(DragCmd::SwapWorn {
                 mobile,
                 item,
                 layer,
                 off: off.clone(),
-            }
+            })
         };
         if refusal.is_some() || self.apply_command(command).is_err() {
             self.return_held_item(session, mobile, LiftRejectReason::CannotLift)

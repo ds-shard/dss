@@ -447,6 +447,13 @@ fn actor_is_the_mobile_that_acts() {
     ] {
         assert_eq!(named.actor(), Some(mobile));
     }
+    let swap = DragCmd::SwapWorn {
+        mobile,
+        item: Serial::new(0x4000_0001),
+        layer: Layer::OneHanded,
+        off: vec![Serial::new(0x4000_0002)],
+    };
+    assert_eq!(GameCommand::Drag(swap).actor(), Some(mobile));
     assert_eq!(
         GameCommand::GainSkill {
             mobile,

@@ -2,7 +2,7 @@
 
 use uo_ecsr::GameCommand;
 
-use super::{CombatKind, CreatureKind, EconomyKind, LabyrinthKind, StructureKind};
+use super::{CombatKind, CreatureKind, DragKind, EconomyKind, LabyrinthKind, StructureKind};
 
 /// The stored code of each [`GameCommand`] variant in `ops.kind`, but for the domains that keep
 /// their own beside their JSON ([`StructureKind`]).
@@ -96,7 +96,6 @@ pub(crate) enum CommandKind {
     ClearAway = 357,
     Tell = 360,
     SetRuleKey = 370,
-    SwapWorn = 390,
 }
 
 impl CommandKind {
@@ -104,6 +103,7 @@ impl CommandKind {
     pub(super) const fn code_of(command: &GameCommand) -> i64 {
         let kind = match command {
             GameCommand::Creature(command) => return CreatureKind::of(command) as i64,
+            GameCommand::Drag(command) => return DragKind::of(command) as i64,
             GameCommand::Labyrinth(command) => return LabyrinthKind::of(command) as i64,
             GameCommand::Economy(command) => return EconomyKind::of(command) as i64,
             GameCommand::Combat(command) => return CombatKind::of(command) as i64,
@@ -164,7 +164,6 @@ impl CommandKind {
             GameCommand::ReturnHeldItem { .. } => Self::ReturnHeldItem,
             GameCommand::DropItem { .. } => Self::DropItem,
             GameCommand::EquipItem { .. } => Self::EquipItem,
-            GameCommand::SwapWorn { .. } => Self::SwapWorn,
             GameCommand::IssueDocument { .. } => Self::IssueDocument,
             GameCommand::SealDocument { .. } => Self::SealDocument,
             GameCommand::ForgeDocument { .. } => Self::ForgeDocument,
@@ -283,7 +282,6 @@ impl CommandKind {
             357 => Self::ClearAway,
             360 => Self::Tell,
             370 => Self::SetRuleKey,
-            390 => Self::SwapWorn,
             _ => return None,
         })
     }

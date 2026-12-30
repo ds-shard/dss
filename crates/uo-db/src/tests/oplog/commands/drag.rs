@@ -1,16 +1,18 @@
-//! Op-log cases: wearing one thing in the place of others.
+//! Op-log cases: dragging and wearing things.
 
-use uo_ecsr::{CommandRejection, GameCommand};
+use uo_ecsr::{CommandRejection, DragCmd, GameCommand};
 use uo_types::{Layer, Serial};
 
 use super::{Case, record};
 
 pub(super) fn cases() -> Vec<Case> {
-    let swap = |off| GameCommand::SwapWorn {
-        mobile: Serial::new(1),
-        item: Serial::new(0x4000_0001),
-        layer: Layer::TwoHanded,
-        off,
+    let swap = |off| {
+        GameCommand::Drag(DragCmd::SwapWorn {
+            mobile: Serial::new(1),
+            item: Serial::new(0x4000_0001),
+            layer: Layer::TwoHanded,
+            off,
+        })
     };
     let (sword, shield) = (Serial::new(0x4000_0002), Serial::new(0x4000_0003));
     vec![

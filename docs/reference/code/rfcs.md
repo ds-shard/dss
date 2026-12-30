@@ -290,6 +290,7 @@ No file cites it.
 
 - [`crates/uo-ecsr/src/chemistry.rs`](../../../crates/uo-ecsr/src/chemistry.rs)
 - [`crates/uo-ecsr/src/command.rs`](../../../crates/uo-ecsr/src/command.rs)
+- [`crates/uo-ecsr/src/command/drag.rs`](../../../crates/uo-ecsr/src/command/drag.rs)
 - [`crates/uo-ecsr/src/components.rs`](../../../crates/uo-ecsr/src/components.rs)
 - [`crates/uo-ecsr/src/fact.rs`](../../../crates/uo-ecsr/src/fact.rs)
 - [`crates/uo-ecsr/src/snapshot.rs`](../../../crates/uo-ecsr/src/snapshot.rs)

@@ -18,7 +18,7 @@ pub use chemistry::{
 };
 pub use command::{
     CausalRecord, CharacterLook, CombatCmd, CommandRejection, CreatureCmd, DocumentPlacement,
-    DropTarget, EconomyCmd, GameCommand, ItemMade, LabyrinthCmd, MindAction, NewStack,
+    DragCmd, DropTarget, EconomyCmd, GameCommand, ItemMade, LabyrinthCmd, MindAction, NewStack,
     PhysicalAction, SocialRelation, StructureCmd, TradeSide, UnitsTaken, WornLook,
 };
 pub use components::{

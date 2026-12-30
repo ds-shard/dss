@@ -111,6 +111,7 @@ What may change the world, each logged with its outcome. In [`crates/uo-ecsr/src
 | `SetFloorPlan` | `facet` is planned like this from now on, in place of the plan it had (`CommandKind = 354`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1): which chambers it has, and what joins them. |
 | `Structure` | A change to a building of rooms or to the air in it ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
 | `Creature` | Creatures and townspeople, and pets, mounts and stables ([RFC-0019](../../rfcs/0019-creatures-that-wander.md), [RFC-0026](../../rfcs/0026-people-and-vendors.md), [RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md)). |
+| `Drag` | What a player does with the things at hand ([RFC-0021](../../rfcs/0021-items-on-the-ground.md)). |
 | `Labyrinth` | The Labyrinth's cycle, floors, gates and rifts ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1–3). |
 | `Economy` | Trade, crafts, gathering, taxes and repairs ([RFC-0026](../../rfcs/0026-people-and-vendors.md), [RFC-0028](../../rfcs/0028-gathering-and-crafting.md), [RFC-0030](../../rfcs/0030-secure-trade-and-parties.md), [RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md)). |
 | `Combat` | Fighting, poison, falling and rising ([RFC-0023](../../rfcs/0023-combat-and-death.md), [RFC-0029](../../rfcs/0029-poison-and-paralysis.md), [RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §6). |
@@ -120,7 +121,6 @@ What may change the world, each logged with its outcome. In [`crates/uo-ecsr/src
 | `DropItem` | A mobile drops its currently held item on the ground or into a container (`0x08`). |
 | `ReturnHeldItem` | The item on `mobile`'s cursor goes back where it was lifted from (a refused drop), or to the mobile's feet if that place is gone. |
 | `EquipItem` | A mobile equips an item onto `wearer` at `layer`. |
-| `SwapWorn` | A mobile wears the item on its cursor, and what it wears in the way goes into its backpack (`CommandKind = 390`): both, or neither. |
 | `IssueDocument` | An authority issues a physical written claim document, unsealed until `Self::SealDocument`. |
 | `SealDocument` | An authority strikes an authentic `AuthoritySeal` onto a document. |
 | `ForgeDocument` | A forger fabricates a counterfeit physical claim document with a forged seal. |
