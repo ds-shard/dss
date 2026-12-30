@@ -88,6 +88,9 @@ pub struct BotPlan {
     pub local_ip: Option<IpAddr>,
     /// The tile the bot wanders around.
     pub home: (u16, u16),
+    /// When set, `home` is computed relative to the tile the bot spawns on (used on Rafdonia,
+    /// whose plaza is not at `DEFAULT_SPAWN_POS`).
+    pub home_offset: Option<(i32, i32)>,
     /// What the bot does.
     pub load: LoadSection,
     /// The Labyrinth's portals, when the scenario has the bots go through them.
@@ -119,6 +122,8 @@ pub struct BotStats {
     pub speech_rtt_us: Histogram,
     /// Moves sent.
     pub moves_sent: u64,
+    /// Moves the shard accepted with `0x22` during the measured window.
+    pub moves_accepted: u64,
     /// Moves the shard refused with `0x21`.
     pub move_rejects: u64,
     /// Moves not sent because [`MAX_PENDING_MOVES`] were unanswered.
@@ -150,6 +155,7 @@ impl BotStats {
         self.ping_rtt_us.merge(&other.ping_rtt_us);
         self.speech_rtt_us.merge(&other.speech_rtt_us);
         self.moves_sent += other.moves_sent;
+        self.moves_accepted += other.moves_accepted;
         self.move_rejects += other.move_rejects;
         self.move_stalls += other.move_stalls;
         self.rx_bytes += other.rx_bytes;
@@ -611,10 +617,14 @@ struct Bot {
 impl Bot {
     fn new(plan: &BotPlan, entered: Entered) -> Self {
         let pos = (entered.pos.x, entered.pos.y);
-        let home = match plan.hunt {
+        let home = match (plan.hunt, plan.home_offset) {
             // It waits where it is born.
-            Some(_) => pos,
-            None => beside(plan.home, plan.portals.map(|p| p.other(plan.index))),
+            (Some(_), _) => pos,
+            (None, Some((dx, dy))) => beside(
+                (add(pos.0, dx), add(pos.1, dy)),
+                plan.portals.map(|p| p.other(plan.index)),
+            ),
+            (None, None) => beside(plan.home, plan.portals.map(|p| p.other(plan.index))),
         };
         Self {
             index: plan.index,
@@ -772,6 +782,7 @@ impl Bot {
                     self.stepped = Some((sent, to));
                     self.hunt.stepped();
                     if self.timed(sent) {
+                        self.stats.moves_accepted += 1;
                         self.stats.move_rtt_us.record_duration(now - sent);
                     }
                 }
@@ -824,8 +835,11 @@ impl Bot {
                 self.facing = direction;
                 if self.is_hunting() {
                     self.hunt.step_refused(now);
-                    let aside = u8::try_from(self.rng.next() % 8).unwrap_or(0);
-                    self.aside = (ASIDE, Direction::from_wire(aside).0);
+                }
+                let aside = u8::try_from(self.rng.next() % 8).unwrap_or(0);
+                self.aside = (ASIDE, Direction::from_wire(aside).0);
+                if !self.is_hunting() && self.hunting.is_none() && self.portals.is_none() {
+                    self.target = self.next_target();
                 }
             }
             Some(ServerPacket::PingAck { sequence }) => {
@@ -1034,9 +1048,9 @@ async fn tick(timer: &mut Option<Interval>) {
     }
 }
 
-/// Where bot `index` of `bots` lives: a square grid `spread` tiles apart, centred on `spawn`.
+/// Grid offset `(dx, dy)` for bot `index` of `bots`, spaced `spread` tiles apart.
 #[must_use]
-pub fn home_of(index: u32, bots: u32, spread: u16, spawn: (u16, u16)) -> (u16, u16) {
+pub fn home_offset(index: u32, bots: u32, spread: u16) -> (i32, i32) {
     let mut side = 1u32;
     while side * side < bots {
         side += 1;
@@ -1045,7 +1059,14 @@ pub fn home_of(index: u32, bots: u32, spread: u16, spawn: (u16, u16)) -> (u16, u
     let col = i32::try_from(index % side).unwrap_or(0) - half;
     let row = i32::try_from(index / side).unwrap_or(0) - half;
     let spread = i32::from(spread);
-    (add(spawn.0, col * spread), add(spawn.1, row * spread))
+    (col * spread, row * spread)
+}
+
+/// Where bot `index` of `bots` lives: a square grid `spread` tiles apart, centred on `spawn`.
+#[must_use]
+pub fn home_of(index: u32, bots: u32, spread: u16, spawn: (u16, u16)) -> (u16, u16) {
+    let (dx, dy) = home_offset(index, bots, spread);
+    (add(spawn.0, dx), add(spawn.1, dy))
 }
 
 /// The loopback address bot `index` connects from: `127.x.y.z`, skipping `127.0.0.0/24`'s

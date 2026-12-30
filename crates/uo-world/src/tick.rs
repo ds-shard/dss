@@ -32,6 +32,7 @@ pub(crate) fn rules(config: &ShardConfig, tick: u64) -> CommandRules<'_> {
         terrain: config.terrain.as_deref(),
         spawn: config.spawn,
         tick: tick.saturating_add(1),
+        content: &config.content,
     }
 }
 

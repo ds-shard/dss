@@ -8,10 +8,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use tracing::{debug, warn};
-use uo_data::{BlockPos, ClientData, DataError, LiveBlock};
+use uo_data::{BlockPos, ClientData, DataError, LandCell, LiveBlock};
 use uo_net::SessionId;
-use uo_protocol::{LIVE_SHARD_NAME_MAX, LiveMap, LiveMapSize, MapHashes, ServerPacket};
-use uo_types::{Facet, Point3D};
+use uo_protocol::{LIVE_SHARD_NAME_MAX, LiveMap, LiveMapSize, MapBase, MapHashes, ServerPacket};
+use uo_types::{Capabilities, Facet, Point3D};
 
 use crate::state::ShardState;
 
@@ -163,6 +163,17 @@ pub(crate) fn maps(terrain: &ClientData) -> Vec<LiveMapSize> {
         .collect()
 }
 
+/// What each map is where nobody has been: the land of its north-western corner, which is the sea
+/// round an island and the rock round the chambers of a floor.
+pub(crate) fn bases(terrain: &ClientData) -> Vec<MapBase> {
+    let maps = maps(terrain).into_iter();
+    maps.filter_map(|LiveMapSize { facet, .. }| {
+        let LandCell { id: land, z } = terrain.land(facet, 0, 0).ok()?;
+        Some(MapBase { facet, land, z })
+    })
+    .collect()
+}
+
 fn block_of(terrain: &ClientData, facet: Facet, at: BlockPos) -> Result<LiveBlock, DataError> {
     LiveBlock::of(&terrain.terrain(facet)?, at)
 }
@@ -199,6 +210,7 @@ impl LiveLand {
 impl ShardState {
     /// Makes the client of a player about to enter the world keep a copy of its maps for this
     /// shard. It goes before the player's place, so that the client opens no other map first.
+    /// A client that can fills it with land of ours; any other copies the maps of its install.
     pub(crate) async fn start_live_map(&mut self, session: SessionId) {
         let Some(terrain) = self.config.terrain.as_deref() else {
             return;
@@ -208,10 +220,16 @@ impl ShardState {
         }
         let shard = LiveMap::Shard(folder(&self.config.shard_name));
         let maps = LiveMap::Maps(maps(terrain));
+        let owns = self
+            .sessions
+            .get(&session)
+            .is_some_and(|state| state.capabilities.contains(Capabilities::MAP_DEFS));
+        let bases = owns.then(|| ServerPacket::MapBases(bases(terrain)));
         self.live_land.clients.insert(session, Client::default());
-        for packet in [shard, maps] {
-            self.send_packet(session, ServerPacket::LiveMap(packet))
-                .await;
+        let packets = [Some(ServerPacket::LiveMap(shard)), bases];
+        let maps = ServerPacket::LiveMap(maps);
+        for packet in packets.into_iter().flatten().chain([maps]) {
+            self.send_packet(session, packet).await;
         }
     }
 

@@ -20,7 +20,6 @@ use uo_ecsr::EssenceColor;
 
 use crate::food::TICKS_PER_SECOND;
 use crate::items::ItemType;
-use crate::skills_catalog::SkillCatalog;
 use crate::{harvest, metal_tiers};
 
 mod guide;
@@ -133,20 +132,23 @@ fn skill_points(tenths: i16) -> String {
 
 /// The name of the skill of the catalog with this id.
 fn skill_name(id: u16) -> String {
-    let skill = SkillCatalog::embedded().get(id);
+    let content = crate::Content::default_embedded();
+    let skill = content.skills.get(id);
     skill.map_or_else(|| format!("skill {id}"), |skill| skill.name.clone())
 }
 
 /// The item type of this name, whichever system of the shard makes it.
 fn item(item_type: &str) -> Option<ItemType> {
+    let content = crate::Content::default_embedded();
     metal_tiers::material_builtin_type(item_type)
         .map(|(item, _)| item)
-        .or_else(|| harvest::any_builtin_type(item_type))
+        .or_else(|| harvest::any_builtin_type(&content.catalog, item_type))
 }
 
 /// What a player reads on an item of this type.
 fn item_name(item_type: &str) -> String {
-    let magic_stone = &crate::catalog::catalog().magic_stone.0;
+    let content = crate::Content::default_embedded();
+    let magic_stone = &content.catalog.magic_stone.0;
     if item_type == magic_stone.item_type {
         return magic_stone.name.clone();
     }

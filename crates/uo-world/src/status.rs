@@ -7,7 +7,6 @@ use uo_net::SessionId;
 use uo_protocol::{ServerPacket, SkillEntry, StatusDetails, StatusRequest};
 use uo_types::{SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock, Stat, skill_ids};
 
-use crate::skills_catalog::SkillCatalog;
 use crate::state::ShardState;
 use crate::view::notoriety_hue;
 use crate::{armor, combat, gains, weight};
@@ -33,7 +32,14 @@ impl ShardState {
         skill: u16,
         difficulty: gains::Difficulty,
     ) -> bool {
-        let used = gains::check(&self.world, mobile, skill, difficulty, self.tick);
+        let used = gains::check(
+            &self.config.content.skills,
+            &self.world,
+            mobile,
+            skill,
+            difficulty,
+            self.tick,
+        );
         if let Some(gain) = used.gain {
             let before = self.world.skills_of(mobile).unwrap_or_default();
             if self.apply_command(gain).is_ok()
@@ -51,8 +57,11 @@ impl ShardState {
                     for id in moved {
                         let now = after.get(id);
                         if before.get(id) != now
-                            && let Some(entry) =
-                                skill_entry(id, now, gains::effective_in(&after, id))
+                            && let Some(entry) = skill_entry(
+                                id,
+                                now,
+                                gains::effective_in(&self.config.content.skills, &after, id),
+                            )
                         {
                             self.send_packet(session, ServerPacket::SkillUpdate { skill: entry })
                                 .await;
@@ -62,7 +71,13 @@ impl ShardState {
             }
         }
         if used.success {
-            let gains = self.stat_gains.check(&self.world, mobile, skill, self.tick);
+            let gains = self.stat_gains.check(
+                &self.config.content.skills,
+                &self.world,
+                mobile,
+                skill,
+                self.tick,
+            );
             let mut changed = false;
             for gain in gains {
                 changed |= self.apply_command(gain).is_ok();
@@ -81,7 +96,7 @@ impl ShardState {
         if self.tick == 0 || !self.tick.is_multiple_of(gains::SKILL_DECAY_CHECK_INTERVAL) {
             return;
         }
-        let floor = SkillCatalog::embedded().decay_floor_tenths();
+        let floor = self.config.content.skills.decay_floor_tenths();
         let mut players: Vec<Serial> = self.session_to_serial.values().copied().collect();
         players.sort_unstable();
         for mobile in players {
@@ -104,9 +119,11 @@ impl ShardState {
                 {
                     if self.session_has_skills_ext(session) {
                         self.send_skills_ext_delta(session, &before, &after).await;
-                    } else if let Some(entry) =
-                        skill_entry(skill, after.get(skill), gains::effective_in(&after, skill))
-                    {
+                    } else if let Some(entry) = skill_entry(
+                        skill,
+                        after.get(skill),
+                        gains::effective_in(&self.config.content.skills, &after, skill),
+                    ) {
                         self.send_packet(session, ServerPacket::SkillUpdate { skill: entry })
                             .await;
                     }
@@ -154,7 +171,9 @@ impl ShardState {
                 let value = id.map(|id| skills.get(id)).unwrap_or_default();
                 SkillEntry {
                     id: u16::from(classic),
-                    value: id.map_or(0, |id| gains::effective_in(&skills, id)),
+                    value: id.map_or(0, |id| {
+                        gains::effective_in(&self.config.content.skills, &skills, id)
+                    }),
                     base: value.base,
                     lock: value.lock,
                     cap: SKILL_CAP,
@@ -195,7 +214,7 @@ impl ShardState {
                     seen.body,
                     stats,
                     &vitals,
-                    combat::status_damage(&self.world, target),
+                    combat::status_damage(&self.config.content.skills, &self.world, target),
                     armor::WornArmor::of(&self.world, target)
                         .total()
                         .saturating_add(essence_bonus.armor),
@@ -299,7 +318,7 @@ impl ShardState {
         };
         let has_ext = self.session_has_skills_ext(session);
         let skill = if has_ext {
-            if SkillCatalog::embedded().get(skill).is_none() {
+            if self.config.content.skills.get(skill).is_none() {
                 warn!(
                     ?session,
                     skill, "0x3A lock change for an unknown skill ignored"
@@ -335,7 +354,7 @@ impl ShardState {
         let Ok(skills) = self.world.skills_of(mobile) else {
             return;
         };
-        let effective = gains::effective_in(&skills, skill);
+        let effective = gains::effective_in(&self.config.content.skills, &skills, skill);
         if let Some(entry) = skill_entry(skill, skills.get(skill), effective) {
             self.send_packet(session, ServerPacket::SkillUpdate { skill: entry })
                 .await;

@@ -109,6 +109,7 @@ async fn a_player_walks_into_the_labyrinth_and_is_cast_back_out() -> Result<(), 
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

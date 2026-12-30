@@ -45,6 +45,7 @@ jobs:
       run_rust: ${{ steps.scope.outputs.run_rust }}
       workspace_all: ${{ steps.scope.outputs.workspace_all }}
       packages_args: ${{ steps.scope.outputs.packages_args }}
+      doc_packages_args: ${{ steps.scope.outputs.doc_packages_args }}
       summary: ${{ steps.scope.outputs.summary }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -95,12 +96,13 @@ jobs:
               "data/": "uo-data",
           }
 
-          def emit(run_rust, workspace_all, packages_args, summary):
+          def emit(run_rust, workspace_all, packages_args, doc_packages_args, summary):
               gh_out = os.environ.get("GITHUB_OUTPUT")
               lines = [
                   f"run_rust={'true' if run_rust else 'false'}",
                   f"workspace_all={'true' if workspace_all else 'false'}",
                   f"packages_args={packages_args}",
+                  f"doc_packages_args={doc_packages_args}",
                   f"summary={summary}",
               ]
               if gh_out:
@@ -117,7 +119,7 @@ jobs:
 
           event_name = os.environ.get("EVENT_NAME", "")
           if event_name != "pull_request":
-              emit(True, True, "", f"{event_name} (full workspace)")
+              emit(True, True, "", "", f"{event_name} (full workspace)")
               raise SystemExit(0)
 
           base_sha = os.environ.get("BASE_SHA", "").strip()
@@ -158,12 +160,19 @@ jobs:
           id_to_name = {}
           dir_to_name = {}
           rev_deps = {}
+          has_lib = set()
 
           for pkg in meta["packages"]:
               if pkg["id"] not in member_ids:
                   continue
               name = pkg["name"]
               id_to_name[pkg["id"]] = name
+              if any(
+                  k in ("lib", "proc-macro")
+                  for t in pkg.get("targets", [])
+                  for k in t.get("kind", [])
+              ):
+                  has_lib.add(name)
               pkg_dir = os.path.relpath(
                   os.path.dirname(os.path.realpath(pkg["manifest_path"])),
                   repo_root,
@@ -208,12 +217,13 @@ jobs:
                   True,
                   True,
                   "",
+                  "",
                   f"workspace-global change detected ({len(changed_files)} files) — running full workspace",
               )
               raise SystemExit(0)
 
           if not direct:
-              emit(False, False, "", "docs/meta only — Rust build & tests skipped")
+              emit(False, False, "", "", "docs/meta only — Rust build & tests skipped")
               raise SystemExit(0)
 
           affected = set(direct)
@@ -227,11 +237,12 @@ jobs:
 
           ordered = sorted(affected)
           packages_args = " ".join(f"-p {name}" for name in ordered)
+          doc_packages_args = " ".join(f"-p {name}" for name in ordered if name in has_lib)
           summary = (
               f"direct: {', '.join(sorted(direct))} | "
               f"affected (+rev-deps): {', '.join(ordered)}"
           )
-          emit(True, False, packages_args, summary)
+          emit(True, False, packages_args, doc_packages_args, summary)
           PY
 
   tier2-lint:
@@ -340,6 +351,7 @@ jobs:
         env:
           WORKSPACE_ALL: ${{ needs.guards.outputs.workspace_all }}
           PACKAGES_ARGS: ${{ needs.guards.outputs.packages_args }}
+          DOC_PACKAGES_ARGS: ${{ needs.guards.outputs.doc_packages_args }}
           SCOPE_SUMMARY: ${{ needs.guards.outputs.summary }}
         run: |
           echo "Scope: $SCOPE_SUMMARY"
@@ -353,8 +365,12 @@ jobs:
             cargo clippy $PACKAGES_ARGS --all-targets -- -D warnings
             # shellcheck disable=SC2086
             cargo nextest run $PACKAGES_ARGS --no-tests=pass
-            # shellcheck disable=SC2086
-            cargo test --doc $PACKAGES_ARGS
+            if [ -n "$DOC_PACKAGES_ARGS" ]; then
+              # shellcheck disable=SC2086
+              cargo test --doc $DOC_PACKAGES_ARGS
+            else
+              echo "No affected library targets — skipping doctests."
+            fi
           fi
       - name: Warm the cache of main
         if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'

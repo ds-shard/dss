@@ -957,7 +957,7 @@ impl ShardState {
             }
             self.announce_move(mobile, &in_view_before).await;
         }
-        for (pet, foe) in pets::guard_attacks(&self.world) {
+        for (pet, foe) in pets::guard_attacks(&self.config.content, &self.world) {
             let _ = self.apply_command(GameCommand::Combat(CombatCmd::Attack {
                 mobile: pet,
                 target: Some(foe),
@@ -1001,6 +1001,7 @@ mod tests {
             terrain: None,
             spawn: (Facet::Felucca, Point3D::new(1, 1, 0)),
             tick: 0,
+            content: crate::Content::test_embedded(),
         };
         commands
             .iter()

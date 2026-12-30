@@ -9,14 +9,14 @@
 
 Most systems here are not OSI-like (limb injuries, body temperature, material quality, polities, contracts), and we are not bound by the old client's ways: the shard ships its own **client soft fork**, based on **Navrey** (`johnpwrs/navrey`, a third-party agent-friendly ClassicUO fork). We control the fork, not Navrey upstream. Legacy surfaces stay as a compatibility floor, not as the design target.
 
-The fork is kept a *soft* fork: shard features live in isolated additions (new packet handlers, new UI renderer, patch fetcher) so Navrey and ClassicUO upstream changes keep merging cleanly. Changes that are useful to everyone (for example the `0x10` merge) are offered upstream rather than kept in the fork.
+The fork is kept a *soft* fork: shard features live in isolated additions (new packet handlers, new UI renderer, patch fetcher) so Navrey and ClassicUO upstream changes keep merging cleanly. Changes that are useful to everyone (for example fixes to the `0x3F` live map) are offered upstream rather than kept in the fork.
 
 ### Client survey (2026-12-09)
 
 | Client | Relevant for this shard | Server-driven? |
 | :--- | :--- | :--- |
-| **ClassicUO** (upstream) | UltimaLive `0x3F` live map streaming, maintained (#1917, `0x10` map definitions); standard gumps and OPL | yes |
-| **Navrey** (`johnpwrs/navrey`, from ClassicUO, 2026-09) | In-process command engine for agents; has #1917; lacks `0x10`. Base of our soft fork | yes, and extensible in our fork |
+| **ClassicUO** (upstream) | UltimaLive `0x3F` live map streaming and map sizes, maintained (#1917); standard gumps and OPL | yes |
+| **Navrey** (`johnpwrs/navrey`, from ClassicUO, 2026-09) | In-process command engine for agents; has #1917. Base of our soft fork | yes, and extensible in our fork |
 | **TazUO** (ClassicUO fork, diverged) | Grid containers, XML gumps with live bindings (`updates="true"`), modern nine-slice windows, Python / Legion scripting, `0xEC` | no: XML and modern gumps are local files and client scripts |
 | **CrossUO** (C++, independent) | Web / WASM client, HTTP-streamed client data per shard, art replacer, `--packet-dump`; `0x3F` unverified | partly: data streaming |
 
@@ -143,7 +143,7 @@ What a player can do with what it points at (`crates/uo-world/src/context_menu.r
 
 Superseded by RFC-0017 §7, which keeps these items and adds raised limits and TazUO cherry-picks. Kept here for history.
 
-1. Merge upstream `0x10` server map definitions (needed by RFC-0009).
+1. Start the shard's maps from its own land instead of the install's (needed by RFC-0009; the wire is in RFC-0017 §3).
 2. Capability announcement packet, then the UI tree renderer (layout, bindings, patches, events).
 3. Agent surface: open UIs (nodes, bindings, values) in `/tmp/cuostate.json` and a `ui <instance> <node> <event>` command, so agents and `uo-smoke` drive the same UI players see (B6).
 4. Client-data patch fetching (§5).
