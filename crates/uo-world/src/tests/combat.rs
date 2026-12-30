@@ -399,7 +399,7 @@ async fn guards_called_on_a_criminal_in_town_kill_it_and_leave() -> Result<(), S
     system_text(&mut thief, "Guards can now be called on you!").await?;
 
     // The victim sees the thief turn gray.
-    let gray = tokio::time::timeout(Duration::from_secs(10), async {
+    let gray = tokio::time::timeout(PATIENCE, async {
         loop {
             if let ServerPacket::MobileMoving {
                 serial, notoriety, ..
@@ -429,7 +429,7 @@ async fn guards_called_on_a_criminal_in_town_kill_it_and_leave() -> Result<(), S
 
     // A guard in plate appears and the thief falls; then the guard leaves.
     let mut guard = None;
-    let watched = tokio::time::timeout(Duration::from_secs(20), async {
+    let watched = tokio::time::timeout(PATIENCE, async {
         let mut thief_fell = false;
         loop {
             match victim.read_packet().await? {

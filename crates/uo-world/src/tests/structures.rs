@@ -1518,7 +1518,7 @@ impl Walker {
             text: String::new(),
         };
         send(&mut self.reader, &open).await?;
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(PATIENCE, async {
             loop {
                 if let ServerPacket::PlaySound { .. } = self.reader.read_packet().await? {
                     return Ok::<(), String>(());

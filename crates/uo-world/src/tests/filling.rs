@@ -243,6 +243,8 @@ async fn a_client_that_arrives_among_thousands_of_items_is_not_cut() -> Result<(
     const ITEMS: u16 = 15_000;
     let mut config = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
     config.tick_interval = Duration::from_millis(5);
+    // On a busy machine the client may be late (issue #646): only a full queue has it cut.
+    config.net.write_timeout = PATIENCE;
     let mut crowded = Crowded::new().await?;
     crowded.crowd(Facet::Felucca, MEADOW, ITEMS)?;
     config.spawn = (Facet::Felucca, MEADOW);
@@ -267,7 +269,7 @@ async fn a_client_that_arrives_among_thousands_of_items_is_not_cut() -> Result<(
         let (mut reader, entry) = login_entry(addr, "Cid", "pw", ver).await?;
         let mut drawn: BTreeSet<Serial> = entry.ground.iter().map(|(i, _)| i.serial).collect();
         while drawn.len() < usize::from(ITEMS) {
-            let packet = tokio::time::timeout(Duration::from_secs(20), reader.read_packet())
+            let packet = tokio::time::timeout(PATIENCE, reader.read_packet())
                 .await
                 .map_err(|_| format!("{} items and no more", drawn.len()))?
                 .map_err(|e| format!("{} items, then {e}", drawn.len()))?;

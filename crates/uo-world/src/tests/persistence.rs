@@ -437,7 +437,7 @@ async fn the_shard_publishes_its_metrics() -> Result<(), String> {
         send_move(&mut ann, Direction::East, 0).await?,
         ServerPacket::MoveAck { .. }
     ));
-    let seen = tokio::time::timeout(Duration::from_secs(5), async {
+    let seen = tokio::time::timeout(PATIENCE, async {
         loop {
             if rx.changed().await.is_err() {
                 return None;

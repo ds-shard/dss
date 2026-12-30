@@ -674,6 +674,9 @@ fn seed_creations(path: &std::path::Path) -> Result<usize, String> {
         .count())
 }
 
+/// Ends a test that hangs. No test may need it to pass: a busy machine is late (issue #646).
+const PATIENCE: Duration = Duration::from_secs(120);
+
 /// Reads `reader`'s next packet if one arrives within a short wait.
 async fn maybe_packet(reader: &mut GameReader) -> Result<Option<ServerPacket>, String> {
     match tokio::time::timeout(Duration::from_millis(150), reader.read_packet()).await {
@@ -792,7 +795,7 @@ async fn send_move(
 
 /// Reads `reader` until a system message with `text` arrives.
 async fn system_text(reader: &mut GameReader, text: &str) -> Result<(), String> {
-    let found = tokio::time::timeout(Duration::from_secs(10), async {
+    let found = tokio::time::timeout(PATIENCE, async {
         loop {
             if let ServerPacket::UnicodeMessage {
                 serial, text: got, ..
@@ -957,14 +960,14 @@ async fn drain(reader: &mut GameReader) -> Result<Vec<ServerPacket>, String> {
     Ok(packets)
 }
 
-/// Reads `reader` until a packet that `awaited` matches arrives (5 s at most), then drains
+/// Reads `reader` until a packet that `awaited` matches arrives, then drains
 /// what follows, so a slow tick on a busy machine is not taken for silence.
 async fn drain_through(
     reader: &mut GameReader,
     awaited: impl Fn(&ServerPacket) -> bool,
 ) -> Result<Vec<ServerPacket>, String> {
     let mut packets = Vec::new();
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(PATIENCE, async {
         loop {
             let packet = reader.read_packet().await?;
             let found = awaited(&packet);

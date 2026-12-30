@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, timeout};
+use uo_smoke::READ_TIMEOUT;
 use uo_world::{DEFAULT_SPAWN_POS, LifeMetrics, MetricsLine};
 
 use crate::bot::{
@@ -254,6 +255,7 @@ async fn run_in(options: &RunOptions, dir: &Path) -> Result<RunReport, String> {
             load,
             portals: scenario.portals,
             hunt: scenario.hunt,
+            login_patience: READ_TIMEOUT,
         };
         bots.push(tokio::spawn(run_bot(
             plan,
@@ -544,6 +546,9 @@ mod tests {
         Ok(())
     }
 
+    /// Ends a test that hangs. No test may need it to pass: a busy machine is late (issue #646).
+    const PATIENCE: Duration = Duration::from_secs(120);
+
     /// Bots of `load` against an in-process shard of `config`: they log in as guests, settle,
     /// and are measured for `window`. Returns what they saw.
     async fn drive(
@@ -556,7 +561,7 @@ mod tests {
         Ok(stats)
     }
 
-    /// [`drive`], on a hunt too, which gets two seconds to go down. Returns also who was up and
+    /// [`drive`], on a hunt too, once all are down. Returns also who was up and
     /// fighting as the window closed.
     async fn drive_to(
         config: ShardConfig,
@@ -582,6 +587,7 @@ mod tests {
                 load,
                 portals,
                 hunt,
+                login_patience: PATIENCE,
             };
             bots.push(tokio::spawn(run_bot(
                 plan,
@@ -591,7 +597,7 @@ mod tests {
         }
         let mut roll = Roll::default();
         while roll.settled() < load.bots {
-            let event = timeout(Duration::from_secs(20), events_rx.recv())
+            let event = timeout(PATIENCE, events_rx.recv())
                 .await
                 .map_err(|_| format!("bots did not settle: {roll:?}"))?
                 .ok_or("event channel closed")?;
@@ -600,14 +606,14 @@ mod tests {
         assert_eq!(roll.home, load.bots, "{roll:?}");
         if hunt.is_some() {
             phase_tx.send(Phase::Descend).map_err(|e| e.to_string())?;
-            let deadline = Instant::now() + Duration::from_secs(20);
+            let deadline = Instant::now() + PATIENCE;
             while roll.hunting + roll.failed < load.bots {
                 let left = deadline.saturating_duration_since(Instant::now());
                 let event = timeout(left, events_rx.recv())
                     .await
                     .map_err(|_| {
                         format!(
-                            "only {} of {} bots went down within 20 s",
+                            "only {} of {} bots went down within {PATIENCE:?}",
                             roll.hunting, load.bots
                         )
                     })?

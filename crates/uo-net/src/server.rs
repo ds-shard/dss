@@ -196,21 +196,27 @@ pub async fn spawn_network_server(config: NetConfig) -> std::io::Result<NetHandl
     let sessions_router = Arc::clone(&sessions);
     let mut router_shutdown = shutdown_rx.clone();
     tokio::spawn(async move {
+        let mut commands = Vec::with_capacity(COMMANDS_AT_ONCE);
         loop {
             tokio::select! {
                 _ = router_shutdown.changed() => break,
-                maybe_cmd = commands_rx.recv() => {
-                    let Some(cmd) = maybe_cmd else { break };
-                    match cmd {
-                        NetCommand::Send { session, packet } => {
-                            if let Some(outbox) = sessions_router.read().await.get(&session) {
-                                outbox.send(session, packet);
-                            }
+                received = commands_rx.recv_many(&mut commands, COMMANDS_AT_ONCE) => {
+                    if received == 0 {
+                        break;
+                    }
+                }
+            }
+            let sessions = sessions_router.read().await;
+            for command in commands.drain(..) {
+                match command {
+                    NetCommand::Send { session, packet } => {
+                        if let Some(outbox) = sessions.get(&session) {
+                            outbox.send(session, packet);
                         }
-                        NetCommand::Disconnect { session, reason } => {
-                            if let Some(outbox) = sessions_router.read().await.get(&session) {
-                                outbox.disconnect(reason, Instant::now() + config.write_timeout);
-                            }
+                    }
+                    NetCommand::Disconnect { session, reason } => {
+                        if let Some(outbox) = sessions.get(&session) {
+                            outbox.disconnect(reason, Instant::now() + config.write_timeout);
                         }
                     }
                 }
@@ -288,6 +294,11 @@ enum SessionMsg {
     Disconnect(String),
 }
 
+/// Commands the router takes in one step. Tokio has a task give up its turn after some 40 steps, and
+/// the turn may go to a session with much to write: one command a step made the last of 2000 wait
+/// for seconds (issue #646).
+const COMMANDS_AT_ONCE: usize = 256;
+
 /// Why a client that takes nothing more is cut.
 const NOT_READING: &str = "the client does not read what it is sent";
 
@@ -307,7 +318,11 @@ impl Ends {
             };
             match cut {
                 Some(Cut { reason, at }) => {
-                    tokio::time::sleep_until(at).await;
+                    // A new timer whose time is past still waits for the runtime to look at its
+                    // clock, and a session that has something to write drops it before that.
+                    if Instant::now() < at {
+                        tokio::time::sleep_until(at).await;
+                    }
                     reason
                 }
                 // The router is gone, and with it whoever could cut the session.
@@ -371,6 +386,8 @@ async fn run_session(
                             Ok(wire) => {
                                 // A client that reads nothing would hold this for good.
                                 tokio::select! {
+                                    biased;
+                                    reason = ends.reached() => break reason,
                                     written = timeout(write_timeout, stream.write_all(&wire)) => {
                                         match written {
                                             Ok(Ok(())) => {}
@@ -378,7 +395,6 @@ async fn run_session(
                                             Err(_) => break NOT_READING.to_string(),
                                         }
                                     }
-                                    reason = ends.reached() => break reason,
                                 }
                                 if is_relay {
                                     sm.mark_relay_sent();

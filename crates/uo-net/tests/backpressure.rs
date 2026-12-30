@@ -8,13 +8,14 @@ use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpSocket, TcpStream};
+use tokio::sync::oneshot;
 use tokio::time::timeout;
 use uo_net::{NetCommand, NetConfig, NetEvent, NetHandle, SessionId, spawn_network_server};
 use uo_protocol::ServerPacket;
 use uo_types::Serial;
 
-/// Longer than anything here takes when it works.
-const PATIENCE: Duration = Duration::from_secs(5);
+/// Ends a test that hangs. No test may need it to pass: a busy machine is late (issue #646).
+const PATIENCE: Duration = Duration::from_secs(120);
 
 /// Letters of one [`numbered`] packet, two bytes each: more than a socket takes a few hundred of.
 const TEXT: usize = 15_000;
@@ -28,6 +29,14 @@ async fn server(config: NetConfig) -> NetHandle {
     })
     .await
     .expect("binds")
+}
+
+/// Leaves a client on a busy machine all the time it needs: only its queue can have it cut.
+fn patient() -> NetConfig {
+    NetConfig {
+        write_timeout: PATIENCE,
+        ..NetConfig::default()
+    }
 }
 
 /// A client with a small receive buffer, and the session the server gave it.
@@ -139,22 +148,29 @@ async fn a_client_whose_queue_is_full_is_cut_and_misses_nothing_before_that() {
 }
 
 /// Slow, but never so slow that one write takes too long: only the disconnect can end it early.
+/// Halfway it waits for that. A write that starts then is given up later than the disconnect is.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_disconnect_does_not_wait_for_a_client_that_reads_slowly() {
     const SENT: u16 = 2000;
     let mut net = server(NetConfig {
-        write_timeout: Duration::from_millis(500),
+        write_timeout: Duration::from_secs(1),
         ..NetConfig::default()
     })
     .await;
     let stream = TcpStream::connect(net.local_addr).await.expect("connects");
     let session = connected(&mut net).await;
+    let all = usize::from(SENT) * TEXT * 2;
+    let (over_tx, over_rx) = oneshot::channel::<()>();
     // At most 20 MB a second, of 60 MB.
     let reader = tokio::spawn(async move {
         let (mut stream, mut some, mut read) = (stream, vec![0; 60_000], 0);
-        while stream.read_exact(&mut some).await.is_ok() {
+        while read < all / 2 && stream.read_exact(&mut some).await.is_ok() {
             read += some.len();
             tokio::time::sleep(Duration::from_millis(3)).await;
+        }
+        let _ = over_rx.await;
+        while let Ok(more @ 1..) = stream.read(&mut some).await {
+            read += more;
         }
         read
     });
@@ -164,11 +180,36 @@ async fn a_disconnect_does_not_wait_for_a_client_that_reads_slowly() {
     disconnect(&net, session).await;
     let reason = ended(&mut net, session).await;
     assert_eq!(reason.as_deref(), Some("the shard said so"));
+    over_tx.send(()).expect("the reader waits");
     let read = reader.await.expect("the reader ends");
-    assert!(
-        read < usize::from(SENT) * TEXT * 2,
-        "it waited for all of it"
-    );
+    assert!(read < all, "it waited for all of it");
+}
+
+/// The shard's commands are handed out at once, whatever a session has to write: with a turn for the
+/// session after every few of them, a disconnect behind many came seconds late (issue #646). One
+/// thread, so that the turns are always the same.
+#[tokio::test]
+async fn a_disconnect_does_not_wait_for_what_was_sent_before_it_to_be_written() {
+    const SENT: u16 = 2000;
+    let mut net = server(NetConfig {
+        write_timeout: Duration::ZERO,
+        ..NetConfig::default()
+    })
+    .await;
+    let (stream, session) = client(&mut net).await;
+    // Without a wait, so that all of them are there when the server has its turn.
+    for number in 1..=SENT {
+        let packet = numbered(number);
+        let sent = net
+            .commands_tx
+            .try_send(NetCommand::Send { session, packet });
+        sent.expect("room for all");
+    }
+    disconnect(&net, session).await;
+    let reason = ended(&mut net, session).await;
+    assert_eq!(reason.as_deref(), Some("the shard said so"));
+    let got = numbers(stream).await.len();
+    assert!(got < 20, "{got} packets were written first");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -189,7 +230,7 @@ async fn a_client_that_stopped_reading_is_cut_though_little_is_sent() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_that_reads_gets_everything_sent_before_its_disconnect() {
-    let mut net = server(NetConfig::default()).await;
+    let mut net = server(patient()).await;
     let (stream, session) = client(&mut net).await;
     let reader = tokio::spawn(numbers(stream));
     for number in 1..=200 {
@@ -205,7 +246,7 @@ async fn a_client_that_reads_gets_everything_sent_before_its_disconnect() {
 /// Somebody arriving in a crowded place is sent well over a thousand packets at once.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_that_is_slow_to_start_reading_is_not_cut() {
-    let mut net = server(NetConfig::default()).await;
+    let mut net = server(patient()).await;
     let (stream, session) = client(&mut net).await;
     for number in 1..=1500 {
         send(&net, session, numbered(number)).await;

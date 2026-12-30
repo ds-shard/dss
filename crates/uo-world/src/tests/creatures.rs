@@ -140,7 +140,7 @@ async fn timid_creatures_run_from_a_player_who_enters_near_them() -> Result<(), 
 
     // Every rabbit runs until it is out of reach; the walk home comes only after a rest.
     let mut away = BTreeSet::new();
-    let fled = tokio::time::timeout(Duration::from_secs(10), async {
+    let fled = tokio::time::timeout(PATIENCE, async {
         while away.len() < 3 {
             match reader.read_packet().await? {
                 ServerPacket::MobileMoving {
@@ -205,7 +205,7 @@ async fn an_aggressive_creature_attacks_a_player_who_enters_near_it() -> Result<
     };
 
     // It closes in and swings until a blow lands on the player.
-    let struck = tokio::time::timeout(Duration::from_secs(10), async {
+    let struck = tokio::time::timeout(PATIENCE, async {
         loop {
             if let ServerPacket::Damage { serial, .. } = reader.read_packet().await?
                 && serial == entered.serial
@@ -249,7 +249,7 @@ async fn a_venomous_creature_poisons_the_player_it_strikes() -> Result<(), Strin
         ClientVersion::DEFAULT_CLASSIC_UO,
     )
     .await?;
-    let poisoned = tokio::time::timeout(Duration::from_secs(20), async {
+    let poisoned = tokio::time::timeout(PATIENCE, async {
         loop {
             if let ServerPacket::Healthbar {
                 serial,
@@ -309,7 +309,7 @@ async fn a_slain_creature_leaves_its_loot_in_a_corpse_that_opens() -> Result<(),
     send(&mut reader, &ClientPacket::AttackRequest { serial: rabbit }).await?;
 
     // Blows land until the rabbit falls and leaves a corpse.
-    let fell = tokio::time::timeout(Duration::from_secs(20), async {
+    let fell = tokio::time::timeout(PATIENCE, async {
         loop {
             if let ServerPacket::DeathAnimation { killed, corpse } = reader.read_packet().await?
                 && killed == rabbit
@@ -330,7 +330,7 @@ async fn a_slain_creature_leaves_its_loot_in_a_corpse_that_opens() -> Result<(),
         },
     )
     .await?;
-    let contents = tokio::time::timeout(Duration::from_secs(5), async {
+    let contents = tokio::time::timeout(PATIENCE, async {
         loop {
             if let ServerPacket::ContainerContents { items, .. } = reader.read_packet().await? {
                 return Ok::<Vec<ContainedItem>, String>(items);

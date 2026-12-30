@@ -97,6 +97,8 @@ pub struct BotPlan {
     pub portals: Option<PortalSection>,
     /// The hunt the bots go on, when the scenario has one.
     pub hunt: Option<HuntSection>,
+    /// How long the bot waits for each packet of its login.
+    pub login_patience: Duration,
 }
 
 impl BotPlan {
@@ -333,6 +335,7 @@ async fn login(plan: &BotPlan) -> Result<Entered, Login> {
     };
 
     let mut client = WireClient::connect_from(plan.server, plan.local_ip, version).await?;
+    client.set_read_timeout(plan.login_patience);
     client
         .send_packet(&ClientPacket::SeedExtended { seed, version })
         .await?;
@@ -375,6 +378,7 @@ async fn login(plan: &BotPlan) -> Result<Entered, Login> {
 
     let mut client =
         WireClient::connect_from(SocketAddr::from((address, port)), plan.local_ip, version).await?;
+    client.set_read_timeout(plan.login_patience);
     let hello = uo_protocol::encode_client_packet(&ClientPacket::GameServerLogin {
         auth_id,
         username,
