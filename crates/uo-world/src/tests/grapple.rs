@@ -337,6 +337,7 @@ async fn whoever_is_held_takes_no_stair() -> Result<(), String> {
         assert_eq!(place(&state) != Some(at), climbs, "nobody holds him");
         assert!(!heard(&drain_sent(&mut rx), BOB, line));
     }
+    state.run_tick(0.05).await;
     assert!(replays(&state)? > 0);
     Ok(())
 }
