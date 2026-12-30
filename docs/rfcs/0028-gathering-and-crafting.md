@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
 - **Amended by:** [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 to §4 and §7 (§1 and §2: ore is also dug out of the veins a Labyrinth cycle lays, whose units are world state; §4: a forge also makes steel, of iron ingots)
-- **Owner:** `uo-world` (`harvest.rs`: tools, tiles, banks, the timed swing; `crafting.rs`: the craft menu and carpentry; `smelting.rs`: ore into ingots; `blacksmithy.rs`: the smith's recipes, anvil and forge; `alchemy.rs`: the draughts), `uo-ecsr` (`Gather`, `Craft`), `uo-db` (their payloads), `uo-protocol` (`0xB1`)
+- **Owner:** `uo-world` (`harvest.rs`: tools, tiles, banks, the timed swing; `crafting.rs`: the craft menu; `data/recipes.toml`, read by `recipes.rs`: what each craft makes; `smelting.rs`: ore into ingots; `blacksmithy.rs`: the smith's anvil and forge; `alchemy.rs`: the draughts), `uo-ecsr` (`Gather`, `Craft`), `uo-db` (their payloads), `uo-protocol` (`0xB1`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0015 §5 (skill gains), RFC-0021 (item types), RFC-0025 (stacks, weight), `docs/design/basic-uo-parity.md` front 15 and front 8 (the target cursor)
 
 ## Context
@@ -48,7 +48,7 @@ Double-clicking ore the player carries asks for a target ("Select the forge on w
 
 ### 5. Blacksmithy
 
-A smith's hammer, tongs or sledge hammer the player carries opens the same craft menu with ModernUO's blacksmithy (`DefBlacksmithy` before Age of Shadows, iron ingots only): ringmail, chainmail, platemail, helmets, shields, and the bladed, axe, polearm and bashing weapons the weapon table knows (the war mace waits for its row). The menu opens only within 2 tiles of an anvil and a forge, items or statics ("You must be near an anvil and a forge to smith items."), and both are checked again when the craft starts and ends. The hammer sounds, the craft takes the same 1.25 s, and the chance starts at none at the item's lowest skill (ModernUO's `GetChanceAtMin` of 0.0), so the lowest skills below zero let a novice try a buckler or a dagger. A success uses the ingots and puts the item in the backpack; a failure loses half of them, through the same `Craft`. Carpentry and blacksmithy are two `CraftSystem`s of one menu; make last remembers each craft apart. A new character with Blacksmithy starts with a smith's hammer.
+A smith's hammer, tongs or sledge hammer the player carries opens the same craft menu with ModernUO's blacksmithy (`DefBlacksmithy` before Age of Shadows, iron ingots only): ringmail, chainmail, platemail, helmets, shields, and the bladed, axe, polearm and bashing weapons the weapon table knows (the war mace waits for its row). The menu opens only within 2 tiles of an anvil and a forge, items or statics ("You must be near an anvil and a forge to smith items."), and both are checked again when the craft starts and ends. The hammer sounds, the craft takes the same 1.25 s, and the chance starts at none at the item's lowest skill (ModernUO's `GetChanceAtMin` of 0.0), so the lowest skills below zero let a novice try a buckler or a dagger. A success uses the ingots and puts the item in the backpack; a failure loses half of them, through the same `Craft`. Carpentry and blacksmithy share one menu, each with its own table in `data/recipes.toml`; make last remembers each craft apart. A new character with Blacksmithy starts with a smith's hammer.
 
 ### 6. Alchemy
 

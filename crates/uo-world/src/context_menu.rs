@@ -588,7 +588,7 @@ impl ShardState {
 
     fn bandage_of(&self, own: Serial) -> Option<Serial> {
         self.at_hand(own, |graphic| {
-            uses::use_of(graphic, "") == Some(ItemUse::Bandage)
+            uses::use_of(&self.config.content.recipes, graphic, "") == Some(ItemUse::Bandage)
         })
     }
 
@@ -682,7 +682,7 @@ impl ShardState {
                 .and_then(|stack| stack.item_type);
             let act = item_type
                 .as_deref()
-                .and_then(|kind| uses::use_of(graphic, kind))
+                .and_then(|kind| uses::use_of(&self.config.content.recipes, graphic, kind))
                 .map(|what| match what {
                     ItemUse::Food(_) => Act::Eat,
                     ItemUse::Potion(

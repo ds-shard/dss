@@ -18,13 +18,13 @@ use uo_net::SessionId;
 use uo_protocol::{Properties, ServerPacket};
 use uo_types::{Notoriety, Serial};
 
-use crate::alchemy::AlchemyKind;
 use crate::bestiary::color_name;
+use crate::content::Content;
 use crate::crafting::Craft;
 use crate::food::{Potion, TICKS_PER_SECOND};
 use crate::harvest::Resource;
 use crate::npcs::{self, NpcRole};
-use crate::skills_catalog::SkillCatalog;
+use crate::recipes::Draught;
 use crate::state::ShardState;
 use crate::uses::{self, ItemUse};
 use crate::{armor, containers, exchange, gains, metal_tiers, smelting, taming, weapons, weight};
@@ -64,8 +64,10 @@ const fn told_use(what: ItemUse) -> &'static str {
         ItemUse::Potion(Potion::Refresh) => "Drink it to get your breath back",
         ItemUse::Potion(Potion::Cure(_)) => "Drink it to cure poison",
         ItemUse::Potion(Potion::Poison(_)) => "It poisons whoever drinks it",
-        ItemUse::Alchemy(AlchemyKind::MagicWater) => "Drink it to get soul power back",
-        ItemUse::Alchemy(AlchemyKind::MiasmaAntidote) => "Drink it to stand the miasma for a while",
+        ItemUse::Alchemy(Draught::RestoresSoul(_)) => "Drink it to get soul power back",
+        ItemUse::Alchemy(Draught::ShieldsFromMiasma(_)) => {
+            "Drink it to stand the miasma for a while"
+        }
         ItemUse::Food(_) => "Eat it to quiet your hunger",
         ItemUse::Harvest(Resource::Ore) => "Use it on rock to dig for ore",
         ItemUse::Harvest(Resource::Wood) => "Use it on a tree to cut logs",
@@ -115,7 +117,7 @@ const fn told_order(order: PetOrder) -> &'static str {
 }
 
 /// What any item that looks like `look` says: its name, what it is good for, how worn it is.
-fn look_lines(skills: &SkillCatalog, look: &Look) -> Vec<String> {
+fn look_lines(content: &Content, look: &Look) -> Vec<String> {
     let graphic = look.stack.graphic;
     // The amount of a corpse is the body it was.
     let mut lines = vec![if look.stack.amount > 1 && graphic != CORPSE_GRAPHIC {
@@ -132,7 +134,7 @@ fn look_lines(skills: &SkillCatalog, look: &Look) -> Vec<String> {
             "Damage {} to {}, speed {}",
             weapon.min_damage, weapon.max_damage, weapon.speed
         ));
-        if let Some(skill) = skills.get(weapon.skill) {
+        if let Some(skill) = content.skills.get(weapon.skill) {
             lines.push(skill.name.clone());
         }
     }
@@ -148,7 +150,7 @@ fn look_lines(skills: &SkillCatalog, look: &Look) -> Vec<String> {
         .stack
         .item_type
         .as_deref()
-        .and_then(|kind| uses::use_of(graphic, kind))
+        .and_then(|kind| uses::use_of(&content.recipes, graphic, kind))
         .filter(|&what| what != ItemUse::Ingots || made_of_iron)
     {
         lines.push(told_use(what).to_string());
@@ -269,7 +271,7 @@ impl ShardState {
     pub(crate) fn tooltip(&self, session: SessionId, serial: Serial) -> Option<Vec<String>> {
         if let Some(item_type) = self.ware_shown(serial) {
             let look = self.look_of_type(item_type)?;
-            let mut lines = look_lines(&self.config.content.skills, &look);
+            let mut lines = look_lines(&self.config.content, &look);
             lines.extend(weight_line(&look));
             return Some(lines);
         }
@@ -324,7 +326,7 @@ impl ShardState {
             props: self.world.material_props(item).ok().flatten(),
             state: self.world.material_state(item).ok().flatten(),
         };
-        let mut lines = look_lines(&self.config.content.skills, &look);
+        let mut lines = look_lines(&self.config.content, &look);
         let whole = look.props.as_ref().map_or(0, |props| props.max_integrity);
         let worn = self.world.metal_wear(item).unwrap_or(0);
         lines.extend(wear_word(worn, whole).map(str::to_string));

@@ -479,8 +479,8 @@ async fn using_things_up_out_of_an_innocents_corpse_loots_it() -> Result<(), Str
         ("CurePotion", 0x0F07, 1),
         ("HealPotion", 0x0F0C, 1),
         ("LesserPoisonPotion", 0x0F0A, 1),
-        ("MagicWater", crate::alchemy::MAGIC_WATER_GRAPHIC, 1),
-        ("MiasmaAntidote", crate::alchemy::MIASMA_ANTIDOTE_GRAPHIC, 1),
+        ("MagicWater", 0x0F09, 1),
+        ("MiasmaAntidote", 0x0F06, 1),
         ("RefreshPotion", 0x0F0B, 1),
     ] {
         let (mut state, _rx, bob, corpse, trinket) = a_corpse_on_the_plaza().await?;
