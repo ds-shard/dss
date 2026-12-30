@@ -9,15 +9,16 @@ use std::collections::BTreeMap;
 
 use uo_data::rafdonia::{Beyond, Building, BuildingKind, Filling, STOREY, Wall, WallSide};
 use uo_ecsr::{
-    BoundarySegment, Enclosure, GameCommand, Permeability, PlannedCell, PlannedPortal,
-    PlannedStair, PlannedWall, SpaceCell, StructureCmd, StructurePlan, TILE_Q, VerticalLink,
-    WallPortal, WallPortalKind, WallPortalState,
+    BoundarySegment, Enclosure, GameCommand, PlannedCell, PlannedPortal, PlannedStair, PlannedWall,
+    SpaceCell, StructureCmd, StructurePlan, TILE_Q, VerticalLink, WallPortal, WallPortalKind,
+    WallPortalState,
 };
 use uo_types::{Facet, Point3D};
 
 use crate::HeadlessShard;
+use crate::structures::{materials, passage, through_wall};
 
-/// Assembly IDs matching `blueprints/projection.toml`.
+/// The numbers the client knows the two kinds of wall by.
 const ASM_EXT_STONE_WALL: u16 = 1;
 const ASM_INT_TIMBER_PARTITION: u16 = 2;
 
@@ -109,39 +110,6 @@ fn plan_fingerprint(
     out
 }
 
-/// Maps a Rafdonia wall material name to `(assembly_id, thickness_mm, max_hp, flammability, through)`.
-fn wall_physics(material: &str) -> (u16, u16, u16, u16, Permeability) {
-    let lower = material.to_ascii_lowercase();
-    let timber = ["wood", "timber", "plank", "log"];
-    if timber.iter().any(|it| lower.contains(it)) {
-        (
-            ASM_INT_TIMBER_PARTITION,
-            120,
-            600,
-            650,
-            Permeability {
-                sight: 0,
-                sound: 126,
-                gas: 0,
-                heat: 588,
-            },
-        )
-    } else {
-        (
-            ASM_EXT_STONE_WALL,
-            250,
-            2_400,
-            0,
-            Permeability {
-                sight: 0,
-                sound: 13,
-                gas: 0,
-                heat: 357,
-            },
-        )
-    }
-}
-
 /// What the cell of `room` on `storey` is called in the plan of its building.
 pub(crate) fn room_name(storey: usize, room: u8) -> String {
     format!("s{storey}_r{room}")
@@ -149,38 +117,8 @@ pub(crate) fn room_name(storey: usize, room: u8) -> String {
 
 /// Whether a wall of `material`, as `city.toml` calls it, burns.
 pub(crate) fn burns(material: &str) -> bool {
-    let (_, _, _, flammability, _) = wall_physics(material);
-    flammability > 0
-}
-
-fn door_leaf(exterior: bool) -> Permeability {
-    if exterior {
-        // Matches `oak_heavy` in `medieval_stone_timber.toml`.
-        Permeability {
-            sight: 0,
-            sound: 50,
-            gas: 20,
-            heat: 714,
-        }
-    } else {
-        // Matches `pine_light`.
-        Permeability {
-            sight: 0,
-            sound: 200,
-            gas: 50,
-            heat: 833,
-        }
-    }
-}
-
-fn window_leaf() -> Permeability {
-    // Matches `shutter_wood`.
-    Permeability {
-        sight: 100,
-        sound: 316,
-        gas: 150,
-        heat: 909,
-    }
+    let row = materials().ok().and_then(|table| table.wall(material));
+    row.is_some_and(|it| it.flammability > 0)
 }
 
 fn kind_slug(kind: BuildingKind) -> &'static str {
@@ -254,9 +192,14 @@ pub(crate) fn extent(building: &Building) -> (u16, u16, u16, u16) {
 
 /// Converts one procedural Rafdonia [`Building`] into a valid, deterministic [`RafdoniaStructure`].
 ///
-/// Returns `None` if the building has no valid rooms or bounding geometry.
+/// What its walls and openings let through comes from the materials table (RFC-0067 §4).
+///
+/// Returns `None` if the building has no valid rooms or bounding geometry, or a wall of a material
+/// the table does not have.
 #[must_use]
 pub fn convert_rafdonia_building(index: usize, building: &Building) -> Option<RafdoniaStructure> {
+    let materials = materials().ok()?;
+    let openings = &materials.openings;
     let (west, north, _east, _south) = extent(building);
     let storey_h_mm = u32::try_from(i32::from(STOREY) * 100)
         .unwrap_or(2_000)
@@ -354,8 +297,13 @@ pub fn convert_rafdonia_building(index: usize, building: &Building) -> Option<Ra
                 },
                 Beyond::Outdoors | Beyond::Neighbour => (vec![room_cell], true),
             };
-            let (assembly, thickness_mm, max_hp, flammability, through) =
-                wall_physics(wall.material);
+            let material = materials.wall(wall.material)?;
+            // What burns is framed in timber, and thinner than what is built of stone.
+            let (assembly, thickness_mm) = if material.flammability > 0 {
+                (ASM_INT_TIMBER_PARTITION, 120)
+            } else {
+                (ASM_EXT_STONE_WALL, 250)
+            };
             let wall_idx = u16::try_from(walls.len()).ok()?;
             let Some(wall_len_q) = u16::try_from((p1_q[0] - p0_q[0]) + (p1_q[1] - p0_q[1])).ok()
             else {
@@ -368,11 +316,11 @@ pub fn convert_rafdonia_building(index: usize, building: &Building) -> Option<Ra
                 thickness_mm,
                 height_mm: storey_h_mm,
                 assembly,
-                hp: u32::from(max_hp),
-                max_hp: u32::from(max_hp),
+                hp: material.max_integrity,
+                max_hp: material.max_integrity,
                 load_bearing: exterior,
-                flammability,
-                through,
+                flammability: material.flammability,
+                through: through_wall(material),
             };
             walls.push(PlannedWall {
                 key: part_key(index, 2, u32::from(wall_idx)),
@@ -421,26 +369,25 @@ pub fn convert_rafdonia_building(index: usize, building: &Building) -> Option<Ra
                         WallPortalState::Closed,
                         0u16,
                         door_head_mm,
-                        door_leaf(exterior),
+                        passage(if exterior {
+                            openings.outer_door
+                        } else {
+                            openings.inner_door
+                        }),
                     ),
                     Filling::Window => (
                         WallPortalKind::Window,
                         WallPortalState::Open,
                         900u16,
                         window_head_mm,
-                        window_leaf(),
+                        passage(openings.window),
                     ),
                     Filling::Nothing => (
                         WallPortalKind::Archway,
                         WallPortalState::Open,
                         0u16,
                         door_head_mm,
-                        Permeability {
-                            sight: 1_000,
-                            sound: 1_000,
-                            gas: 1_000,
-                            heat: 1_000,
-                        },
+                        passage(openings.archway),
                     ),
                 };
                 doors.push(
@@ -491,12 +438,7 @@ pub fn convert_rafdonia_building(index: usize, building: &Building) -> Option<Ra
                 link: VerticalLink {
                     width_q: 4,
                     clear_height_mm: storey_h_mm,
-                    through: Permeability {
-                        sight: 600,
-                        sound: 850,
-                        gas: 800,
-                        heat: 800,
-                    },
+                    through: passage(openings.stair),
                 },
             });
         }

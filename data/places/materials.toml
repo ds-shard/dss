@@ -199,7 +199,8 @@ parapet = [105, 107, 106, 108]
 [walls.timbered]
 max_integrity = 800
 flammability = 250
-thermal_resistance = 850
+# Lets a room lose its heat as wood does, so that one burning chest does not take the house.
+thermal_resistance = 400
 load_bearing = true
 max_span = 4
 sound_attenuation_permille = 650
@@ -307,10 +308,11 @@ sound = 300
 gas = 200
 heat = 800
 
+# Its shutters are of wood.
 [openings.window]
-sight = 1000
-sound = 800
-gas = 800
+sight = 100
+sound = 316
+gas = 150
 heat = 909
 
 [openings.archway]

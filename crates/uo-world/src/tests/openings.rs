@@ -1,10 +1,14 @@
-//! What gets through the openings of a drawn building comes from the materials table (RFC-0067 §4),
-//! each kind from its own row.
+//! What gets through the walls and openings of a building, drawn or of the city, comes from the
+//! materials table (RFC-0067 §4), each kind from its own row.
+
+use std::collections::BTreeSet;
 
 use uo_data::places::{Materials, Passage, Place};
+use uo_data::rafdonia::RafdoniaTerrain;
 use uo_ecsr::{Permeability, StructurePlan, WallPortalKind, WallPortalState};
+use uo_types::Facet;
 
-use crate::structures::place_to_structure_plan;
+use crate::structures::{materials, passage, place_to_structure_plan, through_wall};
 
 /// Two rooms with every opening the drawing has a letter for.
 const SHOP: &str = r#"
@@ -108,5 +112,61 @@ fn a_stair_lets_through_what_its_row_says() -> Result<(), String> {
     let plan = place_to_structure_plan(tavern, &told_apart()?)?;
     assert_eq!(plan.stairs.len(), 1);
     assert!(is_row(plan.stairs[0].link.through, 60));
+    Ok(())
+}
+
+#[test]
+fn a_shut_window_hides_and_muffles() -> Result<(), String> {
+    let window = materials()?.openings.window;
+    assert!(window.sight < 1_000 && window.sound < 500 && window.gas < 500);
+    Ok(())
+}
+
+/// The houses of the city are of the same materials as the drawn ones: each wall is what its row
+/// says, and so is each opening.
+#[test]
+fn the_city_reads_the_same_table() -> Result<(), String> {
+    let table = materials()?;
+    let (width, height) = Facet::Felucca.dimensions();
+    let island = RafdoniaTerrain::new(24_301, width, height).map_err(|err| err.to_string())?;
+    let numbers = |it: Permeability| (it.sight, it.sound, it.gas, it.heat);
+    let mut kinds = BTreeSet::new();
+    let mut of_walls = BTreeSet::new();
+    for (nth, building) in island.buildings().iter().enumerate() {
+        let house = crate::convert_rafdonia_building(nth, building);
+        let house = house
+            .ok_or_else(|| format!("no plan for building {nth}"))?
+            .plan;
+        let mut said = BTreeSet::new();
+        for wall in building.storeys().flat_map(|it| &it.walls) {
+            let row = table.wall(wall.material).ok_or(wall.material)?;
+            of_walls.insert(wall.material);
+            let through = numbers(through_wall(row));
+            said.insert((row.max_integrity, row.flammability, through));
+        }
+        for it in house.walls.iter().map(|it| it.wall) {
+            let found = (it.max_hp, it.flammability, numbers(it.through));
+            assert!(said.contains(&found), "building {nth}: {found:?}");
+        }
+        for portal in &house.portals {
+            let outer = house.walls[usize::from(portal.wall)].cells.len() == 1;
+            let row = match portal.portal.kind {
+                WallPortalKind::Door if outer => table.openings.outer_door,
+                WallPortalKind::Door => table.openings.inner_door,
+                WallPortalKind::Window => table.openings.window,
+                WallPortalKind::Archway => table.openings.archway,
+                WallPortalKind::Breach => return Err(format!("building {nth} has a hole")),
+            };
+            assert_eq!(portal.portal.leaf, passage(row), "building {nth}");
+            kinds.insert((portal.portal.kind.as_str(), outer));
+        }
+        for stair in &house.stairs {
+            assert_eq!(stair.link.through, passage(table.openings.stair));
+        }
+    }
+    assert!(
+        of_walls.len() > 5 && kinds.len() >= 3,
+        "{of_walls:?} {kinds:?}"
+    );
     Ok(())
 }

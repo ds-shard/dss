@@ -177,7 +177,7 @@ async fn what_burns_in_a_wooden_house_wakes_it_and_brings_it_down() -> Result<()
 
     ticks(&mut scene.state, 80).await;
     assert_eq!(scene.standing()?, whole, "there is time to flee");
-    assert!(scene.ruin()?.0.iter().any(|&hp| hp < 600), "but it burns");
+    assert!(scene.ruin()?.0.iter().any(|&hp| hp < 700), "but it burns");
 
     ticks(&mut scene.state, 80).await;
     let (walls, down) = scene.ruin()?;
@@ -269,6 +269,28 @@ async fn a_restart_in_the_middle_of_a_fire_leaves_the_same_ruin() -> Result<(), 
         ticks(&mut scene.state, TO_THE_END + 40 - stop).await;
         assert_eq!(scene.ruin()?, ruin, "stopped at {stop}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_chest_does_not_burn_down_a_timbered_house() -> Result<(), String> {
+    let mut scene = in_a_house(true, 2).await?;
+    let island = scene.state.config.rafdonia.clone().ok_or("the island")?;
+    let mut walls = island.buildings()[scene.nth]
+        .storeys()
+        .flat_map(|plan| &plan.walls);
+    assert!(walls.all(|wall| wall.material == "timbered"));
+
+    scene.light(scene.hearth)?;
+    let mut hottest = 0;
+    for _ in 0..160 {
+        ticks(&mut scene.state, 1).await;
+        let Some(house) = scene.house() else { continue };
+        assert!(house.walls.iter().all(|it| it.wall.hp == it.wall.max_hp));
+        let heat = house.cells.iter().map(|it| it.atmosphere.heat_milli_c);
+        hottest = hottest.max(heat.max().unwrap_or(0));
+    }
+    assert!(hottest > 100_000, "it does burn: {hottest}");
     Ok(())
 }
 
