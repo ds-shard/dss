@@ -141,9 +141,12 @@ impl EcsrWorld {
     }
 
     /// What comes out of `container`, which breaks on the ground, has the time that it had left:
-    /// it would have gone with it.
+    /// it would have gone with it. One on a cursor passes nothing on: its time may be over, and
+    /// was only kept for a drop that is refused.
     pub(crate) fn spill_as_litter(&mut self, container: Serial, item: Serial) {
-        if let Some(until_tick) = self.litter_until(container) {
+        if self.grid.contains(container)
+            && let Some(until_tick) = self.litter_until(container)
+        {
             // Refused for what stays put, which nobody could have put in there.
             let _ = self.leave_as_litter(item, until_tick);
         }
