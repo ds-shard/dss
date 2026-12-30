@@ -298,6 +298,50 @@ async fn a_hold_is_a_crime_and_nobody_holds_what_it_does_not_see() -> Result<(),
     Ok(())
 }
 
+/// Whoever is held in a room with a stair does not climb it, and hears why; let go, it does.
+/// Whoever is held where there is no stair hears nothing of one (#682).
+#[tokio::test]
+async fn whoever_is_held_takes_no_stair() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = side_by_side().await?;
+    let origin = Point3D::new(1_600, 1_600, 0);
+    let raise = uo_ecsr::StructureCmd::RaiseStructure {
+        facet: Facet::Trammel,
+        origin,
+        rotation: 0,
+        plan: crate::compile_place("inn_tavern")?,
+    };
+    run(&mut state, GameCommand::Structure(raise))?;
+    // The hall, whose stair goes up from anywhere in it, and the street.
+    let hall = Point3D::new(origin.x + 3, origin.y + 8, 0);
+    let street = Point3D::new(origin.x - 20, origin.y, 0);
+    let line = "Ann segura você: não dá para usar a escada!";
+    let place = |state: &ShardState| state.world.entity_placement(bob).map(|(_, at)| at);
+    let version = ClientVersion::default();
+    for (at, climbs) in [(hall, true), (street, false)] {
+        let beside = Point3D::new(at.x + 1, at.y, at.z);
+        for (mobile, to) in [(bob, at), (ann, beside)] {
+            let facet = Facet::Trammel;
+            run(&mut state, GameCommand::Teleport { mobile, facet, to })?;
+        }
+        asks(&mut state, &mut rx, "grapple", Pick::Thing(bob)).await;
+        assert_eq!(state.world.grappled_by(bob), Some(ann));
+
+        state.open_the_door_ahead(BOB).await;
+        assert_eq!(place(&state), Some(at), "he stays");
+        assert_eq!(state.world.grappled_by(bob), Some(ann), "and is held yet");
+        assert_eq!(heard(&drain_sent(&mut rx), BOB, line), climbs);
+
+        let let_go = speech_packet("let go");
+        state.handle_packet(ANN, version, let_go).await;
+        state.open_the_door_ahead(BOB).await;
+        assert_eq!(place(&state) != Some(at), climbs, "nobody holds him");
+        assert!(!heard(&drain_sent(&mut rx), BOB, line));
+    }
+    state.run_tick(0.05).await;
+    assert!(replays(&state)? > 0);
+    Ok(())
+}
+
 /// Whoever is held on an open portal does not go through it from its menu either, and hears why;
 /// let go, it does (#452).
 #[tokio::test]

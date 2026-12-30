@@ -83,6 +83,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `MAX_CONTAINMENT_DEPTH` | `32` | Maximum containment hops when walking `ContainedIn` ancestors. |
 | `IGNITION_SCORE_THRESHOLD` | `90` | Multiplicative threshold above which heated flammable matter ignites. |
 | `HEAT_REACH` | `1` | How many tiles away the heat of what burns still reaches. |
+| `HEAT_HEIGHT` | `10` | How far up and down it does not reach any more: half a storey, which is 20 high ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §3). So what burns on a table heats what lies on the floor by it, and nothing on the storey above. |
 | `MIASMA_SPREAD_MIN_INTENSITY` | `350` | Minimum `MiasmaResidue` mark intensity required to spread to cardinal neighbor tiles. |
 | `MIASMA_BITE_MIN_INTENSITY` | `200` | Minimum `MiasmaResidue` mark intensity that eats into what lies in it. |
 

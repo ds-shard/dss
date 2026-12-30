@@ -8,9 +8,8 @@ use std::collections::BTreeMap;
 
 use uo_types::{Layer, Serial};
 
-use super::{HEAT_REACH, heat_at};
+use super::HEAT_REACH;
 use crate::command::{CombatCmd, GameCommand};
-use crate::spatial::BODY_HEIGHT;
 use crate::world::EcsrWorld;
 use crate::world::systems::is_hazard_tick;
 
@@ -57,7 +56,7 @@ impl EcsrWorld {
     }
 
     /// The hits that whatever burns now takes from each body, by serial. Heat reaches a body as it
-    /// reaches matter: whole on the same tile, half on the next, but not on another storey.
+    /// reaches matter ([`Self::heat_at`]).
     fn burns(&self) -> BTreeMap<Serial, u16> {
         let mut heat: BTreeMap<Serial, u32> = BTreeMap::new();
         for (facet, at, given_off) in self.burning_matter() {
@@ -65,10 +64,8 @@ impl EcsrWorld {
                 let Some((_, stands, _)) = self.stance(mobile) else {
                     continue;
                 };
-                if stands.z.abs_diff(at.z) < BODY_HEIGHT {
-                    let reaches = heat_at(given_off, stands.chebyshev_distance(at));
-                    *heat.entry(mobile).or_default() += reaches;
-                }
+                let reaches = self.heat_at(facet, given_off, at, stands);
+                *heat.entry(mobile).or_default() += reaches;
             }
         }
         let hits = |(mobile, heat): (Serial, u32)| {

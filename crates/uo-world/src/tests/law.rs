@@ -501,10 +501,18 @@ async fn using_things_up_out_of_an_innocents_corpse_loots_it() -> Result<(), Str
 }
 
 /// Using a thing up is no crime where lifting it is none: out of one's own pack, a chest on the
-/// ground, one's own corpse or that of someone who started the fight it died in (#649).
+/// ground, one's own corpse, that of someone who started the fight it died in or who lets its
+/// party loot it, or a creature's (#649).
 #[tokio::test]
 async fn using_up_what_one_may_take_is_no_crime() -> Result<(), String> {
-    for whose in ["his pack", "a chest", "his own corpse", "a lawful kill"] {
+    for whose in [
+        "his pack",
+        "a chest",
+        "his own corpse",
+        "a lawful kill",
+        "his party's",
+        "a creature's",
+    ] {
         let (mut state, _rx, bob, corpse, _) = a_corpse_on_the_plaza().await?;
         in_need_of_everything(&mut state, bob)?;
         let ann = state.session_to_serial[&SessionId(1)];
@@ -515,6 +523,29 @@ async fn using_up_what_one_may_take_is_no_crime() -> Result<(), String> {
             // The law knows of no corpse there.
             "a chest" => law.corpse_gone(corpse),
             "his own corpse" => law.corpse_fell(world, bob, corpse, tick),
+            "his party's" => {
+                super::rescue::joins(&mut state, ann, SessionId(2), bob).await;
+                let lets = uo_protocol::PartyRequest::CanLoot(true);
+                let lets = ClientPacket::Party(lets);
+                super::rescue::sends(&mut state, SessionId(1), lets).await;
+                assert!(state.parties.may_loot(ann, bob));
+            }
+            "a creature's" => {
+                let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
+                    name: "a cow".to_string(),
+                    key: Some(key_of("a cow")),
+                    body: 0x00D8,
+                    hue: 0,
+                    facet: Facet::Felucca,
+                    at: PLAZA,
+                    home: PLAZA,
+                    range: 0,
+                    temper: Temper::Calm,
+                    stats: None,
+                });
+                let cow = super::portals::run(&mut state, spawn)?.ok_or("a cow")?;
+                container = super::floor1::slay_one(&mut state, bob, cow).await?;
+            }
             _ => {
                 law.attack(world, ann, bob, tick);
                 law.attack(world, bob, ann, tick);
@@ -524,6 +555,33 @@ async fn using_up_what_one_may_take_is_no_crime() -> Result<(), String> {
         let bread = super::trade::put_in(&mut state, container, "Bread", 0x103B, 1)?;
         uses_one_up(&mut state, bob, bread).await?;
         assert!(!state.law.is_criminal(bob, state.tick), "{whose}");
+    }
+    Ok(())
+}
+
+/// A use that is refused takes nothing out of the corpse, and is no crime (#649).
+#[tokio::test]
+async fn a_refused_use_out_of_an_innocents_corpse_is_no_crime() -> Result<(), String> {
+    // Bob is whole, rested and full, so that none of these would do anything for him.
+    for (name, graphic) in [
+        ("Bandage", 0x0E21),
+        ("Bread", 0x103B),
+        ("CurePotion", 0x0F07),
+        ("HealPotion", 0x0F0C),
+        ("RefreshPotion", 0x0F0B),
+    ] {
+        let (mut state, _rx, bob, corpse, _) = a_corpse_on_the_plaza().await?;
+        let full = state.world.set_hunger(bob, uo_ecsr::HUNGER_MAX);
+        full.map_err(|e| e.to_string())?;
+        let item = super::trade::put_in(&mut state, corpse, name, graphic, 1)?;
+        let session = SessionId(2);
+        assert!(state.use_item(session, item).await, "{name}");
+        if name == "Bandage" {
+            let himself = Picked::Object(bob);
+            state.bandage_target(session, item, himself).await;
+        }
+        assert_eq!(state.world.amount_of(item), Ok(1), "{name}: refused");
+        assert!(!state.law.is_criminal(bob, state.tick), "{name}");
     }
     Ok(())
 }

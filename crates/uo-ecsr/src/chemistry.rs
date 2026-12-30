@@ -17,6 +17,7 @@ use crate::components::{
 };
 use crate::fact::ComponentKind;
 use crate::snapshot::{RelationKind, SnapshotComponent};
+use crate::spatial_query::SpatialQuery;
 use crate::world::{EcsrError, EcsrWorld, is_valid_prefab_name};
 
 mod burns;
@@ -38,6 +39,10 @@ const IGNITION_SCORE_THRESHOLD: u32 = 90;
 
 /// How many tiles away the heat of what burns still reaches.
 const HEAT_REACH: u16 = 1;
+
+/// How far up and down it does not reach any more: half a storey, which is 20 high (RFC-0067 §3).
+/// So what burns on a table heats what lies on the floor by it, and nothing on the storey above.
+const HEAT_HEIGHT: u8 = 10;
 
 /// Minimum `MiasmaResidue` mark intensity required to spread to cardinal neighbor tiles.
 const MIASMA_SPREAD_MIN_INTENSITY: u16 = 350;
@@ -689,7 +694,13 @@ impl EcsrWorld {
         let heated = burning
             .iter()
             .filter_map(|&source| self.resolve_tile_of(source))
-            .flat_map(|(facet, pos)| self.grid.entities_in_range(facet, pos, HEAT_REACH))
+            .flat_map(|(facet, pos)| {
+                let near = self.grid.entities_in_range(facet, pos, HEAT_REACH);
+                near.into_iter().filter(move |&root| {
+                    let at = self.resolve_tile_of(root);
+                    at.is_some_and(|(_, at)| self.is_heated_from(facet, pos, at))
+                })
+            })
             .collect();
         serials.extend(self.matter_in(heated));
         serials.append(&mut burning);
@@ -1008,7 +1019,7 @@ impl EcsrWorld {
                 let Some((efacet, epos)) = self.resolve_tile_of(neighbor_serial) else {
                     continue;
                 };
-                let local_heat = heat_at(radiant, epos.chebyshev_distance(source_pos));
+                let local_heat = self.heat_at(facet, radiant, source_pos, epos);
                 if local_heat == 0 {
                     continue;
                 }
@@ -1187,6 +1198,27 @@ impl EcsrWorld {
             .map_or(1000, |shield| {
                 u32::from(MATERIAL_SCALE_MAX - shield.min(MATERIAL_SCALE_MAX))
             })
+    }
+
+    /// Whether the heat given off at `from` reaches `at`: within [`HEAT_REACH`] and [`HEAT_HEIGHT`],
+    /// with no wall or shut door of a building between them. Those of the map take up a tile, and
+    /// so more than the reach.
+    fn is_heated_from(&self, facet: Facet, from: Point3D, at: Point3D) -> bool {
+        from.chebyshev_distance(at) <= HEAT_REACH
+            && from.z.abs_diff(at.z) < HEAT_HEIGHT
+            && !self.blocks_sight(facet, from, at)
+    }
+
+    /// What reaches `at` of the heat given off at `from`: all of it on the same tile, half on the
+    /// next.
+    fn heat_at(&self, facet: Facet, given_off: u32, from: Point3D, at: Point3D) -> u32 {
+        if !self.is_heated_from(facet, from, at) {
+            0
+        } else if from.chebyshev_distance(at) == 0 {
+            given_off
+        } else {
+            given_off / 2
+        }
     }
 
     fn tile_mark_field(&self, facet: Facet, pos: Point3D) -> TileMarkField {
@@ -1750,15 +1782,6 @@ pub const fn effective_conductivity(props: &MaterialProps, state: &MaterialState
 const fn radiant_heat(flammability: u32) -> u32 {
     let heat = 120 + flammability / 4;
     if heat > 450 { 450 } else { heat }
-}
-
-/// What reaches `distance` tiles away, within [`HEAT_REACH`], of the heat given off at a tile.
-const fn heat_at(given_off: u32, distance: u16) -> u32 {
-    if distance == 0 {
-        given_off
-    } else {
-        given_off / 2
-    }
 }
 
 const fn attenuate_by_shield(intensity: u32, shield: u32) -> u32 {
