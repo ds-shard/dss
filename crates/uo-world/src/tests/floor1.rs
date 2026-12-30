@@ -295,7 +295,10 @@ async fn a_new_cycle_is_seen_by_whoever_is_already_below() -> Result<(), String>
     let (mut state, mut rx, ann, bob) = plaza().await?;
     both_below(&mut state, ann, bob)?;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    let nest = cavern::nests("goblin_pack").next().ok_or("a nest")?;
+    let nest = cavern::embedded()
+        .nests("goblin_pack")
+        .next()
+        .ok_or("a nest")?;
     let nest = nest.middle;
     let near = Point3D::new(nest.x + 2, nest.y, nest.z);
     let stray = GameCommand::Creature(CreatureCmd::SpawnCreature {
@@ -418,7 +421,7 @@ async fn every_creature_rises_in_a_nest_of_its_own() -> Result<(), String> {
             for (name, owner) in owners {
                 let risen = named(&state, name);
                 let mut held = 0;
-                for nest in cavern::nests(owner) {
+                for nest in cavern::embedded().nests(owner) {
                     let inside = risen.iter().filter(|&&creature| {
                         let there = state.world.mobile_snapshot(creature);
                         there.is_ok_and(|c| {
@@ -443,7 +446,7 @@ async fn every_creature_rises_in_a_nest_of_its_own() -> Result<(), String> {
                 return Err("one guardian".to_string());
             };
             let guardian = state.world.creature(guardian).ok_or("its creature")?;
-            let lair = cavern::lair(cycle.start_tick).ok_or("a lair")?;
+            let lair = cavern::embedded().lair(cycle.start_tick).ok_or("a lair")?;
             assert_eq!(
                 (guardian.home.x, guardian.home.y),
                 (lair.middle.x, lair.middle.y)
@@ -464,9 +467,11 @@ async fn every_creature_rises_in_a_nest_of_its_own() -> Result<(), String> {
     Ok(())
 }
 
-/// `name` comes to `at` on `facet`, falls there until it is dead for good, and is deleted.
-async fn lose(
+/// `name` comes to `at` on `facet`, falls there to `killer` until it is dead for good, and is
+/// deleted.
+pub(super) async fn lose(
     state: &mut ShardState,
+    killer: Serial,
     (account, name): (u64, &str),
     facet: Facet,
     at: Point3D,
@@ -479,7 +484,6 @@ async fn lose(
     };
     let mobile = run(state, explorer)?.ok_or("an explorer")?;
     state.enlist_explorer(mobile);
-    let killer = named(state, "a rabbit")[0];
     for mobile in [mobile, killer] {
         let to = at;
         run(state, GameCommand::Teleport { mobile, facet, to })?;
@@ -519,18 +523,27 @@ async fn ghouls_rise_where_the_last_cycle_lost_explorers() -> Result<(), String>
         .iter()
         .map(|rule| rule.home)
         .collect();
-    let mut quiet = cavern::lodes()
+    let mut quiet = cavern::embedded()
+        .lodes()
         .iter()
         .filter(|c| !nests.contains(&c.middle));
     let one = *quiet.next().ok_or("a chamber nobody owns")?;
     let many = *quiet.next().ok_or("another")?;
     let beside = |at: Point3D| Point3D::new(at.x + 9, at.y - 7, at.z);
-    lose(&mut state, (1, "Ann"), floor, beside(one.middle)).await?;
+    let killer = named(&state, "a rabbit")[0];
+    lose(&mut state, killer, (1, "Ann"), floor, beside(one.middle)).await?;
     for (account, name) in [(2, "Bob"), (3, "Cid"), (4, "Dee"), (5, "Eve"), (6, "Fay")] {
-        lose(&mut state, (account, name), floor, beside(many.middle)).await?;
+        lose(
+            &mut state,
+            killer,
+            (account, name),
+            floor,
+            beside(many.middle),
+        )
+        .await?;
     }
-    lose(&mut state, (7, "Gil"), floor, crate::rift::CITADEL).await?;
-    lose(&mut state, (8, "Hal"), rafdonia.0, rafdonia.1).await?;
+    lose(&mut state, killer, (7, "Gil"), floor, crate::rift::CITADEL).await?;
+    lose(&mut state, killer, (8, "Hal"), rafdonia.0, rafdonia.1).await?;
     assert_eq!(living(&state, floor), full_but(&state, &[]), "not yet");
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
     assert_eq!(cycle.fallen.len(), 7, "all but the one above");
@@ -583,11 +596,11 @@ async fn ghouls_rise_where_the_last_cycle_lost_explorers() -> Result<(), String>
 fn every_chamber_of_an_echo_has_floor_in_its_middle() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     assert_eq!(
-        crate::floor1::echo_rules(&crate::Content::test_embedded().catalog).len(),
-        cavern::lodes().len()
+        crate::Content::test_embedded().echo_rules.len(),
+        cavern::embedded().lodes().len()
     );
     for land in floor_lands()? {
-        for chamber in cavern::lodes() {
+        for chamber in cavern::embedded().lodes() {
             let at = chamber.middle;
             let top = land.top_z(floor, at.x, at.y).map_err(|e| e.to_string())?;
             assert!(top.is_some(), "{at:?}");

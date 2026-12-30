@@ -49,7 +49,7 @@ Este documento fixa três contratos transversais entre servidor (`ds-shard/dss`)
 O servidor é a única fonte de verdade do que cada ator (jogador ou mente IA) percebe:
 
 * **Visão dividida:** `Senses` separa Alcance ($R_{\max}$) de Nitidez ($R_{\text{sharp}}$). Entre $R_{\text{sharp}}$ e $R_{\max}$, o servidor projeta **silhuetas mascaradas** — nunca enviando detalhes reais para clientes modificados esconderem ou filtrarem depois.
-  * Provisório (2026-12-25): a nitidez vem da luz que se tem (`crates/uo-world/src/senses.rs`). De dia ela cobre os 18 tiles da visão; à noite, 12; no cinza do miasma, 8, a menos que se esteja protegido dele. Ainda não há `Senses` por raça ou essência.
+  * Provisório (2026-12-25): a nitidez vem da luz que se tem (`crates/uo-world/src/senses.rs`). De dia ela cobre os 36 tiles da visão; à noite, 24; no cinza do miasma, 16, a menos que se esteja protegido dele; na noite dos andares do Labirinto, 10, que é até onde alcança a luz que cada um leva (RFC-0024 §2). Ainda não há `Senses` por raça ou essência.
   * De uma silhueta vê-se onde está, para onde anda, o corpo, o tamanho, o quanto está ferida e a montaria, tudo em preto. O nome (lê-se "a shape"), a roupa, as armas, a cor da lei e o paperdoll o servidor não manda, nem quem fala quando ela fala.
   * Cada um sempre reconhece a si mesmo, os do seu grupo e os seus bichos.
   * Quem só viu a silhueta de quem cometeu um crime não sabe quem foi (RFC-0038 §6). A vítima sabe.

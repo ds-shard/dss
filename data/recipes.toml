@@ -1,0 +1,233 @@
+# What players make by hand and out of what: carpentry, blacksmithy and Rafdonia's alchemy (RFC-0028
+# §3, §5 and §6; RFC-0055 step 5c).
+#
+# The shard reads this file as it opens (`crates/uo-world/src/recipes.rs`) and does not open if an
+# entry makes no sense. How a craft is tried, what it loses when it fails and what a metal other than
+# iron changes are rules, in `crafting.rs`, `blacksmithy.rs` and `metal_tiers.rs`.
+#
+# A `type` is what saved worlds know an item by: it never changes (RFC-0053). A name may.
+#
+# A `label` is what the menu says: the number of a text the client has (a cliloc), or the shard's own
+# words. `skill = [lowest, highest]` is in tenths: who has less than the lowest may not try, and from
+# the highest nobody fails.
+#
+# The carpenter's and the smith's recipes are ModernUO's (`DefCarpentry.cs`, `DefBlacksmithy.cs`)
+# before Age of Shadows, those that need nothing but logs or iron ingots. The war mace is left out,
+# for the weapon table does not have it yet. Every number of the alchemist's is provisional (RFC-0033
+# §3.3): its reagents are what the shard already gives, until herbs grow in the wild ring.
+
+schema = 1
+
+# --- What the crafts use up -----------------------------------------------------------------
+#
+# `unit_weight` is what one unit weighs, in stones and rounded down; `short` is what the menu says
+# when there is not enough.
+
+[[supplies]]
+type = "Log"
+unit_weight = 2
+short = 1044351 # You do not have sufficient wood to make that.
+
+[[supplies]]
+type = "IronIngot"
+unit_weight = 0 # a tenth of a stone
+short = 1044037 # You do not have sufficient metal to make that.
+
+# Of the common grade 9: the graded ones the Exchange House buys are left alone.
+[[supplies]]
+type = "MagicStone"
+unit_weight = 0
+short = "You do not have enough magic stones to make that."
+
+# --- Carpentry ------------------------------------------------------------------------------
+
+[[crafts]]
+craft = "carpentry"
+skill = "carpintaria"
+title = 1044004 # CARPENTRY MENU
+sound = 0x023D
+supply = "Log"
+
+[[crafts.menu]]
+label = 1044294 # Other
+recipes = [
+    { type = "BarrelStaves", name = "barrel staves", label = 1027857, graphic = 0x1EB1, weight = 1, skill = [0, 250], units = 5 },
+    { type = "BarrelLid", name = "barrel lid", label = 1027608, graphic = 0x1DB8, weight = 2, skill = [110, 360], units = 4 },
+]
+
+[[crafts.menu]]
+label = 1044291 # Furniture
+recipes = [
+    { type = "FootStool", name = "foot stool", label = 1022910, graphic = 0x0B5E, weight = 6, skill = [110, 360], units = 9 },
+    { type = "Stool", name = "stool", label = 1022602, graphic = 0x0A2A, weight = 10, skill = [110, 360], units = 9 },
+    { type = "WoodenChair", name = "wooden chair", label = 1044301, graphic = 0x0B57, weight = 20, skill = [210, 460], units = 13 },
+    { type = "WoodenBench", name = "wooden bench", label = 1022860, graphic = 0x0B2D, weight = 6, skill = [526, 776], units = 17 },
+    { type = "WoodenThrone", name = "wooden throne", label = 1044304, graphic = 0x0B2E, weight = 15, skill = [526, 776], units = 17 },
+    { type = "Throne", name = "throne", label = 1044305, graphic = 0x0B33, weight = 20, skill = [736, 986], units = 19 },
+    { type = "Nightstand", name = "nightstand", label = 1044306, graphic = 0x0B35, weight = 1, skill = [421, 671], units = 17 },
+    { type = "WritingTable", name = "writing table", label = 1022890, graphic = 0x0B4A, weight = 1, skill = [631, 881], units = 17 },
+    { type = "LargeTable", name = "large table", label = 1044308, graphic = 0x0B90, weight = 1, skill = [842, 1092], units = 27 },
+]
+
+[[crafts.menu]]
+label = 1044292 # Containers
+recipes = [
+    { type = "WoodenBox", name = "wooden box", label = 1023709, graphic = 0x09AA, weight = 4, skill = [210, 460], units = 10 },
+    { type = "SmallCrate", name = "small crate", label = 1044309, graphic = 0x09A9, weight = 2, skill = [100, 350], units = 8 },
+    { type = "MediumCrate", name = "medium crate", label = 1044310, graphic = 0x0E3F, weight = 2, skill = [310, 560], units = 15 },
+    { type = "LargeCrate", name = "large crate", label = 1044311, graphic = 0x0E3D, weight = 1, skill = [473, 723], units = 18 },
+    { type = "WoodenChest", name = "wooden chest", label = 1023650, graphic = 0x0E43, weight = 2, skill = [736, 986], units = 20 },
+]
+
+[[crafts.menu]]
+label = 1044295 # Staves and Shields
+recipes = [
+    { type = "ShepherdsCrook", name = "shepherd's crook", label = 1023713, graphic = 0x0E81, weight = 4, skill = [789, 1039], units = 7 },
+    { type = "QuarterStaff", name = "quarter staff", label = 1023721, graphic = 0x0E89, weight = 4, skill = [736, 986], units = 6 },
+    { type = "GnarledStaff", name = "gnarled staff", label = 1025112, graphic = 0x13F8, weight = 3, skill = [789, 1039], units = 7 },
+    { type = "WoodenShield", name = "wooden shield", label = 1027034, graphic = 0x1B7A, weight = 5, skill = [526, 776], units = 9 },
+]
+
+# --- Blacksmithy ----------------------------------------------------------------------------
+#
+# The `supply` is what iron takes: a smith who picks another metal uses its ingots instead.
+
+[[crafts]]
+craft = "blacksmithy"
+skill = "forja_laminas"
+title = 1044002 # BLACKSMITHY MENU
+sound = 0x002A
+supply = "IronIngot"
+
+[[crafts.menu]]
+label = 1011076 # Ringmail
+recipes = [
+    { type = "RingmailGloves", name = "ringmail gloves", label = 1025099, graphic = 0x13EB, weight = 2, skill = [120, 620], units = 10 },
+    { type = "RingmailLegs", name = "ringmail leggings", label = 1025104, graphic = 0x13F0, weight = 15, skill = [194, 694], units = 16 },
+    { type = "RingmailArms", name = "ringmail sleeves", label = 1025103, graphic = 0x13EE, weight = 15, skill = [169, 669], units = 14 },
+    { type = "RingmailChest", name = "ringmail tunic", label = 1025100, graphic = 0x13EC, weight = 15, skill = [219, 719], units = 18 },
+]
+
+[[crafts.menu]]
+label = 1011077 # Chainmail
+recipes = [
+    { type = "ChainCoif", name = "chainmail coif", label = 1025051, graphic = 0x13BB, weight = 1, skill = [145, 645], units = 10 },
+    { type = "ChainLegs", name = "chainmail leggings", label = 1025054, graphic = 0x13BE, weight = 7, skill = [367, 867], units = 18 },
+    { type = "ChainChest", name = "chainmail tunic", label = 1025055, graphic = 0x13BF, weight = 7, skill = [391, 891], units = 20 },
+]
+
+[[crafts.menu]]
+label = 1011078 # Platemail
+recipes = [
+    { type = "PlateArms", name = "platemail arms", label = 1025136, graphic = 0x1410, weight = 5, skill = [663, 1163], units = 18 },
+    { type = "PlateGloves", name = "platemail gloves", label = 1025140, graphic = 0x1414, weight = 2, skill = [589, 1089], units = 12 },
+    { type = "PlateGorget", name = "platemail gorget", label = 1025139, graphic = 0x1413, weight = 2, skill = [564, 1064], units = 10 },
+    { type = "PlateLegs", name = "platemail legs", label = 1025137, graphic = 0x1411, weight = 7, skill = [688, 1188], units = 20 },
+    { type = "PlateChest", name = "platemail tunic", label = 1046431, graphic = 0x1415, weight = 10, skill = [750, 1250], units = 25 },
+    { type = "FemalePlateChest", name = "female plate", label = 1046430, graphic = 0x1C04, weight = 4, skill = [441, 941], units = 20 },
+]
+
+[[crafts.menu]]
+label = 1011079 # Helmets
+recipes = [
+    { type = "Bascinet", name = "bascinet", label = 1025132, graphic = 0x140C, weight = 5, skill = [83, 583], units = 15 },
+    { type = "CloseHelm", name = "close helmet", label = 1025128, graphic = 0x1408, weight = 5, skill = [379, 879], units = 15 },
+    { type = "Helmet", name = "helmet", label = 1025130, graphic = 0x140A, weight = 5, skill = [379, 879], units = 15 },
+    { type = "NorseHelm", name = "norse helm", label = 1025134, graphic = 0x140E, weight = 5, skill = [379, 879], units = 15 },
+    { type = "PlateHelm", name = "plate helm", label = 1025138, graphic = 0x1412, weight = 5, skill = [626, 1126], units = 15 },
+]
+
+[[crafts.menu]]
+label = 1011080 # Shields
+recipes = [
+    { type = "Buckler", name = "buckler", label = 1027027, graphic = 0x1B73, weight = 5, skill = [-250, 250], units = 10 },
+    { type = "BronzeShield", name = "bronze shield", label = 1027026, graphic = 0x1B72, weight = 6, skill = [-152, 348], units = 12 },
+    { type = "HeaterShield", name = "heater shield", label = 1027030, graphic = 0x1B76, weight = 8, skill = [243, 743], units = 18 },
+    { type = "MetalShield", name = "metal shield", label = 1027035, graphic = 0x1B7B, weight = 6, skill = [-102, 398], units = 14 },
+    { type = "MetalKiteShield", name = "metal kite shield", label = 1027028, graphic = 0x1B74, weight = 7, skill = [46, 546], units = 16 },
+    { type = "WoodenKiteShield", name = "wooden kite shield", label = 1027032, graphic = 0x1B78, weight = 5, skill = [-152, 348], units = 8 },
+]
+
+[[crafts.menu]]
+label = 1011081 # Bladed
+recipes = [
+    { type = "Broadsword", name = "broadsword", label = 1023934, graphic = 0x0F5E, weight = 6, skill = [354, 854], units = 10 },
+    { type = "Cutlass", name = "cutlass", label = 1025185, graphic = 0x1441, weight = 8, skill = [243, 743], units = 8 },
+    { type = "Dagger", name = "dagger", label = 1023921, graphic = 0x0F52, weight = 1, skill = [-4, 496], units = 3 },
+    { type = "Katana", name = "katana", label = 1025119, graphic = 0x13FF, weight = 6, skill = [441, 941], units = 8 },
+    { type = "Kryss", name = "kryss", label = 1025121, graphic = 0x1401, weight = 2, skill = [367, 867], units = 8 },
+    { type = "Longsword", name = "longsword", label = 1023937, graphic = 0x0F61, weight = 7, skill = [280, 780], units = 12 },
+    { type = "Scimitar", name = "scimitar", label = 1025046, graphic = 0x13B6, weight = 5, skill = [317, 817], units = 10 },
+    { type = "VikingSword", name = "viking sword", label = 1025049, graphic = 0x13B9, weight = 6, skill = [243, 743], units = 14 },
+]
+
+[[crafts.menu]]
+label = 1011082 # Axes
+recipes = [
+    { type = "Axe", name = "axe", label = 1023913, graphic = 0x0F49, weight = 4, skill = [342, 842], units = 14 },
+    { type = "BattleAxe", name = "battle axe", label = 1023911, graphic = 0x0F47, weight = 4, skill = [305, 805], units = 14 },
+    { type = "DoubleAxe", name = "double axe", label = 1023915, graphic = 0x0F4B, weight = 8, skill = [293, 793], units = 12 },
+    { type = "ExecutionersAxe", name = "executioner's axe", label = 1023909, graphic = 0x0F45, weight = 8, skill = [342, 842], units = 14 },
+    { type = "LargeBattleAxe", name = "large battle axe", label = 1025115, graphic = 0x13FB, weight = 6, skill = [280, 780], units = 12 },
+    { type = "TwoHandedAxe", name = "two-handed axe", label = 1025187, graphic = 0x1443, weight = 8, skill = [330, 830], units = 16 },
+    { type = "WarAxe", name = "war axe", label = 1025040, graphic = 0x13B0, weight = 8, skill = [391, 891], units = 16 },
+]
+
+[[crafts.menu]]
+label = 1011083 # Polearms
+recipes = [
+    { type = "Bardiche", name = "bardiche", label = 1023917, graphic = 0x0F4D, weight = 7, skill = [317, 817], units = 18 },
+    { type = "Halberd", name = "halberd", label = 1025183, graphic = 0x143E, weight = 16, skill = [391, 891], units = 20 },
+    { type = "ShortSpear", name = "short spear", label = 1025123, graphic = 0x1403, weight = 4, skill = [453, 953], units = 6 },
+    { type = "Spear", name = "spear", label = 1023938, graphic = 0x0F62, weight = 7, skill = [490, 990], units = 12 },
+    { type = "WarFork", name = "war fork", label = 1025125, graphic = 0x1405, weight = 9, skill = [429, 929], units = 12 },
+]
+
+[[crafts.menu]]
+label = 1011084 # Bashing
+recipes = [
+    { type = "HammerPick", name = "hammer pick", label = 1025181, graphic = 0x143D, weight = 9, skill = [342, 842], units = 16 },
+    { type = "Mace", name = "mace", label = 1023932, graphic = 0x0F5C, weight = 14, skill = [145, 645], units = 6 },
+    { type = "Maul", name = "maul", label = 1025179, graphic = 0x143B, weight = 10, skill = [194, 694], units = 10 },
+    { type = "WarHammer", name = "war hammer", label = 1025177, graphic = 0x1439, weight = 10, skill = [342, 842], units = 16 },
+]
+
+# --- Alchemy --------------------------------------------------------------------------------
+#
+# What a draught does to who drinks it is its `draught`: `restores_soul` is soul power, and
+# `shields_from_miasma` ticks, twenty a second. Both are brewed by one skill. The catalog has another
+# for the antidote, `antidotos_miasma`, a specialty of this one: it takes over once specialties draw
+# on their trunk (RFC-0046 phase B3), for until then nobody could start it.
+
+[[crafts]]
+craft = "alchemy"
+skill = "alquimia_agua_magica"
+title = 1044001 # ALCHEMY MENU
+sound = 0x0242
+supply = "MagicStone"
+
+[[crafts.menu]]
+label = "Draughts"
+
+[[crafts.menu.recipes]]
+type = "MagicWater"
+name = "magic water"
+label = "magic water (2 magic stones)"
+graphic = 0x0F09
+hue = 0x0481
+weight = 1
+skill = [0, 500]
+units = 2
+draught = { restores_soul = 10 }
+
+[[crafts.menu.recipes]]
+type = "MiasmaAntidote"
+name = "miasma antidote"
+label = "miasma antidote (3 logs)"
+graphic = 0x0F06
+hue = 0x0455
+weight = 1
+skill = [500, 1000]
+supply = "Log" # charred and ground: charcoal
+units = 3
+draught = { shields_from_miasma = 6000 } # five minutes

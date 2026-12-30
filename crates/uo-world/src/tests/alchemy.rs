@@ -1,7 +1,7 @@
 //! Brewing Rafdonia's draughts through the craft menu (RFC-0028 §6, RFC-0033 §3.3).
 
 use super::*;
-use crate::alchemy::{ALCHEMY, ALCHEMY_RECIPES, MIASMA_ANTIDOTE_GRAPHIC, MORTAR_GRAPHIC};
+use crate::alchemy::{ALCHEMY, MORTAR_GRAPHIC};
 use crate::crafting::{CRAFT_DELAY_TICKS, CRAFT_GUMP};
 use uo_ecsr::SkillValue;
 
@@ -10,6 +10,10 @@ const STACKS: u64 = 0x800;
 /// The menu's buttons for the first and the second draught.
 const WATER: u32 = 2;
 const ANTIDOTE: u32 = 9;
+/// The bottles they come in, and the hue of the first.
+const WATER_GRAPHIC: u16 = 0x0F09;
+const WATER_HUE: u16 = 0x0481;
+const ANTIDOTE_GRAPHIC: u16 = 0x0F06;
 /// "You create the item." and "You don't have the required skills to attempt this item."
 const CREATED: &str = "1044154";
 const NO_SKILL: &str = "1044153";
@@ -29,7 +33,7 @@ impl Lab {
         let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
         let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
         let (tx, rx) = mpsc::channel(65_536);
-        let draughts = ALCHEMY_RECIPES.map(|r| (usize::from(r.graphic), STACKS, 0));
+        let draughts = [WATER_GRAPHIC, ANTIDOTE_GRAPHIC].map(|it| (usize::from(it), STACKS, 0));
         let config = ShardConfig {
             terrain: Some(tiny_terrain_with(&draughts)?),
             spawn: (Facet::Felucca, Point3D::new(20, 20, 0)),
@@ -175,10 +179,10 @@ async fn an_alchemist_brews_magic_water_from_two_magic_stones() -> Result<(), St
     assert!(lab.press(WATER).await?.contains(CREATED));
     assert_eq!(lab.state.world.amount_of(stones), Ok(3));
     assert!(lab.press(WATER).await?.contains(CREATED));
-    let water = lab.piles(ALCHEMY_RECIPES[0].graphic);
+    let water = lab.piles(WATER_GRAPHIC);
     assert!(matches!(water[..], [(_, 2)]), "one pile of two: {water:?}");
     let look = lab.state.world.item_stack(water[0].0);
-    assert_eq!(look.map(|s| s.hue), Ok(ALCHEMY_RECIPES[0].hue));
+    assert_eq!(look.map(|s| s.hue), Ok(WATER_HUE));
 
     let short = lab.press(WATER).await?;
     assert!(short.contains("You do not have enough magic stones to make that."));
@@ -229,7 +233,7 @@ async fn an_antidote_needs_an_adept_and_shields_who_drinks_it() -> Result<(), St
     assert_eq!(lab.state.world.amount_of(logs), Ok(left));
     assert!(lab.alchemy() > 500, "brewing trains alchemy");
 
-    let bottles = lab.piles(MIASMA_ANTIDOTE_GRAPHIC);
+    let bottles = lab.piles(ANTIDOTE_GRAPHIC);
     let [(antidote, amount)] = bottles[..] else {
         return Err(format!("one pile of antidotes: {bottles:?}"));
     };
@@ -260,11 +264,7 @@ async fn a_novice_learns_alchemy_on_magic_water() -> Result<(), String> {
     for _ in 0..20 {
         lab.press(WATER).await?;
     }
-    let water: u16 = lab
-        .piles(ALCHEMY_RECIPES[0].graphic)
-        .iter()
-        .map(|&(_, n)| n)
-        .sum();
+    let water: u16 = lab.piles(WATER_GRAPHIC).iter().map(|&(_, n)| n).sum();
     assert!((1..20).contains(&water), "{water} of 20");
     assert_eq!(
         lab.state.world.amount_of(stones),

@@ -51,7 +51,7 @@ use self::wilds::{FREE, Lie, Wilds};
 
 /// The version of what [`RafdoniaTerrain`] grows. Raise it whenever its documents and a seed come
 /// to give another island (RFC-0068 §1).
-pub const RAFDONIA_VERSION: u32 = 1;
+pub const RAFDONIA_VERSION: u32 = 2;
 
 /// Side of the island's square, in tiles. A facet must be at least this big on both axes.
 pub const ISLAND_SIDE: u16 = 2400;
@@ -788,6 +788,10 @@ fn in_core(lx: i32, ly: i32) -> bool {
 impl TerrainSource for RafdoniaTerrain {
     fn dimensions(&self) -> (u16, u16) {
         (self.width, self.height)
+    }
+
+    fn catalogue(&self) -> Result<Option<&'static crate::matter::Catalogue>, DataError> {
+        crate::matter::Catalogue::embedded().map(Some)
     }
 
     fn land_block(&self, pos: BlockPos) -> Result<LandBlock, DataError> {

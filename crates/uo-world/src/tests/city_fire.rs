@@ -2,12 +2,13 @@
 //! it wakes, what it warns, what it takes down, and what a restart in its middle leaves.
 
 use uo_data::rafdonia::{Building, wall_material};
-use uo_ecsr::{StimulusKind, Structure, WallPortalState};
+use uo_ecsr::{StimulusKind, Structure, StructureCmd, WallPortalState};
 
 use super::floor1::{replays, ticks};
-use super::portals::{ANN, plaza, run, sent};
+use super::portals::{ANN, BOB, plaza, run, sent};
 use super::*;
 use crate::breaches::MENDED_AFTER;
+use crate::collapse::PendingCollapse;
 use crate::rafdonia_structures::{burns, convert_rafdonia_building, extent, room_name};
 
 const HERE: Facet = Facet::Felucca;
@@ -446,5 +447,393 @@ async fn a_whole_street_burns_though_houses_wake_a_few_at_a_time() -> Result<(),
     let warm = scene.state.world.structures_with_active_atmosphere();
     assert_eq!(warm.len(), HOUSES);
     replays(&scene.state)?;
+    Ok(())
+}
+
+impl Scene {
+    /// `mobile` moves to `at`, with `hits` left.
+    fn put(&mut self, mobile: Serial, at: Point3D, hits: u16) -> Result<(), String> {
+        let go = GameCommand::Teleport {
+            mobile,
+            facet: HERE,
+            to: at,
+        };
+        run(&mut self.state, go)?;
+        self.leave(mobile, hits)
+    }
+
+    /// `mobile` is left with `hits`, by a command so that the log has it.
+    fn leave(&mut self, mobile: Serial, hits: u16) -> Result<(), String> {
+        let lost = self.hits(mobile)?.saturating_sub(hits);
+        let hurt = CombatCmd::Hurt {
+            mobile,
+            damage: lost,
+        };
+        run(&mut self.state, GameCommand::Combat(hurt)).map(|_| ())
+    }
+
+    fn hits(&self, mobile: Serial) -> Result<u16, String> {
+        let vitals = self.state.world.vitals_of(mobile);
+        Ok(vitals.map_err(|e| e.to_string())?.hits)
+    }
+
+    /// Nobody in particular, who is no explorer: a townsman beside the hearth.
+    fn townsman(&mut self) -> Result<Serial, String> {
+        let spawn = CreatureCmd::SpawnCreature {
+            name: "Cid".to_string(),
+            key: None,
+            body: 0x0190,
+            hue: 0,
+            facet: HERE,
+            at: self.hearth,
+            home: self.hearth,
+            range: 0,
+            temper: Temper::Calm,
+            stats: None,
+        };
+        run(&mut self.state, GameCommand::Creature(spawn))?.ok_or_else(|| "Cid".to_string())
+    }
+
+    /// Ticks until `done`, for as long as a small house burns.
+    async fn until(&mut self, done: impl Fn(&ShardState) -> bool) -> Result<(), String> {
+        for _ in 0..200 {
+            ticks(&mut self.state, 1).await;
+            if done(&self.state) {
+                return Ok(());
+            }
+        }
+        Err("it never comes to that".to_string())
+    }
+
+    /// The corpses at `at`, on its floor and no other.
+    fn corpses(&self, at: Point3D) -> usize {
+        let there = self.state.world.items_in_range(HERE, at, 0);
+        let corpse = |item: Serial| {
+            let lies = self.state.world.ground_item(item);
+            lies.is_ok_and(|it| it.graphic == uo_ecsr::CORPSE_GRAPHIC && it.pos.z == at.z)
+        };
+        there.into_iter().filter(|&item| corpse(item)).count()
+    }
+
+    /// The upper storey of the house falls at the next tick.
+    fn bring_down_upstairs(&mut self) -> Result<(), String> {
+        let house = self.house().ok_or("no house")?;
+        let upstairs = house.walls.iter().filter(|it| it.wall.level == 1);
+        let fall = PendingCollapse {
+            due_tick: self.state.tick,
+            facet: HERE,
+            structure: house.serial,
+            origin: Point3D::new(self.hearth.x, self.hearth.y, 0),
+            walls_top_down: upstairs.map(|it| it.serial).collect(),
+        };
+        self.state.pending_collapses.push(fall);
+        Ok(())
+    }
+}
+
+/// How many hits `packets` tell `session` that `mobile` lost, blow by blow.
+fn lost(packets: &[(SessionId, ServerPacket)], session: SessionId, mobile: Serial) -> Vec<u16> {
+    let told = packets.iter().filter(|(to, _)| *to == session);
+    told.filter_map(|(_, packet)| match packet {
+        ServerPacket::Damage { serial, amount } if *serial == mobile => Some(*amount),
+        _ => None,
+    })
+    .collect()
+}
+
+/// An explorer sees its hits go in the smoke and falls as by a blow (RFC-0033 §6.1). The smoke
+/// does nothing more to it where it lies; who gets it up in there has to take it out.
+#[tokio::test]
+async fn smoke_knocks_an_explorer_out_and_it_can_be_rescued() -> Result<(), String> {
+    let mut scene = ablaze().await?;
+    let ann = scene.ann;
+    let bob = *scene.state.session_to_serial.get(&BOB).ok_or("Bob")?;
+    scene.leave(ann, 8)?;
+    let charges = |state: &ShardState| {
+        let progress = state.world.explorer_progress(ann);
+        progress.map(|it| it.knockout_charges).unwrap_or_default()
+    };
+    let had = charges(&scene.state);
+    sent(&mut scene.rx);
+
+    scene
+        .until(|state| state.world.downed(ann).is_some())
+        .await?;
+    let packets = sent(&mut scene.rx);
+    let blows = lost(&packets, ANN, ann);
+    assert!(blows.len() > 1, "little by little: {blows:?}");
+    let bar = packets.iter().any(|(to, packet)| {
+        *to == ANN && matches!(packet, ServerPacket::UpdateHits { serial, .. } if *serial == ann)
+    });
+    assert!(bar, "she sees her bar go down");
+    assert_eq!(charges(&scene.state), had - 1);
+    assert!(scene.state.world.dead(ann).is_none());
+    let here = scene.state.world.mobile_snapshot(ann);
+    let here = here.map_err(|e| e.to_string())?.pos;
+    assert_eq!(scene.corpses(here), 0);
+
+    ticks(&mut scene.state, 60).await;
+    assert!(lost(&sent(&mut scene.rx), ANN, ann).is_empty());
+    assert_eq!(charges(&scene.state), had - 1, "it falls once");
+
+    let up = CombatCmd::ReviveDowned {
+        mobile: ann,
+        rescuer: bob,
+    };
+    run(&mut scene.state, GameCommand::Combat(up))?;
+    assert!(scene.state.world.downed(ann).is_none());
+    assert!(scene.hits(ann)? > 0);
+    // The log is written at the end of a tick.
+    ticks(&mut scene.state, 1).await;
+    replays(&scene.state)?;
+    Ok(())
+}
+
+/// On what burns in a room full of smoke she pays for the flames or for the air, whichever is
+/// worse, and never for both.
+#[tokio::test]
+async fn whoever_stands_in_the_flames_of_a_room_pays_once() -> Result<(), String> {
+    let mut scene = ablaze().await?;
+    let (ann, hearth) = (scene.ann, scene.hearth);
+    scene.put(ann, hearth, 100)?;
+    let mut paid = Vec::new();
+    for _ in 0..4 {
+        // What burned before is ash by now: a chest in flames when each toll is due.
+        ticks(&mut scene.state, 15).await;
+        scene.light(hearth)?;
+        sent(&mut scene.rx);
+        let air = scene.state.world.structure_atmosphere_hazards();
+        let air = air.into_iter().find(|&(who, _)| who == ann);
+        ticks(&mut scene.state, 5).await;
+        let toll = lost(&sent(&mut scene.rx), ANN, ann);
+        paid.push((air.map_or(0, |(_, hits)| hits), toll));
+    }
+    let once = |(_, toll): &(u16, Vec<u16>)| matches!(toll[..], [5..=10]);
+    assert!(paid.iter().all(once), "{paid:?}");
+    let both = paid.iter().any(|&(air, _)| air > 0);
+    assert!(both, "the air never hurt her: {paid:?}");
+    replays(&scene.state)?;
+    Ok(())
+}
+
+/// Whoever is no explorer dies of the smoke where it stands, and nobody killed it.
+#[tokio::test]
+async fn smoke_kills_whoever_is_no_explorer_and_nobody_is_to_blame() -> Result<(), String> {
+    let mut scene = ablaze().await?;
+    let cid = scene.townsman()?;
+    scene.leave(cid, 4)?;
+    let at = scene.hearth;
+    let ann = scene.ann;
+    let earned = |state: &ShardState| state.world.explorer_progress(ann).map(|it| it.xp);
+    let before = earned(&scene.state).map_err(|e| e.to_string())?;
+    sent(&mut scene.rx);
+    scene
+        .until(|state| state.world.vitals_of(cid).is_err())
+        .await?;
+    assert_eq!(scene.corpses(at), 1);
+    let packets = sent(&mut scene.rx);
+    let seen = packets.iter().any(|(to, packet)| {
+        *to == ANN
+            && matches!(packet, ServerPacket::DeathAnimation { killed, .. } if *killed == cid)
+    });
+    assert!(seen, "Ann sees it die");
+    let after = earned(&scene.state).map_err(|e| e.to_string())?;
+    assert_eq!(after, before, "no kill of hers");
+    replays(&scene.state)?;
+    Ok(())
+}
+
+/// The floor goes from under them: both land below, seen by whoever is there, and the fall takes
+/// the last hits of each.
+#[tokio::test]
+async fn a_floor_that_falls_takes_the_last_hits_of_who_stood_on_it() -> Result<(), String> {
+    let mut scene = ablaze().await?;
+    ticks(&mut scene.state, 1).await;
+    let cid = scene.townsman()?;
+    let ann = scene.ann;
+    let below = scene.hearth;
+    let above = Point3D::new(below.x, below.y, 20);
+    scene.put(ann, above, 5)?;
+    scene.put(cid, above, 5)?;
+    scene.bring_down_upstairs()?;
+    sent(&mut scene.rx);
+    ticks(&mut scene.state, 1).await;
+
+    let packets = sent(&mut scene.rx);
+    assert_eq!(lost(&packets, ANN, ann), [crate::FALL_DAMAGE_PER_STOREY]);
+    let drawn = packets.iter().any(|(to, packet)| {
+        *to == ANN && matches!(packet, ServerPacket::DrawGamePlayer { pos, .. } if *pos == below)
+    });
+    assert!(drawn, "she sees herself below");
+    assert!(scene.state.world.downed(ann).is_some());
+    assert!(scene.state.world.vitals_of(cid).is_err(), "Cid is dead");
+    assert_eq!(scene.corpses(below), 1, "his corpse is below");
+    replays(&scene.state)?;
+    Ok(())
+}
+
+/// The log of a shard from before #637 took the last hits of people and left them standing: it
+/// says the same when read again.
+#[tokio::test]
+async fn an_old_log_of_smoke_replays_as_it_was() -> Result<(), String> {
+    let mut scene = in_a_house(true, 2).await?;
+    let old = StructureCmd::ApplyAtmosphereHazard {
+        mobile: scene.ann,
+        damage: u16::MAX,
+    };
+    run(&mut scene.state, GameCommand::Structure(old))?;
+    assert_eq!(scene.hits(scene.ann)?, 0);
+    assert!(scene.state.world.downed(scene.ann).is_none());
+    // The log is written at the end of a tick.
+    ticks(&mut scene.state, 1).await;
+    replays(&scene.state)?;
+    Ok(())
+}
+
+/// A tile to light a fire on, on the ground floor of `building`.
+fn hearth_of(land: &uo_data::ClientData, building: &Building) -> Option<Point3D> {
+    let &[west, north, east, south] = building.plan.rooms.first()?.floor.first()?;
+    let mut tiles = (north..=south).flat_map(|y| (west..=east).map(move |x| (x, y)));
+    let clear = |&(x, y): &(u16, u16)| land.rest_z(HERE, x, y, 0).ok().flatten() == Some(0);
+    let (x, y) = tiles.find(clear)?;
+    Some(Point3D::new(x, y, 0))
+}
+
+/// Something with walls of its own stands in a burning house, which can never go up (#707): the
+/// next one that burns does all the same.
+#[tokio::test]
+async fn a_house_that_cannot_go_up_keeps_no_other_waiting() -> Result<(), String> {
+    let mut scene = in_a_house(true, 2).await?;
+    let island = scene.state.config.rafdonia.clone().ok_or("an island")?;
+    let land = scene.state.config.terrain.clone().ok_or("a land")?;
+    let apart = |a: &Building, b: &Building| {
+        let ((west, north, east, south), at) = (extent(a), extent(b));
+        at.0 > east + 1 || at.2 + 1 < west || at.1 > south + 1 || at.3 + 1 < north
+    };
+    let all = island.buildings();
+    let next = (all.iter().enumerate().skip(scene.nth + 1))
+        .filter(|(_, it)| all_of(it, true) && apart(&all[scene.nth], it))
+        .find_map(|(nth, it)| Some((nth, hearth_of(&land, it)?)));
+    let (next, hearth) = next.ok_or("no other house")?;
+    let there = |nth: usize| {
+        let house = convert_rafdonia_building(nth, &all[nth]);
+        house.ok_or("a plan")
+    };
+    let house = there(scene.nth)?;
+    let in_the_way = StructureCmd::RaiseStructure {
+        facet: HERE,
+        origin: house.origin,
+        rotation: 0,
+        plan: house.plan,
+    };
+    // The leaves of the city would keep a building with doors of its own out.
+    scene.state.config.doors = Vec::new();
+    run(&mut scene.state, GameCommand::Structure(in_the_way))?;
+
+    scene.light(scene.hearth)?;
+    scene.light(hearth)?;
+    ticks(&mut scene.state, 5).await;
+    let origin = there(next)?.origin;
+    let awake = scene.state.world.structures_on_map().into_iter();
+    let awake: Vec<_> = awake
+        .filter_map(|it| Some(scene.state.world.structure(it)?.root.origin))
+        .collect();
+    assert_eq!(awake, [origin]);
+    Ok(())
+}
+
+/// However long a house waits for its turn to go up, it does not get all the smoke of that time in
+/// one tick (#707).
+#[tokio::test]
+async fn a_house_that_goes_up_late_is_not_flooded_with_smoke() -> Result<(), String> {
+    const HOUSES: usize = 60;
+    let mut scene = in_a_house(true, 2).await?;
+    let island = scene.state.config.rafdonia.clone().ok_or("an island")?;
+    let land = scene.state.config.terrain.clone().ok_or("a land")?;
+    let homes = island.buildings().iter().filter(|it| all_of(it, true));
+    let hearths: Vec<_> = homes
+        .filter_map(|it| hearth_of(&land, it))
+        .take(HOUSES)
+        .collect();
+    for hearth in hearths {
+        scene.light(hearth)?;
+    }
+    let (mut known, mut most) = (std::collections::BTreeSet::new(), 0);
+    for _ in 0..HOUSES + 5 {
+        ticks(&mut scene.state, 1).await;
+        for house in scene.state.world.structures_on_map() {
+            if known.insert(house) {
+                let house = scene.state.world.structure(house).ok_or("a house")?;
+                let smoke = house.cells.iter().map(|it| it.atmosphere.smoke).sum();
+                most = most.max(smoke);
+            }
+        }
+    }
+    assert!(known.len() > HOUSES / 2, "{} went up", known.len());
+    // A second's worth, and what the tick itself brings.
+    assert!(most < 3_000, "{most}");
+    Ok(())
+}
+
+/// Masons put the walls of the map up again one by one. A shard that starts in the middle of that,
+/// or right after, knocks none of them down again (#707).
+#[tokio::test]
+async fn a_restart_leaves_the_walls_that_were_mended() -> Result<(), String> {
+    for to_the_end in [false, true] {
+        let mut scene = ablaze().await?;
+        let whole = scene.standing()?;
+        ticks(&mut scene.state, 260).await;
+        let ruin = scene.standing()?;
+        assert!(ruin < whole);
+        let away = GameCommand::Teleport {
+            mobile: scene.ann,
+            facet: HERE,
+            to: scene.state.config.spawn.1,
+        };
+        run(&mut scene.state, away)?;
+        // To the tick at which the first wall that fell is due.
+        scene.state.tick = scene.state.tick - 260 + MENDED_AFTER;
+        let mut mended = ruin;
+        for _ in 0..260 {
+            ticks(&mut scene.state, 1).await;
+            mended = scene.standing()?;
+            if mended > ruin && (!to_the_end || mended == whole) {
+                break;
+            }
+        }
+        assert_eq!(mended == whole, to_the_end, "{ruin} {mended} {whole}");
+        scene.restart()?;
+        ticks(&mut scene.state, 40).await;
+        assert_eq!(scene.standing()?, mended, "of {whole}");
+    }
+    Ok(())
+}
+
+/// The walls of a burnt house are those of the map: whoever looks on elsewhere goes on seeing the
+/// short way (#707).
+#[tokio::test]
+async fn a_burnt_house_costs_nobody_the_short_way_of_sight() -> Result<(), String> {
+    let mut scene = in_a_house(true, 2).await?;
+    let ann = scene.ann;
+    scene.state.config.field_of_view = false;
+    // Far off, where no miasma dims the day.
+    let island = scene.state.config.rafdonia.clone().ok_or("an island")?;
+    let land = scene.state.config.terrain.clone().ok_or("a land")?;
+    let homes = island.buildings().iter().rev();
+    let grey = |at| crate::miasma::grey_at(&scene.state.config, &scene.state.world, HERE, at);
+    let mut far = homes.filter_map(|it| hearth_of(&land, it));
+    let away = far.find(|&at| !grey(at) && at.chebyshev_distance(scene.hearth) > 100);
+    let away = away.ok_or("nowhere to stand")?;
+    let at = scene.hits(ann)?;
+    scene.put(ann, away, at)?;
+    // Day at any hour, and told to her client.
+    scene.state.config.sky.fixed_light = Some(crate::sky::DAY_LIGHT);
+    scene.state.next_light_check = 0;
+    ticks(&mut scene.state, 1).await;
+    assert!(scene.state.sees_all_clear(ANN, ann));
+    scene.light(scene.hearth)?;
+    ticks(&mut scene.state, 2).await;
+    assert!(scene.house().is_some());
+    assert!(scene.state.sees_all_clear(ANN, ann));
     Ok(())
 }

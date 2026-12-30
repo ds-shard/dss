@@ -1,7 +1,8 @@
 name: Stack Retarget
 
-# When a PR whose head branch lives in this repository merges, automatically retarget any open
-# child PR stacked on that branch to the default branch (`main`).
+# When a PR whose head branch lives in this repository merges: close the open PRs whose commits it
+# brought along (`scripts/agent/land --stack` lands a stack by its last PR), and retarget the open
+# PRs stacked on any of those branches to the default branch (`main`).
 on:
   pull_request:
     types: [closed]
@@ -35,16 +36,32 @@ jobs:
               return;
             }
 
-            const { data: children } = await github.rest.pulls.list({
-              owner,
-              repo,
-              state: 'open',
-              base: baseBranch,
-              per_page: 50,
+            const open = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
+            // A PR landed with this one when its last commit is among this one's.
+            const commits = await github.paginate(github.rest.pulls.listCommits, {
+              owner, repo, pull_number: mergedPr.number, per_page: 100,
             });
+            const shas = new Set(commits.map((commit) => commit.sha));
+            const landed = open.filter((pr) => pr.head.repo?.full_name.toLowerCase() === here && shas.has(pr.head.sha));
+            for (const pr of landed) {
+              try {
+                await github.rest.pulls.update({ owner, repo, pull_number: pr.number, state: 'closed' });
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: pr.number,
+                  body: `Landed on \`${defaultBranch}\` with #${mergedPr.number}, which holds these commits.`,
+                });
+                core.info(`Closed PR #${pr.number}: it landed with #${mergedPr.number}.`);
+              } catch (err) {
+                core.warning(`PR #${pr.number} landed with #${mergedPr.number}, but could not be closed with a comment: ${err.message}`);
+              }
+            }
 
+            const branches = new Set([baseBranch, ...landed.map((pr) => pr.head.ref)]);
+            const children = open.filter((pr) => branches.has(pr.base.ref) && !landed.includes(pr));
             if (children.length === 0) {
-              core.info(`No open PRs stacked on ${baseBranch}.`);
+              core.info(`No open PRs stacked on ${[...branches].join(', ')}.`);
               return;
             }
 
@@ -56,7 +73,7 @@ jobs:
                   pull_number: child.number,
                   base: defaultBranch,
                 });
-                core.info(`Retargeted PR #${child.number} from ${baseBranch} to ${defaultBranch}.`);
+                core.info(`Retargeted PR #${child.number} from ${child.base.ref} to ${defaultBranch}.`);
               } catch (err) {
                 core.warning(`Could not retarget PR #${child.number}: ${err.message}`);
                 continue;
@@ -67,7 +84,7 @@ jobs:
                   owner,
                   repo,
                   issue_number: child.number,
-                  body: `Base PR #${mergedPr.number} (\`${baseBranch}\`) merged; retargeted this PR to \`${defaultBranch}\` automatically.`,
+                  body: `The base of this PR (\`${child.base.ref}\`) landed with #${mergedPr.number}; retargeted this PR to \`${defaultBranch}\` automatically.`,
                 });
               } catch (err) {
                 core.warning(`Retargeted PR #${child.number}, but could not post comment: ${err.message}`);

@@ -72,6 +72,12 @@ dbg_macro = "deny"
 large_futures = "warn"
 
 
+# Third-party dependencies (`flecs_ecs`, `rusqlite`, `serde`, `flate2`, `blake3`, `tokio`) are
+# built once and cached across runs; optimising them speeds up every simulation test without
+# slowing down incremental workspace compiles.
+[profile.dev.package."*"]
+opt-level = 2
+
 # Password hashing is slow on purpose; unoptimised it makes every debug login and test crawl.
 [profile.dev.package.argon2]
 opt-level = 3

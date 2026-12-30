@@ -1,6 +1,7 @@
 //! Experience, the bestiary and epitaphs (RFC-0033 §3.1, §6.3).
 
 use super::portals::{ANN, BOB, both_below, enters, expel, plaza, progress, run, sent};
+use super::rift::GUARDIAN;
 use super::*;
 use crate::command::CommandRules;
 use crate::floor1::FLOOR1_HOME;
@@ -259,7 +260,7 @@ async fn the_castellan_and_a_tenth_kill_are_worth_experience() -> Result<(), Str
     assert_eq!(xp(&state), Some(2));
 
     // Whoever is called so and rose elsewhere is not the Castellan.
-    slays(&mut state, ann, crate::rift::GUARDIAN).await?;
+    slays(&mut state, ann, GUARDIAN).await?;
     assert_eq!(xp(&state), Some(2));
     let raised = uo_ecsr::Creature {
         home: crate::rift::CITADEL,
@@ -269,8 +270,8 @@ async fn the_castellan_and_a_tenth_kill_are_worth_experience() -> Result<(), Str
     };
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
-        name: crate::rift::GUARDIAN.to_string(),
-        key: Some(RuleKey::of(crate::rift::GUARDIAN)),
+        name: GUARDIAN.to_string(),
+        key: Some(RuleKey::of(GUARDIAN)),
         body: 0x0018,
         hue: 0,
         facet: floor,

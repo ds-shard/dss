@@ -124,10 +124,18 @@ pub(super) const BOB: SessionId = SessionId(2);
 /// open, with the Blue portal three tiles east of where they stand.
 pub(super) async fn plaza()
 -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial, Serial), String> {
+    plaza_of(crate::Content::default_embedded()).await
+}
+
+/// [`plaza`], in the world of `content`.
+pub(super) async fn plaza_of(
+    content: Arc<crate::Content>,
+) -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial, Serial), String> {
     let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
     let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
     let (tx, rx) = mpsc::channel(65_536);
     let mut config = all_in_sight();
+    config.content = content;
     let (facet, at) = config.spawn;
     config.explorers = true;
     config.labyrinth = Some(LabyrinthPlaza {
@@ -465,7 +473,7 @@ async fn nobody_arrives_on_a_barrier() -> Result<(), String> {
 async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
     use crate::portals::ARRIVAL_SPREAD;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    let plan = cavern::plan().map_err(|e| e.to_string())?;
+    let plan = cavern::embedded().plan();
     let (mut state, _rx, ann, bob) = plaza().await?;
     for (terrain, seed) in floor_lands()?.into_iter().zip(FLOOR_SEEDS) {
         state.config.terrain = Some(Arc::clone(&terrain));
@@ -498,7 +506,7 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
                     assert!(!barriers.contains(&(at.x, at.y)), "on a rock at {at:?}");
                     assert!(at.chebyshev_distance(landing) <= ARRIVAL_SPREAD);
                     assert!(
-                        !cavern::by_a_nest(at.x, at.y, cavern::CLEAR_OF_NESTS),
+                        !cavern::embedded().by_a_nest(at.x, at.y, cavern::CLEAR_OF_NESTS),
                         "{at:?}"
                     );
                 }

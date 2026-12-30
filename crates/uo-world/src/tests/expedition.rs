@@ -89,7 +89,7 @@ pub(super) fn raw(packet_id: u8, fields: &[&[u8]]) -> ClientPacket {
 
 /// The middle of the nest of `people`, as the floor's plan calls them, nearest to `at`.
 pub(super) fn nest_by(people: &str, at: Point3D) -> Point3D {
-    let nests = cavern::nests(people).map(|nest| nest.middle);
+    let nests = cavern::embedded().nests(people).map(|nest| nest.middle);
     let nearest = nests.min_by_key(|nest| nest.chebyshev_distance(at));
     nearest.unwrap_or(at)
 }
@@ -105,8 +105,11 @@ impl Expedition {
         let (width, height) = Facet::Felucca.dimensions();
         let island = RafdoniaTerrain::new(42, width, height).map_err(|e| e.to_string())?;
         let island = Arc::new(island);
-        let floor = crate::floor1::map(42).map_err(|e| e.to_string())?;
-        let below = crate::wilds::map(42).map_err(|e| e.to_string())?;
+        let floor = crate::floor1::map(&crate::Content::test_embedded().plans, 42)
+            .map_err(|e| e.to_string())?;
+        let below = crate::wilds::embedded()
+            .map(42)
+            .map_err(|e| e.to_string())?;
         let land = bare
             .with_land(FLOOR1, Arc::new(floor))
             .and_then(|land| land.with_land(FLOOR2, Arc::new(below)))
@@ -283,7 +286,7 @@ impl Expedition {
             let on_the_way = [from, to].map(|end| at.chebyshev_distance(end) > AT_THE_NEST);
             let nest = facet == FLOOR1
                 && on_the_way == [true, true]
-                && cavern::by_a_nest(at.x, at.y, KEEP_OFF);
+                && cavern::embedded().by_a_nest(at.x, at.y, KEEP_OFF);
             if nest { TOLL } else { 0 }
         };
         // Weighed three times, it finds a good way fast rather than the best one.

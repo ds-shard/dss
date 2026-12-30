@@ -14,7 +14,7 @@ use crate::components::{
     BoundarySegment, CellAtmosphere, ChronicleEntry, ClaimRecord, Collective, CollectiveRole,
     Creature, Crisis, CycleEntry, Dead, Door, Downed, Epitaph, EquipSlot, EssenceDrop,
     EssenceProps, ExecuteCooldown, ExplorerProgress, Facing, FloorRule, FragmentStone, Hidden, Hue,
-    Hunger, InnRest, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState,
+    Hunger, InnRest, LabyrinthCycle, LiftOrigin, Litter, MagicStone, MaterialProps, MaterialState,
     MiasmaProtection, Mind, MirrorSpirit, Murders, Name, NarrowPassage, Opening, Permadead,
     PetOrder, PlayerCharacter, Poisoned, PortalGate, Position, RuleKey, Skills, Space, SpaceCell,
     StatLocks, Stats, StructureRoot, TerrainMark, VerticalLink, Vitals, WallPortal, WarMode,
@@ -130,6 +130,8 @@ pub enum SnapshotComponent {
     MagicStone(MagicStone),
     /// A fragment stone that reads the past (RFC-0033 §3).
     FragmentStone(FragmentStone),
+    /// What a player left on the ground (RFC-0021 §6).
+    Litter(Litter),
     /// Per-mobile scale percentage (`50..=250`, RFC-0041 §1).
     BodyScale(BodyScale),
     /// Narrow-passage region blocking giant mobiles (RFC-0040, RFC-0041 §1).

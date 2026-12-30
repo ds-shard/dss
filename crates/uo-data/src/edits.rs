@@ -153,6 +153,14 @@ impl TerrainSource for EditedTerrain {
         self.base.dimensions()
     }
 
+    fn catalogue(&self) -> Result<Option<&'static crate::matter::Catalogue>, DataError> {
+        self.base.catalogue()
+    }
+
+    fn matter_block(&self, pos: BlockPos) -> Result<Option<crate::matter::MatterBlock>, DataError> {
+        self.edits.over(self.base.as_ref()).matter_block(pos)
+    }
+
     fn land_block(&self, pos: BlockPos) -> Result<LandBlock, DataError> {
         self.edits.over(self.base.as_ref()).land_block(pos)
     }

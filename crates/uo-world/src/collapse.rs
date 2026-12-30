@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use uo_ecsr::{GameCommand, StructureCmd, TILE_Q};
+use uo_ecsr::{GameCommand, MobileSnapshot, StructureCmd, TILE_Q};
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::events::{DomainEvent, Listener};
@@ -210,6 +210,28 @@ impl ShardState {
         collapse.into_iter().map(|(_, serial)| serial).collect()
     }
 
+    /// `falling` comes down to the ground at `z` with the floor it stood on, and is seen there.
+    async fn drop_down(&mut self, falling: &MobileSnapshot, z: i8) {
+        let mobile = falling.serial;
+        let in_view = self.others_in_view(falling);
+        let items = self.items_in_view(falling);
+        let down = GameCommand::Teleport {
+            mobile,
+            facet: falling.facet,
+            to: Point3D::new(falling.pos.x, falling.pos.y, z),
+        };
+        if self.apply_command(down).is_err() {
+            return;
+        }
+        if let Some(&session) = self.serial_to_session.get(&mobile) {
+            let from = Some((falling.facet, falling.pos));
+            self.show_arrival(session, mobile, from, &in_view, &items)
+                .await;
+        } else {
+            self.announce_move(mobile, &in_view).await;
+        }
+    }
+
     /// Executes any scheduled top-down collapses whose warning period has elapsed.
     pub(crate) async fn tick_collapses(&mut self) {
         if self.pending_collapses.is_empty() {
@@ -334,19 +356,9 @@ impl ShardState {
                                 && i32::from(snap.pos.z) < cell_z + 20;
                             if in_xy && in_z {
                                 dropped_mobiles.insert(mobile);
-                                let _ = self.apply_command(GameCommand::Structure(
-                                    StructureCmd::ApplyAtmosphereHazard {
-                                        mobile,
-                                        damage: fall_damage,
-                                    },
-                                ));
-                                let landing =
-                                    Point3D::new(snap.pos.x, snap.pos.y, pending.origin.z);
-                                let _ = self.apply_command(GameCommand::Teleport {
-                                    mobile,
-                                    facet: pending.facet,
-                                    to: landing,
-                                });
+                                // Down first: whoever dies of it leaves its corpse below.
+                                self.drop_down(&snap, pending.origin.z).await;
+                                self.hurt(mobile, fall_damage).await;
                             }
                         }
                     }

@@ -37,9 +37,10 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`command/creature.rs`](../../../crates/uo-world/src/command/creature.rs) | What the commands on creatures do to the world: who comes and goes, and pets, mounts and stables. |
 | [`command/economy.rs`](../../../crates/uo-world/src/command/economy.rs) | What the commands of the economy do to the world: vendors, crafts, trades, taxes, repairs. |
 | [`command/labyrinth.rs`](../../../crates/uo-world/src/command/labyrinth.rs) | What the commands of the Labyrinth do to the world: cycles, floors, gates and rifts. |
+| [`command/litter.rs`](../../../crates/uo-world/src/command/litter.rs) | What the commands on what players leave on the ground do to the world. |
 | [`config.rs`](../../../crates/uo-world/src/config.rs) | The shard's configuration: every knob `uo-server` reads from its TOML. |
 | [`containers.rs`](../../../crates/uo-world/src/containers.rs) | Containers a client can open: which gump each container graphic shows, and where in that gump an item may lie. |
-| [`content.rs`](../../../crates/uo-world/src/content.rs) | Validated world content carried as a value instead of read from globals ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 1a). |
+| [`content.rs`](../../../crates/uo-world/src/content.rs) | Validated world content carried as a value instead of read from globals ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 1). |
 | [`context_menu.rs`](../../../crates/uo-world/src/context_menu.rs) | Context menus (`0xBF` `0x13` to `0x15`, [RFC-0010](../../rfcs/0010-server-driven-ui-and-client-fork.md) §3): what a player can do with what it points at, and doing it. |
 | [`crafting.rs`](../../../crates/uo-world/src/crafting.rs) | Crafting (basic parity front 15, [RFC-0028](../../rfcs/0028-gathering-and-crafting.md) §3, §5, §6): carpentry from logs, blacksmithy from ingots and Rafdonia's alchemy, with the classic craft menu. |
 | [`creature_casts.rs`](../../../crates/uo-world/src/creature_casts.rs) | Creatures that cast ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.3): in a fight, a kind of the Labyrinth strikes now and then with the power of the essence it leaves. |
@@ -77,11 +78,13 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`hurry.rs`](../../../crates/uo-world/src/hurry.rs) | A test aid: the Labyrinth in a hurry (`crate::ShardConfig::labyrinth_hurry`), for a load run or a tester that cannot wait two hours for a cycle to go round ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2). |
 | [`inn_temple.rs`](../../../crates/uo-world/src/inn_temple.rs) | Getting knockout charges back in Rafdonia ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §6.2): a free rest at an inn, or the temple's fee in magic stones. Both end in a logged `RecoverKnockoutCharge`; a rest being taken is world state (`uo_ecsr`'s `InnRest`), so neither a restart nor a lost connection takes away what was rested: only the explorer who walks off or falls loses it. The temple also takes an absorbed essence out, and destroys it, for a fee of its own ([RFC-0043](../../rfcs/0043-smith-temple-trades-falls-and-the-citadel-exit.md) §1, a logged `RemoveEssence`). |
 | [`interactions.rs`](../../../crates/uo-world/src/interactions.rs) | What a player's double click and a step or look ahead set off: the ordered handlers a subsystem registers with, so that `uses.rs` and `doors.rs` name none of the others. |
+| [`item_file.rs`](../../../crates/uo-world/src/item_file.rs) | The `[[item_types]]` table of a TOML file ([RFC-0021](../../rfcs/0021-items-on-the-ground.md)), as the shard's configuration (`uo-server.example.toml`) and the plaza's file (`data/rafdonia/plaza.toml`, `crate::plaza_file`) both write it, and what makes it an `ItemType`. |
 | [`items.rs`](../../../crates/uo-world/src/items.rs) | Items lying on the ground ([RFC-0021](../../rfcs/0021-items-on-the-ground.md)): item types the shard defines from its configuration, and placement rules that keep an item of a type on a tile. |
 | [`knockout.rs`](../../../crates/uo-world/src/knockout.rs) | Explorers fall instead of dying ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §6): who is enlisted, what the players see when one is knocked out or falls for good, and the five-second execution a player casts over a downed explorer. The rules themselves are the executors' (`command.rs`), so a replay applies them from the log; the casts are planner state, never saved. |
 | [`law.rs`](../../../crates/uo-world/src/law.rs) | Notoriety, crimes, murders and guards ([RFC-0027](../../rfcs/0027-notoriety-and-guards.md)). |
 | [`ledger.rs`](../../../crates/uo-world/src/ledger.rs) | Domain port for what somebody has to pay with and what it owes: the gold and the magic stones it carries or banked, and its debts. |
 | [`lib.rs`](../../../crates/uo-world/src/lib.rs) | Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo-ecsr`. |
+| [`litter.rs`](../../../crates/uo-world/src/litter.rs) | What players leave on the ground goes after a while ([RFC-0021](../../rfcs/0021-items-on-the-ground.md) §6). |
 | [`live_map.rs`](../../../crates/uo-world/src/live_map.rs) | The land clients walk on, sent while they play ([RFC-0009](../../rfcs/0009-terrain-cells-biomes.md) §8). A client moves its player and draws the world by map files of its own, so land the shard grows or changes is wrong there until it is told. With `crate::ShardConfig::live_map` it asks each client for the hashes of the blocks around its player and sends the ones that differ from its own, nearest first and at most `BLOCKS_PER_TICK` a tick. What the client needs, and in which order, is with the packets (`uo_protocol::LiveMap`). Never saved or logged. |
 | [`lodes.rs`](../../../crates/uo-world/src/lodes.rs) | The veins of tier ore a cycle lays on the Labyrinth's first floor ([RFC-0044](../../rfcs/0044-tier-ore-in-veins-and-bodies.md)). The banks of `veins.rs` are the rock of the map, which the floor's chambers have none of, so these are laid there. |
 | [`login_guard.rs`](../../../crates/uo-world/src/login_guard.rs) | Limits on password logins ([RFC-0012](../../rfcs/0012-accounts-and-characters.md)): how many Argon2 checks run at once, how many wrong passwords an account or an address may send, and how many accounts an address may create. All of it is kept in memory and starts empty at each boot. |
@@ -96,6 +99,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`mounts.rs`](../../../crates/uo-world/src/mounts.rs) | Riding a pet ([RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md) §4). |
 | [`movement.rs`](../../../crates/uo-world/src/movement.rs) | Movement: walk requests, steps checked against terrain and stamina, the sequence numbers, resyncs, and telling others who moved. |
 | [`noise.rs`](../../../crates/uo-world/src/noise.rs) | What a step sounds like, and which creatures go and see ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §2). |
+| [`npc_file.rs`](../../../crates/uo-world/src/npc_file.rs) | The `[[npcs]]` table of a TOML file ([RFC-0026](../../rfcs/0026-people-and-vendors.md)): one person at a post, as the shard's configuration (`uo-server.example.toml`) and the plaza's file (`data/rafdonia/plaza.toml`, `crate::plaza_file`) both write it, and what makes it an `NpcSpawn`. One parser, so the two read every field the same way. |
 | [`npcs.rs`](../../../crates/uo-world/src/npcs.rs) | People the shard plays ([RFC-0026](../../rfcs/0026-people-and-vendors.md)): townsfolk with a name, a title, clothes and a trade, who stand around their post and cannot be harmed. A banker opens a player's bank box, a vendor sells its wares and a healer brings ghosts back to life. |
 | [`packets_in.rs`](../../../crates/uo-world/src/packets_in.rs) | Packets in: every network event and client packet, routed to the system that handles it. A new packet adds one arm here and its handler in its system's module. |
 | [`packets_out.rs`](../../../crates/uo-world/src/packets_out.rs) | Packets out: queueing packets for sessions, and finding the sessions that see a mobile or a spot. |
@@ -103,18 +107,21 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`party.rs`](../../../crates/uo-world/src/party.rs) | Parties ([RFC-0030](../../rfcs/0030-secure-trade-and-parties.md) §3): players who invite each other, talk on the party line, see each other's real health, stamina and mana, and may let the others loot their corpse. |
 | [`pets.rs`](../../../crates/uo-world/src/pets.rs) | Tamed creatures ([RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md) §1, §3): a pet goes where its order sends it, and its master gives orders by speech. |
 | [`physical_verbs.rs`](../../../crates/uo-world/src/physical_verbs.rs) | Universal physical verbs: `Throw`, `Shove`, `Scrutinize`, `Leap`, `Taunt` and `Grapple` ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §3). |
+| [`plans.rs`](../../../crates/uo-world/src/plans.rs) | The plans of the Labyrinth's floors as the shard's content carries them ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 1b): the Crystal Cavern, the Bloody Citadel and the open lands, read from their documents ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §5) and checked together. A plan that makes no sense is refused with its file and the place in it, so no shard opens on it. |
 | [`plaza.rs`](../../../crates/uo-world/src/plaza.rs) | Rafdonia's Dimensional Plaza ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2, §6, §7 fronts 6 and 7): the Labyrinth's portals, the townsfolk who serve explorers, and the forge of the town. |
+| [`plaza_file.rs`](../../../crates/uo-world/src/plaza_file.rs) | What stands on Rafdonia's plaza and around the city, as `data/rafdonia/plaza.toml` writes it ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 5a): the townsfolk with their wares and their days, the town's anvil and forge, the wares of the city's shops, and the herds. That file owns these numbers; `crate::plaza`, `crate::fauna` and `crate::townsfolk` say what becomes of them. |
 | [`poison.rs`](../../../crates/uo-world/src/poison.rs) | Poison ([RFC-0029](../../rfcs/0029-poison-and-paralysis.md)): a poisoned mobile loses hits in pulses until the poison wears off. |
 | [`portals.rs`](../../../crates/uo-world/src/portals.rs) | The Labyrinth on the shard ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2): a new cycle opens on the plaza whenever none is running, a player who steps onto an open portal goes down to the first floor, or from there to the second (`floor2.rs`), and the players a floor's expulsion sends back are shown arriving. Every change is a logged command (`StartLabyrinthCycle`, `StandDescent`, `StandAscent`, `EnterPortal`, `ExpelFloor`); the planners keep nothing. |
 | [`rafdonia_structures.rs`](../../../crates/uo-world/src/rafdonia_structures.rs) | Migration bridge from Rafdonia's procedural `Building` (`RFC-0040 §4`) to live BIM-lite `StructurePlan` entities (`RFC-0065` Cycle 8 / Option 2). |
+| [`recipes.rs`](../../../crates/uo-world/src/recipes.rs) | What players make by hand, as `data/recipes.toml` writes it ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 5c): the menu of each craft, what each item needs and what it uses up. That file owns these numbers; `crate::crafting`, `crate::blacksmithy` and `crate::alchemy` say what becomes of them. |
 | [`reference/guide.rs`](../../../crates/uo-world/src/reference/guide.rs) | The player's guide: what is said, bought, made and worn, and how one stays alive. |
 | [`reference/mod.rs`](../../../crates/uo-world/src/reference/mod.rs) | The game described by itself: the pages of `docs/reference/` that `cargo xtask docs` writes ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md)), in Portuguese, the language of the shard. |
 | [`reference/secrets.rs`](../../../crates/uo-world/src/reference/secrets.rs) | What the game leaves to find out: essences, creatures and metal. For who makes the game. |
 | [`regen.rs`](../../../crates/uo-world/src/regen.rs) | Regeneration ([RFC-0023](../../rfcs/0023-combat-and-death.md) §7): hits, stamina and mana come back with time. |
-| [`repairs.rs`](../../../crates/uo-world/src/repairs.rs) | The blacksmith ([RFC-0043](../../rfcs/0043-smith-temple-trades-falls-and-the-citadel-exit.md) §4): a player says "repair" near one and picks a piece of metal gear it wears or carries, and all the integrity it lost comes back for magic stones, as one logged `RepairGear`. Gear that wore to nothing is gone, and no smith brings it back. |
+| [`repairs.rs`](../../../crates/uo-world/src/repairs.rs) | The blacksmith ([RFC-0043](../../rfcs/0043-smith-temple-trades-falls-and-the-citadel-exit.md) §4): a player says "consertar" near one and picks a piece of metal gear it wears or carries. The blacksmith names its price and waits: picking the same piece again accepts it, and all the integrity the piece lost comes back for magic stones, as one logged `RepairGear`. Gear that wore to nothing is gone, and no smith brings it back. |
 | [`replay.rs`](../../../crates/uo-world/src/replay.rs) | Re-running the logged commands to check that they cause the logged facts again ([RFC-0008](../../rfcs/0008-op-log-ledger.md) invariant 2). |
 | [`requests.rs`](../../../crates/uo-world/src/requests.rs) | What a player asks for, however it asks ([RFC-0052](../../rfcs/0052-one-request-one-rule.md)). |
-| [`rift.rs`](../../../crates/uo-world/src/rift.rs) | The first rift, the Bloody Citadel ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1, Phase 2): an explorer in the running cycle says "offer" by the monument at the heart of the first floor and gives it `OFFERING` magic stones. A rift opens beside the monument (`OpenRift`), and the citadel's six blood knights and its guardian, the Bloody Castellan, rise in a corner of the same floor. The floor's expulsion closes the rift. |
+| [`rift.rs`](../../../crates/uo-world/src/rift.rs) | The first rift, the Bloody Citadel ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1, Phase 2): an explorer in the running cycle says "offer" by the monument at the heart of the first floor and gives it `OFFERING` magic stones. A rift opens beside the monument (`OpenRift`), and the citadel's six blood knights and its guardian, the Bloody Castellan, rise in a corner of the same floor. The rules know the guardian by its role in the catalog (`Role::RiftGuardian`), whatever its key. The floor's expulsion closes the rift. |
 | [`routines.rs`](../../../crates/uo-world/src/routines.rs) | The day of the townsfolk ([RFC-0018](../../rfcs/0018-minds-off-the-tick.md) §1, layer 2): when each keeps its post, eats and sits with the others at the inn, runs an errand and sleeps. |
 | [`rubble.rs`](../../../crates/uo-world/src/rubble.rs) | What bars a tunnel that fell in ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1), and clearing it. |
 | [`rule_keys.rs`](../../../crates/uo-world/src/rule_keys.rs) | What the shard's rules know a creature, a townsperson or a collective by ([RFC-0053](../../rfcs/0053-a-name-is-only-text.md)): a `RuleKey`, never its name. This file reads the keys the configuration gives and hands one, once, to whoever a save from before the keys holds. |
@@ -170,13 +177,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `ALCHEMY` | `uo_types::skill_ids::ALQUIMIA_AGUA_MAGICA` | Catalog id of `alquimia_agua_magica` ([RFC-0046](../../rfcs/0046-original-skills-catalog.md)), which brews both draughts. The antidote has a skill of its own in the catalog, `antidotos_miasma`, a specialty of this one; it takes over once specialties draw on their trunk ([RFC-0046](../../rfcs/0046-original-skills-catalog.md) phase B3), for until then nobody could start it. |
+| `ALCHEMY` | `uo_types::skill_ids::ALQUIMIA_AGUA_MAGICA` | Catalog id of `alquimia_agua_magica` ([RFC-0046](../../rfcs/0046-original-skills-catalog.md)), the alchemist's skill. |
 | `MORTAR_GRAPHIC` | `0x0E9B` | Graphic of the mortar and pestle (ModernUO `MortarPestle`). |
-| `MAGIC_WATER_GRAPHIC` | `0x0F09` | Graphic for Magic Water (blue potion bottle; distinct from `food.rs` potions). |
-| `MIASMA_ANTIDOTE_GRAPHIC` | `0x0F06` | Graphic for Miasma Antidote (black potion bottle; distinct from `food.rs` potions). |
-| `MAGIC_WATER_SOUL_GAIN` | `10` | Default soul power restored by a dose of Magic Water. |
-| `MIASMA_ANTIDOTE_DURATION_TICKS` | `5 * 60 * 20` | Default duration of Miasma Antidote protection: 5 real minutes at 20 Hz. |
-| `DRAUGHT_WEIGHT` | `1` | Weight of a draught, in stones. |
 
 ### `alloys.rs`
 
@@ -260,6 +262,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `HEAT_TO_SMOKE` | `4` | Units of heat that come with one of smoke. |
 | `HOUSES_A_TICK` | `1` | How many houses go up in the world in one tick, and how many walls leave the map: when a whole street burns the rest waits for the next tick, and none runs long (20 fires within [RFC-0067](../../rfcs/0067-one-language-for-places.md)'s 5 ms). |
 | `WALLS_A_TICK` | `4` |  |
+| `TRIED_AGAIN_AFTER` | `100` | How long a house that could not go up is left alone before that is tried again: 5 s. |
+| `HEAT_KEPT` | `20 * 450` | The most heat kept for a room whose house waits for its turn: what one thing gives off in a second at its hottest. |
 
 ### `collapse.rs`
 
@@ -350,12 +354,6 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `OPENS` | `0x00EA` | The sounds of a wooden door. |
 | `SHUTS` | `0x00F1` |  |
 
-### `equivalence.rs`
-
-| Number | Value |
-| --- | --- |
-| `SEEDS` | `[1, 7, 42, 2026, 31_337, 65_521]` |
-
 ### `essences.rs`
 
 | Number | Value | What it is |
@@ -379,7 +377,6 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `INTO_THE_WILD` | `12` | How far past the first wild tile a herd grazes, when the ring is that wide. |
-| `HERD_RANGE` | `8` | How far a herd roams from its home. |
 | `SEARCH` | `1_200` | How far from the plaza a search for the wild ring gives up. |
 
 ### `feats.rs`
@@ -471,7 +468,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `ESSENCE_FADE_TICKS` | `6_000` | How long an essence lies on the floor before it fades: 5 minutes at 20 Hz. |
 | `TRIES` | `8` | Seeds tried for a cycle's floor before it takes the shape the shard opened it with. Of two thousand tried by hand none was refused. |
 | `VEINS` | `4` | How many veins a cycle lays on the first floor. Their metals follow the shares of the floor's rock, iron left out (`veins.rs`). |
-| `ECHO_PER_DEATH` | `3` | How many of it each death brings, and the most that rise in one chamber. Provisional. |
+| `ECHO_PER_DEATH` | `3` | How many of the species that rises where explorers died (`Role::Echo`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §3) each death brings, and the most that rise in one chamber. Provisional. |
 | `ECHO_MOST` | `12` |  |
 
 ### `food.rs`
@@ -640,6 +637,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `ITEM_REACH` | `2` | How many tiles away a player reaches to lift an item or drop it (ModernUO's 2; ClassicUO lets the player try from 3 and shows the server's refusal). |
 | `DEFAULT_SPEECH_RANGE` | `18` | Default speech hear radius (Chebyshev distance). |
 
+### `litter.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `LITTER_TICKS` | `72_000` | Ticks that what a player left on the ground lies there: an hour at 20 ticks a second, as in RunUO. It is enough to go to the bank and come back for the rest, and half of what the first floor stays open, whose end clears it anyway. |
+| `MAX_DECAYS_PER_TICK` | `32` | Most items that go in one tick, with those in them. The rest go on the next ones, those due first before the others. A container that alone holds more goes by itself. |
+
 ### `live_map.rs`
 
 | Number | Value | What it is |
@@ -777,12 +781,11 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `TRAVEL_RANGE` | `3` | How near its master, in tiles, a pet must stand to go with it through a portal, a rift or the floor's expulsion (ModernUO `BaseCreature.TeleportPets`, range 3). |
 | `GUARD_RANGE` | `10` | How far, in tiles, a guarding pet sees who fights its master. |
 
-### `plaza.rs`
+### `plaza_file.rs`
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `STOCK` | `20` | Units of each ware after a restock, as ModernUO's shops mostly have, and of the supplies, which an explorer buys by the dozen. |
-| `SUPPLY_STOCK` | `200` |  |
+| `SCHEMA` | `1` | The one schema this code reads. |
 
 ### `poison.rs`
 
@@ -806,6 +809,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `ASM_EXT_STONE_WALL` | `1` | Assembly IDs matching `blueprints/projection.toml`. |
 | `ASM_INT_TIMBER_PARTITION` | `2` |  |
+
+### `recipes.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `SCHEMA` | `1` | The one schema this code reads. |
+| `MOST_SHOWN` | `10` | The most categories, and the most items of one, that a page of the menu shows. |
 
 ### `reference/guide.rs`
 
@@ -918,7 +928,11 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `DAY_LIGHT` | `0` | Light level of full day (ModernUO `LightCycle.DayLevel`). |
 | `NIGHT_LIGHT` | `12` | Light level of deep night (ModernUO `LightCycle.NightLevel`). |
 | `MAX_LIGHT` | `0x1F` | Darkest level the client draws. |
-| `TICKS_PER_UO_MINUTE` | `100` | Ticks in one UO minute: five seconds at 20 ticks a second (ModernUO `Clock.SecondsPerUOMinute`). |
+| `FULL_BRIGHTNESS` | `32` | What the client takes a global light from to weigh it against a personal one: it draws `max(personal, 32 - global)` thirty-seconds of full day. |
+| `FLOOR_LIGHT_REACH` | `10` | How far, in tiles, the light one carries on the Labyrinth's floors reaches ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §7, front 10). |
+| `FLOOR_PERSONAL_LIGHT` | `(FULL_BRIGHTNESS as u16 + FLOOR_LIGHT_REACH - DEFAULT_AOI_RANGE) as u8` | The personal light (`0x4E`) that reaches `FLOOR_LIGHT_REACH` tiles: in it one makes others out that far (`crate::senses::sharp_range`). |
+| `FLOOR_TICKS_PER_UO_MINUTE` | `15` | Ticks in one UO minute on the Labyrinth's floors: 21,600 a day, which is eighteen minutes at 20 ticks a second ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.1). |
+| `TICKS_PER_UO_MINUTE` | `100` | Ticks in one UO minute everywhere else: five seconds at 20 ticks a second (ModernUO `Clock.SecondsPerUOMinute`). |
 | `LIGHT_CHECK_TICKS` | `100` | Ticks between two looks at the light of every player: five seconds, as ModernUO's `LightCycleTimer`. |
 | `START_MINUTE` | `8 * 60` | The UO minute of tick 0 at `x = 0`: 8 AM, so a new world starts in daylight. |
 | `MINUTES_PER_DAY` | `24 * 60` | UO minutes in a day. |

@@ -16,6 +16,7 @@ pub(crate) enum CombatKind {
     Poison = 270,
     PoisonDamage = 271,
     CurePoison = 272,
+    Hurt = 273,
     KnockoutMobile = 300,
     ReviveDowned = 301,
     ExecuteDowned = 302,
@@ -33,6 +34,7 @@ impl CombatKind {
             CombatCmd::Poison { .. } => Self::Poison,
             CombatCmd::PoisonDamage { .. } => Self::PoisonDamage,
             CombatCmd::CurePoison { .. } => Self::CurePoison,
+            CombatCmd::Hurt { .. } => Self::Hurt,
             CombatCmd::KnockoutMobile { .. } => Self::KnockoutMobile,
             CombatCmd::ReviveDowned { .. } => Self::ReviveDowned,
             CombatCmd::ExecuteDowned { .. } => Self::ExecuteDowned,
@@ -50,6 +52,7 @@ impl CombatKind {
             270 => Self::Poison,
             271 => Self::PoisonDamage,
             272 => Self::CurePoison,
+            273 => Self::Hurt,
             300 => Self::KnockoutMobile,
             301 => Self::ReviveDowned,
             302 => Self::ExecuteDowned,
@@ -179,6 +182,15 @@ struct CurePoisonJson {
     result: String,
 }
 
+/// `{"mobile": "0x00000001", "damage": 4, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HurtJson {
+    mobile: String,
+    damage: u16,
+    result: String,
+}
+
 pub(super) fn encode(command: &CombatCmd, result: String) -> serde_json::Result<Vec<u8>> {
     match command {
         CombatCmd::SetWarMode { mobile, war_mode } => serde_json::to_vec(&SetWarModeJson {
@@ -264,6 +276,11 @@ pub(super) fn encode(command: &CombatCmd, result: String) -> serde_json::Result<
             mobile: mobile.to_string(),
             damage: *damage,
             source: source.map(|source| source.to_string()),
+            result,
+        }),
+        CombatCmd::Hurt { mobile, damage } => serde_json::to_vec(&HurtJson {
+            mobile: mobile.to_string(),
+            damage: *damage,
             result,
         }),
         CombatCmd::CurePoison { actor, mobile } => serde_json::to_vec(&CurePoisonJson {
@@ -409,6 +426,16 @@ pub(super) fn decode(
                     mobile: serial(&json.mobile)?,
                     damage: json.damage,
                     source: json.source.as_deref().map(serial).transpose()?,
+                }),
+                result: result(&json.result)?,
+            }
+        }
+        CombatKind::Hurt => {
+            let json: HurtJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Combat(CombatCmd::Hurt {
+                    mobile: serial(&json.mobile)?,
+                    damage: json.damage,
                 }),
                 result: result(&json.result)?,
             }

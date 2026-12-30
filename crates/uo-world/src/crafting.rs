@@ -15,13 +15,13 @@
 //! Like the other planners, the menus and the work under way are the shard's, never saved or
 //! logged; a replay re-runs each `Craft` as logged. Rolls hash the crafter and the tick.
 //!
-//! The menu and the recipes are ModernUO's (`CraftGump.cs`, `DefCarpentry.cs`,
-//! `DefBlacksmithy.cs`) before Age of Shadows, the items that need nothing but logs or iron
-//! ingots, in normal quality; the smith's recipes are in [`crate::blacksmithy`]. The alchemist's
-//! are the shard's own, in [`crate::alchemy`].
+//! The menu is ModernUO's (`CraftGump.cs`). What it offers, and what each item needs, is in
+//! `data/recipes.toml` ([`crate::recipes`]).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
+use serde::Deserialize;
 use tracing::{debug, warn};
 use uo_ecsr::{EconomyCmd, GameCommand, ItemMade, ItemRoot, UnitsTaken};
 use uo_net::SessionId;
@@ -31,7 +31,8 @@ use uo_types::{Point3D, Serial};
 use crate::creatures::mix;
 use crate::gains::{self, ODDS};
 use crate::items::ItemType;
-use crate::metal_tiers::MetalTier;
+use crate::metal_tiers::{MetalTier, spec_for};
+use crate::recipes::{CraftBook, Recipe, Words};
 use crate::{alchemy, blacksmithy, containers, state::ShardState, weight};
 
 /// Catalog id of `carpintaria` (RFC-0046).
@@ -69,7 +70,8 @@ pub(crate) const PLACED_AT_FEET: &str =
     "Sua mochila está cheia: o que você fez ficou no chão, aos seus pés.";
 
 /// A craft skill with a menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Craft {
     /// Carpentry, from logs.
     Carpentry,
@@ -84,71 +86,16 @@ impl Craft {
     pub(crate) const ALL: [Self; 3] = [Self::Carpentry, Self::Blacksmithy, Self::Alchemy];
 }
 
-/// Words the menu shows: a notice, or the name of a category or an item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Words {
-    /// A cliloc the client looks up.
-    Cliloc(u32),
-    /// The shard's own words.
-    Text(&'static str),
-}
-
-/// What a craft uses up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Supply {
-    /// Its item type.
-    pub item_type: &'static str,
-    /// Stones one unit of it weighs, rounded down.
-    pub unit_weight: u32,
-    /// The notice when it is short.
-    pub short: Words,
-}
-
-/// Logs.
-pub(crate) const LOGS: Supply = Supply {
-    item_type: "Log",
-    unit_weight: 2,
-    short: Words::Cliloc(1_044_351), // You do not have sufficient wood to make that.
-};
-
-/// How a craft skill crafts.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct CraftSystem {
-    /// The skill checked, zero-based.
-    pub skill: u16,
-    /// Cliloc of the menu's title.
-    pub title: u32,
-    /// The menu.
-    pub menu: &'static [Category],
-    /// What its items use up, but those whose recipe names its own.
-    pub supply: Supply,
-    /// Whether the chance at an item's lowest skill is a half (else none).
-    pub half_at_min: bool,
-    /// The tool's sound.
-    pub sound: u16,
-    /// Whether it needs an anvil and a forge in reach.
-    pub at_anvil: bool,
-}
-
-/// Carpentry (ModernUO `DefCarpentry`): the saw's sound 0x23D.
-const CARPENTRY_SYSTEM: CraftSystem = CraftSystem {
-    skill: CARPENTRY,
-    title: 1_044_004, // CARPENTRY MENU
-    menu: &CARPENTRY_MENU,
-    supply: LOGS,
-    half_at_min: true,
-    sound: 0x23D,
-    at_anvil: false,
-};
-
 impl Craft {
-    /// How it crafts.
-    pub(crate) const fn system(self) -> &'static CraftSystem {
-        match self {
-            Self::Carpentry => &CARPENTRY_SYSTEM,
-            Self::Blacksmithy => &blacksmithy::SYSTEM,
-            Self::Alchemy => &alchemy::SYSTEM,
-        }
+    /// Whether the chance at an item's lowest skill is a half, else none (ModernUO's
+    /// `GetChanceAtMin`).
+    pub(crate) const fn half_at_min(self) -> bool {
+        matches!(self, Self::Carpentry | Self::Alchemy)
+    }
+
+    /// Whether it needs an anvil and a forge in reach.
+    pub(crate) const fn at_anvil(self) -> bool {
+        matches!(self, Self::Blacksmithy)
     }
 
     /// The craft a tool of `graphic` opens, if any.
@@ -165,249 +112,6 @@ impl Craft {
     }
 }
 
-/// One item a craft makes: what it is, the skill it needs and the resource it uses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Recipe {
-    /// Item type it makes, built in unless the configuration defines it.
-    pub item_type: &'static str,
-    /// Name of the built-in type.
-    pub name: &'static str,
-    /// Its name in the menu.
-    pub label: Words,
-    /// Graphic of the built-in type.
-    pub graphic: u16,
-    /// Weight of the built-in type, in stones.
-    pub weight: u16,
-    /// Lowest skill, in tenths, that may try it.
-    pub min: i16,
-    /// Skill, in tenths, from which it never fails.
-    pub max: i16,
-    /// Units of the resource it uses up.
-    pub units: u16,
-    /// What it uses up in place of its craft's [`CraftSystem::supply`].
-    pub supply: Option<Supply>,
-}
-
-/// A category of the menu: its name and its items, ten at most so one page shows them.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Category {
-    /// Its name.
-    pub label: Words,
-    /// Its items.
-    pub recipes: &'static [Recipe],
-}
-
-pub(crate) const fn recipe(
-    item_type: &'static str,
-    name: &'static str,
-    cliloc: u32,
-    graphic: u16,
-    weight: u16,
-    (min, max): (i16, i16),
-    units: u16,
-) -> Recipe {
-    Recipe {
-        item_type,
-        name,
-        label: Words::Cliloc(cliloc),
-        graphic,
-        weight,
-        min,
-        max,
-        units,
-        supply: None,
-    }
-}
-
-/// The carpentry menu (ModernUO `DefCarpentry.InitCraftList` before Age of Shadows, items made
-/// of logs alone).
-pub(crate) const CARPENTRY_MENU: [Category; 4] = [
-    Category {
-        label: Words::Cliloc(1_044_294), // Other
-        recipes: &[
-            recipe(
-                "BarrelStaves",
-                "barrel staves",
-                1_027_857,
-                0x1EB1,
-                1,
-                (0, 250),
-                5,
-            ),
-            recipe(
-                "BarrelLid",
-                "barrel lid",
-                1_027_608,
-                0x1DB8,
-                2,
-                (110, 360),
-                4,
-            ),
-        ],
-    },
-    Category {
-        label: Words::Cliloc(1_044_291), // Furniture
-        recipes: &[
-            recipe(
-                "FootStool",
-                "foot stool",
-                1_022_910,
-                0x0B5E,
-                6,
-                (110, 360),
-                9,
-            ),
-            recipe("Stool", "stool", 1_022_602, 0x0A2A, 10, (110, 360), 9),
-            recipe(
-                "WoodenChair",
-                "wooden chair",
-                1_044_301,
-                0x0B57,
-                20,
-                (210, 460),
-                13,
-            ),
-            recipe(
-                "WoodenBench",
-                "wooden bench",
-                1_022_860,
-                0x0B2D,
-                6,
-                (526, 776),
-                17,
-            ),
-            recipe(
-                "WoodenThrone",
-                "wooden throne",
-                1_044_304,
-                0x0B2E,
-                15,
-                (526, 776),
-                17,
-            ),
-            recipe("Throne", "throne", 1_044_305, 0x0B33, 20, (736, 986), 19),
-            recipe(
-                "Nightstand",
-                "nightstand",
-                1_044_306,
-                0x0B35,
-                1,
-                (421, 671),
-                17,
-            ),
-            recipe(
-                "WritingTable",
-                "writing table",
-                1_022_890,
-                0x0B4A,
-                1,
-                (631, 881),
-                17,
-            ),
-            recipe(
-                "LargeTable",
-                "large table",
-                1_044_308,
-                0x0B90,
-                1,
-                (842, 1092),
-                27,
-            ),
-        ],
-    },
-    Category {
-        label: Words::Cliloc(1_044_292), // Containers
-        recipes: &[
-            recipe(
-                "WoodenBox",
-                "wooden box",
-                1_023_709,
-                0x09AA,
-                4,
-                (210, 460),
-                10,
-            ),
-            recipe(
-                "SmallCrate",
-                "small crate",
-                1_044_309,
-                0x09A9,
-                2,
-                (100, 350),
-                8,
-            ),
-            recipe(
-                "MediumCrate",
-                "medium crate",
-                1_044_310,
-                0x0E3F,
-                2,
-                (310, 560),
-                15,
-            ),
-            recipe(
-                "LargeCrate",
-                "large crate",
-                1_044_311,
-                0x0E3D,
-                1,
-                (473, 723),
-                18,
-            ),
-            recipe(
-                "WoodenChest",
-                "wooden chest",
-                1_023_650,
-                0x0E43,
-                2,
-                (736, 986),
-                20,
-            ),
-        ],
-    },
-    Category {
-        label: Words::Cliloc(1_044_295), // Staves and Shields
-        recipes: &[
-            recipe(
-                "ShepherdsCrook",
-                "shepherd's crook",
-                1_023_713,
-                0x0E81,
-                4,
-                (789, 1039),
-                7,
-            ),
-            recipe(
-                "QuarterStaff",
-                "quarter staff",
-                1_023_721,
-                0x0E89,
-                4,
-                (736, 986),
-                6,
-            ),
-            recipe(
-                "GnarledStaff",
-                "gnarled staff",
-                1_025_112,
-                0x13F8,
-                3,
-                (789, 1039),
-                7,
-            ),
-            recipe(
-                "WoodenShield",
-                "wooden shield",
-                1_027_034,
-                0x1B7A,
-                5,
-                (526, 776),
-                9,
-            ),
-        ],
-    },
-];
-
 /// Whether `graphic` is a carpentry tool (ModernUO `Saw`, `DovetailSaw`, the planes,
 /// `DrawKnife`, `Froe`, `Inshave` and `Scorp`).
 pub(crate) const fn is_carpentry_tool(graphic: u16) -> bool {
@@ -417,22 +121,16 @@ pub(crate) const fn is_carpentry_tool(graphic: u16) -> bool {
     )
 }
 
-/// The built-in item types of crafting: the tools and what the crafts make, defined when the
-/// shard first needs them and the configuration does not define them. Draughts are
-/// [`alchemy::builtin_type`]'s, with their hues.
+/// The built-in item types of crafting's tools, defined when the shard first needs them and the
+/// configuration does not define them. What the crafts make is [`Recipes::builtin_type`]'s.
+///
+/// [`Recipes::builtin_type`]: crate::recipes::Recipes::builtin_type
 pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
     let (name, graphic, weight) = match item_type {
         "Saw" => ("saw", 0x1034, 2),
         blacksmithy::HAMMER => ("smith's hammer", blacksmithy::HAMMER_GRAPHIC, 8),
         alchemy::MORTAR => ("mortar and pestle", alchemy::MORTAR_GRAPHIC, 1),
-        _ => {
-            let r = [Craft::Carpentry, Craft::Blacksmithy]
-                .iter()
-                .flat_map(|craft| craft.system().menu)
-                .flat_map(|c| c.recipes)
-                .find(|r| r.item_type == item_type)?;
-            (r.name, r.graphic, r.weight)
-        }
+        _ => return None,
     };
     Some(ItemType {
         item_type: item_type.to_string(),
@@ -486,7 +184,7 @@ fn pressed(id: u32) -> Pressed {
 }
 
 /// A craft menu a player has open, or will see again when its craft is done.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Menu {
     /// The player's mobile.
     own: Serial,
@@ -563,22 +261,15 @@ fn white(text: &str) -> String {
     format!("<BASEFONT COLOR=#FFFFFF>{text}</BASEFONT>")
 }
 
-/// What `recipe` of `craft` uses up, with `material` picked.
-fn supply_of(craft: Craft, material: Option<MetalTier>, recipe: &Recipe) -> Supply {
-    let supply = recipe.supply.unwrap_or(craft.system().supply);
-    if craft == Craft::Blacksmithy {
-        Supply {
-            item_type: blacksmithy::resource_for(material),
-            ..supply
-        }
-    } else {
-        supply
-    }
+/// The item type `recipe` uses up, with `material` picked: only a smith picks one.
+fn resource_of(material: Option<MetalTier>, recipe: &Recipe) -> &str {
+    let usual = recipe.supply.item_type.as_str();
+    material.map_or(usual, |tier| spec_for(tier).ingot_type)
 }
 
 /// The craft menu's layout (ModernUO `CraftGump`, without the parts plain resources do not use)
-/// and its texts.
-fn menu_layout(menu: &Menu) -> (String, Vec<String>) {
+/// and its texts, for the craft of `book`.
+fn menu_layout(menu: &Menu, book: &CraftBook) -> (String, Vec<String>) {
     let mut layout = String::new();
     let mut texts = Vec::new();
     let mut put = |part: String| {
@@ -589,8 +280,8 @@ fn menu_layout(menu: &Menu) -> (String, Vec<String>) {
     let label = |x: u32, y: u32, w: u32, h: u32, cliloc: u32| {
         format!("xmfhtmlgumpcolor {x} {y} {w} {h} {cliloc} 0 0 {LABEL_COLOR}")
     };
-    let mut words = |x: u32, y: u32, w: u32, h: u32, words: Words| match words {
-        Words::Cliloc(cliloc) => label(x, y, w, h, cliloc),
+    let mut words = |x: u32, y: u32, w: u32, h: u32, words: &Words| match words {
+        Words::Cliloc(cliloc) => label(x, y, w, h, *cliloc),
         Words::Text(text) => {
             texts.push(white(text));
             format!("htmlgump {x} {y} {w} {h} {} 0 0", texts.len() - 1)
@@ -612,8 +303,7 @@ fn menu_layout(menu: &Menu) -> (String, Vec<String>) {
         put(format!("gumppictiled {x} {y} {w} {h} 2624"));
     }
     put("checkertrans 10 10 510 417".to_string());
-    let system = menu.craft.system();
-    put(label(10, 12, 510, 20, system.title));
+    put(label(10, 12, 510, 20, book.title));
     put(label(10, 37, 200, 22, 1_044_010)); // CATEGORIES
     put(label(215, 37, 305, 22, 1_044_011)); // SELECTIONS
     put(label(10, 302, 150, 25, 1_044_012)); // NOTICES
@@ -622,24 +312,22 @@ fn menu_layout(menu: &Menu) -> (String, Vec<String>) {
     if menu.craft == Craft::Blacksmithy {
         put(reply(15, 362, 4005, 4007, button(6, 0)));
         let metal = blacksmithy::material_label(menu.material);
-        put(words(50, 365, 200, 18, Words::Text(metal)));
+        put(words(50, 365, 200, 18, &Words::Text(metal.into())));
     }
     put(reply(270, 402, 4005, 4007, button(6, 2)));
     put(label(305, 405, 150, 18, 1_044_013)); // MAKE LAST
-    if let Some(notice) = menu.notice {
+    if let Some(notice) = &menu.notice {
         put(words(170, 295, 350, 40, notice));
     }
-    for (i, category) in (0_u32..).zip(system.menu) {
+    for (i, category) in (0_u32..).zip(&book.menu) {
         put(reply(15, 80 + i * 20, 4005, 4007, button(0, i)));
-        put(words(50, 83 + i * 20, 150, 18, category.label));
+        put(words(50, 83 + i * 20, 150, 18, &category.label));
     }
-    let shown = system
-        .menu
-        .get(menu.category)
-        .map_or(&[][..], |c| c.recipes);
+    let shown = book.menu.get(menu.category);
+    let shown = shown.map_or(&[][..], |category| &category.recipes);
     for (i, recipe) in (0_u32..).zip(shown) {
         put(reply(220, 60 + i * 20, 4005, 4007, button(1, i)));
-        put(words(255, 63 + i * 20, 220, 18, recipe.label));
+        put(words(255, 63 + i * 20, 220, 18, &recipe.label));
     }
     (layout, texts)
 }
@@ -674,7 +362,7 @@ impl ShardState {
             self.tell(session, BUSY).await;
             return;
         }
-        if craft.system().at_anvil && !self.near_anvil_and_forge(own) {
+        if craft.at_anvil() && !self.near_anvil_and_forge(own) {
             self.tell(session, blacksmithy::NOT_NEAR).await;
             return;
         }
@@ -706,7 +394,7 @@ impl ShardState {
         let Some(menu) = self.crafting.menus.get(&session) else {
             return;
         };
-        let (layout, texts) = menu_layout(menu);
+        let (layout, texts) = menu_layout(menu, self.config.content.recipes.of(menu.craft));
         self.send_packet(
             session,
             ServerPacket::CompressedGump {
@@ -729,7 +417,7 @@ impl ShardState {
         serial: Serial,
         button: u32,
     ) {
-        let Some(menu) = self.crafting.menus.get(&session).copied() else {
+        let Some(menu) = self.crafting.menus.get(&session).cloned() else {
             debug!(
                 ?session,
                 button, "answer to a craft menu that is not open ignored"
@@ -743,7 +431,9 @@ impl ShardState {
             Pressed::Close | Pressed::Other => {
                 self.crafting.menus.remove(&session);
             }
-            Pressed::Category(category) if category < menu.craft.system().menu.len() => {
+            Pressed::Category(category)
+                if category < self.config.content.recipes.of(menu.craft).menu.len() =>
+            {
                 if let Some(menu) = self.crafting.menus.get_mut(&session) {
                     menu.category = category;
                     menu.notice = None;
@@ -790,41 +480,37 @@ impl ShardState {
         material: Option<MetalTier>,
         recipe: &Recipe,
     ) -> Option<Words> {
-        let system = craft.system();
+        let skill = self.config.content.recipes.of(craft).skill;
         let (min, _) = if craft == Craft::Blacksmithy {
             blacksmithy::skill_range_for(material, recipe)
         } else {
             (recipe.min, recipe.max)
         };
-        if i32::from(self.skill_base(own, system.skill)) < i32::from(min) {
+        if i32::from(self.skill_base(own, skill)) < i32::from(min) {
             return Some(Words::Cliloc(NO_SKILL));
         }
-        let supply = supply_of(craft, material, recipe);
         let units: u32 = self
-            .resource_piles(own, supply.item_type)
+            .resource_piles(own, resource_of(material, recipe))
             .iter()
             .map(|p| u32::from(p.1))
             .sum();
         if units < u32::from(recipe.units) {
-            return Some(supply.short);
+            return Some(recipe.supply.short.clone());
         }
-        if system.at_anvil && !self.near_anvil_and_forge(own) {
+        if craft.at_anvil() && !self.near_anvil_and_forge(own) {
             return Some(Words::Cliloc(blacksmithy::NOT_NEAR_CLILOC));
         }
         None
     }
 
     async fn start_craft(&mut self, session: SessionId, category: usize, index: usize) {
-        let Some(menu) = self.crafting.menus.get(&session).copied() else {
+        let Some(menu) = self.crafting.menus.get(&session).cloned() else {
             return;
         };
         let craft = menu.craft;
-        let Some(recipe) = craft
-            .system()
-            .menu
-            .get(category)
-            .and_then(|c| c.recipes.get(index))
-        else {
+        let content = Arc::clone(&self.config.content);
+        let book = content.recipes.of(craft);
+        let Some(recipe) = (book.menu.get(category)).and_then(|c| c.recipes.get(index)) else {
             return;
         };
         if self.world.dead(menu.own).is_some() {
@@ -855,7 +541,7 @@ impl ShardState {
             },
         );
         if let Ok(me) = self.world.mobile_snapshot(menu.own) {
-            self.play_sound(&me, craft.system().sound).await;
+            self.play_sound(&me, book.sound).await;
         }
     }
 
@@ -899,8 +585,9 @@ impl ShardState {
 
     /// Rolls a craft that is done and applies it. `None` when the player died or lost its tool.
     async fn finish_craft(&mut self, own: Serial, job: Job) -> Option<Words> {
-        let system = job.craft.system();
-        let recipe = system.menu.get(job.category)?.recipes.get(job.index)?;
+        let content = Arc::clone(&self.config.content);
+        let book = content.recipes.of(job.craft);
+        let recipe = book.menu.get(job.category)?.recipes.get(job.index)?;
         if self.world.dead(own).is_some() || !self.carries_tool(own, job.tool, job.craft) {
             return None;
         }
@@ -913,20 +600,19 @@ impl ShardState {
         } else {
             (recipe.min, recipe.max)
         };
-        let supply = supply_of(job.craft, job.material, recipe);
         let made_type = if job.craft == Craft::Blacksmithy {
-            blacksmithy::crafted_type_for(job.material, recipe.item_type)
+            blacksmithy::crafted_type_for(job.material, &recipe.item.item_type)
         } else {
-            recipe.item_type.to_string()
+            recipe.item.item_type.clone()
         };
-        let base = self.skill_base(own, system.skill);
-        let chance = craft_chance_range(base, min, max, system.half_at_min);
+        let base = self.skill_base(own, book.skill);
+        let chance = craft_chance_range(base, min, max, job.craft.half_at_min());
         let seed = mix(u64::from(own.raw()) ^ mix(self.tick ^ CRAFT_SALT));
         let success = mix(seed) % ODDS < chance;
         let overflow = if success {
             let after = weight::contents_weight(&self.world, pack)
-                .saturating_sub(u32::from(recipe.units) * supply.unit_weight)
-                + u32::from(recipe.weight);
+                .saturating_sub(u32::from(recipe.units) * recipe.supply.unit_weight)
+                + u32::from(recipe.item.weight);
             if !self.ensure_builtin_type(&made_type) {
                 warn!(
                     item_type = %made_type,
@@ -940,7 +626,7 @@ impl ShardState {
         };
         self.use_skill(
             own,
-            system.skill,
+            book.skill,
             gains::Difficulty::Direct { chance, success },
         )
         .await;
@@ -949,7 +635,7 @@ impl ShardState {
         } else {
             (recipe.units / 2).max(1)
         };
-        let piles = self.resource_piles(own, supply.item_type);
+        let piles = self.resource_piles(own, resource_of(job.material, recipe));
         let mut used = Vec::new();
         let mut left = lose;
         for &(pile, amount, _) in &piles {
@@ -991,13 +677,14 @@ impl ShardState {
                     return None;
                 }
             };
+            self.start_litter(ground_item);
             self.show_units_used(&touched).await;
             self.announce_item(ground_item).await;
             if let Some(&session) = self.serial_to_session.get(&own) {
                 self.send_status(session, own, own).await;
                 self.tell(session, PLACED_AT_FEET).await;
             }
-            return Some(Words::Text(PLACED_AT_FEET));
+            return Some(Words::Text(PLACED_AT_FEET.into()));
         }
         let spot = Serial::new(own.raw() ^ (self.tick as u32));
         let at = containers::gump_of(containers::BACKPACK)
@@ -1099,28 +786,22 @@ mod tests {
 
     #[test]
     fn the_chance_is_a_half_at_the_lowest_skill_and_sure_at_the_highest() {
-        let stool = CARPENTRY_MENU[1].recipes[1];
-        assert_eq!(stool.item_type, "Stool");
-        assert_eq!(craft_chance(109, &stool, true), 0);
-        assert_eq!(craft_chance(110, &stool, true), ODDS / 2);
-        assert_eq!(craft_chance(235, &stool, true), ODDS * 3 / 4);
-        assert_eq!(craft_chance(360, &stool, true), ODDS);
+        let recipes = &crate::Content::test_embedded().recipes;
+        let stool = &recipes.of(Craft::Carpentry).menu[1].recipes[1];
+        assert_eq!(stool.item.item_type, "Stool");
+        assert_eq!(craft_chance(109, stool, true), 0);
+        assert_eq!(craft_chance(110, stool, true), ODDS / 2);
+        assert_eq!(craft_chance(235, stool, true), ODDS * 3 / 4);
+        assert_eq!(craft_chance(360, stool, true), ODDS);
         // A smith's chance starts at none, and a negative lowest skill lets a novice try.
-        let buckler = recipe("Buckler", "buckler", 1, 1, 1, (-250, 250), 10);
-        assert_eq!(craft_chance(0, &buckler, false), ODDS / 2);
-        assert_eq!(craft_chance(250, &buckler, false), ODDS);
+        let buckler = &recipes.of(Craft::Blacksmithy).menu[4].recipes[0];
+        assert_eq!((buckler.min, buckler.max), (-250, 250));
+        assert_eq!(craft_chance(0, buckler, false), ODDS / 2);
+        assert_eq!(craft_chance(250, buckler, false), ODDS);
     }
 
     #[test]
-    fn every_category_fits_one_page_and_every_item_is_a_type() {
-        for category in Craft::ALL.iter().flat_map(|craft| craft.system().menu) {
-            assert!(category.recipes.len() <= 10);
-            for r in category.recipes {
-                assert!(r.min < r.max && r.units > 0, "{}", r.item_type);
-                let made = builtin_type(r.item_type).or_else(|| alchemy::builtin_type(r.item_type));
-                assert_eq!(made.map(|t| t.graphic), Some(r.graphic));
-            }
-        }
+    fn tools_go_by_graphic() {
         assert!(is_carpentry_tool(0x1034) && is_carpentry_tool(0x10E7));
         assert!(!is_carpentry_tool(0x0F44));
         assert_eq!(builtin_type("Saw").map(|t| t.graphic), Some(0x1034));
@@ -1134,9 +815,12 @@ mod tests {
             craft: Craft::Carpentry,
             material: None,
             category: 1,
-            notice: Some(Words::Text(PACK_TOO_HEAVY)),
+            notice: Some(Words::Text(PACK_TOO_HEAVY.into())),
         };
-        let (layout, texts) = menu_layout(&menu);
+        let (layout, texts) = menu_layout(
+            &menu,
+            crate::Content::test_embedded().recipes.of(menu.craft),
+        );
         assert!(layout.starts_with("{ page 0 }{ resizepic 0 0 5054 530 437 }"));
         assert!(layout.contains("{ xmfhtmlgumpcolor 50 83 150 18 1044294 0 0 32767 }"));
         assert!(

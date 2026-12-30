@@ -69,7 +69,7 @@ fn grow(each: impl Fn(&str, &Carta) -> Result<(), String>) -> Result<Vec<Locked>
         let carta = land
             .compile(threads)
             .map_err(|err| format!("{name}: {err}"))?;
-        let line = Locked::of(land, &carta);
+        let line = Locked::of(land, &carta).map_err(|err| format!("{name}: {err}"))?;
         println!(
             "[xtask] {name}: {} ({} leaves)",
             line.root,
@@ -89,7 +89,7 @@ fn diff(a: &Path, b: &Path) -> Result<(), String> {
     };
     let changed = open(a)?.diff(&open(b)?).map_err(|err| err.to_string())?;
     for it in &changed {
-        let what = match (it.relief, it.look) {
+        let what = match (it.matter, it.look) {
             (true, true) => "shape and look",
             (true, false) => "shape",
             _ => "look",

@@ -13,7 +13,7 @@ use uo_types::Serial;
 
 use crate::creatures::CreatureSpawn;
 use crate::state::ShardState;
-use crate::{floor1, gossip, npcs, rift, taxes};
+use crate::{gossip, npcs, rift, taxes};
 
 /// The key a table of the configuration gives, or what to write in it: `table` is `"creatures"`,
 /// `"npcs"` or `"guarded"`, and `name` what the entry is called.
@@ -105,13 +105,12 @@ impl ShardState {
         if let Some(floor) = uo_ecsr::floor_facet(1) {
             citadel = rift::citadel_rules(catalog, floor);
         }
-        let echo = floor1::echo_rules(catalog);
         let rules: Vec<&CreatureSpawn> = self
             .config
             .creatures
             .iter()
             .chain(&citadel)
-            .chain(&echo)
+            .chain(&self.floor_content.echo_rules)
             .collect();
         let mut found = Vec::new();
         for (serial, creature) in self.world.creatures() {

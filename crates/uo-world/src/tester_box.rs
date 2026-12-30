@@ -387,6 +387,10 @@ mod tests {
                 let defined = builtin_type(item_type)
                     .or_else(|| crate::harvest::builtin_type(item_type))
                     .or_else(|| crate::crafting::builtin_type(item_type))
+                    .or_else(|| {
+                        let recipes = &crate::Content::test_embedded().recipes;
+                        recipes.builtin_type(item_type)
+                    })
                     .or_else(|| smelting::builtin_type(item_type));
                 assert!(defined.is_some(), "{item_type} in the {}", bag.name);
             }

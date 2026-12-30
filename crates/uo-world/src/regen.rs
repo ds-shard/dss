@@ -146,13 +146,15 @@ impl Regen {
 }
 
 /// The mobile whose pools `command` may have lowered or that it brought back, so regeneration
-/// should watch it: the defender of a blow, a poisoned mobile losing hits, a resurrected ghost
+/// should watch it: the defender of a blow, whoever loses hits to poison or smoke, a resurrected ghost
 /// (it comes back with a tenth of its hits), an explorer getting up (with one hit), a character
 /// logging in, and whoever spends stamina on a physical verb, a hold or a heavy load.
 pub(crate) fn watched_by(command: &GameCommand) -> Option<Serial> {
     match command {
         GameCommand::Combat(CombatCmd::Strike { defender, .. }) => Some(*defender),
-        GameCommand::Combat(CombatCmd::PoisonDamage { mobile, .. })
+        GameCommand::Combat(
+            CombatCmd::PoisonDamage { mobile, .. } | CombatCmd::Hurt { mobile, .. },
+        )
         | GameCommand::Tire { mobile, .. } => Some(*mobile),
         GameCommand::PerformAction { actor, .. } => Some(*actor),
         GameCommand::Combat(CombatCmd::Resurrect { mobile })

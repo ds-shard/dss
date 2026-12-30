@@ -19,6 +19,7 @@ mod floor_plan;
 mod grapple;
 mod items;
 mod labyrinth;
+mod litter;
 mod miasma;
 mod minds;
 mod mirror;
@@ -34,7 +35,7 @@ mod skills;
 mod social;
 mod stables;
 mod structures;
-mod systems;
+pub(crate) mod systems;
 mod tales;
 mod taxes;
 use entities::{
@@ -275,6 +276,12 @@ pub enum EcsrError {
     /// Only a corpse decays (RFC-0023), or a fixture the shard laid (RFC-0044).
     #[error("{0} is neither a corpse nor a fixture")]
     NotACorpse(Serial),
+    /// Only what a player left on the ground decays, and once its time is up (RFC-0021 §6).
+    #[error("{0} is not due to decay")]
+    NotDue(Serial),
+    /// A document, evidence or what another entity depends on never decays (RFC-0021 §6).
+    #[error("{0} is kept for good")]
+    KeptForGood(Serial),
     /// Only a creature is dismissed (RFC-0027).
     #[error("{0} is not a creature")]
     NotACreature(Serial),
@@ -711,7 +718,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 44] = [
+const INSTANCE_ONLY: [ComponentKind; 45] = [
     ComponentKind::RuleKey,
     ComponentKind::Position,
     ComponentKind::EquipSlot,
@@ -744,6 +751,7 @@ const INSTANCE_ONLY: [ComponentKind; 44] = [
     ComponentKind::CycleEntry,
     ComponentKind::EssenceDrop,
     ComponentKind::FragmentStone,
+    ComponentKind::Litter,
     ComponentKind::NarrowPassage,
     ComponentKind::Space,
     ComponentKind::Opening,
@@ -801,6 +809,8 @@ pub struct EcsrWorld {
     pub(crate) prefabs: BTreeMap<String, Entity>,
     /// Kept current by the observers of [`observers`] (RFC-0033 §4.2).
     pub(crate) grid: SharedGrid,
+    /// What players left on the ground, in the order it goes; kept by an observer too.
+    pub(crate) dues: litter::SharedDues,
     /// Chunked spatial index of BIM-lite [`StructureRoot`] footprints, kept current by Flecs
     /// observers in [`structures::observe_structures`] (RFC-0065).
     pub(crate) structure_index: structures::SharedStructureIndex,
@@ -810,6 +820,9 @@ pub struct EcsrWorld {
     pub(crate) new_marks: Vec<Serial>,
     /// Ground marks removed since [`Self::take_gone_marks`] last took them. Not world state.
     pub(crate) gone_marks: Vec<(Serial, Facet, Point3D)>,
+    /// What landed at the feet of whoever had it, since [`Self::take_fallen_at_feet`] last took
+    /// it. Not world state.
+    pub(crate) fallen_at_feet: Vec<Serial>,
     /// The planning systems' clock and queue (RFC-0033 §4.3).
     pub(crate) systems: systems::Systems,
 }
@@ -980,6 +993,7 @@ impl EcsrWorld {
 
         let grid = SharedGrid::new();
         observers::observe_grid(&world, &grid, &facets);
+        let dues = litter::observe_litter(&world);
         let structure_index = structures::SharedStructureIndex::new();
         structures::observe_structures(&world, &structure_index, &facets);
         let systems = systems::register(&world, &facets, &structure_index);
@@ -992,10 +1006,12 @@ impl EcsrWorld {
             factions: BTreeMap::new(),
             prefabs,
             grid,
+            dues,
             structure_index,
             facts: None,
             new_marks: Vec::new(),
             gone_marks: Vec::new(),
+            fallen_at_feet: Vec::new(),
             systems,
         }
     }

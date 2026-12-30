@@ -340,6 +340,8 @@ pub struct ShardMetrics {
     pub commands_applied: u64,
     /// Op-log entries handed to the database.
     pub oplog_entries: u64,
+    /// Times a cycle of the Labyrinth could not open because its plan was not saved.
+    pub cycles_unbound: u64,
     /// Autosaves run.
     pub autosaves: u64,
     /// Duration of each autosave (checkpoint and history compaction); the loop is stopped
@@ -371,6 +373,7 @@ impl Default for ShardMetrics {
             events_applied: 0,
             commands_applied: 0,
             oplog_entries: 0,
+            cycles_unbound: 0,
             autosaves: 0,
             autosave_us: Histogram::default(),
             minds: MindMetrics::default(),
@@ -461,6 +464,7 @@ impl ShardMetrics {
                 .commands_applied
                 .saturating_sub(earlier.commands_applied),
             oplog_entries: self.oplog_entries.saturating_sub(earlier.oplog_entries),
+            cycles_unbound: self.cycles_unbound.saturating_sub(earlier.cycles_unbound),
             autosaves: self.autosaves.saturating_sub(earlier.autosaves),
             autosave_us: self.autosave_us.since(&earlier.autosave_us),
             minds: self.minds.since(&earlier.minds),

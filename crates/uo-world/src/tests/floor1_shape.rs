@@ -13,17 +13,9 @@ use crate::replay::replay;
 
 const FLOOR: Facet = Facet::Trammel;
 
-/// A shard on the database at `path`, with Rafdonia's plaza and the first floor as `opened`
-/// has it, that sends clients its land or not.
-pub(super) fn boot(
-    path: &Path,
-    opened: &Arc<ClientData>,
-    live_map: bool,
-) -> Result<ShardState, String> {
-    let (mut db, recovery) =
-        open_db(Some(path), TimelineStart::default()).map_err(|e| e.to_string())?;
-    let (world, tick) =
-        build_world(db.as_mut(), recovery.as_ref(), Some(path)).map_err(|e| e.to_string())?;
+/// Rafdonia's plaza over the first floor as `opened` has it, for a shard that sends clients its
+/// land or not.
+pub(super) fn config(opened: &Arc<ClientData>, live_map: bool) -> Result<ShardConfig, String> {
     let (width, height) = Facet::Felucca.dimensions();
     let island = RafdoniaTerrain::new(42, width, height).map_err(|e| e.to_string())?;
     let mut config = ShardConfig {
@@ -38,6 +30,24 @@ pub(super) fn boot(
         blue_at: Point3D::new(at.x + 3, at.y, at.z),
         red_at: Point3D::new(at.x + 6, at.y, at.z),
     });
+    Ok(config)
+}
+
+/// A shard on the database at `path`, set as [`config`] says.
+pub(super) fn boot(
+    path: &Path,
+    opened: &Arc<ClientData>,
+    live_map: bool,
+) -> Result<ShardState, String> {
+    boot_as(path, config(opened, live_map)?)
+}
+
+/// A shard on the database at `path`, set as `config` says.
+pub(super) fn boot_as(path: &Path, config: ShardConfig) -> Result<ShardState, String> {
+    let (mut db, recovery) =
+        open_db(Some(path), TimelineStart::default()).map_err(|e| e.to_string())?;
+    let (world, tick) =
+        build_world(db.as_mut(), recovery.as_ref(), Some(path)).map_err(|e| e.to_string())?;
     let (tx, _rx) = mpsc::channel(65_536);
     let mut state = ShardState::new(
         config,
@@ -328,10 +338,11 @@ async fn the_world_has_the_plan_of_each_floor() -> Result<(), String> {
         while let Some(at) = next.pop() {
             next.extend(ways[&at].iter().filter(|&&way| reached.insert(way)));
         }
-        let chambers: Vec<String> = crate::cavern::plan()
-            .map_err(|e| e.to_string())?
+        let chambers: Vec<String> = crate::cavern::embedded()
+            .plan()
             .spaces
-            .into_keys()
+            .keys()
+            .cloned()
             .collect();
         for chamber in chambers {
             let there = reached.iter().any(|at| names.get(at) == Some(&chamber));

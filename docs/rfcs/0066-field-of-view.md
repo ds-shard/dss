@@ -100,7 +100,7 @@ Com os dois números e a sua própria linha de visão sobre mapa, statics e port
 
 - escurece o chão que o personagem não vê, por baixo de nomes e falas, em 250 ms quando ele se vira;
 - deixa clara até o alto a parede que se vê;
-- faz sumir em 300 ms quem o `0x1D` tira da vista;
+- mostra por 600 ms, onde foi visto pela última vez, quem o `0x1D` tira da vista, e o faz sumir nos 900 ms seguintes; essa lembrança não barra o caminho nem entra nas ações pelo teclado;
 - não escurece nada para um fantasma.
 
 Um cliente sem a capacidade joga do mesmo jeito, sem o chão escuro.

@@ -17,6 +17,9 @@ permissions:
 jobs:
   land:
     name: Evaluate Land Gates & Enqueue
+    # `merge_group` completions never make a PR newly eligible (`push` to `main` runs right after
+    # a merge and catches any PR that `stack-retarget.yml` moved, while `dequeued` handles drops).
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event != 'merge_group'
     runs-on: ubuntu-latest
     steps:
       - name: Check PR gates and enqueue in Merge Queue if eligible
@@ -113,22 +116,29 @@ jobs:
                 // own. Queued again it would fail again, for ever, and make every batch behind it
                 // start over. It waits for whoever fixes it to put `land` back.
                 const last = (found) => timelineItems.nodes.filter(found).map((it) => it.createdAt).sort().pop() || '';
+                const removals = timelineItems.nodes
+                  .filter((it) => 'reason' in it)
+                  .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+                // Somebody took it out by hand, and it has not been in the queue since (#708).
+                const byHand = removals.at(-1)?.reason?.toLowerCase() === 'manual';
                 const harmless = ['merged', 'manual', 'merge_conflict'];
-                const dropped = timelineItems.nodes
-                  .filter((it) => it.reason && !harmless.includes(it.reason.toLowerCase()))
-                  .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-                  .pop();
+                const dropped = byHand
+                  ? removals.at(-1)
+                  : removals.filter((it) => it.reason && !harmless.includes(it.reason.toLowerCase())).pop();
                 if (dropped && dropped.createdAt > last((it) => it.label?.name === 'land')) {
-                  core.info(`PR #${pr.number} was dropped by the queue (${dropped.reason}); taking \`land\` off.`);
+                  core.info(`PR #${pr.number} left the queue (${dropped.reason}); taking \`land\` off.`);
                   // Two runs may get here at once: only the one that takes the label off comments.
                   await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name: 'land' });
                   await github.rest.issues.createComment({
                     owner,
                     repo,
                     issue_number: pr.number,
-                    body: `The Merge Queue dropped this PR (\`${dropped.reason}\`), so I took \`land\` off. `
-                      + `[Runs of the queue that failed](${context.payload.repository.html_url}/actions?query=event%3Amerge_group+is%3Afailure). `
-                      + 'Fix it, then put `land` back.',
+                    body: byHand
+                      ? 'This PR was taken out of the Merge Queue by hand (`manual`), so I took `land` off: '
+                        + 'with it, I would queue the PR again. Put `land` back when it may land.'
+                      : `The Merge Queue dropped this PR (\`${dropped.reason}\`), so I took \`land\` off. `
+                        + `[Runs of the queue that failed](${context.payload.repository.html_url}/actions?query=event%3Amerge_group+is%3Afailure). `
+                        + 'Fix it, then put `land` back.',
                   });
                   continue;
                 }

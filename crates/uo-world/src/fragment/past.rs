@@ -8,8 +8,8 @@ use std::path::Path;
 use uo_db::{DbError, LoggedCommand, LoggedOp, WorldDb};
 use uo_ecsr::{
     CORPSE_NAME_PREFIX, CombatCmd, ComponentKind, CreatureCmd, DropTarget, Fact, GameCommand,
-    LabyrinthCmd, LiftOrigin, PhysicalAction, RelationKind, RelationTarget, SnapshotComponent,
-    SnapshotRelation,
+    LabyrinthCmd, LiftOrigin, LitterCmd, PhysicalAction, RelationKind, RelationTarget,
+    SnapshotComponent, SnapshotRelation,
 };
 use uo_types::{Facet, Point3D, Serial};
 
@@ -402,6 +402,7 @@ impl Past {
             command,
             Some(
                 GameCommand::DecayCorpse { .. }
+                    | GameCommand::Litter(LitterCmd::Decay { .. })
                     | GameCommand::Labyrinth(LabyrinthCmd::ClearFloor { .. })
             )
         )

@@ -9,7 +9,9 @@
 //! The dimming rides on the global light `0x4F`: in the grey a player sees at least
 //! [`MIASMA_LIGHT`], whatever the hour. ClassicUO draws `max(personal, 32 - global)`, so a
 //! personal light `0x4E` can only brighten; on entering the grey the shard puts the player's
-//! personal light back to 0, so nothing it carries lifts the gloom.
+//! personal light back to that of the place ([`personal_light`]), so nothing else it carries lifts
+//! the gloom. The light of the Labyrinth's floors is too faint to: it only keeps their night from
+//! being darker still.
 //!
 //! The grey itself is drawn by the client: a session that negotiated
 //! [`Capabilities::MIASMA_GREY`] is told of every change with [`ServerPacket::MiasmaGrey`]
@@ -25,6 +27,7 @@ use uo_types::{Capabilities, Facet, Point3D, Serial};
 
 use crate::alchemy::is_shielded;
 use crate::config::ShardConfig;
+use crate::sky::personal_light;
 use crate::state::ShardState;
 
 /// The darkest the global light gets kept in the grey: a dusk at noon, darker than
@@ -60,7 +63,7 @@ pub(crate) fn dim(level: u8, grey: bool) -> u8 {
 
 impl ShardState {
     /// Notes whether `snapshot` stands in the grey for `session`, tells the client when that
-    /// changed and, when it has just walked in, puts its personal light back to 0. Returns
+    /// changed and, when it has just walked in, puts its personal light back to the place's. Returns
     /// whether it is in the grey.
     /// Players protected by a Miasma Antidote (RFC-0033 §7 front 15) are shielded from dimming
     /// while `self.tick < until_tick`.
@@ -81,17 +84,13 @@ impl ShardState {
         };
         let changed = grey != state.grey;
         state.grey = grey;
-        // A client with no global light yet is just entering the world, which put its personal
-        // light to 0 already.
+        // A client with no global light yet is just entering the world, which told it its
+        // personal light already.
         if changed && grey && state.light.is_some() {
-            self.send_packet(
-                session,
-                ServerPacket::PersonalLight {
-                    serial: snapshot.serial,
-                    level: 0,
-                },
-            )
-            .await;
+            let personal = personal_light(snapshot.facet);
+            state.personal_light = personal;
+            self.send_personal_light(session, snapshot.serial, personal)
+                .await;
         }
         if changed {
             self.tell_miasma(session).await;
@@ -122,6 +121,8 @@ mod tests {
         assert_eq!(dim(0, true), MIASMA_LIGHT);
         assert_eq!(dim(26, true), 26, "a darker light stays");
         const { assert!(MIASMA_LIGHT > crate::sky::NIGHT_LIGHT) };
+        let carried = crate::sky::darkness(MIASMA_LIGHT, crate::sky::FLOOR_PERSONAL_LIGHT);
+        assert_eq!(carried, MIASMA_LIGHT, "a floor's light does not lift it");
     }
 
     #[test]

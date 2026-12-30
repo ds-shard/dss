@@ -5,6 +5,10 @@
 //! version raised. A new root under the **same** recipe is a fault: the generator changed and
 //! its version did not, or something outside the recipe decides what comes out. [`renew`]
 //! refuses to write that down, so it cannot be waved through.
+//!
+//! What the shard's [`crate::matter::Catalogue`] says of art is not in a recipe, or adding art
+//! nobody uses yet would make every land look changed. The lock names what the art *in use* is
+//! there as ([`Carta::kinds`]) beside the recipe instead.
 
 use std::fmt::Write as _;
 use std::num::NonZeroUsize;
@@ -123,8 +127,10 @@ pub struct Locked {
     pub seed: u64,
     /// The recipe it was grown by.
     pub recipe: Digest,
-    /// How high things are in it.
-    pub relief: Digest,
+    /// What the art it uses is there as.
+    pub kinds: Digest,
+    /// What is there in it, and how high.
+    pub matter: Digest,
     /// What it looks like.
     pub look: Digest,
     /// Both together.
@@ -133,20 +139,30 @@ pub struct Locked {
 
 impl Locked {
     /// What is written of `carta`, grown as `land`.
-    #[must_use]
-    pub fn of(land: Land, carta: &Carta) -> Self {
-        Self {
+    ///
+    /// # Errors
+    /// As [`Carta::kinds`].
+    pub fn of(land: Land, carta: &Carta) -> Result<Self, DataError> {
+        Ok(Self {
             place: land.place.to_owned(),
             seed: land.seed,
             recipe: carta.recipe(),
-            relief: carta.relief_root(),
+            kinds: carta.kinds()?,
+            matter: carta.matter_root(),
             look: carta.look_root(),
             root: carta.root(),
-        }
+        })
     }
 
     fn is_of(&self, other: &Self) -> bool {
         (&self.place, self.seed) == (&other.place, other.seed)
+    }
+
+    /// Whether `now` is other land by the same recipe, with nothing to say why.
+    fn is_silent(&self, now: &Self) -> bool {
+        let same_art = self.look == now.look;
+        let told = same_art && self.kinds != now.kinds;
+        self.recipe == now.recipe && self.root != now.root && !told
     }
 
     /// Why `now` is not what the lock says, `self`. `None` when it is.
@@ -161,12 +177,12 @@ impl Locked {
                 )
             });
         }
-        let what = match (self.relief != now.relief, self.look != now.look) {
+        let what = match (self.matter != now.matter, self.look != now.look) {
             (true, true) => "its shape and its look",
             (true, false) => "its shape",
             _ => "its look, and not its shape",
         };
-        Some(if self.recipe == now.recipe {
+        Some(if self.is_silent(now) {
             format!(
                 "{name}: {what} changed under the same recipe. If its generator was meant to \
                  change, raise the generator's version (RAFDONIA_VERSION, SYNTH_SCHEMA_VERSION, \
@@ -174,8 +190,13 @@ impl Locked {
                  the recipe decides what grows: find it"
             )
         } else {
+            let why = if self.recipe == now.recipe {
+                "what data/matter/ says of its art"
+            } else {
+                "its recipe"
+            };
             format!(
-                "{name}: {what} changed, with its recipe. If that was meant, run `cargo xtask \
+                "{name}: {what} changed, with {why}. If that was meant, run `cargo xtask \
                  carta lock` and commit data/carta.lock.toml"
             )
         })
@@ -195,7 +216,8 @@ struct Line {
     place: String,
     seed: u64,
     recipe: String,
-    relief: String,
+    kinds: String,
+    matter: String,
     look: String,
     root: String,
 }
@@ -209,7 +231,8 @@ pub fn read(source: &str) -> Result<Vec<Locked>, DataError> {
     let line = |it: Line| {
         Ok(Locked {
             recipe: it.recipe.parse()?,
-            relief: it.relief.parse()?,
+            kinds: it.kinds.parse()?,
+            matter: it.matter.parse()?,
             look: it.look.parse()?,
             root: it.root.parse()?,
             place: it.place,
@@ -231,7 +254,8 @@ pub fn write(lines: &[Locked]) -> String {
             place,
             seed,
             recipe,
-            relief,
+            kinds,
+            matter,
             look,
             root,
         } = it;
@@ -239,7 +263,7 @@ pub fn write(lines: &[Locked]) -> String {
         let _ = write!(
             out,
             "\n[[carta]]\nplace = \"{place}\"\nseed = {seed}\nrecipe = \"{recipe}\"\n\
-             relief = \"{relief}\"\nlook = \"{look}\"\nroot = \"{root}\"\n"
+             kinds = \"{kinds}\"\nmatter = \"{matter}\"\nlook = \"{look}\"\nroot = \"{root}\"\n"
         );
     }
     out
@@ -280,8 +304,7 @@ pub fn renew(lock: &[Locked], now: &[Locked]) -> Result<String, DataError> {
         .iter()
         .filter_map(|it| {
             let line = lock.iter().find(|line| line.is_of(it))?;
-            let silent = line.recipe == it.recipe && line.root != it.root;
-            silent.then(|| line.differs(it)).flatten()
+            line.is_silent(it).then(|| line.differs(it)).flatten()
         })
         .collect();
     if silent.is_empty() {
