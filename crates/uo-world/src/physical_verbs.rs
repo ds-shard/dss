@@ -310,26 +310,11 @@ fn clamp_throw_dest(
             break;
         }
         let candidate = Point3D::new(x, y, z);
-        // `mobiles_see` skips endpoints, so also check sight-blocking statics directly at `(x, y)`.
+        // `mobiles_see` skips endpoints, so also check what stands directly at `(x, y)`.
         let eye_z = i32::from(z) + uo_data::EYE_HEIGHT;
         let static_blocks = terrain
-            .statics(facet, x, y)
-            .map_err(|_| CommandRejection::Failed)?
-            .into_iter()
-            .any(|tile| {
-                let Some(info) = terrain.tiledata().static_tile(tile.id) else {
-                    return false;
-                };
-                if !info.flags.blocks_sight() {
-                    return false;
-                }
-                let (mut base, mut height) = (i32::from(tile.z), i32::from(info.height));
-                if height == 0 {
-                    base -= 1;
-                    height = 1;
-                }
-                (base..base + height).contains(&eye_z)
-            });
+            .is_hidden_at(facet, x, y, eye_z)
+            .map_err(|_| CommandRejection::Failed)?;
         if static_blocks {
             break;
         }

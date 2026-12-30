@@ -7,7 +7,7 @@
 
 use uo_types::{Direction, Point3D};
 
-use crate::tiledata::TileFlags;
+use crate::matter::Body;
 
 /// Largest height a single step may climb.
 pub const MAX_STEP_HEIGHT: i32 = 2;
@@ -17,11 +17,11 @@ pub const MOBILE_HEIGHT: i32 = 16;
 pub const LEAP_CLEARANCE: i32 = 10;
 
 /// The object occupies space a mobile cannot share.
-const WALK_BLOCK: u8 = 1;
+const WALK_BLOCK: u8 = Body::BLOCK;
 /// The object can be stood on at full height.
-const WALK_SURFACE: u8 = 2;
+const WALK_SURFACE: u8 = Body::SURFACE;
 /// The object can be stood on at half its height (stairs, raised floors).
-const WALK_BRIDGE: u8 = 4;
+const WALK_BRIDGE: u8 = Body::BRIDGE;
 
 /// Result of trying to walk one tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,35 +105,22 @@ impl WalkObject {
         }
     }
 
-    /// A static resting at `base_z` with the given tile flags and height.
-    pub(crate) fn static_tile(base_z: i32, height: i32, flags: TileFlags) -> Self {
-        let mut object_flags = 0;
-        if flags.intersects(TileFlags::IMPASSABLE | TileFlags::SURFACE) {
-            object_flags |= WALK_BLOCK;
-        }
-        if flags.contains(TileFlags::SURFACE)
-            && !flags.intersects(TileFlags::IMPASSABLE | TileFlags::WET)
-        {
-            object_flags |= WALK_SURFACE;
-        }
-        if flags.contains(TileFlags::BRIDGE) && !flags.contains(TileFlags::IMPASSABLE) {
-            object_flags |= WALK_BRIDGE;
-        }
-        let mut height = height;
-        // A mobile cannot walk through an impassable tile even when it has no height.
-        if flags.contains(TileFlags::IMPASSABLE) && height == 0 {
+    /// A thing resting at `base_z`.
+    pub(crate) fn piece(base_z: i32, body: Body) -> Self {
+        let mut height = i32::from(body.height);
+        // A mobile cannot walk through a solid thing even when it has no height.
+        if body.has(Body::SOLID) && height == 0 {
             height = MOBILE_HEIGHT;
         }
-        let walk_z = base_z
-            + if object_flags & WALK_BRIDGE != 0 {
-                height / 2
-            } else {
-                height
-            };
+        let stood_on = if body.has(Body::BRIDGE) {
+            height / 2
+        } else {
+            height
+        };
         Self {
-            flags: object_flags,
+            flags: body.walk_bits(),
             base_z,
-            walk_z,
+            walk_z: base_z + stood_on,
             height,
             corners: [0; 4],
         }
@@ -169,13 +156,15 @@ pub fn land_average_z(corners: &[i32; 4]) -> i32 {
     }
 }
 
-/// Whether the objects on a tile leave a mobile standing at `floor_z` without room.
+/// Whether the objects on a tile leave a mobile standing at `floor_z` without room. A thing ends
+/// where it is stood on, so a stair ends halfway up: the client says so too, and a flight is laid
+/// with each step on the middle of the block under it.
 fn headroom_blocked(objects: &[WalkObject], floor_z: i32, skip: usize) -> bool {
     objects.iter().enumerate().any(|(index, other)| {
         index != skip
             && other.flags & WALK_BLOCK != 0
             && other.base_z < floor_z + MOBILE_HEIGHT
-            && other.base_z + other.height > floor_z
+            && other.walk_z > floor_z
     })
 }
 
@@ -283,4 +272,54 @@ pub(crate) fn walk_height(objects: &[WalkObject], current_z: i32) -> Option<i32>
         .filter(|&(index, candidate)| !headroom_blocked(objects, candidate.walk_z, index))
         .map(|(_, candidate)| candidate.walk_z)
         .max()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::matter::{Form, Shape};
+
+    /// The flight every house of Rafdonia has, with the heights the client gives its art: blocks
+    /// 10 high, stood on at 5, and steps 5 high.
+    #[test]
+    fn a_flight_of_stairs_on_blocks_is_climbed_and_come_down() {
+        let step = |z, height| {
+            let form = Form::Step;
+            WalkObject::piece(z, Shape { form, height }.into())
+        };
+        let flat = || vec![WalkObject::land([0; 4], true)];
+        let mut tiles = vec![flat()];
+        for rise in 0..4 {
+            let mut tile = flat();
+            tile.extend((0..rise).map(|block| step(block * 5, 10)));
+            tile.push(step(rise * 5, 5));
+            tiles.push(tile);
+        }
+        let floor = Shape {
+            form: Form::Slab,
+            height: 0,
+        };
+        tiles.push(vec![
+            WalkObject::land([0; 4], true),
+            WalkObject::piece(20, floor.into()),
+        ]);
+
+        let (mut z, mut way) = (0, vec![0]);
+        for pair in tiles.windows(2) {
+            let Some(next) = calculate_new_z(&pair[0], &pair[1], z, Direction::East) else {
+                panic!("stopped at {z} after {way:?}");
+            };
+            z = next;
+            way.push(z);
+        }
+        assert_eq!(way, [0, 2, 7, 12, 17, 20]);
+        for pair in tiles.windows(2).rev() {
+            let Some(next) = calculate_new_z(&pair[1], &pair[0], z, Direction::West) else {
+                panic!("cannot come down from {z}");
+            };
+            way.pop();
+            z = next;
+            assert_eq!(Some(&z), way.last());
+        }
+    }
 }

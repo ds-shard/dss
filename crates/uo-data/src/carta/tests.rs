@@ -5,9 +5,11 @@ use std::num::NonZeroUsize;
 use proptest::prelude::*;
 
 use super::lock::{LANDS, Locked, check, read, renew, write};
-use super::{Carta, Digest, Look, Piece, Recipe, Relief};
+use super::{Carta, CartaTerrain, Digest, Look, Matter, Piece, Recipe};
+use crate::client::ClientData;
 use crate::error::DataError;
 use crate::map::LandCell;
+use crate::matter::{Form, Ground, Shape};
 use crate::overlay::TerrainOverlay;
 use crate::procgen::FractalTerrain;
 use crate::terrain::{BlockPos, TerrainSource};
@@ -40,9 +42,11 @@ fn assert_same_land(carta: &Carta, source: &dyn TerrainSource) -> TestResult {
     let mut blocks = 0;
     for x in (0..width).step_by(32) {
         for y in (0..height).step_by(32) {
-            for (pos, (land, statics)) in carta.blocks(x, y)? {
-                assert_eq!(land.cells, source.land_block(pos)?.cells, "{pos:?}");
-                assert_eq!(statics, source.static_block(pos)?, "{pos:?}");
+            for (pos, block) in carta.blocks(x, y)? {
+                assert_eq!(block.land.cells, source.land_block(pos)?.cells, "{pos:?}");
+                let mut statics = source.static_block(pos)?;
+                statics.sort_by_key(|it| (it.y, it.x));
+                assert_eq!(block.statics, statics, "{pos:?}");
                 blocks += 1;
             }
         }
@@ -54,20 +58,32 @@ fn assert_same_land(carta: &Carta, source: &dyn TerrainSource) -> TestResult {
 /// The vectors a reader in another language is held to, byte by byte.
 #[test]
 fn a_leaf_is_written_like_this() -> TestResult {
-    let relief = Relief {
+    let shape = |form, height| Shape { form, height };
+    let matter = Matter {
         width: 2,
         height: 1,
-        ground: vec![-5, 300],
-        pieces: vec![vec![], vec![7, -1]],
+        ground: vec![(-5, Ground::Liquid), (300, Ground::Open)],
+        pieces: vec![
+            vec![],
+            vec![(7, shape(Form::Slab, 0)), (-1, shape(Form::Solid, 20))],
+        ],
     };
     let bytes = [
-        b'R', b'E', b'L', b'F', 1, 0, 2, 1, // tag, format, size
+        b'M', b'A', b'T', b'R', 2, 0, 2, 1, // tag, format, size
         0xFB, 0xFF, 0x2C, 0x01, // the ground's Z
+        2, 0, // the grounds
         0, 0, 2, 0, // pieces a tile
         7, 0, 0xFF, 0xFF, // their Z
+        3, 2, // their forms
+        0, 20, // their heights
     ];
-    assert_eq!(relief.encode()?, bytes);
-    assert_eq!(Relief::decode(&bytes)?, relief);
+    assert_eq!(matter.encode()?, bytes);
+    assert_eq!(Matter::decode(&bytes)?, matter);
+    for (at, number) in [(12, 4), (22, 6)] {
+        let mut unknown = bytes;
+        unknown[at] = number;
+        assert!(Matter::decode(&unknown).is_err(), "no such number, at {at}");
+    }
 
     let look = Look {
         width: 2,
@@ -76,7 +92,7 @@ fn a_leaf_is_written_like_this() -> TestResult {
         pieces: vec![Piece { id: 8, hue: 0 }, Piece { id: 6, hue: 0x421 }],
     };
     let bytes = [
-        b'L', b'O', b'O', b'K', 1, 0, 2, 1, // tag, format, size
+        b'L', b'O', b'O', b'K', 2, 0, 2, 1, // tag, format, size
         2, 0, 3, 0, 9, 0, // the ground's palette
         2, 0, 0, 0, 6, 0, 0x21, 4, 8, 0, 0, 0, // the pieces' palette
         2, 0, 0, 0, // pieces
@@ -96,7 +112,7 @@ fn a_leaf_is_written_like_this() -> TestResult {
 #[test]
 fn another_way_to_write_the_same_leaf_is_refused() -> TestResult {
     let look = |palette: &[u8], places: &[u8]| {
-        let mut bytes = b"LOOK\x01\x00\x02\x01".to_vec();
+        let mut bytes = b"LOOK\x02\x00\x02\x01".to_vec();
         bytes.extend([(palette.len() / 2) as u8, 0]);
         bytes.extend(palette);
         bytes.extend([0; 8]);
@@ -168,10 +184,11 @@ fn a_tile_lifted_or_repainted_changes_one_chunk() -> TestResult {
         ..tile
     };
     let painted = LandCell {
-        id: tile.id ^ 1,
+        // Sand, as open as the grass that was there.
+        id: 0x0016,
         ..tile
     };
-    for (cell, relief) in [(lifted, true), (painted, false)] {
+    for (cell, matter) in [(lifted, true), (painted, false)] {
         let mut edits = TerrainOverlay::new();
         let mut block = land.land_block(BlockPos::of_tile(70, 40))?;
         block.cells[6] = cell;
@@ -181,10 +198,10 @@ fn a_tile_lifted_or_repainted_changes_one_chunk() -> TestResult {
         let [it] = changed[..] else {
             return Err(format!("{changed:?}").into());
         };
-        assert_eq!((it.at, it.relief, it.look), ((64, 32), relief, !relief));
+        assert_eq!((it.at, it.matter, it.look), ((64, 32), matter, !matter));
         assert_ne!(before.root(), after.root());
-        assert_eq!(before.relief_root() != after.relief_root(), relief);
-        assert_eq!(before.look_root() == after.look_root(), relief);
+        assert_eq!(before.matter_root() != after.matter_root(), matter);
+        assert_eq!(before.look_root() == after.look_root(), matter);
         assert_eq!(before.recipe(), after.recipe(), "nothing told of the edit");
     }
     Ok(())
@@ -255,7 +272,8 @@ fn line(recipe: &str, root: &str) -> Locked {
         place: "isle".to_owned(),
         seed: 5,
         recipe: digest(recipe),
-        relief: digest("relief"),
+        kinds: digest("kinds"),
+        matter: digest("matter"),
         look: digest(root),
         root: digest(root),
     }
@@ -276,6 +294,18 @@ fn a_change_under_the_same_recipe_is_never_locked() -> TestResult {
     let meant = [line("new recipe", "other land")];
     assert_eq!(check(&lock, &meant).len(), 1);
     assert_eq!(read(&renew(&lock, &meant)?)?, meant);
+
+    // Art that is there as something else now, on the very same art.
+    let mut told = lock.clone();
+    told[0].kinds = Digest::of(b"other kinds");
+    told[0].matter = Digest::of(b"other matter");
+    told[0].root = Digest::of(b"other root");
+    let why = check(&lock, &told).join("");
+    assert!(why.contains("data/matter/"), "{why}");
+    assert!(renew(&lock, &told).is_ok());
+    // Nothing of the art changed, and still the ground did.
+    told[0].kinds = lock[0].kinds;
+    assert!(renew(&lock, &told).is_err());
 
     let idle = [line("new recipe", "land")];
     assert_eq!(
@@ -301,7 +331,7 @@ fn the_shards_land_is_what_the_lock_says() -> TestResult {
                 let (recipe, source) = land.grow().map_err(text)?;
                 let carta = Carta::compile(&recipe, &*source, threads(2)).map_err(text)?;
                 assert_same_land(&carta, &*source).map_err(|err| err.to_string())?;
-                Ok(Locked::of(land, &carta))
+                Locked::of(land, &carta).map_err(text)
             }
         };
         let grown: Vec<_> = LANDS.map(|land| scope.spawn(grow(land))).into();
@@ -315,10 +345,83 @@ fn the_shards_land_is_what_the_lock_says() -> TestResult {
     Ok(())
 }
 
-fn leaves() -> impl Strategy<Value = (Relief, Look)> {
-    let piece = (any::<i16>(), 0u16..40, 0u16..4);
+/// Where every step from a tile lands, and what hides on it, for all of a facet.
+fn walked(data: &ClientData) -> Result<Vec<(Option<i8>, u8, u64)>, DataError> {
+    let facet = uo_types::Facet::Felucca;
+    let (width, height) = data.dimensions(facet).unwrap_or_default();
+    let mut all = Vec::new();
+    for (x, y) in (0..width).flat_map(|x| (0..height).map(move |y| (x, y))) {
+        let top = data.top_z(facet, x, y)?;
+        let from = uo_types::Point3D::new(x, y, top.unwrap_or_default());
+        let steps = data.steps_from(facet, from)?;
+        let steps = steps
+            .iter()
+            .fold(0, |bits, it| bits << 1 | u8::from(it.is_some()));
+        let hidden = (-20..44).try_fold(0, |bits, z| {
+            Ok::<_, DataError>(bits << 1 | u64::from(data.sight_blocked_at(facet, x, y, z)?))
+        })?;
+        all.push((top, steps, hidden));
+    }
+    Ok(all)
+}
+
+/// The test of "a map, not a tracing" (RFC-0068): paint all the art over, and nobody walks or
+/// sees any differently.
+#[test]
+fn nobody_walks_or_sees_by_the_look() -> TestResult {
+    let land = wood(7)?;
+    let carta = compiled(7)?;
+    let mut painted = carta.clone();
+    let mut blank = |leaf: Digest| -> Result<Digest, DataError> {
+        let mut look = Look::decode(&carta.leaves[&leaf])?;
+        look.ground.fill(0x00A8);
+        look.pieces.fill(Piece { id: 0x0080, hue: 0 });
+        let bytes = look.encode()?;
+        let name = Digest::of(&bytes);
+        painted.leaves.insert(name, bytes);
+        Ok(name)
+    };
+    let looks: Vec<Digest> = carta
+        .chunks
+        .iter()
+        .map(|it| blank(it.look))
+        .collect::<Result<_, _>>()?;
+    for (chunk, look) in painted.chunks.iter_mut().zip(looks) {
+        chunk.look = look;
+    }
+
+    let tiledata = crate::testdata::tiledata_image(
+        crate::testdata::TileDataLayout::Modern,
+        |_| (0, 0, ""),
+        &[],
+        32,
+    );
+    let on = |land: std::sync::Arc<dyn TerrainSource>| -> Result<_, DataError> {
+        let mut data = ClientData::from_memory(&tiledata, Vec::new())?;
+        data.mount(uo_types::Facet::Felucca, land)?;
+        walked(&data)
+    };
+    let grown = on(std::sync::Arc::new(land))?;
+    let steps = grown.iter().map(|it| it.1.count_ones()).sum::<u32>();
+    assert!(steps > 10_000, "{steps} steps are too few to tell");
+    assert!(
+        grown.iter().any(|it| it.0.is_none()),
+        "nothing is in the way"
+    );
+    let terrain = |carta| std::sync::Arc::new(CartaTerrain::new(std::sync::Arc::new(carta)));
+    assert!(on(terrain(carta))? == grown, "on its carta");
+    assert!(on(terrain(painted))? == grown, "painted over");
+    Ok(())
+}
+
+fn leaves() -> impl Strategy<Value = (Matter, Look)> {
+    let shape = (proptest::sample::select(&Form::ALL[..]), any::<u8>());
+    let shape = shape.prop_map(|(form, height)| Shape { form, height });
+    let piece = (any::<i16>(), shape, 0u16..40, 0u16..4);
+    let ground = proptest::sample::select(&Ground::ALL[..]);
     let tile = (
         any::<i16>(),
+        ground,
         0u16..600,
         proptest::collection::vec(piece, 0..4),
     );
@@ -329,23 +432,22 @@ fn leaves() -> impl Strategy<Value = (Relief, Look)> {
             (Just(width), Just(height), tiles)
         })
         .prop_map(|(width, height, tiles)| {
-            let relief = Relief {
+            let standing =
+                |it: &[(i16, Shape, u16, u16)]| it.iter().map(|it| (it.0, it.1)).collect();
+            let matter = Matter {
                 width,
                 height,
-                ground: tiles.iter().map(|it| it.0).collect(),
-                pieces: tiles
-                    .iter()
-                    .map(|it| it.2.iter().map(|piece| piece.0).collect())
-                    .collect(),
+                ground: tiles.iter().map(|it| (it.0, it.1)).collect(),
+                pieces: tiles.iter().map(|it| standing(&it.3)).collect(),
             };
-            let pieces = tiles.iter().flat_map(|it| &it.2);
+            let pieces = tiles.iter().flat_map(|it| &it.3);
             let look = Look {
                 width,
                 height,
-                ground: tiles.iter().map(|it| it.1).collect(),
-                pieces: pieces.map(|&(_, id, hue)| Piece { id, hue }).collect(),
+                ground: tiles.iter().map(|it| it.2).collect(),
+                pieces: pieces.map(|&(.., id, hue)| Piece { id, hue }).collect(),
             };
-            (relief, look)
+            (matter, look)
         })
 }
 
@@ -353,24 +455,24 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     #[test]
-    fn leaves_come_back_as_they_were((relief, look) in leaves()) {
-        prop_assert_eq!(&Relief::decode(&relief.encode()?)?, &relief);
+    fn leaves_come_back_as_they_were((matter, look) in leaves()) {
+        prop_assert_eq!(&Matter::decode(&matter.encode()?)?, &matter);
         prop_assert_eq!(&Look::decode(&look.encode()?)?, &look);
     }
 
     /// Whatever a leaf's bytes are changed to is refused, or is another leaf written its one way.
     #[test]
     fn a_leaf_with_a_byte_changed_is_no_second_way_to_write_it(
-        (relief, look) in leaves(),
+        (matter, look) in leaves(),
         at in any::<proptest::sample::Index>(),
         flip in 1u8..,
     ) {
-        for (mut bytes, kind) in [(relief.encode()?, 0), (look.encode()?, 1)] {
+        for (mut bytes, kind) in [(matter.encode()?, 0), (look.encode()?, 1)] {
             let at = at.index(bytes.len());
             bytes[at] ^= flip;
             if kind == 0 {
-                if let Ok(read) = Relief::decode(&bytes) {
-                    prop_assert_ne!(&read, &relief);
+                if let Ok(read) = Matter::decode(&bytes) {
+                    prop_assert_ne!(&read, &matter);
                     prop_assert_eq!(read.encode()?, bytes);
                 }
             } else if let Ok(read) = Look::decode(&bytes) {
@@ -382,12 +484,12 @@ proptest! {
 
     #[test]
     fn no_bytes_make_a_reader_panic(bytes in proptest::collection::vec(any::<u8>(), 0..400)) {
-        let _ = Relief::decode(&bytes);
+        let _ = Matter::decode(&bytes);
         let _ = Look::decode(&bytes);
         let _ = Carta::from_file(&bytes);
-        for tag in [&b"RELF\x01\x00"[..], b"LOOK\x01\x00", b"DSCARTA\0\x01\x00"] {
+        for tag in [&b"MATR\x02\x00"[..], b"LOOK\x02\x00", b"DSCARTA\0\x02\x00"] {
             let bytes = [tag, &bytes].concat();
-            let _ = Relief::decode(&bytes);
+            let _ = Matter::decode(&bytes);
             let _ = Look::decode(&bytes);
             let _ = Carta::from_file(&bytes);
         }

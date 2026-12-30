@@ -8,7 +8,7 @@
 //! | 2, 2 | width and height in tiles |
 //! | 4 | how many leaves |
 //! | 40 each | a leaf: its name, its length and its length in the file (`u32` each), by name |
-//! | 8 a chunk | which leaves are its relief and its look (`u32` each), column by column |
+//! | 8 a chunk | which leaves are its matter and its look (`u32` each), column by column |
 //! | the rest | the leaves, each compressed with zlib, in the same order |
 //!
 //! Only the leaves are compressed, and no name covers how: a newer zlib may make another file of
@@ -68,7 +68,7 @@ impl Carta {
         out.extend((places.len() as u32).to_le_bytes());
         out.extend(table);
         for chunk in &self.chunks {
-            for leaf in [chunk.relief, chunk.look] {
+            for leaf in [chunk.matter, chunk.look] {
                 let place = places.get(&leaf);
                 let place = place.ok_or_else(|| malformed(format!("leaf {leaf} is missing")))?;
                 out.extend(place.to_le_bytes());
@@ -129,7 +129,7 @@ impl Carta {
         let mut chunks = Vec::with_capacity(chunk_count);
         for _ in 0..chunk_count {
             chunks.push(ChunkLeaves {
-                relief: leaf(&mut reader)?,
+                matter: leaf(&mut reader)?,
                 look: leaf(&mut reader)?,
             });
         }
@@ -162,16 +162,16 @@ impl Carta {
         Ok(carta)
     }
 
-    /// Reads every chunk once: each must have a relief and a look, of the size it has there.
+    /// Reads every chunk once: each must have matter and a look, of the size it has there.
     fn check_chunks(&self) -> Result<(), DataError> {
         for x in (0..self.width).step_by(CHUNK_SIDE.into()) {
             for y in (0..self.height).step_by(CHUNK_SIDE.into()) {
-                let (relief, look) = self.chunk(x, y)?;
+                let (matter, look) = self.chunk(x, y)?;
                 let here = (
                     span(x / CHUNK_SIDE, self.width),
                     span(y / CHUNK_SIDE, self.height),
                 );
-                if (relief.width, relief.height) != here || (look.width, look.height) != here {
+                if (matter.width, matter.height) != here || (look.width, look.height) != here {
                     return Err(malformed(format!(
                         "the chunk at ({x}, {y}) is of another size"
                     )));

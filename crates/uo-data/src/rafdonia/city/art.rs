@@ -197,6 +197,14 @@ pub(super) const FIREPLACE: Furniture = Furniture {
     north: &[&[(0, 0, 0, 0x0967), (1, 0, 0, 0x0961)]],
     west: &[&[(0, 0, 0, 0x0959), (0, 1, 0, 0x0953)]],
 };
+/// Whether furniture goes through the floor of the storey above: a hearth and its chimney.
+pub(super) fn is_taller_than_a_storey(id: u16) -> bool {
+    [OVEN, FIREPLACE].iter().any(|it| {
+        let mut parts = it.north.iter().chain(it.west).copied().flatten();
+        parts.any(|&(_, _, _, part)| part == id)
+    })
+}
+
 pub(super) const TROUGH: Furniture = Furniture {
     north: &[&[(0, 0, 0, 0x0B43), (1, 0, 0, 0x0B44)]],
     west: &[&[(0, 0, 0, 0x0B41), (0, 1, 0, 0x0B42)]],

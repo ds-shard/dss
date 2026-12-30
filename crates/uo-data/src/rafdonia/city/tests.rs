@@ -741,3 +741,39 @@ fn materials_table_matches_city_art() -> Result<(), Box<dyn std::error::Error>> 
     }
     Ok(())
 }
+
+/// What the city takes for taller than a storey is what the shard's catalogue says is, and the
+/// storey above has it for an obstacle.
+#[test]
+fn a_chimney_is_in_the_way_upstairs_too() -> Result<(), DataError> {
+    let catalogue = crate::matter::Catalogue::embedded()?;
+    every_district(|label, _, plan, _| {
+        let mut within = plan.canvas.pieces.iter().filter(|piece| {
+            let (y, x) = piece.at;
+            let number = plan.canvas.building((x, y));
+            number > 0 && city_piece(piece.id).is_none()
+        });
+        let chimney = |piece: &Piece| {
+            let Some(shape) = catalogue.piece(piece.id) else {
+                panic!("{label}: {piece:?} is in no catalogue");
+            };
+            let z = i32::from(piece.z).rem_euclid(STOREY as i32);
+            shape.form == crate::matter::Form::Solid && z + i32::from(shape.height) > STOREY as i32
+        };
+        within.all(|piece| {
+            let tall = chimney(piece);
+            assert_eq!(
+                tall,
+                art::is_taller_than_a_storey(piece.id),
+                "{label}: {piece:?}"
+            );
+            let (y, x) = piece.at;
+            let nth = usize::from(piece.z.unsigned_abs()) / usize::from(STOREY.unsigned_abs());
+            if let Some(over) = plan.above.get(nth).filter(|_| tall) {
+                assert!(!over.is_walkable((x, y)), "{label}: {piece:?}");
+            }
+            true
+        });
+    });
+    Ok(())
+}
