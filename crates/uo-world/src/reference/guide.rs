@@ -484,6 +484,8 @@ const fn building_name(kind: BuildingKind) -> &'static str {
 }
 
 fn city() -> String {
+    let content = crate::Content::default_embedded();
+    let plaza = &content.plaza;
     let mut out = String::from(
         "\nEm volta da praça há uma cidade. Quem atende nos prédios faz o mesmo que a gente da \
          [praça](town.md) e ouve as mesmas [palavras](words.md). Onde fica cada prédio depende da \
@@ -492,7 +494,7 @@ fn city() -> String {
     let mut grid = Grid::new(&["Prédio", "Quem atende", "O que vende, em ouro"]);
     let mut nobody = Vec::new();
     for kind in BuildingKind::ALL {
-        let Some((role, wares)) = townsfolk::served_in(kind) else {
+        let Some((role, wares)) = townsfolk::served_in(plaza, kind) else {
             continue;
         };
         let Some(role) = role else {

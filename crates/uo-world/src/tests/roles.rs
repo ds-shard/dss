@@ -2,8 +2,6 @@
 //! role and never for a species' key, so a small content with other creatures plays the rift from
 //! start to end, and one whose roles make no sense stops the boot and says where.
 
-use uo_data::places::Places;
-
 use super::portals::ANN;
 use super::rift::{
     enter, lies, offered_in, open_rift, replays, slay_the, stands, step_onto, take_essence, way_out,
@@ -12,7 +10,6 @@ use super::*;
 use crate::Content;
 use crate::floor1::FLOOR1_HOME;
 use crate::rift::{CITADEL, RIFT_AT};
-use crate::skills_catalog::EMBEDDED_SKILLS_TOML;
 
 /// The least the floors' plans play with: a people for each way down, one of which rises where
 /// explorers died, and a citadel of one page and its guardian. None has a key of the shipped
@@ -99,7 +96,7 @@ essence = "Essence_Queen_Blue"
 "#;
 
 fn content(labyrinth: &str) -> Result<Content, String> {
-    Content::from_sources(labyrinth, Places::raw_source, EMBEDDED_SKILLS_TOML)
+    Content::embedded_but(crate::catalog::FILE, Some(labyrinth))
 }
 
 /// The offering raises the citadel of the content. The death of its page changes nothing; that of

@@ -4,154 +4,54 @@
 //!
 //! Each herd grazes in the wild ring past one of the city's sides: east, north, west and south
 //! of the plaza, a little way out from the first wild tile, so a new explorer meets them by
-//! walking out of a gate. The creatures are ModernUO's (hits, attributes and damage at the
-//! middle of their ranges); the herds, their sizes and their places are provisional.
+//! walking out of a gate. The herds themselves are in `data/rafdonia/plaza.toml`
+//! ([`crate::plaza_file`]).
 
 use uo_data::rafdonia::Zone;
 use uo_data::{BlockPos, RafdoniaTerrain, TerrainSource};
-use uo_ecsr::{CreatureCmd, CreatureStats, DamageRange, GameCommand, RuleKey, Stats, Temper};
+use uo_ecsr::{CreatureCmd, GameCommand};
 use uo_types::{Facet, Point3D};
 
 use crate::creatures::CreatureSpawn;
+use crate::plaza_file::{Plaza, Side};
 
+/// The species of a new character's first horse.
+pub(crate) const STARTER: &str = "horse";
 /// How far past the first wild tile a herd grazes, when the ring is that wide.
 const INTO_THE_WILD: u16 = 12;
-/// How far a herd roams from its home.
-const HERD_RANGE: u8 = 8;
 /// How far from the plaza a search for the wild ring gives up.
 const SEARCH: u16 = 1_200;
 
-/// One herd: its creature, how many, and which side of the city it grazes on.
-pub(crate) struct Herd {
-    pub(crate) key: &'static str,
-    pub(crate) name: &'static str,
-    pub(crate) body: u16,
-    pub(crate) count: u16,
-    side: (i32, i32),
-    pub(crate) hits: u16,
-    stats: [u16; 3],
-    pub(crate) damage: [u16; 2],
-}
-
-/// The herds of the wild ring (provisional counts and places).
-pub(crate) const HERDS: [Herd; 5] = [
-    Herd {
-        key: "horse",
-        name: "a horse",
-        body: 0x00C8,
-        count: 4,
-        side: (1, 0),
-        hits: 36,
-        stats: [60, 65, 8],
-        damage: [3, 4],
-    },
-    Herd {
-        key: "llama",
-        name: "a llama",
-        body: 0x00DC,
-        count: 3,
-        side: (0, -1),
-        hits: 21,
-        stats: [35, 45, 23],
-        damage: [3, 5],
-    },
-    Herd {
-        key: "forest_ostard",
-        name: "a forest ostard",
-        body: 0x00DA,
-        count: 2,
-        side: (-1, 0),
-        hits: 80,
-        stats: [132, 65, 8],
-        damage: [8, 14],
-    },
-    Herd {
-        key: "pack_horse",
-        name: "a pack horse",
-        body: 0x0123,
-        count: 2,
-        side: (0, 1),
-        hits: 70,
-        stats: [82, 45, 8],
-        damage: [5, 11],
-    },
-    Herd {
-        key: "pack_llama",
-        name: "a pack llama",
-        body: 0x0124,
-        count: 2,
-        side: (0, 1),
-        hits: 50,
-        stats: [66, 45, 23],
-        damage: [2, 6],
-    },
-];
-
-/// The [`CreatureCmd::SpawnCreature`] for a new character's starter horse, reusing the
-/// canonical `"horse"` herd stats ([`HERDS`]).
+/// The [`CreatureCmd::SpawnCreature`] for a new character's starter horse: one of the herd of
+/// [`STARTER`]s of `plaza`, which has one.
 #[must_use]
-pub(crate) fn starter_horse(facet: Facet, pos: Point3D) -> GameCommand {
-    let horse = &HERDS[0];
-    GameCommand::Creature(CreatureCmd::SpawnCreature {
-        name: horse.name.to_string(),
-        key: Some(RuleKey::of(horse.key)),
+pub(crate) fn starter_horse(plaza: &Plaza, facet: Facet, pos: Point3D) -> Option<GameCommand> {
+    let horse = &plaza.herd(STARTER)?.rule;
+    Some(GameCommand::Creature(CreatureCmd::SpawnCreature {
+        name: horse.name.clone(),
+        key: Some(horse.key.clone()),
         body: horse.body,
-        hue: 0,
+        hue: horse.hue,
         facet,
         at: pos,
         home: pos,
-        range: HERD_RANGE,
-        temper: Temper::Calm,
-        stats: Some(CreatureStats {
-            hits: horse.hits,
-            stats: Stats {
-                str_val: horse.stats[0],
-                dex_val: horse.stats[1],
-                int_val: horse.stats[2],
-            },
-            damage: DamageRange {
-                min: horse.damage[0],
-                max: horse.damage[1],
-            },
-            skills: Vec::new(),
-        }),
-    })
+        range: horse.range,
+        temper: horse.temper,
+        stats: horse.stats.clone(),
+    }))
 }
 
-/// The spawn rules of Rafdonia's tamable herds, on facet 0. A side of the city whose ring the
+/// The spawn rules of the tamable herds of `plaza`, on facet 0. A side of the city whose ring the
 /// search does not reach gets no herd.
 #[must_use]
-pub(crate) fn rafdonia_fauna(island: &RafdoniaTerrain) -> Vec<CreatureSpawn> {
-    let plaza = island.plaza();
-    HERDS
-        .iter()
+pub(crate) fn rafdonia_fauna(plaza: &Plaza, island: &RafdoniaTerrain) -> Vec<CreatureSpawn> {
+    let herds = plaza.herds.iter();
+    herds
         .filter_map(|herd| {
-            let home = grazing(island, plaza, herd.side)?;
             Some(CreatureSpawn {
-                name: herd.name.to_string(),
-                key: RuleKey::of(herd.key),
-                body: herd.body,
-                hue: 0,
-                temper: Temper::Calm,
                 facet: Facet::Felucca,
-                home,
-                range: HERD_RANGE,
-                count: herd.count,
-                loot: Vec::new(),
-                stats: Some(CreatureStats {
-                    hits: herd.hits,
-                    stats: Stats {
-                        str_val: herd.stats[0],
-                        dex_val: herd.stats[1],
-                        int_val: herd.stats[2],
-                    },
-                    damage: DamageRange {
-                        min: herd.damage[0],
-                        max: herd.damage[1],
-                    },
-                    skills: Vec::new(),
-                }),
-                poison: None,
+                home: grazing(island, island.plaza(), herd.side)?,
+                ..herd.rule.clone()
             })
         })
         .collect()
@@ -160,10 +60,16 @@ pub(crate) fn rafdonia_fauna(island: &RafdoniaTerrain) -> Vec<CreatureSpawn> {
 /// Where a herd on `side` of the plaza grazes: a clear [`Zone::Wild`] tile (no tree, boulder
 /// or ruin static on it) around [`INTO_THE_WILD`] tiles past the first wild tile on that line,
 /// falling back to the nearest clear wild tile between there and the wall.
-fn grazing(island: &RafdoniaTerrain, plaza: Point3D, side: (i32, i32)) -> Option<Point3D> {
+fn grazing(island: &RafdoniaTerrain, plaza: Point3D, side: Side) -> Option<Point3D> {
+    let (east, south) = match side {
+        Side::North => (0, -1),
+        Side::East => (1, 0),
+        Side::South => (0, 1),
+        Side::West => (-1, 0),
+    };
     let at = |step: u16| {
-        let x = i32::from(plaza.x) + side.0 * i32::from(step);
-        let y = i32::from(plaza.y) + side.1 * i32::from(step);
+        let x = i32::from(plaza.x) + east * i32::from(step);
+        let y = i32::from(plaza.y) + south * i32::from(step);
         Some((u16::try_from(x).ok()?, u16::try_from(y).ok()?))
     };
     let clear = |(x, y): (u16, u16)| {
@@ -191,14 +97,21 @@ fn grazing(island: &RafdoniaTerrain, plaza: Point3D, side: (i32, i32)) -> Option
 
 #[cfg(test)]
 mod tests {
+    use uo_ecsr::Temper;
+
     use super::*;
 
     #[test]
     fn every_herd_grazes_in_the_wild_ring_on_its_side_of_the_city() -> Result<(), String> {
         let (width, height) = Facet::Felucca.dimensions();
         let island = RafdoniaTerrain::new(0x5EED, width, height).map_err(|e| e.to_string())?;
-        let herds = rafdonia_fauna(&island);
-        assert_eq!(herds.len(), HERDS.len(), "every side reaches the ring");
+        let plaza = &crate::Content::test_embedded().plaza;
+        let herds = rafdonia_fauna(plaza, &island);
+        assert_eq!(
+            herds.len(),
+            plaza.herds.len(),
+            "every side reaches the ring"
+        );
         let plaza = island.plaza();
         for herd in &herds {
             assert_eq!(

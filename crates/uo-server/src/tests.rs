@@ -1,7 +1,11 @@
 //! Tests of the CLI: flags, the config file and how they resolve.
 
 use super::*;
-use uo_world::{CreatureStats, DamageRange, Loot, Stats, Temper};
+use uo_types::Layer;
+use uo_world::{
+    CreatureStats, DamageRange, Loot, NpcRole, Purchase, Stats, Temper, Ware, WornLook,
+    default_outfit,
+};
 
 fn args(list: &[&str]) -> Result<CliArgs, String> {
     parse_args(list.iter().map(ToString::to_string))

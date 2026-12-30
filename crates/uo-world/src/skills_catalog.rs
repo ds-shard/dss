@@ -12,6 +12,9 @@ use uo_types::SKILL_CAP;
 /// Raw TOML embedded at compile time from the repository root.
 pub(crate) const EMBEDDED_SKILLS_TOML: &str = include_str!("../../../data/skills.toml");
 
+/// The file, by its path under `data/`.
+pub(crate) const FILE: &str = "skills.toml";
+
 /// Fixed-point denominator for GURPS default factors and difficulty multipliers (`100%`).
 pub const BPS_SCALE: u32 = 10_000;
 

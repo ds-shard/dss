@@ -20,7 +20,7 @@ use crate::essences::ESSENCE_CAST_WINDUP_TICKS;
 use crate::floor1::{self, ESSENCE_FADE_TICKS, VEINS, drop_chance};
 use crate::harvest::Resource;
 use crate::metal_tiers::{MetalTier, spec_for, tier_for_ore};
-use crate::{fauna, fight_numbers, lodes, poison, rift, taming};
+use crate::{fight_numbers, lodes, poison, rift, taming};
 
 pub(super) const LEAD: &str = "**Estraga a surpresa.** Aqui está o que o jogo deixa para \
      descobrir jogando. É para quem faz o jogo; quem joga fica melhor com o \
@@ -469,15 +469,17 @@ fn creatures(names: &Names) -> Result<String, String> {
         "Skill para tentar",
         "Nunca falha",
     ]);
-    for herd in &fauna::HERDS {
+    for herd in &content.plaza.herds {
+        let herd = &herd.rule;
+        let stats = herd.stats.as_ref().ok_or("a herd with no stats")?;
         let (least, sure) = taming::min_skill(herd.body).map_or_else(Default::default, |min| {
             (tenths(min - 250), tenths(min + 250))
         });
-        let [weak, strong] = herd.damage;
+        let (weak, strong) = (stats.damage.min, stats.damage.max);
         grid.row([
-            animal(herd.key).to_string(),
+            animal(herd.key.as_str()).to_string(),
             herd.count.to_string(),
-            herd.hits.to_string(),
+            stats.hits.to_string(),
             format!("{weak} a {strong}"),
             least,
             sure,
