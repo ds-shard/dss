@@ -2,6 +2,7 @@
 //! Steel -> Lythinium -> Iridium -> Mithril directly onto orthogonal [`MaterialProps`] with
 //! zero item-vs-item branches (RFC-0006 Pillar B1).
 
+use serde::Deserialize;
 use uo_ecsr::{MaterialProps, MaterialState};
 
 use crate::harvest::MINING_DEFINITION;
@@ -15,7 +16,8 @@ pub(crate) const WEAPON_WEAR_INTENSITY: u16 = 20;
 pub(crate) const ARMOR_WEAR_INTENSITY: u16 = 25;
 
 /// The four forged metal tiers of Rafdonia in strictly ascending order of hardness and skill.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MetalTier {
     /// Entry-tier alloy of iron, made at a forge and never mined.
     Steel,
@@ -25,6 +27,11 @@ pub enum MetalTier {
     Iridium,
     /// Pinnacle metal: lightest, toughest, and most conductive.
     Mithril,
+}
+
+impl MetalTier {
+    /// Every tier, from the softest to the hardest.
+    pub(crate) const ALL: [Self; 4] = [Self::Steel, Self::Lythinium, Self::Iridium, Self::Mithril];
 }
 
 /// Complete immutable specification of a single [`MetalTier`].
@@ -304,4 +311,52 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
         hue: spec.hue,
         weight: 1,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metals::{EssenceDrop, Metal, SteelAlloy};
+    use crate::{alloys, floor1, veins};
+
+    /// `data/labyrinth/metals.toml` says what the tables of the metals, the rock, the veins, the
+    /// alloy and the essences say, entry by entry (RFC-0055 step 5b). It goes with them.
+    #[test]
+    fn the_file_says_what_the_tables_say() {
+        let metals = &crate::Content::test_embedded().metals;
+        let old = ALL_METAL_TIERS.map(|old| Metal {
+            tier: old.tier,
+            name: old.name.to_string(),
+            hue: old.hue,
+            min_skill_tenths: old.min_skill_tenths,
+            max_skill_tenths: old.max_skill_tenths,
+            props: old.props,
+        });
+        assert_eq!(metals.all(), &old);
+        for old in &old {
+            assert_eq!(metals.of(old.tier), old);
+        }
+        let rock = &metals.floor1;
+        let shares = rock.metals.iter().map(|it| (Some(it.tier), it.share));
+        let shares: Vec<_> = [(None, rock.iron)].into_iter().chain(shares).collect();
+        assert_eq!(shares, veins::FLOOR1);
+        let ore: Vec<_> = rock.metals.iter().map(|it| (it.tier, it.ore)).collect();
+        assert_eq!(ore, floor1::VEIN_ORE);
+        assert_eq!(rock.veins, floor1::VEINS);
+        let (iron, logs) = (alloys::IRON, alloys::LOGS);
+        assert_eq!(metals.steel, SteelAlloy { iron, logs });
+        assert_eq!(
+            metals.essence_drop,
+            EssenceDrop {
+                first: floor1::DROP_P0_BASIS_POINTS,
+                doubles_after: floor1::DROP_K,
+                cap: floor1::DROP_CAP_BASIS_POINTS,
+                fade_ticks: floor1::ESSENCE_FADE_TICKS,
+            }
+        );
+        // The ingots are named after their metal, as the ore and the gear are.
+        for old in ALL_METAL_TIERS {
+            assert_eq!(old.ingot_type, format!("{}Ingot", prefix_for(old.tier)));
+        }
+    }
 }

@@ -1,0 +1,123 @@
+# Os metais do Labirinto: o que cada um é, onde se acha minério deles, a liga do aço e a chance de
+# uma essência cair (RFC-0033 §3.3 e §7, RFC-0044; RFC-0055, passo 5b)
+#
+# Este arquivo é o dono destes números. O shard o lê ao abrir (`crates/uo-world/src/metals.rs`) e
+# não abre se uma entrada não fizer sentido.
+#
+# O que não está aqui:
+#   - o ferro, que é o metal comum: não tem patamar;
+#   - o minério que cai dos corpos, no saque de cada criatura (`floors_1_2.toml`);
+#   - o que uma peça de metal ganha em dano ou proteção, que é uma conta sobre `props`
+#     (`metal_tiers.rs`);
+#   - a arte e o peso do minério, do lingote e do veio, os mesmos para todo metal.
+#
+# `metal` é como as regras e os mundos salvos conhecem um metal: os tipos de item dele (`SteelOre`,
+# `SteelIngot`, `SteelDagger`, `SteelVein`) saem dessa chave, e ela não muda nunca. `name` é só o
+# texto que o jogador lê.
+#
+# Números provisórios, menos a primeira chance e o teto da essência, que são da Clara.
+
+schema = 1
+
+# ---------------------------------------------------------------------------------------------
+# Os quatro patamares. `skill = [mínimo, certo]`, em décimos: abaixo do mínimo ninguém tenta, e do
+# segundo em diante ninguém falha. Vale para fundir e para forjar, e o mínimo também para minerar.
+# `props` vai de 0 a 1000, menos `max_integrity`, que é o desgaste que uma peça aguenta.
+# ---------------------------------------------------------------------------------------------
+
+[[metals]]
+metal = "steel"
+name = "steel"
+hue = 0x0455
+skill = [200, 700]
+
+[metals.props]
+flammability = 0
+conductivity = 850
+brittleness = 200
+buoyancy = 60
+porosity = 20
+thermal_resistance = 780
+max_integrity = 350
+
+[[metals]]
+metal = "lythinium"
+name = "lythinium"
+hue = 0x0482
+skill = [450, 900]
+
+[metals.props]
+flammability = 0
+conductivity = 900
+brittleness = 140
+buoyancy = 120
+porosity = 10
+thermal_resistance = 860
+max_integrity = 520
+
+[[metals]]
+metal = "iridium"
+name = "iridium"
+hue = 0x048E
+skill = [700, 1050]
+
+[metals.props]
+flammability = 0
+conductivity = 940
+brittleness = 90
+buoyancy = 40
+porosity = 5
+thermal_resistance = 930
+max_integrity = 720
+
+[[metals]]
+metal = "mithril"
+name = "mithril"
+hue = 0x0481
+skill = [850, 1200]
+
+[metals.props]
+flammability = 0
+conductivity = 980
+brittleness = 40
+buoyancy = 240
+porosity = 0
+thermal_resistance = 990
+max_integrity = 950
+
+# ---------------------------------------------------------------------------------------------
+# O 1º andar. Cada trecho da rocha dele guarda um metal só: `iron` por cento são de ferro, e o
+# resto é a `share` de cada metal, somando 100. A cada ciclo o andar também ganha `veins` veios,
+# um por câmara, dos mesmos metais e na mesma proporção, sem o ferro; cada um guarda de tanto a
+# tanto minério (`ore`). Trocar a ordem dos metais troca o lugar deles na rocha.
+#
+# Mithril não está em rocha nenhuma: vem do corpo do Castelão. Aço é liga, e o shard o recusa aqui.
+# ---------------------------------------------------------------------------------------------
+
+[floor1]
+iron = 70
+veins = 4
+metals = [
+    { metal = "lythinium", share = 25, ore = [3, 5] },
+    { metal = "iridium", share = 5, ore = [2, 3] },
+]
+
+# ---------------------------------------------------------------------------------------------
+# O que um lingote de aço leva: lingotes de ferro e toras, que viram carvão.
+# ---------------------------------------------------------------------------------------------
+
+[steel]
+iron = 2
+logs = 1
+
+# ---------------------------------------------------------------------------------------------
+# A chance de uma criatura deixar a essência dela, em centésimos de por cento: `first` na primeira
+# morte da espécie, mais outro tanto a cada `doubles_after` mortes, aos poucos, até `cap`. A essência
+# some do chão depois de `fade_ticks` (vinte por segundo).
+# ---------------------------------------------------------------------------------------------
+
+[essence_drop]
+first = 100 # 1%
+doubles_after = 20
+cap = 500 # 5%
+fade_ticks = 6000 # cinco minutos

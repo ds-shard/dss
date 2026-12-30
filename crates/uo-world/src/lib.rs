@@ -81,6 +81,7 @@ mod lodes;
 mod login_guard;
 mod loot;
 mod metal_tiers;
+mod metals;
 pub mod metrics;
 mod miasma;
 pub mod minds;

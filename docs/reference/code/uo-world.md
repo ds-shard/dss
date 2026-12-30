@@ -90,6 +90,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`login_guard.rs`](../../../crates/uo-world/src/login_guard.rs) | Limits on password logins ([RFC-0012](../../rfcs/0012-accounts-and-characters.md)): how many Argon2 checks run at once, how many wrong passwords an account or an address may send, and how many accounts an address may create. All of it is kept in memory and starts empty at each boot. |
 | [`loot.rs`](../../../crates/uo-world/src/loot.rs) | Loot ([RFC-0023](../../rfcs/0023-combat-and-death.md) §8): what a creature's corpse holds when it dies. |
 | [`metal_tiers.rs`](../../../crates/uo-world/src/metal_tiers.rs) | Metal crafting tiers ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §7 front 4 & 15): pure data table mapping Steel -> Lythinium -> Iridium -> Mithril directly onto orthogonal `MaterialProps` with zero item-vs-item branches ([RFC-0006](../../rfcs/0006-design-pillars.md) Pillar B1). |
+| [`metals.rs`](../../../crates/uo-world/src/metals.rs) | The metals of the Labyrinth, as `data/labyrinth/metals.toml` writes them ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 5b): what each tier is, how much of it the first floor holds, what steel takes and how often an essence drops. That file owns these numbers; `crate::metal_tiers`, `crate::veins`, `crate::lodes`, `crate::alloys` and `crate::floor1` say what becomes of them. |
 | [`metrics.rs`](../../../crates/uo-world/src/metrics.rs) | What the shard measures about itself ([RFC-0022](../../rfcs/0022-performance-pipeline.md)). |
 | [`miasma.rs`](../../../crates/uo-world/src/miasma.rs) | The witch's miasma on Rafdonia ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1) and in the Labyrinth's flooded tunnels ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §2): a player standing in the grey sees the world dimmed. |
 | [`minds.rs`](../../../crates/uo-world/src/minds.rs) | Pure fact-driven wake queue, read-only observation digests, model-agnostic providers, and protagonist homeostasis (`RFC-0018` Phases 1–2, `social-world.md` §2 & §5). |
@@ -677,6 +678,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `WEAPON_WEAR_INTENSITY` | `20` | Kinetic stimulus intensity applied to a forged weapon with `MaterialProps` on each hit. |
 | `ARMOR_WEAR_INTENSITY` | `25` | Kinetic stimulus intensity applied to the hit armor piece with `MaterialProps` on each hit. |
+
+### `metals.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `SCHEMA` | `1` | The one schema this code reads. |
+| `MOST_KILLS` | `10_000` | The most kills `EssenceDrop::doubles_after` may ask for: the curve still gets to any cap. |
 
 ### `metrics.rs`
 
