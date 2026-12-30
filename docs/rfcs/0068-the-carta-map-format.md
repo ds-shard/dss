@@ -122,7 +122,7 @@ O cliente recebe a cicatriz, aplica e compara o hash. Se não bater, pede o chun
 
 ### 7. No fio
 
-Bit de capacidade **13** (`carta`), `0xBF` `0x4E5D`. Os dois estão livres hoje.
+Bit de capacidade **13** (`carta`), `0xBF` `0x4E5E`. Os dois estão livres hoje.
 
 1. O shard **anuncia** os hashes públicos dos chunks ao alcance do jogador (48 tiles, como hoje).
 2. O cliente **pede** os que não tem. O shard só responde o que anunciou àquela sessão.
