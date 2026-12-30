@@ -8,7 +8,7 @@
 //! - Active-fire `run_structures()` tick latency with `active_fires` burning buildings,
 //! - Spatial query latency (`structure_blocks_step`, `structure_sight_between`).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -28,8 +28,6 @@ pub const BUDGET_ACTIVE_TICK_P99_US: u64 = 5_000;
 /// Options for `uo-bench bim-scale`.
 #[derive(Debug, Clone)]
 pub struct BimScaleOptions {
-    /// Directory containing `projection.toml`, `profiles/`, and `buildings/`.
-    pub blueprints_dir: PathBuf,
     /// Number of structures to raise (Rafdonia target: 1,900).
     pub buildings: usize,
     /// Number of buildings ignited for the active-tick measurement.
@@ -37,14 +35,13 @@ pub struct BimScaleOptions {
     /// Number of ticks sampled for both idle and active phases.
     pub ticks: usize,
     /// When `Some(seed)`, converts and raises real procedural Rafdonia city buildings instead of
-    /// tiling the `blueprints/buildings/` catalog (RFC-0065 Cycle 8).
+    /// tiling the buildings of `data/places/` (RFC-0065 Cycle 8).
     pub rafdonia_seed: Option<u64>,
 }
 
 impl Default for BimScaleOptions {
     fn default() -> Self {
         Self {
-            blueprints_dir: PathBuf::from("blueprints"),
             buildings: 1_900,
             active_fires: 20,
             ticks: 100,
@@ -183,7 +180,7 @@ fn percentiles(samples: &mut [u64]) -> LatencyUs {
     }
 }
 
-fn compile_catalog(_blueprints_dir: &Path) -> Result<Vec<(String, StructurePlan)>, String> {
+fn compile_catalog() -> Result<Vec<(String, StructurePlan)>, String> {
     let ids = [
         "stone_cottage",
         "blacksmith",
@@ -205,7 +202,7 @@ fn compile_catalog(_blueprints_dir: &Path) -> Result<Vec<(String, StructurePlan)
 /// Blueprint compilation, temporary DB creation, or shard command application fails.
 pub async fn run_bim_scale(options: &BimScaleOptions) -> Result<BimScaleReport, String> {
     let catalog = if options.rafdonia_seed.is_none() {
-        compile_catalog(&options.blueprints_dir)?
+        compile_catalog()?
     } else {
         Vec::new()
     };
@@ -403,9 +400,7 @@ mod tests {
 
     #[tokio::test]
     async fn bim_scale_smoke_small_town() -> Result<(), String> {
-        let blueprints_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blueprints");
         let report = run_bim_scale(&BimScaleOptions {
-            blueprints_dir,
             buildings: 10,
             active_fires: 2,
             ticks: 10,
@@ -418,7 +413,6 @@ mod tests {
         assert!(report.total_stairs >= 2);
         // Ten buildings are written, not only the empty tables of a new database.
         let one = run_bim_scale(&BimScaleOptions {
-            blueprints_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blueprints"),
             buildings: 1,
             active_fires: 0,
             ticks: 1,
