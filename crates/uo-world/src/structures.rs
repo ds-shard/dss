@@ -827,14 +827,23 @@ impl ShardState {
     }
 
     /// Moves `mobile` up or down a BIM-lite [`VerticalLink`] stair from its current room via a
-    /// logged `GameCommand::Teleport`. Returns `true` when the mobile transitioned storeys.
-    pub(crate) fn step_stair_for_mobile(&mut self, mobile: Serial) -> bool {
+    /// logged `GameCommand::Teleport`. Returns `true` when the mobile transitioned storeys. Whoever
+    /// is held takes no step, and this is one (RFC-0041 §3): it stays, and hears why.
+    pub(crate) async fn step_stair_for_mobile(&mut self, mobile: Serial) -> bool {
         let Ok(me) = self.world.mobile_snapshot(mobile) else {
             return false;
         };
         let Some(target_pos) = self.spatial().vertical_transition_at(me.facet, me.pos) else {
             return false;
         };
+        if let Some(grappler) = self.world.grappled_by(mobile) {
+            let why = format!(
+                "{} segura você: não dá para usar a escada!",
+                self.name_of(grappler)
+            );
+            self.tell_mobile(mobile, &why).await;
+            return false;
+        }
         self.apply_command(GameCommand::Teleport {
             mobile,
             facet: me.facet,
@@ -851,7 +860,7 @@ impl ShardState {
         if self.refuse_the_fallen(session).await {
             return false;
         }
-        if self.step_stair_for_mobile(own) {
+        if self.step_stair_for_mobile(own).await {
             if let Ok(me) = self.world.mobile_snapshot(own) {
                 self.send_packet(
                     session,
