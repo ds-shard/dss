@@ -209,6 +209,7 @@ fn samples() -> Vec<(SnapshotComponent, &'static str)> {
     out.extend(explorers::samples());
     out.extend(labyrinth::samples());
     out.extend(essences::samples());
+    out.extend(litter::samples());
     out.extend(body_scale::samples());
     out.extend(rule_keys::samples());
     out.extend(structures::samples());
@@ -288,6 +289,7 @@ fn every_component_variant_keeps_its_pinned_json_shape() {
             "EssenceDrop",
             "MagicStone",
             "FragmentStone",
+            "Litter",
             "Stats",
             "TerrainMark",
             "Vitals",

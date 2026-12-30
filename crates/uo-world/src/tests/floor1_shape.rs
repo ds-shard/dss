@@ -50,7 +50,7 @@ pub(super) fn boot_as(path: &Path, config: ShardConfig) -> Result<ShardState, St
         build_world(db.as_mut(), recovery.as_ref(), Some(path)).map_err(|e| e.to_string())?;
     let (tx, _rx) = mpsc::channel(65_536);
     let mut state = ShardState::new(
-        config,
+        config(opened, live_map)?,
         SocketAddr::from(([127, 0, 0, 1], 2593)),
         Ipv4Addr::LOCALHOST,
         tx,

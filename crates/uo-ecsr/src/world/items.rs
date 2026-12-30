@@ -2,6 +2,7 @@
 //! amounts.
 
 use super::*;
+use crate::components::Litter;
 
 impl EcsrWorld {
     /// Spawns an Item inheriting from an optional `IsA` prefab (e.g., `"IronLongsword"`).
@@ -415,7 +416,7 @@ impl EcsrWorld {
     }
 
     /// Places `item` on the ground at `pos` in `facet`, detaching it from any container,
-    /// equipment slot or cursor.
+    /// equipment slot or cursor. What has a time left there keeps it ([`Self::litter_until`]).
     pub fn place_item_on_ground(
         &mut self,
         item: Serial,
@@ -424,9 +425,17 @@ impl EcsrWorld {
     ) -> Result<(), EcsrError> {
         let item_id = self.require_item(item)?;
         let facet_id = self.facet_entity(facet, pos)?;
+        let until_tick = self.litter_until(item);
         self.detach(item, item_id);
         self.set_component(item, item_id, SnapshotComponent::Position(Position(pos)));
         self.relate(item, item_id, RelationKind::InFacet, facet_id);
+        if let Some(until_tick) = until_tick {
+            self.set_component(
+                item,
+                item_id,
+                SnapshotComponent::Litter(Litter { until_tick }),
+            );
+        }
         Ok(())
     }
 
@@ -481,6 +490,9 @@ impl EcsrWorld {
         self.relate(serial, id, relation, place);
         if let Some(state) = state {
             self.set_component(serial, id, SnapshotComponent::MaterialState(state));
+        }
+        if let Some(until_tick) = self.litter_until(item) {
+            self.set_component(serial, id, SnapshotComponent::Litter(Litter { until_tick }));
         }
         self.init_material_state_if_applicable(serial, id);
         Ok(serial)
