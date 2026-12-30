@@ -297,3 +297,44 @@ async fn a_hold_is_a_crime_and_nobody_holds_what_it_does_not_see() -> Result<(),
     assert_eq!(stamina(&state, ann), spent + 1, "she gets her breath back");
     Ok(())
 }
+
+/// Whoever is held on an open portal does not go through it from its menu either, and hears why;
+/// let go, it does (#452).
+#[tokio::test]
+async fn whoever_is_held_enters_no_portal() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = side_by_side().await?;
+    let gates = state.world.portal_gates();
+    let blue = gates.into_iter().find(|(_, gate)| gate.open);
+    let (blue, _) = blue.ok_or("an open portal")?;
+    let at = state.world.ground_item(blue).map_err(|e| e.to_string())?;
+    let beside = Point3D::new(at.pos.x, at.pos.y + 1, at.pos.z);
+    for (mobile, to) in [(ann, beside), (bob, at.pos)] {
+        let facet = at.facet;
+        run(&mut state, GameCommand::Teleport { mobile, facet, to })?;
+    }
+    asks(&mut state, &mut rx, "grapple", Pick::Thing(bob)).await;
+    assert_eq!(state.world.grappled_by(bob), Some(ann));
+
+    let enter = crate::context_menu::Act::Enter.index();
+    state.handle_menu_pick(BOB, blue, enter).await;
+    let stands = state.world.mobile_snapshot(bob).map(|b| (b.facet, b.pos));
+    assert_eq!(stands, Ok((at.facet, at.pos)), "he stays");
+    assert_eq!(state.world.grappled_by(bob), Some(ann), "and is held yet");
+    let packets = drain_sent(&mut rx);
+    assert!(heard(
+        &packets,
+        BOB,
+        "Ann segura você: não dá para entrar no portal!"
+    ));
+
+    let version = ClientVersion::default();
+    state
+        .handle_packet(ANN, version, speech_packet("let go"))
+        .await;
+    state.handle_menu_pick(BOB, blue, enter).await;
+    let below = state.world.mobile_snapshot(bob).map(|b| b.facet);
+    assert_eq!(below.ok(), uo_ecsr::floor_facet(1));
+    state.run_tick(0.05).await;
+    assert!(replays(&state)? > 0);
+    Ok(())
+}

@@ -724,6 +724,11 @@ impl ShardState {
             }
             _ => None,
         };
+        // Found before the blow, which may break the bag in the corpse that it lay in.
+        let taken_out_of = match thrown_from {
+            Some(Place::Inside(container)) => Some(self.outermost_container(container)),
+            _ => None,
+        };
         // The blow may break it, and whatever is where it lands, which may be short of a wall.
         let mut breakable = match action {
             PhysicalAction::Throw { target, dest } => self.noted(|world| {
@@ -778,6 +783,10 @@ impl ShardState {
                     }
                 }
                 self.show_losses(breakable).await;
+                // To throw out of a corpse is to lift out of it, whatever became of the thing.
+                if let Some(container) = taken_out_of {
+                    self.took_from(actor, container).await;
+                }
             }
             PhysicalAction::Shove { target, .. } => {
                 let _ = self.interrupt_execution(target).await;

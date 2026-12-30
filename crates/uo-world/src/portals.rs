@@ -172,7 +172,13 @@ impl ShardState {
             dest_pos,
         });
         if self.apply_command(enter).is_err() {
-            if self.went_in_this_cycle(serial)
+            if let Some(grappler) = self.world.grappled_by(serial) {
+                let why = format!(
+                    "{} segura você: não dá para entrar no portal!",
+                    self.name_of(grappler)
+                );
+                self.tell_mobile(serial, &why).await;
+            } else if self.went_in_this_cycle(serial)
                 && matches!(gate.kind, PortalKind::Blue | PortalKind::Red)
             {
                 self.tell_mobile(serial, "The Labyrinth lets nobody in twice in one cycle.")
