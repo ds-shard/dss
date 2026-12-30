@@ -56,6 +56,12 @@ Relational-graph persistence (SQLite WAL) for `dss`.
 
 The constants of each file, as it writes them. To change one, change it there. A tick is a twentieth of a second.
 
+### `branch.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `CYCLES_PER_BRANCH` | `1 << 40` | Cycles a branch can number before its keys in `cycle_places` would run into the next one's. |
+
 ### `lib.rs`
 
 | Number | Value | What it is |

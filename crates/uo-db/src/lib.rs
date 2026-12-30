@@ -303,7 +303,8 @@ impl WorldDb {
         Ok(Some((row.get(0)?, row.get(1)?, row.get(2)?)))
     }
 
-    /// Binds `(cycle_id, floor_number)` to a previously stored `place_documents` meaning hash.
+    /// Binds floor `floor_number` of cycle `cycle_id`, which opens on the active branch, to a
+    /// previously stored `place_documents` meaning hash.
     ///
     /// # Errors
     /// Returns [`DbError::Sqlite`] if the hash is missing or the statement fails.
@@ -313,8 +314,7 @@ impl WorldDb {
         floor_number: u8,
         meaning_hash: u64,
     ) -> Result<(), DbError> {
-        let cycle = i64::try_from(cycle_id)
-            .map_err(|_| DbError::Schema(format!("cycle_id {cycle_id} exceeds i64")))?;
+        let cycle = branch::cycle_key(self.active_branch()?, cycle_id)?;
         let key = format!("{meaning_hash:016x}");
         self.conn.execute(
             "INSERT OR REPLACE INTO cycle_places (cycle_id, floor_number, meaning_hash) \
@@ -324,24 +324,31 @@ impl WorldDb {
         Ok(())
     }
 
-    /// Loads the bound `(meaning_hash, id, toml_source)` for `(cycle_id, floor_number)`.
+    /// Loads the `(meaning_hash, id, toml_source)` bound to floor `floor_number` of cycle
+    /// `cycle_id` of the active branch, which opened at `start_tick`. One that opened before the
+    /// branch was forked is its parent's.
     ///
     /// # Errors
     /// Returns [`DbError::Sqlite`] or [`DbError::Schema`] if the query or hash decode fails.
     pub fn load_cycle_place(
         &self,
         cycle_id: u64,
+        start_tick: u64,
         floor_number: u8,
     ) -> Result<Option<(u64, String, String)>, DbError> {
-        let cycle = i64::try_from(cycle_id)
-            .map_err(|_| DbError::Schema(format!("cycle_id {cycle_id} exceeds i64")))?;
+        let opened_on = branch::branch_of(&self.branches()?, self.active_branch()?, start_tick);
+        let cycle = branch::cycle_key(opened_on, cycle_id)?;
+        // Before the key told branches apart, it was the bare number on every branch: such a row
+        // stands for a cycle that has none under its own key.
+        let bare = branch::cycle_key(0, cycle_id)?;
         let mut stmt = self.conn.prepare(
             "SELECT p.meaning_hash, p.id, p.toml_source \
              FROM cycle_places c \
              JOIN place_documents p ON p.meaning_hash = c.meaning_hash \
-             WHERE c.cycle_id = ?1 AND c.floor_number = ?2",
+             WHERE c.cycle_id IN (?1, ?2) AND c.floor_number = ?3 \
+             ORDER BY c.cycle_id DESC",
         )?;
-        let mut rows = stmt.query(rusqlite::params![cycle, i64::from(floor_number)])?;
+        let mut rows = stmt.query(rusqlite::params![cycle, bare, i64::from(floor_number)])?;
         let Some(row) = rows.next()? else {
             return Ok(None);
         };

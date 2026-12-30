@@ -142,7 +142,8 @@ pub(crate) fn open_db(
     Ok((Some(db), recovery))
 }
 
-/// Builds the ECSR world on the shard thread and returns it with the tick it is at.
+/// The world a shard set as `config` opens on, with the land of its running cycle
+/// ([`land_of_the_cycle`]) and the tick it is at. The world is built on the shard thread.
 ///
 /// With a database, the newest checkpoint is restored and every fact logged after it is
 /// replayed (RFC-0008 recovery), so a crash loses at most the tick that was running. The world
@@ -150,13 +151,80 @@ pub(crate) fn open_db(
 /// recording is switched on. So every logged fact has a world to replay onto, and the ops after
 /// the newest checkpoint never span a restart: a command replay ([`replay_op_log`]) never meets
 /// a player who was online before a crash and is gone from the restarted world.
+///
+/// # Errors
+/// The world or its land cannot be made again. The database is left as it was.
+pub(crate) fn open_world(
+    config: &ShardConfig,
+    db: Option<&mut WorldDb>,
+    recovery: Option<&Recovery>,
+) -> io::Result<(Option<Arc<ClientData>>, EcsrWorld, u64)> {
+    let path = config.db_path.as_deref();
+    let (mut world, tick) = restore(recovery, path)?;
+    let land = land_of_the_cycle(config, &world, db.as_deref())?;
+    begin_log(db, &mut world, tick, path)?;
+    if let Some(recovery) = recovery {
+        info!(
+            tick,
+            checkpoint_tick = recovery.checkpoint.tick,
+            replayed = recovery.facts.len(),
+            "world recovered from the op-log"
+        );
+    }
+    Ok((land, world, tick))
+}
+
+/// The world and the tick of [`open_world`], whatever land it is on.
+#[cfg(test)]
 pub(crate) fn build_world(
     db: Option<&mut WorldDb>,
     recovery: Option<&Recovery>,
     db_path: Option<&Path>,
 ) -> io::Result<(EcsrWorld, u64)> {
+    let (mut world, tick) = restore(recovery, db_path)?;
+    begin_log(db, &mut world, tick, db_path)?;
+    Ok((world, tick))
+}
+
+/// The land with the first floor of the last cycle of `world`, or `None` where it is the one in
+/// `config`.
+///
+/// # Errors
+/// The cycle is still running and its floor cannot be dug again: which cycle, why, and what the
+/// operator can do. A cycle has one plan from its start to its end (RFC-0055, decision 4), so the
+/// shard opens on no other, and repairs nothing. This is the one place that decides so.
+pub(crate) fn land_of_the_cycle(
+    config: &ShardConfig,
+    world: &EcsrWorld,
+    db: Option<&WorldDb>,
+) -> io::Result<Option<Arc<ClientData>>> {
+    let (plans, opened) = (&config.content.plans, config.terrain.as_deref());
+    let err = match crate::floor1::land_of_with_db(world, plans, opened, db) {
+        Ok(land) => return Ok(land),
+        Err(err) => err,
+    };
+    let Some((_, cycle)) = world.active_cycle() else {
+        warn!(%err, "the floor of a cycle that is over cannot be dug again; the next has its own");
+        return Ok(None);
+    };
+    let path = config
+        .db_path
+        .as_deref()
+        .unwrap_or(Path::new("no database"));
+    Err(invalid_data(format!(
+        "cycle {} of the Labyrinth is running and its floor cannot be dug again: {err}. The shard \
+         does not open, since those inside would stand on another floor. The plan is in the \
+         tables cycle_places and place_documents of {}. Restore a backup of the database, or run \
+         the build that opened the cycle until the cycle ends",
+        cycle.cycle_id,
+        path.display()
+    )))
+}
+
+/// The world of `recovery`, or a new one, and its tick.
+fn restore(recovery: Option<&Recovery>, db_path: Option<&Path>) -> io::Result<(EcsrWorld, u64)> {
     let path = || db_path.map(|p| p.display().to_string()).unwrap_or_default();
-    let (mut world, tick) = match recovery {
+    Ok(match recovery {
         Some(recovery) => {
             let mut world = EcsrWorld::from_snapshot(&recovery.snapshot)
                 .map_err(|e| invalid_data(format!("restore {}: {e}", path())))?;
@@ -168,21 +236,27 @@ pub(crate) fn build_world(
             (world, recovery.tick)
         }
         None => (EcsrWorld::new(), 0),
-    };
+    })
+}
+
+/// Saves `world` in `db`, if there is one, as the checkpoint the shard's log starts from.
+fn begin_log(
+    db: Option<&mut WorldDb>,
+    world: &mut EcsrWorld,
+    tick: u64,
+    db_path: Option<&Path>,
+) -> io::Result<()> {
     if let Some(db) = db {
-        db.save_checkpoint(&world.snapshot(), tick)
-            .map_err(|e| invalid_data(format!("boot checkpoint of {}: {e}", path())))?;
+        db.save_checkpoint(&world.snapshot(), tick).map_err(|e| {
+            let path = db_path.map(|p| p.display().to_string());
+            invalid_data(format!(
+                "boot checkpoint of {}: {e}",
+                path.unwrap_or_default()
+            ))
+        })?;
         world.set_fact_recording(true);
     }
-    if let Some(recovery) = recovery {
-        info!(
-            tick,
-            checkpoint_tick = recovery.checkpoint.tick,
-            replayed = recovery.facts.len(),
-            "world recovered from the op-log"
-        );
-    }
-    Ok((world, tick))
+    Ok(())
 }
 
 /// Applies `retention` to `db` and logs what it deleted, or why it could not.
@@ -246,15 +320,11 @@ pub async fn spawn_shard(mut config: ShardConfig) -> io::Result<ShardHandle> {
                 .build()
                 .map_err(|err| io::Error::other(format!("uo-world runtime: {err}")))
                 .and_then(|rt| {
-                    build_world(
-                        db.as_mut(),
-                        recovery.as_ref(),
-                        shard_config.db_path.as_deref(),
-                    )
-                    .map(|world| (rt, world))
+                    open_world(&shard_config, db.as_mut(), recovery.as_ref())
+                        .map(|world| (rt, world))
                 });
             drop(recovery);
-            let (rt, (world, tick)) = match built {
+            let (rt, (land, world, tick)) = match built {
                 Ok(built) => {
                     let _ = ready_tx.send(Ok(()));
                     built
@@ -285,6 +355,7 @@ pub async fn spawn_shard(mut config: ShardConfig) -> io::Result<ShardHandle> {
                         shutdown_rx,
                         metrics_tx,
                         minds,
+                        land,
                     },
                     Persistence { db, world, tick },
                     &seeds,

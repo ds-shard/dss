@@ -216,7 +216,12 @@ pub(crate) fn land_of(
 
 /// Like [`land_of`], but prefers the `crystal_cavern` place document bound to the latest cycle
 /// in `db` (`cycle_places` / `place_documents`) so an open cycle keeps the layout it started with
-/// (RFC-0055 step 3, RFC-0067 §8).
+/// (RFC-0055 step 3, RFC-0067 §8). A cycle opened by a build that saved no plan with it has this
+/// build's.
+///
+/// # Errors
+/// The database cannot give the plan, or the plan does not read or cannot be dug: the document or
+/// the table, and why.
 pub(crate) fn land_of_with_db(
     world: &EcsrWorld,
     plans: &Plans,
@@ -237,11 +242,14 @@ pub(crate) fn land_of_with_db(
     if cycle.floor1_seed == 0 {
         return Ok(None);
     }
-    if let Some(db) = db
-        && let Ok(Some((_, _, source))) = db.load_cycle_place(cycle.cycle_id, 1)
-    {
+    let saved = db.map(|db| db.load_cycle_place(cycle.cycle_id, cycle.start_tick, 1));
+    let saved = saved.transpose().map_err(|err| {
+        let why = format!("floor 1: its plan cannot be loaded: {err}");
+        io::Error::new(io::ErrorKind::InvalidData, why)
+    })?;
+    if let Some((_, _, source)) = saved.flatten() {
         let manifest = cavern::plan_from_place_source(&source).map_err(|err| {
-            let why = format!("floor 1, as saved with cycle {}: {err}", cycle.cycle_id);
+            let why = format!("floor 1, as saved with it: {err}");
             io::Error::new(io::ErrorKind::InvalidData, why)
         })?;
         let Floor { land, .. } = dig_with(&manifest, &plans.citadel, cycle.floor1_seed)?;
@@ -249,6 +257,13 @@ pub(crate) fn land_of_with_db(
             .with_land(FLOOR1, Arc::new(land))
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}")))?;
         return Ok(Some(Arc::new(land)));
+    }
+    if db.is_some() {
+        let cycle = cycle.cycle_id;
+        warn!(
+            cycle,
+            "no plan was saved with the last cycle: its first floor has this build's"
+        );
     }
     dug(opened, plans, cycle.floor1_seed).map(|(land, _)| Some(land))
 }

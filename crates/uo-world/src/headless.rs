@@ -9,7 +9,7 @@ use uo_ecsr::{CommandRejection, EcsrWorld, GameCommand, WorldSnapshot};
 use uo_net::NetCommand;
 use uo_types::Serial;
 
-use crate::boot::{build_world, compact, invalid_data, open_db};
+use crate::boot::{compact, invalid_data, open_db, open_world};
 use crate::config::ShardConfig;
 use crate::minds::{
     BudgetMetrics, CalibratedChoiceProvider, MindBudgetConfig, RulesProvider, WakeMetrics,
@@ -41,12 +41,13 @@ impl HeadlessShard {
     /// from [`ShardConfig::db_path`] and [`ShardConfig::timeline`].
     pub fn open(config: ShardConfig) -> io::Result<Self> {
         let (mut db, recovery) = open_db(config.db_path.as_deref(), config.timeline)?;
-        let (world, tick) = build_world(db.as_mut(), recovery.as_ref(), config.db_path.as_deref())?;
+        let (land, world, tick) = open_world(&config, db.as_mut(), recovery.as_ref())?;
         if let (Some(db), Some(retention)) = (db.as_mut(), config.history_retention) {
             compact(db, &retention);
         }
         let (tx, rx) = mpsc::channel(256);
-        let state = ShardState::new(
+        let state = ShardState::on(
+            land,
             config,
             SocketAddr::from(([127, 0, 0, 1], 2593)),
             Ipv4Addr::LOCALHOST,

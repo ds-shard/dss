@@ -14,6 +14,7 @@ mod context_menu;
 mod crafting;
 mod creature_casts;
 mod creatures;
+mod cycle_plan;
 mod doors;
 mod drag_drop;
 mod essences;

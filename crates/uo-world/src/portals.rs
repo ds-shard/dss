@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use tracing::{error, info};
 use uo_ecsr::{GameCommand, LabyrinthCmd, MobileSnapshot, PortalKind};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
@@ -13,9 +14,10 @@ use uo_types::{Facet, Point3D, Serial};
 
 use crate::atlas;
 use crate::config::Landing;
-use crate::creatures::mix;
+use crate::creatures::{SPAWN_PERIOD, mix};
 use crate::doors::way_round;
 use crate::floor1::FLOOR1_HOME;
+use crate::plans::CAVERN;
 use crate::rift::{CITADEL, CITADEL_SPREAD};
 use crate::state::ShardState;
 
@@ -44,7 +46,43 @@ impl Leaving {
     }
 }
 
+/// Why the next cycle does not open: its plan cannot be saved.
+pub(crate) struct Unbound {
+    why: String,
+    /// The tick at which the shard tries again.
+    again: u64,
+}
+
 impl ShardState {
+    /// Saves with cycle `cycle_id`, before it opens, the plan of its first floor, so that a restart
+    /// digs the floor from it whatever the shard's data say by then (RFC-0055, decision 4).
+    /// Returns whether the cycle may open. One whose plan is not saved does not: the shard tries
+    /// again every [`SPAWN_PERIOD`], and says why once for each cause.
+    fn bind_cycle(&mut self, cycle_id: u64) -> bool {
+        let Some(db) = &self.db else {
+            return true;
+        };
+        if self.unbound.as_ref().is_some_and(|it| self.tick < it.again) {
+            return false;
+        }
+        let (meaning_hash, source) = self.config.content.plans.cavern.place_record();
+        let saved = db.save_place_document(meaning_hash, "floor", CAVERN, source);
+        let Err(err) = saved.and_then(|()| db.bind_cycle_place(cycle_id, 1, meaning_hash)) else {
+            if self.unbound.take().is_some() {
+                info!(cycle_id, "the cycle's plan is saved at last");
+            }
+            return true;
+        };
+        self.metrics.cycles_unbound += 1;
+        let why = err.to_string();
+        if self.unbound.as_ref().is_none_or(|it| it.why != why) {
+            error!(cycle_id, %err, "no cycle opens: the plan of its first floor cannot be saved");
+        }
+        let again = self.tick + SPAWN_PERIOD;
+        self.unbound = Some(Unbound { why, again });
+        false
+    }
+
     /// Opens the next cycle when the shard has a plaza and no cycle runs, shows its portals to
     /// whoever is near, and tells the players in the world that the Blue portal stands open. What
     /// the last cycle left loose on the first floor goes, and the floor's creatures rise as the
@@ -68,6 +106,9 @@ impl ShardState {
             .max()
             .unwrap_or(0)
             + 1;
+        if !self.bind_cycle(next) {
+            return;
+        }
         let floor = self.next_floor1(next);
         let opened =
             self.apply_command(GameCommand::Labyrinth(LabyrinthCmd::StartLabyrinthCycle {
@@ -78,11 +119,6 @@ impl ShardState {
                 floor1_seed: floor.seed,
             }));
         if opened.is_ok() {
-            if let Some(db) = &self.db {
-                let (meaning_hash, source) = self.config.content.plans.cavern.place_record();
-                let _ = db.save_place_document(meaning_hash, "floor", "crystal_cavern", source);
-                let _ = db.bind_cycle_place(next, 1, meaning_hash);
-            }
             // First of all, as a replay does: whatever follows happens on this cycle's floor.
             if let Some(land) = floor.land {
                 self.lay_floor1(land);
