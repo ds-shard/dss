@@ -22,7 +22,7 @@ Crates donas: `uo-ecsr`, `uo-world`
 | Estágio | Estado | Entrega | RFCs | Evidência / Issues |
 | :--- | :--- | :--- | :--- | :--- |
 | **PT1** | ● Pronto | 3 cargas de desmaio (Downed), resgate, Templo, corpos e morte permanente | [0023](../../rfcs/0023-combat-and-death.md) (Accepted), [0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) (Accepted), [0043](../../rfcs/0043-smith-temple-trades-falls-and-the-citadel-exit.md) (Accepted) | [`crates/uo-world/src/knockout.rs`](../../../crates/uo-world/src/knockout.rs)<br>[`crates/uo-world/src/death.rs`](../../../crates/uo-world/src/death.rs)<br>[`crates/uo-world/src/inn_temple.rs`](../../../crates/uo-world/src/inn_temple.rs) |
-| **PT2** | ○ Spec | Corrigir bloqueio de portal desmaiado, crime em corpo e reparo sem confirmar | [0043](../../rfcs/0043-smith-temple-trades-falls-and-the-citadel-exit.md) (Accepted) | [#452](https://github.com/ds-shard/dss/issues/452) |
+| **PT2** | ◐ Em voo | Corrigir bloqueio de portal desmaiado, crime em corpo e reparo sem confirmar | [0043](../../rfcs/0043-smith-temple-trades-falls-and-the-citadel-exit.md) (Accepted) | [#452](https://github.com/ds-shard/dss/issues/452) |
 | **A1** | ◌ Papel | Contagem regressiva (Countdown) e Lucidez Terminal na 4ª queda | [0057](../../rfcs/0057-dungeon-and-stone-canon-roadmap.md) (Suggested), [0058](../../rfcs/0058-three-pillar-stats-substats-and-countdown.md) (Suggested) | [#598](https://github.com/ds-shard/dss/issues/598)<br>[#599](https://github.com/ds-shard/dss/issues/599) |
 
 <a id="status-effects"></a>

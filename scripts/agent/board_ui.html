@@ -2163,9 +2163,10 @@
             <button type="button" class="stage-card${active ? " active" : ""}" data-stage="${escapeHtml(st.id)}" title="${escapeHtml(st.goal)}">
               <div class="stage-card-top">
                 <span class="stage-short">${escapeHtml(st.short)}</span>
-                <span class="stage-frac">${c.done}/${c.total}</span>
+                <span class="stage-frac" title="Fatias prontas">${c.done}/${c.total}</span>
               </div>
               <div class="stage-name">${escapeHtml(st.name)}</div>
+              ${c.issues_total ? `<div class="stage-name" title="Issues ligadas às fatias, fora os épicos">Issues: ${c.issues_done}/${c.issues_total}</div>` : ""}
               <div class="stage-bar">
                 ${RM_STATES.map((s) => c[s] > 0 ? `<span class="seg-${s}" style="width:${(c[s] / total) * 100}%"></span>` : "").join("")}
               </div>

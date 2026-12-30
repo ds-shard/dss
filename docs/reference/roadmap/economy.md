@@ -11,7 +11,7 @@ Crates donas: `uo-ecsr`, `uo-world`
 | Estágio | Estado | Entrega | RFCs | Evidência / Issues |
 | :--- | :--- | :--- | :--- | :--- |
 | **PT1** | ● Pronto | Itens no chão, stacks, peso, containers, arrastar/soltar e tooltips | [0021](../../rfcs/0021-items-on-the-ground.md) (Accepted), [0025](../../rfcs/0025-gold-stacks-weight-bank.md) (Accepted) | [`crates/uo-world/src/items.rs`](../../../crates/uo-world/src/items.rs)<br>[`crates/uo-world/src/containers.rs`](../../../crates/uo-world/src/containers.rs)<br>[`crates/uo-world/src/drag_drop.rs`](../../../crates/uo-world/src/drag_drop.rs)<br>[`crates/uo-world/src/weight.rs`](../../../crates/uo-world/src/weight.rs)<br>[`crates/uo-world/src/tooltips.rs`](../../../crates/uo-world/src/tooltips.rs) |
-| **PT2** | ○ Spec | 'Pegar tudo' em corpo/container e troca automática ao equipar sobre outro item | [0021](../../rfcs/0021-items-on-the-ground.md) (Accepted) | [#477](https://github.com/ds-shard/dss/issues/477)<br>[#524](https://github.com/ds-shard/dss/issues/524) |
+| **PT2** | ◐ Em voo | 'Pegar tudo' em corpo/container e troca automática ao equipar sobre outro item | [0021](../../rfcs/0021-items-on-the-ground.md) (Accepted) | [#477](https://github.com/ds-shard/dss/issues/477)<br>[#524](https://github.com/ds-shard/dss/issues/524) |
 | **A1** | ◌ Papel | Itens Numerados, talismãs, bolsas espaciais e ressonância de conjuntos | [0057](../../rfcs/0057-dungeon-and-stone-canon-roadmap.md) (Suggested), [0062](../../rfcs/0062-six-material-tiers-numbers-items-and-resonance.md) (Suggested) | [#598](https://github.com/ds-shard/dss/issues/598)<br>[#603](https://github.com/ds-shard/dss/issues/603) |
 
 <a id="materials-chemistry"></a>
