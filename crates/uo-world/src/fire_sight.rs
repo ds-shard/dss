@@ -175,7 +175,7 @@ impl ShardState {
             self.fire_sight.list(&places.collect(), self.tick);
         }
         if self.fire_sight.waiting.is_empty() && self.tick >= self.fire_sight.next_round {
-            self.fire_sight.next_round = self.tick + ROUND;
+            self.fire_sight.next_round = self.tick.saturating_add(ROUND);
             self.fire_sight.outlets = self.smoke_outlets();
             if !self.fire_sight.is_idle() {
                 self.fire_sight.waiting = self.session_to_serial.keys().copied().collect();
@@ -302,7 +302,7 @@ impl ShardState {
             }
         }
         if smokes {
-            screen.puffs_at = self.tick + PUFF_EVERY;
+            screen.puffs_at = self.tick.saturating_add(PUFF_EVERY);
         }
         for at in puffs {
             self.metrics.smoke_puffs += 1;
