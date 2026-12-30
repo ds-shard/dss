@@ -327,6 +327,106 @@ async fn what_is_thrown_or_falls_out_has_a_time() -> Result<(), String> {
     Ok(())
 }
 
+/// A chest that a player left there is lifted while it is alight, and burns up on the cursor after
+/// its time: what it held lands at the holder's feet and does not go with a time that is over.
+#[tokio::test]
+async fn what_falls_out_on_a_cursor_does_not_have_the_time_of_the_chest() -> Result<(), String> {
+    let (mut state, _rx, ann, _) = plaza().await?;
+    let chest = spawn(&mut state, "oak_chest", 1, 1)?;
+    let gem = put_in(&mut state, chest, "Gem", 0x0F26, 1)?;
+    let due = drops(&mut state, chest, 1).await?;
+    let alight = uo_ecsr::MaterialState {
+        temperature: 400,
+        integrity: 1,
+        ignited: true,
+        ..uo_ecsr::MaterialState::default()
+    };
+    lifts(&mut state, chest, 1).await;
+    assert_eq!(state.world.held_item(ann), Some(chest));
+    let lit = state.world.set_material_state(chest, alight);
+    lit.map_err(|e| e.to_string())?;
+    runs_tick(&mut state, due + 10).await;
+    assert!(!state.world.contains(chest), "it burned up");
+    assert!(state.world.ground_item(gem).is_ok());
+    assert_eq!(state.world.litter_until(gem), None);
+    state.run_tick(0.05).await;
+    assert!(state.world.contains(gem));
+    Ok(())
+}
+
+/// Coins dropped onto a pile that a player left join it, and the pile has the newest time.
+#[tokio::test]
+async fn a_pile_has_the_time_of_what_was_dropped_onto_it_last() -> Result<(), String> {
+    let (mut state, _rx, _, _) = plaza().await?;
+    let pile = lay(&mut state, "Coin", 0x0EED, 5, 1)?;
+    let first = drops(&mut state, pile, 1).await?;
+    state.tick += 100;
+    let more = spawn(&mut state, "Coin", 3, 1)?;
+    lifts(&mut state, more, 3).await;
+    let (_, at) = east(&state, 1);
+    lets_go(&mut state, more, at, Some(pile)).await;
+    assert!(!state.world.contains(more), "it joined the pile");
+    let joined = state.world.ground_item(pile).map_err(|e| e.to_string())?;
+    assert_eq!(joined.amount, 8);
+    assert_eq!(state.world.litter_until(pile), Some(first + 100));
+    Ok(())
+}
+
+/// Somebody who is no player throws what a player left: it keeps the time it had.
+#[tokio::test]
+async fn a_throw_by_no_player_keeps_the_time() -> Result<(), String> {
+    let (mut state, _rx, _, _) = plaza().await?;
+    let (facet, at) = state.config.spawn;
+    let thief = GameCommand::Creature(CreatureCmd::SpawnCreature {
+        name: "a thief".to_string(),
+        key: None,
+        body: 0x0190,
+        hue: 0,
+        facet,
+        at,
+        home: at,
+        range: 0,
+        temper: Temper::Calm,
+        stats: None,
+    });
+    let thief = run(&mut state, thief)?.ok_or("a thief")?;
+    let left = lay(&mut state, "Relic", 0x0F5E, 1, 1)?;
+    let placed = spawn(&mut state, "Relic", 1, 1)?;
+    let due = drops(&mut state, left, 1).await?;
+    state.tick += 100;
+    let (_, dest) = east(&state, 3);
+    for (target, until) in [(left, Some(due)), (placed, None)] {
+        let throw = PhysicalAction::Throw { target, dest };
+        let thrown = state.perform_action(thief, throw).await;
+        thrown.map_err(|e| format!("{e:?}"))?;
+        let lies = state.world.ground_item(target).map_err(|e| e.to_string())?;
+        assert_eq!((lies.pos.x, lies.pos.y), (dest.x, dest.y));
+        assert_eq!(state.world.litter_until(target), until);
+    }
+    Ok(())
+}
+
+/// Only whoever has it in view is told that it is gone.
+#[tokio::test]
+async fn who_does_not_see_it_is_not_told() -> Result<(), String> {
+    let (mut state, mut rx, _, bob) = plaza().await?;
+    let relic = lay(&mut state, "Relic", 0x0F5E, 1, 1)?;
+    let due = drops(&mut state, relic, 1).await?;
+    let (facet, to) = east(&state, 60);
+    let away = GameCommand::Teleport {
+        mobile: bob,
+        facet,
+        to,
+    };
+    run(&mut state, away)?;
+    sent(&mut rx);
+    runs_tick(&mut state, due).await;
+    assert!(!state.world.contains(relic));
+    let told = sent(&mut rx);
+    assert_eq!((lost(&told, ANN, relic), lost(&told, BOB, relic)), (1, 0));
+    Ok(())
+}
+
 /// A deed, or the bag it is in, stays, and is not asked about again at every tick.
 #[tokio::test]
 async fn a_document_left_on_the_ground_stays() -> Result<(), String> {

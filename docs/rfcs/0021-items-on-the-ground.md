@@ -52,7 +52,7 @@ Added for issue #578. An item that a player leaves on the ground goes after `LIT
 - Lifted and dropped again, an item starts anew. Put in a container or worn, it has no time. On a cursor it keeps the one it had, and does not go: a drop that is refused puts it back with it.
 - Adding to a pile or a container that has a time starts that time again. One the shard placed stays without one, whatever is put in it.
 - The rest of a pile has the time of the pile.
-- What falls out of a container that burns or breaks on the ground has the time the container had left, or none if it had none. When a player's throw breaks it, its contents start anew, as thrown.
+- What falls out of a container that burns or breaks on the ground has the time the container had left, or none if it had none. What falls out of one that burns up on a cursor has no time. When a player's throw breaks it, its contents start anew, as thrown.
 - A thing thrown or knocked about by anyone but a player keeps the time it had, or none.
 - A corpse keeps its own clock (RFC-0023), and so does an essence (RFC-0033 §3.1); if an essence has both, the first one up takes it.
 - It is the same under a roof as outside. No player owns a house here: what must last goes in the bank.
