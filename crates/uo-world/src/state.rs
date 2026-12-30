@@ -119,6 +119,8 @@ pub(crate) struct SessionState {
     pub(crate) capabilities_answered: bool,
     /// The global light level this client was last sent (`0x4F`), once in the world.
     pub(crate) light: Option<u8>,
+    /// The personal light level this client was last sent (`0x4E`).
+    pub(crate) personal_light: u8,
     /// What breath its player has left to speak with (`speech.rs`).
     pub(crate) breath: Breath,
     /// Those in view this client was last told to draw as shapes (`senses.rs`).
@@ -161,6 +163,7 @@ impl Default for SessionState {
             capabilities: Capabilities::NONE,
             capabilities_answered: false,
             light: None,
+            personal_light: 0,
             breath: Breath::default(),
             shapes: BTreeSet::new(),
             in_sight: BTreeSet::new(),
@@ -171,6 +174,15 @@ impl Default for SessionState {
             tooltips: Vec::new(),
             known_bim_structures: BTreeSet::new(),
         }
+    }
+}
+
+impl SessionState {
+    /// How dark it is for this client's player, by the lights it was last sent, once in the
+    /// world ([`crate::sky::darkness`]).
+    pub(crate) fn darkness(&self) -> Option<u8> {
+        self.light
+            .map(|global| crate::sky::darkness(global, self.personal_light))
     }
 }
 

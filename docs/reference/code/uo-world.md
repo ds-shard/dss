@@ -112,7 +112,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`reference/mod.rs`](../../../crates/uo-world/src/reference/mod.rs) | The game described by itself: the pages of `docs/reference/` that `cargo xtask docs` writes ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md)), in Portuguese, the language of the shard. |
 | [`reference/secrets.rs`](../../../crates/uo-world/src/reference/secrets.rs) | What the game leaves to find out: essences, creatures and metal. For who makes the game. |
 | [`regen.rs`](../../../crates/uo-world/src/regen.rs) | Regeneration ([RFC-0023](../../rfcs/0023-combat-and-death.md) §7): hits, stamina and mana come back with time. |
-| [`repairs.rs`](../../../crates/uo-world/src/repairs.rs) | The blacksmith ([RFC-0043](../../rfcs/0043-smith-temple-trades-falls-and-the-citadel-exit.md) §4): a player says "repair" near one and picks a piece of metal gear it wears or carries, and all the integrity it lost comes back for magic stones, as one logged `RepairGear`. Gear that wore to nothing is gone, and no smith brings it back. |
+| [`repairs.rs`](../../../crates/uo-world/src/repairs.rs) | The blacksmith ([RFC-0043](../../rfcs/0043-smith-temple-trades-falls-and-the-citadel-exit.md) §4): a player says "consertar" near one and picks a piece of metal gear it wears or carries. The blacksmith names its price and waits: picking the same piece again accepts it, and all the integrity the piece lost comes back for magic stones, as one logged `RepairGear`. Gear that wore to nothing is gone, and no smith brings it back. |
 | [`replay.rs`](../../../crates/uo-world/src/replay.rs) | Re-running the logged commands to check that they cause the logged facts again ([RFC-0008](../../rfcs/0008-op-log-ledger.md) invariant 2). |
 | [`requests.rs`](../../../crates/uo-world/src/requests.rs) | What a player asks for, however it asks ([RFC-0052](../../rfcs/0052-one-request-one-rule.md)). |
 | [`rift.rs`](../../../crates/uo-world/src/rift.rs) | The first rift, the Bloody Citadel ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1, Phase 2): an explorer in the running cycle says "offer" by the monument at the heart of the first floor and gives it `OFFERING` magic stones. A rift opens beside the monument (`OpenRift`), and the citadel's six blood knights and its guardian, the Bloody Castellan, rise in a corner of the same floor. The floor's expulsion closes the rift. |
@@ -929,7 +929,11 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `DAY_LIGHT` | `0` | Light level of full day (ModernUO `LightCycle.DayLevel`). |
 | `NIGHT_LIGHT` | `12` | Light level of deep night (ModernUO `LightCycle.NightLevel`). |
 | `MAX_LIGHT` | `0x1F` | Darkest level the client draws. |
-| `TICKS_PER_UO_MINUTE` | `100` | Ticks in one UO minute: five seconds at 20 ticks a second (ModernUO `Clock.SecondsPerUOMinute`). |
+| `FULL_BRIGHTNESS` | `32` | What the client takes a global light from to weigh it against a personal one: it draws `max(personal, 32 - global)` thirty-seconds of full day. |
+| `FLOOR_LIGHT_REACH` | `10` | How far, in tiles, the light one carries on the Labyrinth's floors reaches ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §7, front 10). |
+| `FLOOR_PERSONAL_LIGHT` | `(FULL_BRIGHTNESS as u16 + FLOOR_LIGHT_REACH - DEFAULT_AOI_RANGE) as u8` | The personal light (`0x4E`) that reaches `FLOOR_LIGHT_REACH` tiles: in it one makes others out that far (`crate::senses::sharp_range`). |
+| `FLOOR_TICKS_PER_UO_MINUTE` | `15` | Ticks in one UO minute on the Labyrinth's floors: 21,600 a day, which is eighteen minutes at 20 ticks a second ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.1). |
+| `TICKS_PER_UO_MINUTE` | `100` | Ticks in one UO minute everywhere else: five seconds at 20 ticks a second (ModernUO `Clock.SecondsPerUOMinute`). |
 | `LIGHT_CHECK_TICKS` | `100` | Ticks between two looks at the light of every player: five seconds, as ModernUO's `LightCycleTimer`. |
 | `START_MINUTE` | `8 * 60` | The UO minute of tick 0 at `x = 0`: 8 AM, so a new world starts in daylight. |
 | `MINUTES_PER_DAY` | `24 * 60` | UO minutes in a day. |

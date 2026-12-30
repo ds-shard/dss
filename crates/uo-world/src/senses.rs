@@ -18,7 +18,7 @@ use crate::config::ShardConfig;
 use crate::field_of_view::Sight;
 use crate::miasma::{dim, greys};
 use crate::minds::DigestMobile;
-use crate::sky::global_light;
+use crate::sky::{darkness, global_light, personal_light};
 use crate::spatial::SpatialQuery;
 use crate::state::ShardState;
 
@@ -29,8 +29,9 @@ pub(crate) const SHAPE_NAME: &str = "a shape";
 /// How a shape stands with the law, as its viewer is told: gray, for it cannot tell.
 pub(crate) const SHAPE_NOTORIETY: Notoriety = Notoriety::CanBeAttacked;
 
-/// How far, in tiles, somebody who has the global light `light` makes out who is there: 36 by
-/// day, 24 at night and 16 in the grey (provisory 2x vision range).
+/// How far, in tiles, somebody for whom it is as dark as the global light `light` ([`darkness`])
+/// makes out who is there: 36 by day, 24 at night, 16 in the grey and 10 in the night of the
+/// Labyrinth's floors (provisory 2x vision range).
 pub(crate) const fn sharp_range(light: u8) -> u16 {
     DEFAULT_AOI_RANGE.saturating_sub(light as u16)
 }
@@ -44,7 +45,8 @@ pub(crate) fn sight_of(
     (facet, pos): (Facet, Point3D),
 ) -> u16 {
     let grey = greys(config, world, tick, viewer, (facet, pos));
-    sharp_range(dim(global_light(config.sky, tick, facet, pos), grey))
+    let global = dim(global_light(config.sky, tick, facet, pos), grey);
+    sharp_range(darkness(global, personal_light(facet)))
 }
 
 /// How far `mind` makes out who is there. One with no body, such as a crisis, has no eyes the dark
@@ -91,9 +93,9 @@ impl ShardState {
     /// How far `viewer` makes out who is there: by the light its client shows, or, when it has
     /// none, by the light where it stands. So whoever changes a client's light tells it before it
     /// shows it anybody (`announce_move`).
-    fn sharp_sight(&self, viewer: Serial) -> u16 {
+    pub(crate) fn sharp_sight(&self, viewer: Serial) -> u16 {
         let session = self.serial_to_session.get(&viewer);
-        let shown = session.and_then(|session| self.sessions.get(session)?.light);
+        let shown = session.and_then(|session| self.sessions.get(session)?.darkness());
         shown.map_or_else(
             || {
                 let place = self.world.entity_placement(viewer);
@@ -235,7 +237,7 @@ impl ShardState {
         let by_day = !self.spatial().has_structures()
             && self.sessions.get(&session).is_some_and(|state| {
                 let clear = |light| sharp_range(light) >= DEFAULT_AOI_RANGE;
-                state.light.is_some_and(clear) && state.shapes.is_empty()
+                state.darkness().is_some_and(clear) && state.shapes.is_empty()
             });
         let shape = !by_day && !self.makes_out(viewer, mobile);
         if by_day || shape == self.is_drawn_a_shape(session, mobile.serial) {

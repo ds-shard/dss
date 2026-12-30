@@ -30,7 +30,7 @@ O dono respondeu em 2026-12-22 às perguntas de jogo que travavam #269, #273 e #
      - Provisório: se ele já está de pé quando a bandagem termina (o relógio o acordou, ou outro chegou antes), ela o cura como qualquer bandagem.
    - **Saque pelo grupo** (provisório). Quem liga no cliente a opção de deixar o grupo saqueá-lo pode ter o cadáver aberto pelos companheiros sem que a lei pese isso como crime. A opção começa desligada e vale, em qualquer grupo em que ele entre, até ele a desligar ou sair do jogo, porque é assim que o cliente a lembra. O cadáver de uma criatura já é de quem chegar primeiro, em qualquer lugar, e nos andares do Labirinto a lei não pesa saque nenhum (RFC-0033, invariante 5); nada disso muda.
 4. **O ferreiro conserta.** Um morador com o papel `blacksmith` devolve toda a integridade a uma peça de metal gasta que o jogador veste ou carrega. O que já quebrou não volta.
-   - Provisório: o jogador diz "repair" a até 4 tiles dele e escolhe a peça com o cursor.
+   - Provisório: o jogador diz "consertar" a até 4 tiles dele e escolhe a peça com o cursor. O ferreiro diz o preço e não cobra nada ainda: escolher a mesma peça de novo é aceitar (#452).
    - Provisório: custa 1 Pedra Mágica por 50 pontos de integridade devolvidos, arredondado para cima (aço inteiro 7, mitril 19).
    - O conserto feito por um jogador com Blacksmithy fica para depois (RFC-0028, *Follow-ups*).
 5. **Num andar do Labirinto, criatura só nasce com uma instância nova.** As criaturas do andar surgem quando o ciclo começa, e as do ciclo anterior que sobraram soltas vão embora. As mortas não voltam até o ciclo seguinte, então as Pedras Mágicas de um ciclo têm fim. As da cidadela surgem quando a fenda abre, como já era. Rafdonia não muda.

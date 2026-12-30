@@ -8,7 +8,7 @@ use crate::law::{CRIMINAL_TICKS, CrimeClaimKind, EVIDENCE_RANGE, GUARDS_KEYWORD}
 use crate::replay::replay;
 use crate::state::SessionState;
 use crate::targeting::Purpose;
-use uo_ecsr::{DocumentPlacement, LabyrinthStart, SocialRelation};
+use uo_ecsr::{DocumentPlacement, LabyrinthStart, PhysicalAction, SocialRelation};
 use uo_protocol::{TARGET_OBJECT, TargetFlags, TradeAction};
 
 pub(super) const PLAZA: Point3D = Point3D::new(1495, 1629, 10);
@@ -349,6 +349,72 @@ async fn floor1_pvp_murder_and_looting_leave_perpetrator_and_looter_blue_in_rafd
             "unexpected law messages for {session:?}: {msgs:?}"
         );
     }
+    Ok(())
+}
+
+/// Ann lies dead on the plaza with a trinket in a bag in her pack, and Bob, whom she never
+/// fought, stands by. Returns the shard, what it sends, Bob, the corpse and the trinket.
+async fn a_corpse_on_the_plaza() -> Result<
+    (
+        ShardState,
+        mpsc::Receiver<NetCommand>,
+        Serial,
+        Serial,
+        Serial,
+    ),
+    String,
+> {
+    let (mut state, rx) = law_shard(None, false)?;
+    let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
+    let bob = spawn_player(&mut state, 2, "Bob", SessionId(2))?;
+    let (pack, _) = state.backpack_of(ann).ok_or("ann pack")?;
+    let world = &mut state.world;
+    let bag = world
+        .spawn_item("a bag", None, Some(0x0E76))
+        .map_err(|e| e.to_string())?;
+    let trinket = world
+        .spawn_item("trinket", None, Some(0x1F19))
+        .map_err(|e| e.to_string())?;
+    for (item, container) in [(bag, pack), (trinket, bag)] {
+        world
+            .put_in_container(item, container)
+            .map_err(|e| e.to_string())?;
+    }
+    let fallen = world.mobile_snapshot(ann).map_err(|e| e.to_string())?;
+    let corpse = world.kill(ann).map_err(|e| e.to_string())?;
+    let cause = crate::death::Cause::Poison(None);
+    state.fall(&fallen, None, corpse, None, cause).await;
+    Ok((state, rx, bob, corpse, trinket))
+}
+
+/// Throwing out of a corpse is lifting out of it, to the law too, however deep the thing lay
+/// (#452).
+#[tokio::test]
+async fn throwing_out_of_an_innocents_corpse_loots_it() -> Result<(), String> {
+    let (mut state, _rx, bob, corpse, trinket) = a_corpse_on_the_plaza().await?;
+    let throw = |target| PhysicalAction::Throw {
+        target,
+        dest: Point3D::new(PLAZA.x + 1, PLAZA.y, PLAZA.z),
+    };
+    // What lies loose beside the corpse is nobody's.
+    let loose = state
+        .world
+        .spawn_item("pebble", None, Some(0x1F19))
+        .map_err(|e| e.to_string())?;
+    state
+        .world
+        .place_item_on_ground(loose, Facet::Felucca, PLAZA)
+        .map_err(|e| e.to_string())?;
+    let thrown = state.perform_action(bob, throw(loose)).await;
+    thrown.map_err(|e| format!("{e:?}"))?;
+    assert!(!state.law.is_criminal(bob, state.tick), "a pebble");
+
+    assert_eq!(state.outermost_container(trinket), corpse);
+    let thrown = state.perform_action(bob, throw(trinket)).await;
+    thrown.map_err(|e| format!("{e:?}"))?;
+    assert!(state.world.ground_item(trinket).is_ok(), "it flew");
+    assert!(state.law.is_criminal(bob, state.tick), "Bob looted Ann");
+    assert!(state.law.is_callable(bob, state.tick), "in a guarded town");
     Ok(())
 }
 

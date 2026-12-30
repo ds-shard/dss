@@ -370,13 +370,12 @@ impl ShardState {
         source: Option<Serial>,
         felt: bool,
     ) {
-        let Ok(victim) = self.world.mobile_snapshot(mobile) else {
+        let Some(victim) = self.victim(mobile) else {
             return;
         };
         let level = self.world.poison_of(mobile).unwrap_or_default();
         let source = source.filter(|&source| self.world.mobile_snapshot(source).is_ok());
-        let creature = self.world.creature(mobile);
-        let ridden = self.mount_item_of(mobile).zip(self.world.mount_of(mobile));
+        let before = victim.before.clone();
         let Ok(corpse) = self.apply_command(GameCommand::Combat(CombatCmd::PoisonDamage {
             mobile,
             damage,
@@ -387,35 +386,10 @@ impl ShardState {
         if let Some(source) = source {
             self.wounded(mobile, source, damage);
         }
-        for side in std::iter::once(mobile).chain(source) {
-            if let Some(&session) = self.serial_to_session.get(&side) {
-                self.send_packet(
-                    session,
-                    ServerPacket::Damage {
-                        serial: mobile,
-                        amount: damage,
-                    },
-                )
-                .await;
-            }
-        }
-        if let Some(corpse) = corpse {
-            self.fall(&victim, creature, corpse, ridden, Cause::Poison(source))
-                .await;
-            self.tell_if_dead_for_good(mobile).await;
-            return;
-        }
-        if self.world.downed(mobile).is_some() {
-            self.knocked_out(&victim).await;
-            return;
-        }
-        self.announce_hits(&victim).await;
-        self.slip_bandage(mobile).await;
-        if damage > 0 {
-            self.flinch(mobile).await;
-        }
-        if felt {
-            self.announce_poison(&victim, level).await;
+        let cause = Cause::Poison(source);
+        let stands = self.show_lost_hits(victim, corpse, damage, cause).await;
+        if stands && felt {
+            self.announce_poison(&before, level).await;
         }
     }
 

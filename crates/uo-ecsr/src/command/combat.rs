@@ -69,6 +69,15 @@ pub enum CombatCmd {
         /// Who poisoned it, if known: the cause of an explorer's last fall.
         source: Option<Serial>,
     },
+    /// `mobile` loses `damage` hits to what is around it: smoke, heat, a fall from a storey that
+    /// came down (RFC-0067 §7). One left with none dies, or falls if it is an explorer, as by a
+    /// blow that nobody struck. Refused for whoever has no hits to lose or cannot be hurt.
+    Hurt {
+        /// Who is hurt.
+        mobile: Serial,
+        /// Hits taken.
+        damage: u16,
+    },
     /// `actor` takes the poison out of `mobile`: a cure potion, a bandage, the poison wearing
     /// off by itself (`actor` is `mobile`). The shard rolled whether the cure works. Refused
     /// when `mobile` is not poisoned or `actor` is a ghost or knocked out.
@@ -141,6 +150,7 @@ impl CombatCmd {
             | Self::PoisonDamage { mobile, .. }
             | Self::KnockoutMobile { mobile, .. }
             | Self::RecoverKnockoutCharge { mobile, .. } => Some(*mobile),
+            Self::Hurt { .. } => None,
             Self::Strike { attacker, .. } => Some(*attacker),
             Self::CountMurder { murderer, .. } => Some(*murderer),
             Self::Poison { actor, .. } | Self::CurePoison { actor, .. } => Some(*actor),

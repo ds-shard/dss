@@ -278,7 +278,7 @@ impl ShardState {
         self.run_minds().await;
         self.metrics.lap("minds", &mut lap);
         // The systems plan for the tick their commands are applied at (`CommandRules::tick`),
-        // including BIM-lite SettleAir, StepStructureAtmosphere and ApplyAtmosphereHazard.
+        // including BIM-lite SettleAir, StepStructureAtmosphere and Hurt.
         self.world.progress(self.tick.saturating_add(1), dt_secs);
         self.metrics.lap("progress", &mut lap);
         self.run_planned().await;
@@ -307,9 +307,13 @@ impl ShardState {
     /// serial order they come in, each through [`Self::apply_command`] so it is logged. The
     /// players a floor's expulsion moved are shown where they arrive, the pets left on the floor
     /// go after them, the portals it took away leave the plaza's screens, and whoever wakes from
-    /// a knockout is seen to get up.
+    /// a knockout is seen to get up. Whom smoke and heat hurt is seen to lose hits, fall or die.
     pub(crate) async fn run_planned(&mut self) {
         for command in self.world.drain_pending_commands() {
+            if let GameCommand::Combat(CombatCmd::Hurt { mobile, damage }) = command {
+                self.hurt(mobile, damage).await;
+                continue;
+            }
             let (expelled, portals) = match &command {
                 GameCommand::Labyrinth(LabyrinthCmd::ExpelFloor { facet, .. }) => {
                     (self.players_on(*facet), self.portals_standing())
