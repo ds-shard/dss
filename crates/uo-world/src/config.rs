@@ -58,7 +58,7 @@ pub struct ShardConfig {
     /// otherwise (`live_map.rs`, RFC-0009 §8). Each then keeps a copy of its maps for this
     /// shard, made the first time it enters. Needs [`Self::terrain`]. `false` by default.
     pub live_map: bool,
-    /// Validated world content (RFC-0055 step 1a).
+    /// Validated world content (RFC-0055 step 1).
     pub content: Arc<Content>,
     /// Where the shard keeps its atlas (`atlas.rs`): pictures of the city, the island and the
     /// Labyrinth's floors and a page that shows them, drawn as it opens and as each cycle digs

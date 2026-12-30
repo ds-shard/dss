@@ -29,7 +29,7 @@ pub(super) struct Duels {
 
 /// The first floor's rule for the species called `name`.
 fn on_floor1(name: &str) -> Result<CreatureSpawn, String> {
-    let mut rules = floor1::creatures(&crate::Content::test_embedded().catalog).into_iter();
+    let mut rules = floor1::creatures(crate::Content::test_embedded()).into_iter();
     let rule = rules.find(|rule| rule.name == name);
     rule.ok_or(name.to_string())
 }

@@ -87,7 +87,9 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
         .mobile_snapshot(ann)
         .map_err(|e| e.to_string())?;
     assert_eq!(below.facet, second);
-    let landing = wilds::landing(ground.pos, cycle.start_tick, ann).ok_or("a landing")?;
+    let landing = wilds::embedded()
+        .landing(ground.pos, cycle.start_tick, ann)
+        .ok_or("a landing")?;
     assert!(
         below.pos.chebyshev_distance(landing) <= 8,
         "by the landing of the region that way leads to: {:?}",
@@ -190,7 +192,10 @@ async fn whoever_went_down_comes_back_up_beside_the_same_way() -> Result<(), Str
         .into_iter()
         .map(|end| stands(&state, end))
         .collect::<Result<_, _>>()?;
-    let landings: Vec<_> = wilds::landings().map(|at| (second, at)).collect();
+    let landings: Vec<_> = wilds::embedded()
+        .landings()
+        .map(|at| (second, at))
+        .collect();
     assert_eq!(stood, landings, "one wherever a way down leads");
     assert!(ends(&state).iter().all(|&end| !open(&state, end)), "closed");
 
@@ -200,7 +205,9 @@ async fn whoever_went_down_comes_back_up_beside_the_same_way() -> Result<(), Str
     assert!(ends(&state).iter().all(|&end| open(&state, end)));
     for (way, _) in standing_ways(&state) {
         let (_, above) = stands(&state, way)?;
-        let landing = wilds::landing(above, cycle.start_tick, ann).ok_or("a landing")?;
+        let landing = wilds::embedded()
+            .landing(above, cycle.start_tick, ann)
+            .ok_or("a landing")?;
         for (floor, on, arrives, near) in [
             (first, above, second, landing),
             (second, landing, first, above),
@@ -252,7 +259,7 @@ fn every_arrival_on_the_second_floor_can_be_left() -> Result<(), String> {
     use crate::portals::ARRIVAL_SPREAD;
     let floor = uo_ecsr::floor_facet(2).ok_or("floor 2")?;
     for terrain in floor_lands()? {
-        for landing in wilds::landings() {
+        for landing in wilds::embedded().landings() {
             let ground = terrain.walk_height(floor, landing.x, landing.y, landing.z);
             assert_eq!(ground.map_err(|e| e.to_string())?, Some(landing.z));
             let (drawn, stuck) = arrivals(&terrain, floor, landing, ARRIVAL_SPREAD)?;
@@ -272,10 +279,14 @@ fn every_arrival_on_the_second_floor_can_be_left() -> Result<(), String> {
 #[test]
 fn the_ways_down_stand_on_the_floor_of_a_nest() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    let nests: Vec<Point3D> = cavern::lodes().iter().map(|nest| nest.middle).collect();
+    let nests: Vec<Point3D> = cavern::embedded()
+        .lodes()
+        .iter()
+        .map(|nest| nest.middle)
+        .collect();
     for terrain in floor_lands()? {
         for start_tick in 0..40 {
-            for way in wilds::ways_down(start_tick) {
+            for way in wilds::embedded().ways_down(start_tick) {
                 assert!(nests.contains(&way), "{way:?}");
                 let ground = terrain.walk_height(floor, way.x, way.y, way.z);
                 assert_eq!(ground.map_err(|e| e.to_string())?, Some(way.z), "{way:?}");
@@ -420,7 +431,9 @@ async fn every_creature_of_the_second_floor_rises_in_a_nest_of_its_own() -> Resu
             .catalog
             .creatures_of(2, Place::Floor)
         {
-            let nests: Vec<_> = wilds::nests(species.nest.as_deref().ok_or("a nest")?).collect();
+            let nests: Vec<_> = wilds::embedded()
+                .nests(species.nest.as_deref().ok_or("a nest")?)
+                .collect();
             for creature in named(&state, species.name()) {
                 let creature = state.world.mobile_snapshot(creature);
                 let at = creature.map_err(|e| e.to_string())?.pos;
@@ -433,7 +446,7 @@ async fn every_creature_of_the_second_floor_rises_in_a_nest_of_its_own() -> Resu
         }
         // A few draws fall on one tile; more would be creatures sent to the middle of a nest.
         assert!(tiles.len() >= 224, "{} tiles for 229", tiles.len());
-        for landing in wilds::landings() {
+        for landing in wilds::embedded().landings() {
             let near = state.world.mobiles_in_range(floor, landing, WAKE_RANGE);
             assert_eq!(near, [], "someone waits by {landing:?}");
         }

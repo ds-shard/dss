@@ -156,7 +156,7 @@ impl Expedition {
         mut nests: usize,
         sated: impl Fn(&Self) -> bool,
     ) -> Result<(), String> {
-        let mut left: Vec<cavern::Chamber> = cavern::nests(PREY).collect();
+        let mut left: Vec<cavern::Chamber> = cavern::embedded().nests(PREY).collect();
         while nests > 0 && !left.is_empty() {
             nests -= 1;
             let (_, here) = self.place()?;
@@ -289,7 +289,9 @@ impl Expedition {
             .catalog
             .creatures_of(2, Place::Floor);
         let nests = species.filter_map(|species| species.nest.as_deref());
-        let nests = nests.flat_map(wilds::nests).map(|nest| nest.middle);
+        let nests = nests
+            .flat_map(|nest| wilds::embedded().nests(nest))
+            .map(|nest| nest.middle);
         let nearest = nests.min_by_key(|nest| nest.chebyshev_distance(here));
         let sees = |game: &Self| game.foes(10).is_ok_and(|foes| !foes.is_empty());
         self.go(nearest.ok_or("a nest")?, 4, sees).await

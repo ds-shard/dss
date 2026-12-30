@@ -15,6 +15,7 @@ use uo_net::spawn_network_server;
 use uo_types::Facet;
 
 use crate::config::ShardConfig;
+use crate::content::Content;
 use crate::history::TimelineStart;
 use crate::metrics::ShardMetrics;
 use crate::session::advertise_ipv4_for;
@@ -63,7 +64,8 @@ impl Drop for ShardHandle {
 /// Opens the tile data of a UO install (`tiledata.mul`) and mounts the island of Rafdonia
 /// grown from `seed` as facet 0 (RFC-0033 §1), in the middle of a sea as big as a
 /// client's map 0, so exports stay readable by clients. The Labyrinth's first floor lies on facet 1, dug from the
-/// same seed (`floor1::map`), and the second on facet 2, grown from it (`wilds::map`).
+/// same seed (`floor1::map`), and the second on facet 2, grown from it (`Wilds::map`), both by
+/// the plans of the embedded content, as [`ShardConfig::content`] has them by default.
 /// Returns the client data for
 /// [`ShardConfig::terrain`] and the island for [`ShardConfig::rafdonia`]; new characters belong
 /// on its [`RafdoniaTerrain::plaza`].
@@ -82,13 +84,14 @@ pub(crate) fn grow(
     seed: u64,
 ) -> io::Result<(Arc<ClientData>, Arc<RafdoniaTerrain>)> {
     let invalid = |err: uo_data::DataError| invalid_data(err.to_string());
+    let plans = &Content::default_embedded().plans;
     let (width, height) = Facet::Felucca.dimensions();
     let island = Arc::new(RafdoniaTerrain::new(seed, width, height).map_err(invalid)?);
     data.mount(Facet::Felucca, island.clone())
         .map_err(invalid)?;
-    data.mount(Facet::Trammel, Arc::new(crate::floor1::map(seed)?))
+    data.mount(Facet::Trammel, Arc::new(crate::floor1::map(plans, seed)?))
         .map_err(invalid)?;
-    data.mount(Facet::Ilshenar, Arc::new(crate::wilds::map(seed)?))
+    data.mount(Facet::Ilshenar, Arc::new(plans.wilds.map(seed)?))
         .map_err(invalid)?;
     Ok((Arc::new(data), island))
 }

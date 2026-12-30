@@ -8,27 +8,31 @@
 //! down are logged commands (`StandDescent`, and `StandAscent` for their lower ends), and the
 //! expulsion and which creatures rise on a tick follow from the floor's rule.
 
+use std::sync::Arc;
+
 use uo_ecsr::{
     DESCENT_OPENS_TICKS, FLOOR2_EXPULSION_TICKS, GameCommand, LabyrinthCmd, PortalKind, floor_facet,
 };
 use uo_types::{Facet, Point3D, Serial};
 
-use crate::catalog::{Catalog, Place};
+use crate::catalog::Place;
+use crate::content::Content;
 use crate::creatures::CreatureSpawn;
 use crate::floor1::{risen_by, rises_on, shared};
 use crate::state::ShardState;
-use crate::wilds;
 
 /// What a player hears on the first floor when the ways down open.
 pub(crate) const DESCENTS_OPEN: &str = "As descidas para o segundo andar se abrem.";
 
 /// The spawn rules of the floor's creatures, one for each nest, added when the shard runs
 /// explorers. The guardian has a nest of its own.
-pub(crate) fn creatures(catalog: &Catalog) -> Vec<CreatureSpawn> {
-    catalog
+pub(crate) fn creatures(content: &Content) -> Vec<CreatureSpawn> {
+    let wilds = &content.plans.wilds;
+    content
+        .catalog
         .creatures_of(2, Place::Floor)
         .flat_map(|species| {
-            let nests = species.nest.as_deref().map(wilds::nests);
+            let nests = species.nest.as_deref().map(|nest| wilds.nests(nest));
             let homes = nests.map(|nests| shared(species.count(), nests));
             homes
                 .into_iter()
@@ -66,11 +70,13 @@ impl ShardState {
     /// Stands the ways down of the cycle that started at `start_tick` on the first floor, and
     /// their lower ends wherever they lead to on the second (RFC-0045 §4).
     pub(crate) fn stand_descents(&mut self, start_tick: u64) {
-        for at in wilds::ways_down(start_tick) {
+        let content = Arc::clone(&self.config.content);
+        let wilds = &content.plans.wilds;
+        for at in wilds.ways_down(start_tick) {
             // The command fails with no cycle or off the floor; neither changes anything.
             let _ = self.apply_command(GameCommand::Labyrinth(LabyrinthCmd::StandDescent { at }));
         }
-        for at in wilds::landings() {
+        for at in wilds.landings() {
             let _ = self.apply_command(GameCommand::Labyrinth(LabyrinthCmd::StandAscent { at }));
         }
     }
@@ -79,7 +85,7 @@ impl ShardState {
     pub(crate) fn way_above(&self, end: Point3D) -> Option<Point3D> {
         let ways = self.world.portals_of(PortalKind::Descent).into_iter();
         let stand = ways.filter_map(|way| Some(self.world.ground_item(way).ok()?.pos));
-        wilds::way_above(end, stand)
+        self.config.content.plans.wilds.way_above(end, stand)
     }
 
     /// Expels the floors below the first whose hour has come back to the Blue portal's tile on

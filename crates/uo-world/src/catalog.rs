@@ -22,11 +22,11 @@ use uo_ecsr::{
 use uo_types::{Facet, Point3D};
 
 use crate::bestiary::Page;
-use crate::cavern::{self, Chamber};
+use crate::cavern::Chamber;
 use crate::creature_file::{CreatureFile, LootFile};
 use crate::creatures::{CreatureSpawn, MAX_SPAWNS_PER_TICK};
 use crate::items::ItemType;
-use crate::wilds;
+use crate::plans::Plans;
 
 /// The catalog as written.
 pub(crate) const SOURCE: &str = include_str!("../../../data/labyrinth/floors_1_2.toml");
@@ -419,6 +419,7 @@ impl CreatureEntry {
     fn into_creature(
         self,
         skills: &crate::skills_catalog::SkillCatalog,
+        plans: &Plans,
     ) -> Result<CatalogCreature, String> {
         let facet = uo_ecsr::floor_facet(self.floor)
             .filter(|_| (1..=2).contains(&self.floor))
@@ -438,8 +439,8 @@ impl CreatureEntry {
             (Place::Citadel, nest) => nest.is_none() && self.range > 0,
             (Place::Floor, Some(nest)) => {
                 let nests = match self.floor {
-                    1 => cavern::nests(nest).len(),
-                    _ => wilds::nests(nest).len(),
+                    1 => plans.cavern.nests(nest).len(),
+                    _ => plans.wilds.nests(nest).len(),
                 };
                 self.range == 0 && nests > 0
             }
@@ -515,10 +516,12 @@ const fn color_named(name: &str) -> Option<EssenceColor> {
     })
 }
 
-/// The catalog written in `source`, resolving creature skills against `skills`.
+/// The catalog written in `source`, resolving creature skills against `skills` and their nests
+/// against `plans`.
 pub(crate) fn parse(
     source: &str,
     skills: &crate::skills_catalog::SkillCatalog,
+    plans: &Plans,
 ) -> Result<Catalog, String> {
     let file: CatalogFile = toml::from_str(source).map_err(|why| why.to_string())?;
     if file.schema != SCHEMA {
@@ -557,7 +560,7 @@ pub(crate) fn parse(
     let creatures = file
         .creatures
         .into_iter()
-        .map(|entry| entry.into_creature(skills))
+        .map(|entry| entry.into_creature(skills, plans))
         .collect::<Result<Vec<_>, _>>()?;
     let mut seen = BTreeSet::new();
     for creature in &creatures {
@@ -691,7 +694,8 @@ mod tests {
     #[test]
     fn the_catalog_parses() {
         let content = crate::Content::test_embedded();
-        let catalog = parse(SOURCE, &content.skills).unwrap_or_else(|why| panic!("{why}"));
+        let catalog =
+            parse(SOURCE, &content.skills, &content.plans).unwrap_or_else(|why| panic!("{why}"));
         assert!(catalog.creatures_of(1, Place::Floor).count() >= 1);
         assert!(catalog.creatures_of(2, Place::Floor).count() >= 1);
         assert!(!catalog.artifacts.is_empty());
@@ -740,7 +744,8 @@ mod tests {
                  graphic = 1\ngrade = 9\n{extra}"
             )
         };
-        assert!(parse(&base(""), &crate::Content::test_embedded().skills).is_ok());
+        let crate::Content { skills, plans, .. } = crate::Content::test_embedded();
+        assert!(parse(&base(""), skills, plans).is_ok());
         let wrong = [
             ("schema = 2", "schema"),
             (
@@ -795,9 +800,7 @@ mod tests {
             ),
         ];
         for (extra, says) in wrong {
-            let why = parse(&base(extra), &crate::Content::test_embedded().skills)
-                .err()
-                .unwrap_or_default();
+            let why = parse(&base(extra), skills, plans).err().unwrap_or_default();
             assert!(why.contains(says), "{extra:?} gave {why:?}");
         }
     }
