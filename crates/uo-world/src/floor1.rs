@@ -61,7 +61,7 @@ pub(crate) const FLOOR1_HOME: Point3D = Point3D::new(1024, 1024, 0);
 
 /// The block of the facet the citadel's north-west corner lies on: east of the cavern, further
 /// than anyone sees.
-const CITADEL_BLOCK: BlockPos = BlockPos::new(288, 124);
+pub(crate) const CITADEL_BLOCK: BlockPos = BlockPos::new(288, 124);
 
 /// The facet the floor lies on ([`uo_ecsr::floor_facet`] of 1).
 const FLOOR1: Facet = Facet::Trammel;
