@@ -6,6 +6,7 @@
 //! inside (RFC-0040 §2), so a shard on a flat world has the same places. Only an arrival, which
 //! may fall in a tunnel, asks for the dug floor ([`Cavern::landing`]).
 
+use blake2::{Blake2s256, Digest};
 use uo_data::dungeon::{DungeonManifest, SpaceSpec};
 use uo_types::{Point3D, Serial};
 
@@ -52,9 +53,8 @@ impl Chamber {
 #[derive(Debug)]
 pub(crate) struct Cavern {
     plan: DungeonManifest,
-    /// The document the plan was read from, and the hash of what it says (RFC-0067 §8).
+    /// The document the plan was read from.
     source: String,
-    meaning: u64,
     /// Each nest with the tag of the species that owns it.
     nests: Vec<(String, Chamber)>,
     /// The greatest nest of each species.
@@ -113,7 +113,6 @@ impl Cavern {
         let lairs = greatest.into_iter().map(|(.., nest)| nest).collect();
         Ok(Self {
             source: source.to_owned(),
-            meaning: place.meaning(),
             nests,
             lairs,
             grounds,
@@ -127,9 +126,16 @@ impl Cavern {
         &self.plan
     }
 
-    /// The meaning hash of the floor's document, and its text.
+    /// The floor's document, and the key it is saved under: a hash of the text, not of what it
+    /// means ([`Place::meaning`]). A document may be written another way and mean the same, and a
+    /// cycle must find the one that the build which opened it can read.
+    ///
+    /// [`Place::meaning`]: uo_data::places::Place::meaning
     pub(crate) fn place_record(&self) -> (u64, &str) {
-        (self.meaning, &self.source)
+        let text = Blake2s256::digest(&self.source);
+        let key = text.iter().take(8);
+        let key = key.fold(0, |key, &byte| key << 8 | u64::from(byte));
+        (key, &self.source)
     }
 
     /// The nests of the species the plan calls `owner`.
