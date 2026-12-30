@@ -180,7 +180,7 @@ async fn two_companions_clear_a_corpse_and_come_back_together() -> Result<(), St
         .into_iter()
         .find(|rule| rule.name == "a goblin")
         .ok_or("the goblin rule")?;
-    let spawn = GameCommand::SpawnCreature {
+    let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: rule.name,
         key: Some(rule.key),
         body: rule.body,
@@ -191,7 +191,7 @@ async fn two_companions_clear_a_corpse_and_come_back_together() -> Result<(), St
         range: 0,
         temper: Temper::Calm,
         stats: rule.stats,
-    };
+    });
     let goblin = run(&mut state, spawn)?.ok_or("a goblin")?;
     state.world.set_hits(goblin, 1).map_err(|e| e.to_string())?;
     sends(
@@ -440,7 +440,7 @@ async fn whoever_wakes_by_itself_is_seen_to_get_up() -> Result<(), String> {
         let (mut state, mut rx, ann, _) = plaza().await?;
         if riding {
             let (facet, at) = state.config.spawn;
-            let horse = GameCommand::SpawnCreature {
+            let horse = GameCommand::Creature(CreatureCmd::SpawnCreature {
                 name: "a horse".to_string(),
                 key: Some(RuleKey::of("horse")),
                 body: 0x00C8,
@@ -451,17 +451,17 @@ async fn whoever_wakes_by_itself_is_seen_to_get_up() -> Result<(), String> {
                 range: 0,
                 temper: Temper::Calm,
                 stats: None,
-            };
+            });
             let horse = run(&mut state, horse)?.ok_or("a horse")?;
-            let tame = GameCommand::Tame {
+            let tame = GameCommand::Creature(CreatureCmd::Tame {
                 tamer: ann,
                 creature: horse,
-            };
+            });
             run(&mut state, tame)?;
-            let mount = GameCommand::Mount {
+            let mount = GameCommand::Creature(CreatureCmd::Mount {
                 rider: ann,
                 mount: horse,
-            };
+            });
             run(&mut state, mount)?;
         }
         falls(&mut state, ann).await?;
@@ -503,7 +503,7 @@ async fn a_party_loots_whoever_lets_it() -> Result<(), String> {
     // The corpse of someone who died innocent, as if it were Ann's.
     let prey = run(
         &mut state,
-        GameCommand::SpawnCreature {
+        GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "a rabbit".to_string(),
             key: Some(RuleKey::of("rabbit")),
             body: 0x00CD,
@@ -514,7 +514,7 @@ async fn a_party_loots_whoever_lets_it() -> Result<(), String> {
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        },
+        }),
     )?
     .ok_or("a rabbit")?;
     let strike = GameCommand::Combat(CombatCmd::Strike {

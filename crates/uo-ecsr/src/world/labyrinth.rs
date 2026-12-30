@@ -663,6 +663,7 @@ impl EcsrWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command::LabyrinthCmd;
 
     const PLAZA: Point3D = Point3D::new(3584, 2048, 0);
 
@@ -1074,7 +1075,10 @@ mod tests {
         for tick in [20, 21, 60_000, FLOOR1_EXPULSION_TICKS - 1] {
             w.progress(tick, 0.05);
             for command in w.drain_pending_commands() {
-                if let crate::GameCommand::SetPortalState { portal, .. } = command {
+                if let crate::GameCommand::Labyrinth(LabyrinthCmd::SetPortalState {
+                    portal, ..
+                }) = command
+                {
                     assert!(portal != exit && portal != far, "at {tick}: {command:?}");
                 }
             }
@@ -1307,7 +1311,7 @@ mod tests {
         let opens = |w: &EcsrWorld| {
             w.drain_pending_commands()
                 .into_iter()
-                .filter(|c| matches!(c, crate::GameCommand::SetPortalState { portal, open: true } if *portal == down))
+                .filter(|c| matches!(c, crate::GameCommand::Labyrinth(LabyrinthCmd::SetPortalState { portal, open: true }) if *portal == down))
                 .count()
         };
         assert_eq!(opens(&w), 0, "not before the hour");

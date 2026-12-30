@@ -39,13 +39,13 @@ async fn the_clock_expels_the_first_floor_and_ends_the_cycle() -> Result<(), Str
     let blue_at = Point3D::new(at.x + 1, at.y, at.z);
     apply(
         &mut state,
-        GameCommand::StartLabyrinthCycle {
+        GameCommand::Labyrinth(LabyrinthCmd::StartLabyrinthCycle {
             cycle_id: 1,
             plaza,
             blue_at,
             red_at: Point3D::new(at.x + 3, at.y, at.z),
             floor1_seed: 0,
-        },
+        }),
     )?;
     let blue = state
         .world
@@ -56,11 +56,11 @@ async fn the_clock_expels_the_first_floor_and_ends_the_cycle() -> Result<(), Str
         .ok_or("the Blue portal")?;
     apply(
         &mut state,
-        GameCommand::EnterPortal {
+        GameCommand::Labyrinth(LabyrinthCmd::EnterPortal {
             mobile: ann,
             portal: blue.0,
             dest_pos: Point3D::new(20, 20, 0),
-        },
+        }),
     )?;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     assert_eq!(state.world.mobile_snapshot(ann).map(|s| s.facet), Ok(floor));

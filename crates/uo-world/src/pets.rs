@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use uo_ecsr::{CombatCmd, EcsrWorld, GameCommand, MobileSnapshot, PetOrder};
+use uo_ecsr::{CombatCmd, CreatureCmd, EcsrWorld, GameCommand, MobileSnapshot, PetOrder};
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
 use uo_types::{Facet, Point3D, Serial};
@@ -368,8 +368,11 @@ impl ShardState {
                 let released: std::collections::BTreeSet<Serial> = pets
                     .into_iter()
                     .filter(|&pet| {
-                        self.apply_command(GameCommand::ReleasePet { master, pet })
-                            .is_ok()
+                        self.apply_command(GameCommand::Creature(CreatureCmd::ReleasePet {
+                            master,
+                            pet,
+                        }))
+                        .is_ok()
                     })
                     .collect();
                 self.refresh_notoriety(&released).await;
@@ -389,7 +392,11 @@ impl ShardState {
             }
         };
         for pet in pets {
-            let _ = self.apply_command(GameCommand::OrderPet { master, pet, order });
+            let _ = self.apply_command(GameCommand::Creature(CreatureCmd::OrderPet {
+                master,
+                pet,
+                order,
+            }));
         }
     }
 
@@ -435,7 +442,11 @@ impl ShardState {
                 continue;
             }
             obeyed |= self
-                .apply_command(GameCommand::OrderPet { master, pet, order })
+                .apply_command(GameCommand::Creature(CreatureCmd::OrderPet {
+                    master,
+                    pet,
+                    order,
+                }))
                 .is_ok();
         }
         if attack && obeyed {

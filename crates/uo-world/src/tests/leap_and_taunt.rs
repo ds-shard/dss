@@ -64,7 +64,7 @@ pub(super) fn rest(state: &mut ShardState, mobile: Serial, stam: u16) -> Result<
 /// A creature of `temper` beside `at`, on the plaza.
 fn creature(state: &mut ShardState, at: Point3D, temper: Temper) -> Result<Serial, String> {
     let (facet, _) = state.config.spawn;
-    let spawn = GameCommand::SpawnCreature {
+    let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: "a wolf".to_string(),
         key: Some(RuleKey::of("wolf")),
         body: 0x00E1,
@@ -75,7 +75,7 @@ fn creature(state: &mut ShardState, at: Point3D, temper: Temper) -> Result<Seria
         range: 0,
         temper,
         stats: None,
-    };
+    });
     run(state, spawn)?.ok_or_else(|| "a wolf".to_string())
 }
 
@@ -216,13 +216,13 @@ async fn a_taunt_turns_a_creature_on_the_taunter() -> Result<(), String> {
     let deer = creature(&mut state, near(3), Temper::Timid)?;
     let guard = creature(&mut state, near(3), Temper::Guard)?;
     let dog = creature(&mut state, near(1), Temper::Calm)?;
-    let tame = GameCommand::Tame {
+    let tame = GameCommand::Creature(CreatureCmd::Tame {
         creature: dog,
         tamer: bob,
-    };
+    });
     run(&mut state, tame)?;
     let far = creature(&mut state, near(9), Temper::Aggressive)?;
-    let hired = GameCommand::SpawnNpc {
+    let hired = GameCommand::Creature(CreatureCmd::SpawnNpc {
         name: "a banker".to_string(),
         key: None,
         body: 0x0190,
@@ -232,7 +232,7 @@ async fn a_taunt_turns_a_creature_on_the_taunter() -> Result<(), String> {
         home: near(2),
         range: 0,
         outfit: Vec::new(),
-    };
+    });
     let banker = run(&mut state, hired)?.ok_or("a banker")?;
     let hidden = creature(&mut state, near(2), Temper::Aggressive)?;
     let hide = GameCommand::Hide {

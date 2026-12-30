@@ -7,7 +7,7 @@
 //! stands on the rider's tile. A rider who dies falls off first (`EcsrWorld::kill`), and the
 //! mount is shown where the rider fell.
 
-use uo_ecsr::GameCommand;
+use uo_ecsr::{CreatureCmd, GameCommand};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::Serial;
@@ -96,10 +96,10 @@ impl ShardState {
             return true;
         }
         let viewers = self.sessions_near(&it);
-        let Ok(Some(item)) = self.apply_command(GameCommand::Mount {
+        let Ok(Some(item)) = self.apply_command(GameCommand::Creature(CreatureCmd::Mount {
             rider: own,
             mount: target,
-        }) else {
+        })) else {
             return true;
         };
         for session in viewers {
@@ -120,7 +120,9 @@ impl ShardState {
             return false;
         };
         let viewers = self.sessions_near(&me);
-        let Ok(mount) = self.apply_command(GameCommand::Dismount { rider: own }) else {
+        let Ok(mount) =
+            self.apply_command(GameCommand::Creature(CreatureCmd::Dismount { rider: own }))
+        else {
             return false;
         };
         self.show_dismounted(&viewers, item, mount).await;
@@ -153,10 +155,10 @@ impl ShardState {
             return;
         };
         if self
-            .apply_command(GameCommand::Tame {
+            .apply_command(GameCommand::Creature(CreatureCmd::Tame {
                 tamer: mobile,
                 creature: horse,
-            })
+            }))
             .is_err()
         {
             return;

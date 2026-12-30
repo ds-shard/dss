@@ -32,7 +32,7 @@ fn beast(
     at: Point3D,
     temper: Temper,
 ) -> Result<Serial, String> {
-    let spawn = GameCommand::SpawnCreature {
+    let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: name.to_string(),
         key: Some(key_of(name)),
         body,
@@ -51,7 +51,7 @@ fn beast(
             damage: DamageRange { min: 1, max: 1 },
             skills: Vec::new(),
         }),
-    };
+    });
     run(state, spawn)?.ok_or_else(|| name.to_string())
 }
 
@@ -196,7 +196,10 @@ async fn a_badly_hurt_creature_may_run_and_comes_back() -> Result<(), String> {
             assert_eq!(at(&state, beast)?.chebyshev_distance(ANN_AT), 1, "back");
         }
         let mobile = beast;
-        run(&mut state, GameCommand::DespawnCreature { mobile })?;
+        run(
+            &mut state,
+            GameCommand::Creature(CreatureCmd::DespawnCreature { mobile }),
+        )?;
     }
     assert!((1..8).contains(&ran), "some of 8 wolves: {ran}");
     Ok(())

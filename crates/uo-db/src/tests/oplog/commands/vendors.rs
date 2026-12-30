@@ -1,6 +1,6 @@
 //! Op-log cases: People and vendors.
 
-use uo_ecsr::{EconomyCmd, GameCommand, NewStack, UnitsTaken, WornLook};
+use uo_ecsr::{CreatureCmd, EconomyCmd, GameCommand, NewStack, UnitsTaken, WornLook};
 use uo_types::{Facet, Layer, Point3D, Serial};
 
 use super::{Case, record};
@@ -10,7 +10,7 @@ pub(super) fn cases() -> Vec<Case> {
     vec![
         Case {
             record: record(
-                GameCommand::SpawnNpc {
+                GameCommand::Creature(CreatureCmd::SpawnNpc {
                     name: "Ada the banker".to_string(),
                     key: None,
                     body: 0x0191,
@@ -24,7 +24,7 @@ pub(super) fn cases() -> Vec<Case> {
                         graphic: 0x1EFD,
                         hue: 0x35,
                     }],
-                },
+                }),
                 Ok(()),
             ),
             kind: 190,

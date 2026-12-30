@@ -152,7 +152,7 @@ fn beast(
     dx: u16,
 ) -> Result<Serial, String> {
     let at = Point3D::new(PLAZA.x + dx, PLAZA.y, PLAZA.z);
-    let spawn = GameCommand::SpawnCreature {
+    let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
         key: uo_ecsr::RuleKey::new(key),
         name: name.to_string(),
         body,
@@ -163,7 +163,7 @@ fn beast(
         range: 0,
         temper: Temper::Calm,
         stats: None,
-    };
+    });
     run(state, spawn)?.ok_or_else(|| name.to_string())
 }
 
@@ -373,10 +373,10 @@ async fn an_animal_is_tamed_and_told_what_to_do() -> Result<(), String> {
     let began = picks(&mut state, &mut rx, horse, "Domar").await?;
     assert_eq!(texts(&began), ["Você começa a domar a criatura."]);
 
-    let tame = GameCommand::Tame {
+    let tame = GameCommand::Creature(CreatureCmd::Tame {
         tamer: ann,
         creature: horse,
-    };
+    });
     run(&mut state, tame)?;
     let mine = reads(&mut state, &mut rx, horse).await?;
     assert_eq!(
@@ -616,10 +616,10 @@ async fn a_client_knows_how_near_to_walk() -> Result<(), String> {
         beast(&mut state, "alazao", "Alazão", 0xC8, 9)?,
     );
     for creature in [one, other] {
-        let tame = GameCommand::Tame {
+        let tame = GameCommand::Creature(CreatureCmd::Tame {
             tamer: ann,
             creature,
-        };
+        });
         run(&mut state, tame)?;
     }
     picks(&mut state, &mut rx, one, "Montar").await?;

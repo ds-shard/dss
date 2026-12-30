@@ -33,8 +33,8 @@ use uo_data::places::{self, Body, Places};
 use uo_data::{BlockPos, ClientData};
 use uo_db::WorldDb;
 use uo_ecsr::{
-    EcsrWorld, FloorPlan, GameCommand, LabyrinthCycle, MobileSnapshot, NarrowPassage, Opening,
-    Space,
+    CreatureCmd, EcsrWorld, FloorPlan, GameCommand, LabyrinthCmd, LabyrinthCycle, MobileSnapshot,
+    NarrowPassage, Opening, Space,
 };
 use uo_types::{Facet, Notoriety, Point3D, Serial, TileRect};
 
@@ -523,7 +523,9 @@ impl ShardState {
             .collect();
         if lay.is_empty()
             || self
-                .apply_command(GameCommand::ClearFloor { facet: floor })
+                .apply_command(GameCommand::Labyrinth(LabyrinthCmd::ClearFloor {
+                    facet: floor,
+                }))
                 .is_err()
         {
             return;
@@ -546,7 +548,9 @@ impl ShardState {
             });
             if there && self.world.controlled_by(mobile).is_none() {
                 self.remove_from_others_view(mobile).await;
-                let _ = self.apply_command(GameCommand::DespawnCreature { mobile });
+                let _ = self.apply_command(GameCommand::Creature(CreatureCmd::DespawnCreature {
+                    mobile,
+                }));
             }
         }
     }

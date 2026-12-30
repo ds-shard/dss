@@ -105,7 +105,7 @@ fn beast(
     temper: Temper,
 ) -> Result<Serial, String> {
     let at = Point3D::new(PLAZA.x + 2, PLAZA.y, PLAZA.z);
-    let spawn = GameCommand::SpawnCreature {
+    let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
         key: uo_ecsr::RuleKey::new(key),
         name: name.to_string(),
         body,
@@ -116,7 +116,7 @@ fn beast(
         range: 0,
         temper,
         stats: None,
-    };
+    });
     run(state, spawn)?.ok_or_else(|| name.to_string())
 }
 
@@ -311,10 +311,10 @@ async fn a_mobile_says_how_it_stands() -> Result<(), String> {
     let wild = reads(&mut state, &mut rx, wolf).await?;
     let says = ["a wolf", "Close to death", "Attacks on sight"];
     assert_eq!(wild[..3], says);
-    let tame = GameCommand::Tame {
+    let tame = GameCommand::Creature(CreatureCmd::Tame {
         tamer: ann,
         creature: wolf,
-    };
+    });
     run(&mut state, tame)?;
     let mine = reads(&mut state, &mut rx, wolf).await?;
     assert_eq!(mine[..3], ["a wolf", "Close to death", "Your pet"]);

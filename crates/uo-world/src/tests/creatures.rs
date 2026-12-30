@@ -27,7 +27,7 @@ fn a_creature_home_with_no_place_to_stand_spawns_nothing() -> Result<(), String>
     assert!(!more);
     assert_eq!(commands.len(), 2, "only the standable home spawns");
     for command in commands {
-        let GameCommand::SpawnCreature { home, .. } = command else {
+        let GameCommand::Creature(CreatureCmd::SpawnCreature { home, .. }) = command else {
             return Err(format!("unexpected {command:?}"));
         };
         assert_eq!((home.x, home.y), (20, 20));
@@ -377,17 +377,19 @@ fn a_creature_is_born_with_its_rule_stats() -> Result<(), String> {
         damage: DamageRange { min: 1, max: 1 },
         skills: vec![(27, 40), (43, 50)],
     };
-    let spawn = |stats| GameCommand::SpawnCreature {
-        name: "a cat".to_string(),
-        key: Some(RuleKey::of("cat")),
-        body: 0x00C9,
-        hue: 0,
-        facet: Facet::Felucca,
-        at,
-        home: at,
-        range: 4,
-        temper: Temper::Calm,
-        stats,
+    let spawn = |stats| {
+        GameCommand::Creature(CreatureCmd::SpawnCreature {
+            name: "a cat".to_string(),
+            key: Some(RuleKey::of("cat")),
+            body: 0x00C9,
+            hue: 0,
+            facet: Facet::Felucca,
+            at,
+            home: at,
+            range: 4,
+            temper: Temper::Calm,
+            stats,
+        })
     };
     let serial = state
         .apply_command(spawn(Some(cat.clone())))
@@ -452,7 +454,7 @@ async fn an_aggressive_creature_goes_only_for_whom_it_sees() -> Result<(), Strin
     };
     // The ridge runs along x = 12: the wolf is 5 tiles from Ann, across it, and 7 from Bob.
     let den = Point3D::new(15, 10, 0);
-    let wolf = GameCommand::SpawnCreature {
+    let wolf = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: "a wolf".to_string(),
         key: Some(RuleKey::of("wolf")),
         body: 0x00E1,
@@ -463,7 +465,7 @@ async fn an_aggressive_creature_goes_only_for_whom_it_sees() -> Result<(), Strin
         range: 0,
         temper: Temper::Aggressive,
         stats: None,
-    };
+    });
     let wolf = portals::run(&mut state, wolf)?.ok_or("a wolf")?;
     stand(&mut state, ann, 10)?;
     stand(&mut state, bob, 40)?;

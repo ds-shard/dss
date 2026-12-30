@@ -327,7 +327,7 @@ async fn ones_party_is_known_in_the_dark() -> Result<(), String> {
 async fn ones_pet_is_known_in_the_dark() -> Result<(), String> {
     let (mut state, _rx, ann, bob) = two_apart(NIGHT_LIGHT, sharp_range(NIGHT_LIGHT) + 1).await?;
     let at = Point3D::new(PLAZA.x, PLAZA.y + sharp_range(NIGHT_LIGHT) + 1, PLAZA.z);
-    let horse = GameCommand::SpawnCreature {
+    let horse = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: "a horse".to_string(),
         key: Some(RuleKey::of("horse")),
         body: 0x00C8,
@@ -338,13 +338,13 @@ async fn ones_pet_is_known_in_the_dark() -> Result<(), String> {
         range: 4,
         temper: uo_ecsr::Temper::Calm,
         stats: None,
-    };
+    });
     let horse = state.apply_command(horse).map_err(|e| format!("{e:?}"))?;
     let horse = horse.ok_or("a horse")?;
-    let tame = GameCommand::Tame {
+    let tame = GameCommand::Creature(CreatureCmd::Tame {
         tamer: ann,
         creature: horse,
-    };
+    });
     state.apply_command(tame).map_err(|e| format!("{e:?}"))?;
     let seen = state.world.mobile_snapshot(horse);
     let seen = seen.map_err(|e| e.to_string())?;

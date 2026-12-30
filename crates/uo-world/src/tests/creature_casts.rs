@@ -48,7 +48,7 @@ fn beast(
     at: Point3D,
     foe: Serial,
 ) -> Result<Serial, String> {
-    let spawn = GameCommand::SpawnCreature {
+    let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: name.to_string(),
         key: Some(key_of(name)),
         body: 0x0011,
@@ -67,7 +67,7 @@ fn beast(
             damage: DamageRange { min: 1, max: 1 },
             skills: Vec::new(),
         }),
-    };
+    });
     let beast = run(state, spawn)?.ok_or_else(|| name.to_string())?;
     let target = Some(foe);
     let mobile = beast;
@@ -199,7 +199,10 @@ async fn a_blow_breaks_a_cast_but_for_the_chiefs() -> Result<(), String> {
     ticks(&mut state, 5).await;
     assert!(!state.has_pending_essence_cast(goblin), "it is spent");
     assert_eq!(hits(&state, ann), full);
-    run(&mut state, GameCommand::DespawnCreature { mobile: goblin })?;
+    run(
+        &mut state,
+        GameCommand::Creature(CreatureCmd::DespawnCreature { mobile: goblin }),
+    )?;
 
     let fiend = on_floor1(&mut state, "the Deathfiend", 5, ann)?;
     winds_up(&mut state, fiend).await?;

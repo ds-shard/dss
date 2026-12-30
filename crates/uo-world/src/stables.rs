@@ -9,7 +9,7 @@
 //! The words, the rules and the number of stalls are ModernUO's (`AnimalTrainer`); its price is
 //! 30 gold, and the plaza of Rafdonia takes magic stones. The price is provisional.
 
-use uo_ecsr::GameCommand;
+use uo_ecsr::{CreatureCmd, GameCommand};
 use uo_net::SessionId;
 use uo_protocol::{RenameRequest, TargetFlags};
 use uo_types::Serial;
@@ -141,13 +141,13 @@ impl ShardState {
             return format!("I ask {STABLE_FEE} magic stones to keep an animal for thee.");
         }
         let viewers = self.sessions_near(&it);
-        let stable = GameCommand::StablePet {
+        let stable = GameCommand::Creature(CreatureCmd::StablePet {
             master,
             pet,
             keeper,
             cost_stones: STABLE_FEE,
             paid: stones.paid.clone(),
-        };
+        });
         if self.apply_command(stable).is_err() {
             return refusal("You can't stable that!");
         }
@@ -190,7 +190,7 @@ impl ShardState {
                 continue;
             }
             if self
-                .apply_command(GameCommand::ClaimPet { master, pet })
+                .apply_command(GameCommand::Creature(CreatureCmd::ClaimPet { master, pet }))
                 .is_err()
             {
                 continue;
@@ -245,11 +245,11 @@ impl ShardState {
             return;
         }
         let name = name.trim().to_string();
-        let rename = GameCommand::RenamePet {
+        let rename = GameCommand::Creature(CreatureCmd::RenamePet {
             master,
             pet,
             name: name.clone(),
-        };
+        });
         if !uo_ecsr::is_pet_name(&name) || self.apply_command(rename).is_err() {
             let letters = uo_ecsr::PET_NAME_MAX;
             let why = format!("That name is unacceptable: a pet's is 1 to {letters} letters.");

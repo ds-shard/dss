@@ -38,7 +38,7 @@ async fn types(
 /// A creature called `name` by the monument that dies of `killer`'s poison.
 async fn slays(state: &mut ShardState, killer: Serial, name: &str) -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    let spawn = GameCommand::SpawnCreature {
+    let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: name.to_string(),
         key: Some(key_of(name)),
         body: 0x0011,
@@ -49,7 +49,7 @@ async fn slays(state: &mut ShardState, killer: Serial, name: &str) -> Result<(),
         range: 0,
         temper: Temper::Calm,
         stats: None,
-    };
+    });
     let prey = run(state, spawn)?.ok_or("prey")?;
     assert!(state.poison_mobile(killer, prey, 4).await);
     state.poison_pulse(prey, 10_000, Some(killer), false).await;
@@ -60,7 +60,7 @@ async fn slays(state: &mut ShardState, killer: Serial, name: &str) -> Result<(),
 /// Fells `mobile` until it is dead for good, by the hand of a creature called `name`.
 pub(super) fn fells(state: &mut ShardState, mobile: Serial, name: &str) -> Result<(), String> {
     let (facet, at) = state.world.entity_placement(mobile).ok_or("a place")?;
-    let spawn = GameCommand::SpawnCreature {
+    let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: name.to_string(),
         key: Some(key_of(name)),
         body: 0x0099,
@@ -71,7 +71,7 @@ pub(super) fn fells(state: &mut ShardState, mobile: Serial, name: &str) -> Resul
         range: 0,
         temper: Temper::Calm,
         stats: None,
-    };
+    });
     let attacker = run(state, spawn)?.ok_or("a killer")?;
     while state.world.permadead(mobile).is_none() {
         let blow = GameCommand::Combat(CombatCmd::Strike {
@@ -268,7 +268,7 @@ async fn the_castellan_and_a_tenth_kill_are_worth_experience() -> Result<(), Str
         damage: None,
     };
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    let spawn = GameCommand::SpawnCreature {
+    let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: crate::rift::GUARDIAN.to_string(),
         key: Some(RuleKey::of(crate::rift::GUARDIAN)),
         body: 0x0018,
@@ -279,7 +279,7 @@ async fn the_castellan_and_a_tenth_kill_are_worth_experience() -> Result<(), Str
         range: 0,
         temper: raised.temper,
         stats: None,
-    };
+    });
     let castellan = run(&mut state, spawn)?.ok_or("the Castellan")?;
     assert!(state.poison_mobile(ann, castellan, 4).await);
     state
@@ -307,7 +307,7 @@ async fn a_kill_counts_for_the_party_that_fought() -> Result<(), String> {
     }
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let raise = |state: &mut ShardState, name: &str| {
-        let spawn = GameCommand::SpawnCreature {
+        let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: name.to_string(),
             key: Some(key_of(name)),
             body: 0x0011,
@@ -318,7 +318,7 @@ async fn a_kill_counts_for_the_party_that_fought() -> Result<(), String> {
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        };
+        });
         run(state, spawn)?.ok_or_else(|| name.to_string())
     };
     let kills = |state: &ShardState, essence: &str| {
@@ -353,10 +353,10 @@ async fn a_kill_counts_for_the_party_that_fought() -> Result<(), String> {
 
     // Dan's wolf strikes last: it is as if he had, but he did not lay a hand on it.
     let wolf = raise(&mut state, "a wolf")?;
-    let tame = GameCommand::Tame {
+    let tame = GameCommand::Creature(CreatureCmd::Tame {
         tamer: dan,
         creature: wolf,
-    };
+    });
     run(&mut state, tame)?;
     let ghoul = raise(&mut state, "a ghoul")?;
     for (who, damage) in [(ann, 3), (cid, 3), (wolf, 10_000)] {

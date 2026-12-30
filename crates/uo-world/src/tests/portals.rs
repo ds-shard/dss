@@ -193,11 +193,11 @@ pub(super) fn both_below(state: &mut ShardState, ann: Serial, bob: Serial) -> Re
     for (mobile, dx) in [(ann, 0), (bob, 1)] {
         run(
             state,
-            GameCommand::EnterPortal {
+            GameCommand::Labyrinth(LabyrinthCmd::EnterPortal {
                 mobile,
                 portal: blue,
                 dest_pos: Point3D::new(FLOOR1_HOME.x + dx, FLOOR1_HOME.y, FLOOR1_HOME.z),
-            },
+            }),
         )?;
     }
     Ok(())
@@ -432,7 +432,10 @@ async fn nobody_arrives_on_a_barrier() -> Result<(), String> {
     assert!(state.ensure_builtin_type("FallenRock"));
     for leader in 0..20 {
         let leader = Serial::new(leader);
-        run(&mut state, GameCommand::ClearFloor { facet: floor })?;
+        run(
+            &mut state,
+            GameCommand::Labyrinth(LabyrinthCmd::ClearFloor { facet: floor }),
+        )?;
         let drawn = state.landing(7, leader);
         // A row of rock over where the party would land, each piece with open floor beside it.
         let row = (drawn.y - 4..=drawn.y + 4).map(|y| (Point3D::new(drawn.x, y, drawn.z), 0x134F));
@@ -797,7 +800,7 @@ async fn an_essence_a_kill_leaves_is_shown() -> Result<(), String> {
     for _ in 0..600 {
         let goblin = run(
             &mut state,
-            GameCommand::SpawnCreature {
+            GameCommand::Creature(CreatureCmd::SpawnCreature {
                 name: "a goblin".to_string(),
                 key: Some(RuleKey::of("goblin")),
                 body: 0x0004,
@@ -808,7 +811,7 @@ async fn an_essence_a_kill_leaves_is_shown() -> Result<(), String> {
                 range: 0,
                 temper: uo_ecsr::Temper::Calm,
                 stats: None,
-            },
+            }),
         )?
         .ok_or("a goblin")?;
         let fallen = state.world.mobile_snapshot(goblin);
@@ -871,7 +874,7 @@ async fn following_pets_go_through_the_portal_and_come_back() -> Result<(), Stri
     state.run_tick(0.05).await;
     let animal = |state: &mut ShardState, name: &str, dx: u16| {
         state
-            .apply_command(GameCommand::SpawnCreature {
+            .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
                 name: name.to_string(),
                 key: Some(key_of(name)),
                 body: 0x00C8,
@@ -882,7 +885,7 @@ async fn following_pets_go_through_the_portal_and_come_back() -> Result<(), Stri
                 range: 0,
                 temper: Temper::Calm,
                 stats: None,
-            })
+            }))
             .map_err(|e| format!("{e:?}"))?
             .ok_or_else(|| format!("no {name}"))
     };
@@ -892,18 +895,18 @@ async fn following_pets_go_through_the_portal_and_come_back() -> Result<(), Stri
     );
     for pet in [dusk, stays] {
         state
-            .apply_command(GameCommand::Tame {
+            .apply_command(GameCommand::Creature(CreatureCmd::Tame {
                 tamer: ann,
                 creature: pet,
-            })
+            }))
             .map_err(|e| format!("{e:?}"))?;
     }
     state
-        .apply_command(GameCommand::OrderPet {
+        .apply_command(GameCommand::Creature(CreatureCmd::OrderPet {
             master: ann,
             pet: stays,
             order: uo_ecsr::PetOrder::Stay,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     state
         .apply_command(GameCommand::Teleport {
@@ -968,7 +971,7 @@ pub(super) fn pet_left_at(
     facet: Facet,
     at: Point3D,
 ) -> Result<Serial, String> {
-    let horse = GameCommand::SpawnCreature {
+    let horse = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: "a horse".to_string(),
         key: Some(RuleKey::of("horse")),
         body: 0x00C8,
@@ -979,15 +982,18 @@ pub(super) fn pet_left_at(
         range: 0,
         temper: Temper::Calm,
         stats: None,
-    };
+    });
     let creature = run(state, horse)?.ok_or("a horse")?;
     let tamer = master;
-    run(state, GameCommand::Tame { tamer, creature })?;
-    let stay = GameCommand::OrderPet {
+    run(
+        state,
+        GameCommand::Creature(CreatureCmd::Tame { tamer, creature }),
+    )?;
+    let stay = GameCommand::Creature(CreatureCmd::OrderPet {
         master,
         pet: creature,
         order: uo_ecsr::PetOrder::Stay,
-    };
+    });
     run(state, stay)?;
     Ok(creature)
 }

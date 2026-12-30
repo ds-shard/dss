@@ -18,6 +18,12 @@ pub(super) fn decode_command(
     if let Some(kind) = EconomyKind::from_code(kind) {
         return economy::decode(kind, payload, context);
     }
+    if let Some(kind) = LabyrinthKind::from_code(kind) {
+        return labyrinth::decode(kind, payload, context);
+    }
+    if let Some(kind) = CreatureKind::from_code(kind) {
+        return creature::decode(kind, payload, context);
+    }
     let kind = CommandKind::from_code(kind)
         .ok_or_else(|| context.error(format_args!("unknown op kind {kind}")))?;
     let serial =
@@ -80,72 +86,6 @@ pub(super) fn decode_command(
                 result: result(&json.result)?,
             }
         }
-        CommandKind::DespawnCreature => {
-            let json: DespawnCreatureJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::DespawnCreature {
-                    mobile: serial(&json.mobile)?,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::Tame => {
-            let json: TameJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::Tame {
-                    tamer: serial(&json.tamer)?,
-                    creature: serial(&json.creature)?,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::OrderPet => {
-            let json: OrderPetJson = parse_payload(payload, context)?;
-            let target = json.target.as_deref().map(serial).transpose()?;
-            let order = PetOrder::from_parts(&json.order, target).ok_or_else(|| {
-                context.error(format_args!(
-                    "pet order {:?} with target {target:?}",
-                    json.order
-                ))
-            })?;
-            CommandRecord {
-                command: GameCommand::OrderPet {
-                    master: serial(&json.master)?,
-                    pet: serial(&json.pet)?,
-                    order,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::ReleasePet => {
-            let json: ReleasePetJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::ReleasePet {
-                    master: serial(&json.master)?,
-                    pet: serial(&json.pet)?,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::Mount => {
-            let json: MountJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::Mount {
-                    rider: serial(&json.rider)?,
-                    mount: serial(&json.mount)?,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::Dismount => {
-            let json: DismountJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::Dismount {
-                    rider: serial(&json.rider)?,
-                },
-                result: result(&json.result)?,
-            }
-        }
         CommandKind::DecayCorpse => {
             let json: DecayCorpseJson = parse_payload(payload, context)?;
             CommandRecord {
@@ -203,65 +143,6 @@ pub(super) fn decode_command(
                     skill: skill_from_keys(json.id, json.skill)
                         .map_err(|err| context.error(err))?,
                     lock,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::SpawnCreature => {
-            let json: SpawnCreatureJson = parse_payload(payload, context)?;
-            let facet = Facet::from_id(json.facet)
-                .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
-            let temper = temper_from_json(json.temper.as_deref(), "temper")
-                .map_err(|err| context.wrap(err))?;
-            let stats = json
-                .stats
-                .map(CreatureStatsJson::into_stats)
-                .transpose()
-                .map_err(|err| context.error(err))?;
-            CommandRecord {
-                command: GameCommand::SpawnCreature {
-                    name: json.name,
-                    key: rule_keys::optional(json.key.as_deref(), context)?,
-                    body: json.body,
-                    hue: json.hue,
-                    facet,
-                    at: json.at.into(),
-                    home: json.home.into(),
-                    range: json.range,
-                    temper,
-                    stats,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::SpawnNpc => {
-            let json: SpawnNpcJson = parse_payload(payload, context)?;
-            let facet = Facet::from_id(json.facet)
-                .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
-            let outfit = json
-                .outfit
-                .into_iter()
-                .map(|worn| {
-                    Layer::from_wire(worn.layer)
-                        .map(|layer| WornLook {
-                            layer,
-                            graphic: worn.graphic,
-                            hue: worn.hue,
-                        })
-                        .ok_or_else(|| context.error(format_args!("unknown layer {}", worn.layer)))
-                })
-                .collect::<Result<_, _>>()?;
-            CommandRecord {
-                command: GameCommand::SpawnNpc {
-                    name: json.name,
-                    key: rule_keys::optional(json.key.as_deref(), context)?,
-                    body: json.body,
-                    hue: json.hue,
-                    facet,
-                    at: json.at.into(),
-                    home: json.home.into(),
-                    range: json.range,
-                    outfit,
                 },
                 result: result(&json.result)?,
             }
@@ -790,25 +671,12 @@ pub(super) fn decode_command(
         kind @ (CommandKind::ConsumeItem | CommandKind::Eat | CommandKind::DrinkMiasmaAntidote) => {
             consumption::decode(kind, payload, context)?
         }
-        kind @ (CommandKind::StablePet | CommandKind::ClaimPet | CommandKind::RenamePet) => {
-            stables::decode(kind, payload, context)?
-        }
         kind @ (CommandKind::RecordFirstKill
         | CommandKind::CountSpeciesKill
         | CommandKind::AwardAchievement
         | CommandKind::EnlistExplorer
         | CommandKind::RestoreSoulPower
         | CommandKind::SetResting) => explorers::decode(kind, payload, context)?,
-        kind @ (CommandKind::StartLabyrinthCycle
-        | CommandKind::SetPortalState
-        | CommandKind::EnterPortal
-        | CommandKind::ExpelFloor
-        | CommandKind::OpenRift
-        | CommandKind::CloseRift
-        | CommandKind::OpenRiftExit
-        | CommandKind::StandDescent
-        | CommandKind::StandAscent
-        | CommandKind::ClearFloor) => labyrinth::decode(kind, payload, context)?,
         kind @ (CommandKind::DefineEssence
         | CommandKind::DefineMagicStone
         | CommandKind::SpawnEssenceDrop

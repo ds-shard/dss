@@ -117,7 +117,7 @@ async fn the_clients_own_command_opens_the_door_ahead() -> Result<(), String> {
 }
 
 fn spawn(state: &mut ShardState, body: u16, at: Point3D) -> Result<Serial, String> {
-    let spawn = GameCommand::SpawnCreature {
+    let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: "somebody".to_string(),
         key: Some(RuleKey::of("somebody")),
         body,
@@ -128,7 +128,7 @@ fn spawn(state: &mut ShardState, body: u16, at: Point3D) -> Result<Serial, Strin
         range: 0,
         temper: Temper::Calm,
         stats: None,
-    };
+    });
     run(state, spawn)?.ok_or_else(|| "a creature".to_string())
 }
 

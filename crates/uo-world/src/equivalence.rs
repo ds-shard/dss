@@ -15,7 +15,8 @@ use std::net::{Ipv4Addr, SocketAddr};
 use tokio::sync::mpsc;
 use uo_db::WorldDb;
 use uo_ecsr::{
-    CombatCmd, CreatureStats, DamageRange, EcsrWorld, GameCommand, Stats, Temper, WorldSnapshot,
+    CombatCmd, CreatureCmd, CreatureStats, DamageRange, EcsrWorld, GameCommand, Stats, Temper,
+    WorldSnapshot,
 };
 use uo_net::SessionId;
 use uo_types::{Direction, Facet, Point3D, Serial, SkillLock, Stat};
@@ -237,7 +238,7 @@ async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
         },
         9 => {
             let home = near(rng);
-            GameCommand::SpawnCreature {
+            GameCommand::Creature(CreatureCmd::SpawnCreature {
                 name: "a rabbit".to_string(),
                 key: Some(uo_ecsr::RuleKey::of("rabbit")),
                 body: 0x00CD,
@@ -269,7 +270,7 @@ async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
                 } else {
                     None
                 },
-            }
+            })
         }
         10 => GameCommand::DefineItemType {
             item_type: rng.pick(&ITEM_TYPES).unwrap_or("Gold").to_string(),
@@ -317,9 +318,13 @@ async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
     };
     let made = matches!(
         command,
-        GameCommand::CreateCharacter { .. } | GameCommand::SpawnCreature { .. }
+        GameCommand::CreateCharacter { .. }
+            | GameCommand::Creature(CreatureCmd::SpawnCreature { .. })
     );
-    let creature = matches!(command, GameCommand::SpawnCreature { .. });
+    let creature = matches!(
+        command,
+        GameCommand::Creature(CreatureCmd::SpawnCreature { .. })
+    );
     if let (true, Ok(Some(serial))) = (made, state.apply_command(command)) {
         if creature {
             cast.creatures.push(serial);

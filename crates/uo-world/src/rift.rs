@@ -21,7 +21,10 @@
 //! ([`crate::catalog`]), which marks what is still a placeholder. The citadel's hall is
 //! `data/places/bloody_citadel.toml`, laid by `floor1::map`.
 
-use uo_ecsr::{Creature, FIXED_WEIGHT, GameCommand, MobileSnapshot, PortalKind, RuleKey};
+use uo_ecsr::{
+    Creature, CreatureCmd, FIXED_WEIGHT, GameCommand, LabyrinthCmd, MobileSnapshot, PortalKind,
+    RuleKey,
+};
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::catalog::{Catalog, Place};
@@ -173,12 +176,12 @@ impl ShardState {
             return;
         }
         let stood = self.portals_standing();
-        let Ok(Some(rift)) = self.apply_command(GameCommand::OpenRift {
+        let Ok(Some(rift)) = self.apply_command(GameCommand::Labyrinth(LabyrinthCmd::OpenRift {
             explorer,
             at: RIFT_AT,
             cost_stones: OFFERING,
             paid: stones.paid.clone(),
-        }) else {
+        })) else {
             self.tell_mobile(explorer, "The monument does not heed you.")
                 .await;
             return;
@@ -227,7 +230,9 @@ impl ShardState {
     fn raise_citadel(&mut self, facet: Facet) {
         for (mobile, creature) in self.world.creatures() {
             if of_the_citadel(&creature) && self.world.controlled_by(mobile).is_none() {
-                let _ = self.apply_command(GameCommand::DespawnCreature { mobile });
+                let _ = self.apply_command(GameCommand::Creature(CreatureCmd::DespawnCreature {
+                    mobile,
+                }));
             }
         }
         let terrain = self.config.terrain.clone();
@@ -278,7 +283,7 @@ impl ShardState {
         }
         let stood = self.portals_standing();
         for portal in self.world.portals_of(PortalKind::Rift) {
-            let _ = self.apply_command(GameCommand::CloseRift { portal });
+            let _ = self.apply_command(GameCommand::Labyrinth(LabyrinthCmd::CloseRift { portal }));
         }
         let [north, south] = EXITS;
         let away = |exit: Point3D| exit.chebyshev_distance(fallen.pos);
@@ -287,11 +292,11 @@ impl ShardState {
         } else {
             south
         };
-        let opened = self.apply_command(GameCommand::OpenRiftExit {
+        let opened = self.apply_command(GameCommand::Labyrinth(LabyrinthCmd::OpenRiftExit {
             facet: fallen.facet,
             at,
             far_end: RIFT_AT,
-        });
+        }));
         self.hide_fallen_portals(stood).await;
         if opened.is_err() {
             return;

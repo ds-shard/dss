@@ -611,6 +611,7 @@ impl ShardState {
 mod tests {
     use super::*;
     use crate::command::{CommandRules, execute};
+    use uo_ecsr::CreatureCmd;
     use uo_ecsr::{CreatureStats, DamageRange, Stats};
     use uo_types::{Facet, Layer, Point3D};
 
@@ -629,7 +630,7 @@ mod tests {
             tick: 0,
             content: crate::Content::test_embedded(),
         };
-        let spawn = GameCommand::SpawnCreature {
+        let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "a beast".to_string(),
             key: Some(uo_ecsr::RuleKey::of("beast")),
             body: 0x11,
@@ -648,7 +649,7 @@ mod tests {
                 damage: DamageRange { min: 3, max: 7 },
                 skills: Vec::new(),
             }),
-        };
+        });
         execute(world, rules, &spawn)
             .expect("spawns")
             .expect("a beast")
