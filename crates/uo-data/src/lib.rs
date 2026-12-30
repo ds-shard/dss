@@ -13,6 +13,7 @@ pub mod atlas;
 mod blob;
 mod bytes;
 mod cache;
+pub mod carta;
 mod client;
 pub mod dungeon;
 mod edits;

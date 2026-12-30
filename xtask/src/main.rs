@@ -6,6 +6,7 @@
 //! - `cargo xtask check [--skip-smoke]` — full local === CI parity gate
 //! - `cargo xtask swarm route|record|calibrate` — confidence-gated worker routing (RFC-0011)
 //! - `cargo xtask perf --base <rev> [--head <rev>] [--scenario <name>]...` — compare two revisions under load (RFC-0022)
+//! - `cargo xtask carta check|lock|write <dir>|diff <a> <b>` — the shard's land by name, against `data/carta.lock.toml` (RFC-0068)
 //! - `cargo xtask docs` — every generated page of `docs/`: `tables`, the code described by itself (`docs/reference/code/`), the roadmap matrix (`docs/reference/roadmap/`) and the game by itself (`docs/reference/guide/`, `docs/reference/secrets/`; RFC-0056)
 //! - `cargo xtask roadmap` — the shard maturity matrix generated from `docs/roadmap.toml` (`docs/reference/roadmap/`)
 //! - `cargo xtask tables` — the catalogs of `data/` as Markdown tables (`docs/design/catalogs/`)
@@ -13,6 +14,7 @@
 //! - `cargo xtask fuzz [target]... [--time <secs>] [--build-only]` — libFuzzer targets for the wire layers (`fuzz/`)
 
 mod bim;
+mod carta;
 mod code_docs;
 mod fuzz;
 mod perf;
@@ -51,12 +53,13 @@ fn main() -> ExitCode {
         "swarm" => swarm::run(&args[1..]),
         "perf" => perf::run_perf(&root, &args[1..]),
         "fuzz" => fuzz::run_fuzz(&root, &args[1..]),
+        "carta" => carta::run(&root, &args[1..]),
         "docs" => run_docs(&root),
         "roadmap" => roadmap::run(&root),
         "tables" => tables::run(&root),
         "wiki" => wiki::run(&root),
         other => Err(format!(
-            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf | fuzz | docs | roadmap | tables | wiki"
+            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf | fuzz | carta | docs | roadmap | tables | wiki"
         )),
     };
 

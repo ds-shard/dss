@@ -22,6 +22,10 @@ use crate::rafdonia::palette::{BOULDERS, COBBLES, DIRT, FOREST, GRASS, RUINS, SA
 use crate::statics::StaticTile;
 use crate::terrain::{BlockPos, TerrainSource, block_out_of_range, validate_dimensions};
 
+/// The version of what [`OpenFloor`] grows. Raise it whenever a manifest and a seed come to give
+/// another floor (RFC-0068 §1).
+pub const OPEN_FLOOR_VERSION: u32 = 1;
+
 /// The face of a cliff (land, `IMPASSABLE`; what mountains are made of, so it is mined).
 const ROCK: [u16; 4] = [0x00DC, 0x00DD, 0x00DE, 0x00DF];
 /// Gravestones (static, `IMPASSABLE`).
