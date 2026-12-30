@@ -16,7 +16,7 @@ use uo_types::Facet;
 
 use crate::config::ShardConfig;
 use crate::content::Content;
-use crate::floor1::Undug;
+use crate::floor1::{KeptFloor, Undug, kept_floor};
 use crate::history::TimelineStart;
 use crate::metrics::ShardMetrics;
 use crate::session::advertise_ipv4_for;
@@ -143,8 +143,8 @@ pub(crate) fn open_db(
     Ok((Some(db), recovery))
 }
 
-/// The world a shard set as `config` opens on, with the land of its running cycle
-/// ([`land_of_the_cycle`]) and the tick it is at. The world is built on the shard thread.
+/// The world a shard set as `config` opens on, with the first floor of its running cycle
+/// ([`floor_of_the_cycle`]) and the tick it is at. The world is built on the shard thread.
 ///
 /// With a database, the newest checkpoint is restored and every fact logged after it is
 /// replayed (RFC-0008 recovery), so a crash loses at most the tick that was running. The world
@@ -159,10 +159,10 @@ pub(crate) fn open_world(
     config: &ShardConfig,
     db: Option<&mut WorldDb>,
     recovery: Option<&Recovery>,
-) -> io::Result<(Option<Arc<ClientData>>, EcsrWorld, u64)> {
+) -> io::Result<(KeptFloor, EcsrWorld, u64)> {
     let path = config.db_path.as_deref();
     let (mut world, tick) = restore(recovery, path)?;
-    let land = land_of_the_cycle(config, &world, db.as_deref())?;
+    let floor = floor_of_the_cycle(config, &world, db.as_deref())?;
     begin_log(db, &mut world, tick, path)?;
     if let Some(recovery) = recovery {
         info!(
@@ -172,7 +172,7 @@ pub(crate) fn open_world(
             "world recovered from the op-log"
         );
     }
-    Ok((land, world, tick))
+    Ok((floor, world, tick))
 }
 
 /// The world and the tick of [`open_world`], whatever land it is on.
@@ -187,26 +187,26 @@ pub(crate) fn build_world(
     Ok((world, tick))
 }
 
-/// The land with the first floor of the last cycle of `world`, or `None` where it is the one in
+/// The first floor of the last cycle of `world`, with nothing in it where the floor is the one in
 /// `config`.
 ///
 /// # Errors
 /// The cycle is still running and its floor cannot be dug again: which cycle, why, and what the
 /// operator can do. A cycle has one plan from its start to its end (RFC-0055, decision 4), so the
 /// shard opens on no other, and repairs nothing. This is the one place that decides so.
-pub(crate) fn land_of_the_cycle(
+pub(crate) fn floor_of_the_cycle(
     config: &ShardConfig,
     world: &EcsrWorld,
     db: Option<&WorldDb>,
-) -> io::Result<Option<Arc<ClientData>>> {
-    let (plans, opened) = (&config.content.plans, config.terrain.as_deref());
-    let err = match crate::floor1::land_of_with_db(world, plans, opened, db) {
-        Ok(land) => return Ok(land),
+) -> io::Result<KeptFloor> {
+    let opened = config.terrain.as_deref();
+    let err = match kept_floor(world, &config.content, opened, db) {
+        Ok(kept) => return Ok(kept),
         Err(err) => err,
     };
     let Some((_, cycle)) = world.active_cycle() else {
         warn!(%err, "the floor of a cycle that is over cannot be dug again; the next has its own");
-        return Ok(None);
+        return Ok(KeptFloor::default());
     };
     let path = config
         .db_path
@@ -333,7 +333,7 @@ pub async fn spawn_shard(mut config: ShardConfig) -> io::Result<ShardHandle> {
                         .map(|world| (rt, world))
                 });
             drop(recovery);
-            let (rt, (land, world, tick)) = match built {
+            let (rt, (floor, world, tick)) = match built {
                 Ok(built) => {
                     let _ = ready_tx.send(Ok(()));
                     built
@@ -364,7 +364,7 @@ pub async fn spawn_shard(mut config: ShardConfig) -> io::Result<ShardHandle> {
                         shutdown_rx,
                         metrics_tx,
                         minds,
-                        land,
+                        floor,
                     },
                     Persistence { db, world, tick },
                     &seeds,

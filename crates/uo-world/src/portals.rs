@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 
 use tracing::{error, info};
+use uo_db::WorldDb;
 use uo_ecsr::{GameCommand, LabyrinthCmd, MobileSnapshot, PortalKind};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
@@ -14,10 +15,11 @@ use uo_types::{Facet, Point3D, Serial};
 
 use crate::atlas;
 use crate::config::Landing;
+use crate::content::Content;
 use crate::creatures::{SPAWN_PERIOD, mix};
 use crate::doors::way_round;
 use crate::floor1::FLOOR1_HOME;
-use crate::plans::CAVERN;
+use crate::plans;
 use crate::rift::{CITADEL, CITADEL_SPREAD};
 use crate::state::ShardState;
 
@@ -46,17 +48,44 @@ impl Leaving {
     }
 }
 
-/// Why the next cycle does not open: its plan cannot be saved.
+/// Why the next cycle does not open: its plans cannot be saved.
 pub(crate) struct Unbound {
-    why: String,
+    pub(crate) why: String,
     /// The tick at which the shard tries again.
     again: u64,
 }
 
+/// Saves the documents the first floor is dug from as `content` has them, with cycle `cycle_id`,
+/// which opens at `opens`, and reads each back as a restart will.
+///
+/// # Errors
+/// Which document the database does not take or give back, and why.
+fn save_floor1(db: &WorldDb, content: &Content, cycle_id: u64, opens: u64) -> Result<(), String> {
+    for (number, id) in plans::FLOOR1 {
+        let path = plans::path_of(id);
+        let source = content.text(&path).ok_or(format!("no data/{path}"))?;
+        let key = plans::key_of(source);
+        let saved = db.save_place_document(key, "floor", id, source);
+        let saved = saved.and_then(|()| db.bind_cycle_place(cycle_id, number, key));
+        let saved = saved.and_then(|()| db.load_cycle_place(cycle_id, opens, number));
+        match saved {
+            Ok(Some((_, _, text))) if text == source => {}
+            Ok(_) => {
+                return Err(format!(
+                    "data/{path} is saved under {key:016x} in the tables cycle_places and \
+                     place_documents, which give back another text. Restore a backup of the database"
+                ));
+            }
+            Err(err) => return Err(format!("data/{path}: {err}")),
+        }
+    }
+    Ok(())
+}
+
 impl ShardState {
-    /// Saves with cycle `cycle_id`, before it opens, the plan of its first floor, so that a restart
-    /// digs the floor from it whatever the shard's data say by then (RFC-0055, decision 4).
-    /// Returns whether the cycle may open. One whose plan is not saved does not: the shard tries
+    /// Saves with cycle `cycle_id`, before it opens, the plans of its first floor, so that a restart
+    /// digs the floor from them whatever the shard's data say by then (RFC-0055, decision 4).
+    /// Returns whether the cycle may open. One whose plans are not saved does not: the shard tries
     /// again every [`SPAWN_PERIOD`], and says why once for each cause.
     fn bind_cycle(&mut self, cycle_id: u64) -> bool {
         let Some(db) = &self.db else {
@@ -65,25 +94,17 @@ impl ShardState {
         if self.unbound.as_ref().is_some_and(|it| self.tick < it.again) {
             return false;
         }
-        let (key, source) = self.config.content.plans.cavern.place_record();
         // The cycle opens on the next tick, and what counts is what a restart will read then.
         let opens = self.tick.saturating_add(1);
-        let saved = db.save_place_document(key, "floor", CAVERN, source);
-        let saved = saved.and_then(|()| db.bind_cycle_place(cycle_id, 1, key));
-        let saved = saved.and_then(|()| db.load_cycle_place(cycle_id, opens, 1));
-        let why = match saved {
-            Ok(Some((_, _, text))) if text == source => {
-                if self.unbound.take().is_some() {
-                    info!(cycle_id, "the cycle's plan is saved at last");
-                }
-                return true;
+        let Err(why) = save_floor1(db, &self.config.content, cycle_id, opens) else {
+            if self.unbound.take().is_some() {
+                info!(cycle_id, "the cycle's plans are saved at last");
             }
-            Ok(_) => "the database gives back another plan".to_string(),
-            Err(err) => err.to_string(),
+            return true;
         };
         self.metrics.cycles_unbound += 1;
         if self.unbound.as_ref().is_none_or(|it| it.why != why) {
-            error!(cycle_id, %why, "no cycle opens: the plan of its first floor cannot be saved");
+            error!(cycle_id, %why, "no cycle opens: the plans of its first floor cannot be saved");
         }
         let again = self.tick + SPAWN_PERIOD;
         self.unbound = Some(Unbound { why, again });
@@ -127,9 +148,10 @@ impl ShardState {
             }));
         if opened.is_ok() {
             // First of all, as a replay does: whatever follows happens on this cycle's floor.
+            self.renew_floor_content();
             if let Some(land) = floor.land {
                 self.lay_floor1(land);
-                atlas::redraw(&self.config, atlas::Part::FirstFloor);
+                atlas::redraw(&self.config, &self.floor_content, atlas::Part::FirstFloor);
             }
             self.clear_floor1().await;
             self.build_floor1(floor.built);
@@ -193,7 +215,7 @@ impl ShardState {
         } else if way_out {
             FLOOR1_HOME
         } else if down {
-            let wilds = &self.config.content.plans.wilds;
+            let wilds = &self.floor_content.plans.wilds;
             let Some(home) = wilds.landing(snapshot.pos, start_tick, leader) else {
                 return false;
             };
@@ -274,7 +296,7 @@ impl ShardState {
     /// alone, in the cycle that started at `start_tick` ([`crate::cavern::Cavern::landing`]), or
     /// the one the config asks for ([`crate::ShardConfig::labyrinth_landing`]).
     pub(crate) fn landing(&self, start_tick: u64, leader: Serial) -> Point3D {
-        let cavern = &self.config.content.plans.cavern;
+        let cavern = &self.floor_content.plans.cavern;
         let floor = uo_ecsr::floor_facet(1);
         let ground = |x, y| match floor {
             Some(floor) => self.free_ground(floor, Point3D::new(x, y, FLOOR1_HOME.z)),
