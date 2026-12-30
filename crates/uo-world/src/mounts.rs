@@ -149,9 +149,11 @@ impl ShardState {
         let Ok(owner) = self.world.mobile_snapshot(mobile) else {
             return;
         };
-        let Ok(Some(horse)) =
-            self.apply_command(crate::fauna::starter_horse(owner.facet, owner.pos))
-        else {
+        let plaza = &self.config.content.plaza;
+        let Some(birth) = crate::fauna::starter_horse(plaza, owner.facet, owner.pos) else {
+            return;
+        };
+        let Ok(Some(horse)) = self.apply_command(birth) else {
             return;
         };
         if self

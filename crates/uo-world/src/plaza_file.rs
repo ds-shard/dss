@@ -10,7 +10,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
-use uo_types::Point3D;
 
 use crate::catalog::Catalog;
 use crate::creature_file::CreatureFile;
@@ -46,7 +45,7 @@ pub(crate) struct Plaza {
 /// Someone who keeps a post on the plaza.
 #[derive(Debug)]
 pub(crate) struct Resident {
-    /// Its home is only filled in once the plaza has a place ([`Self::at`]).
+    /// Its home is the middle of nowhere until the plaza has a place ([`crate::plaza`]).
     pub(crate) npc: NpcSpawn,
     pub(crate) at: Offset,
     /// Whether it thinks before it speaks to who comes near (RFC-0018).
@@ -71,7 +70,7 @@ pub(crate) struct Outing {
 /// Beasts to tame that graze together.
 #[derive(Debug)]
 pub(crate) struct Herd {
-    /// Its home is only filled in once there is an island for it to graze on.
+    /// Its home is the middle of nowhere until there is an island to graze on ([`crate::fauna`]).
     pub(crate) rule: CreatureSpawn,
     pub(crate) side: Side,
 }
@@ -318,13 +317,14 @@ impl Plaza {
                 ));
             }
         }
-        let works: [(&str, fn(u16) -> bool); 2] = [
-            (townsfolk::ANVIL, blacksmithy::is_anvil),
-            (townsfolk::FORGE, smelting::is_forge),
-        ];
-        for (name, serves) in works {
+        let graphic = |name: &str| {
             let mut types = self.item_types.iter();
-            if !types.any(|it| it.item_type == name && serves(it.graphic)) {
+            types.find(|it| it.item_type == name).map(|it| it.graphic)
+        };
+        let anvil = graphic(townsfolk::ANVIL).is_some_and(blacksmithy::is_anvil);
+        let forge = graphic(townsfolk::FORGE).is_some_and(smelting::is_forge);
+        for (name, serves) in [(townsfolk::ANVIL, anvil), (townsfolk::FORGE, forge)] {
+            if !serves {
                 let why = "missing, or its graphic is of something no smith works at";
                 return Err(format!("item_types {name:?}: {why}"));
             }
@@ -346,13 +346,4 @@ impl Plaza {
         }
         Ok(())
     }
-}
-
-/// `offset` from the middle of the plaza at `middle`.
-pub(crate) fn place(middle: Point3D, (dx, dy): Offset) -> Point3D {
-    Point3D::new(
-        middle.x.saturating_add_signed(dx),
-        middle.y.saturating_add_signed(dy),
-        middle.z,
-    )
 }

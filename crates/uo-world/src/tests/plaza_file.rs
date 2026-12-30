@@ -1,0 +1,159 @@
+//! Tests of `data/rafdonia/plaza.toml` in the shard's content: a shard opens on it, a wrong entry
+//! stops the boot and says which (RFC-0055 step 5a), and what saved worlds know its people, items
+//! and beasts by stays.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use uo_data::places::Places;
+
+use super::plaza::PLAZA;
+use crate::plaza_file::{Plaza, SOURCE};
+use crate::skills_catalog::EMBEDDED_SKILLS_TOML;
+use crate::{Content, ShardConfig, catalog, play_rafdonia_plaza, spawn_shard};
+
+/// Opens a shard that plays the plaza `source` writes, and closes it again.
+async fn open_with(source: &str) -> Result<(), String> {
+    let content = Content::from_sources(
+        catalog::SOURCE,
+        Places::raw_source,
+        source,
+        EMBEDDED_SKILLS_TOML,
+    )?;
+    let mut config = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+    config.content = Arc::new(content);
+    play_rafdonia_plaza(&mut config, PLAZA);
+    let shard = spawn_shard(config).await.map_err(|err| err.to_string())?;
+    shard.shutdown_and_wait().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_wrong_entry_stops_the_boot_and_says_which() -> Result<(), String> {
+    open_with(SOURCE).await?;
+    // What is written, what a slip makes of it, and what the error says after the file.
+    let slips = [
+        ("schema = 1", "schema = 2", "schema 2"),
+        ("name = \"Brom\"", "nome = \"Brom\"", "TOML parse error"),
+        ("key = \"banker\"", "key = \"Banker\"", "npcs \"Ruy\": key"),
+        (
+            "key = \"banker\"",
+            "key = \"priest\"",
+            "npcs \"Ruy the banker\": another has the key \"priest\"",
+        ),
+        (
+            "role = \"banker\"",
+            "role = \"bank\"",
+            "npcs \"Ruy\": unknown role \"bank\"",
+        ),
+        (
+            "at = [4, -4]",
+            "at = [2, -4]",
+            "npcs \"Brom the blacksmith\": something stands at (2, -4) already",
+        ),
+        (
+            "activity = \"errand\"",
+            "activity = \"work\"",
+            "npcs \"Tobias\": day Work",
+        ),
+        (
+            "from = 17, until = 18",
+            "from = 17, until = 24",
+            "npcs \"Tobias\": day Errand",
+        ),
+        (
+            "\"Katana\", price = 33, stock = 20",
+            "\"Katana\", price = 33, stock = 0",
+            "npcs \"Goran\": Katana has no stock",
+        ),
+        (
+            "\"Katana\", price = 33",
+            "\"Katana\", price = 0",
+            "npcs \"Goran the weaponsmith\": sells \"Katana\" for nothing",
+        ),
+        (
+            "\"Katana\"",
+            "\"Katanna\"",
+            "npcs \"Goran the weaponsmith\": sells \"Katanna\", which is no item",
+        ),
+        (
+            "\"Katana\"",
+            "\"Dagger\"",
+            "npcs \"Goran the weaponsmith\": sells \"Dagger\" twice",
+        ),
+        (
+            "key = \"armorer\"",
+            "key = \"armourer\"",
+            "npcs: no vendor has the key \"armorer\"",
+        ),
+        (
+            "[[items]]\ntype = \"TownAnvil\"",
+            "[[items]]\ntype = \"Anvil\"",
+            "items \"Anvil\": no [[item_types]]",
+        ),
+        (
+            "graphic = 0x0FB1",
+            "graphic = 0x0FB2",
+            "item_types \"TownForge\": missing, or its graphic",
+        ),
+        (
+            "damage = [8, 14]",
+            "damage = [14, 8]",
+            "creatures \"a forest ostard\": damage [14, 8] is upside down",
+        ),
+        (
+            "key = \"horse\"",
+            "key = \"mustang\"",
+            "creatures: none has the key \"horse\"",
+        ),
+    ];
+    for (written, slip, says) in slips {
+        assert_eq!(SOURCE.matches(written).count(), 1, "{written}");
+        let why = open_with(&SOURCE.replace(written, slip)).await.err();
+        let why = why.ok_or_else(|| format!("a shard opened with {slip}"))?;
+        let says = format!("data/rafdonia/plaza.toml: {says}");
+        assert!(why.starts_with(&says), "{slip} gave {why:?}");
+    }
+    Ok(())
+}
+
+/// A saved world finds its people, items and beasts by these (RFC-0053): new ones may come, but
+/// none of these goes or changes.
+#[test]
+fn what_saved_worlds_know_the_plaza_by_stays() {
+    let Plaza {
+        people,
+        item_types,
+        herds,
+        ..
+    } = &Content::test_embedded().plaza;
+    let people: Vec<&str> = people.iter().map(|it| it.npc.key.as_str()).collect();
+    for key in [
+        "priest",
+        "innkeeper",
+        "tax_collector",
+        "blacksmith",
+        "stablemaster",
+        "exchange_broker",
+        "banker",
+        "armorer",
+        "weaponsmith",
+        "apothecary",
+    ] {
+        assert!(people.contains(&key), "{key}");
+    }
+    let types: Vec<&str> = item_types.iter().map(|it| it.item_type.as_str()).collect();
+    for item_type in ["TownAnvil", "TownForge"] {
+        assert!(types.contains(&item_type), "{item_type}");
+    }
+    let herds: Vec<&str> = herds.iter().map(|it| it.rule.key.as_str()).collect();
+    for key in [
+        "horse",
+        "llama",
+        "forest_ostard",
+        "pack_horse",
+        "pack_llama",
+    ] {
+        assert!(herds.contains(&key), "{key}");
+    }
+}
