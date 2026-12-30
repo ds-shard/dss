@@ -25,4 +25,4 @@ What each part of the server is for, in its own words. The rules of each crate a
 | [**uo-smoke**](uo-smoke.md) | The headless wire client behind `uo-smoke`, shared with the `uo-bench` load generator ([RFC-0022](../../rfcs/0022-performance-pipeline.md)): real TCP, `S -> C` Huffman after `0x91`, framing by the packet length table. | [uo-crypto](uo-crypto.md), [uo-net](uo-net.md), [uo-protocol](uo-protocol.md), [uo-types](uo-types.md), [uo-world](uo-world.md) |
 | [**uo-types**](uo-types.md) | Zero-dependency Ultima Online domain primitives and single-owner packet length table. |  |
 | [**uo-world**](uo-world.md) | Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo-ecsr`. | [uo-data](uo-data.md), [uo-db](uo-db.md), [uo-ecsr](uo-ecsr.md), [uo-mind](uo-mind.md), [uo-net](uo-net.md), [uo-protocol](uo-protocol.md), [uo-types](uo-types.md) |
-| [**xtask**](xtask.md) | Mechanical governance ratchets and local-CI parity runner for `dss`. | [uo-data](uo-data.md) |
+| [**xtask**](xtask.md) | Mechanical governance ratchets and the local gate of `dss`. | [uo-data](uo-data.md) |

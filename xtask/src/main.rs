@@ -1,9 +1,10 @@
-//! Mechanical governance ratchets and local-CI parity runner for `dss`.
+//! Mechanical governance ratchets and the local gate of `dss`.
 //!
 //! Commands:
 //! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates, the RFC index, the generated pages of `docs/`, the building blueprints of `blueprints/`)
 //! - `cargo xtask smoke` — real TCP ClassicUO wire-protocol end-to-end smoke test
-//! - `cargo xtask check [--skip-smoke]` — full local === CI parity gate
+//! - `cargo xtask check [--workspace] [--skip-smoke]` — the local gate, on the crates the change affects or on all
+//! - `cargo xtask scope --base <commit> --head <commit>` — those crates, for Tier 1 of `ci.yml` (RFC-0003)
 //! - `cargo xtask swarm route|record|calibrate` — confidence-gated worker routing (RFC-0011)
 //! - `cargo xtask perf --base <rev> [--head <rev>] [--scenario <name>]...` — compare two revisions under load (RFC-0022)
 //! - `cargo xtask docs` — every generated page of `docs/`: `tables`, the code described by itself (`docs/reference/code/`), the roadmap matrix (`docs/reference/roadmap/`) and the game by itself (`docs/reference/guide/`, `docs/reference/secrets/`; RFC-0056)
@@ -18,6 +19,7 @@ mod fuzz;
 mod perf;
 mod rfcs;
 mod roadmap;
+mod scope;
 mod swarm;
 mod tables;
 mod wiki;
@@ -42,12 +44,12 @@ fn main() -> ExitCode {
     };
 
     let cmd = args.first().map(String::as_str).unwrap_or("check");
-    let skip_smoke = args.iter().any(|a| a == "--skip-smoke");
 
     let result = match cmd {
         "guards" => run_guards(&root),
         "smoke" => run_smoke(&root),
-        "check" => run_check(&root, skip_smoke),
+        "check" => run_check(&root, args.get(1..).unwrap_or_default()),
+        "scope" => scope::run(&root, &args[1..]),
         "swarm" => swarm::run(&args[1..]),
         "perf" => perf::run_perf(&root, &args[1..]),
         "fuzz" => fuzz::run_fuzz(&root, &args[1..]),
@@ -56,7 +58,7 @@ fn main() -> ExitCode {
         "tables" => tables::run(&root),
         "wiki" => wiki::run(&root),
         other => Err(format!(
-            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf | fuzz | docs | roadmap | tables | wiki"
+            "unknown xtask command '{other}'. Expected: check [--workspace] [--skip-smoke] | scope | guards | smoke | swarm | perf | fuzz | docs | roadmap | tables | wiki"
         )),
     };
 
@@ -91,58 +93,79 @@ fn run_docs(root: &Path) -> Result<(), String> {
     run_cmd(root, "cargo", &game, &[])
 }
 
-fn run_check(root: &Path, skip_smoke: bool) -> Result<(), String> {
+/// The gate before a pull request is opened or updated: guards, formatting and dependency policy for
+/// everything, and lints, tests and docs for the crates the change affects ([`scope`]), with the
+/// smoke when it can tell the difference. The Merge Queue runs all of it on the whole workspace, as
+/// `--workspace` does here (RFC-0003).
+fn run_check(root: &Path, args: &[String]) -> Result<(), String> {
+    let known = ["--workspace", "--skip-smoke"];
+    if let Some(other) = args.iter().find(|it| !known.contains(&it.as_str())) {
+        return Err(format!(
+            "check takes {}, not '{other}'",
+            known.join(" and ")
+        ));
+    }
+    let asked = |flag: &str| args.iter().any(|it| it == flag);
+    let scope = if asked("--workspace") {
+        scope::Scope::Workspace("asked for".to_string())
+    } else {
+        scope::of_the_working_tree(root)?
+    };
+    println!("[xtask] Scope: {}", scope.describe());
+
     run_guards(root)?;
     run_cmd(root, "cargo", &["fmt", "--all", "--", "--check"], &[])?;
     run_dependency_policy(root)?;
-    run_cmd(
-        root,
-        "cargo",
-        &[
-            "clippy",
-            "--workspace",
-            "--all-targets",
-            "--",
-            "-D",
-            "warnings",
-        ],
-        &[],
-    )?;
-    run_workspace_tests(root)?;
-    run_cmd(
-        root,
-        "cargo",
-        &["doc", "--workspace", "--no-deps"],
-        &[("RUSTDOCFLAGS", "-D warnings")],
-    )?;
+    let Some(packages) = scope.packages() else {
+        return Ok(());
+    };
+    let cargo = |before: &[&str], after: &[&str], envs: &[(&str, &str)]| {
+        run_cmd(root, "cargo", &[before, &packages, after].concat(), envs)
+    };
+    let strict = ["--all-targets", "--", "-D", "warnings"];
+    cargo(&["clippy"], &strict, &[])?;
+    run_tests(root, &packages)?;
+    cargo(&["doc"], &["--no-deps"], &[("RUSTDOCFLAGS", "-D warnings")])?;
 
-    if !skip_smoke {
+    if scope.has("uo-smoke") && !asked("--skip-smoke") {
         run_smoke(root)?;
     }
-
     Ok(())
 }
 
-/// Runs workspace unit/integration tests via `cargo-nextest` when available (faster, parallel
-/// per-process execution), plus doctests (which nextest does not run). Falls back to
-/// `cargo test --workspace` when `cargo-nextest` is not installed.
-fn run_workspace_tests(root: &Path) -> Result<(), String> {
+/// Runs the unit and integration tests of `packages` via `cargo-nextest` when available (faster,
+/// parallel per-process execution), plus doctests (which nextest does not run). Falls back to
+/// `cargo test` when `cargo-nextest` is not installed.
+fn run_tests(root: &Path, packages: &[&str]) -> Result<(), String> {
     let has_nextest = Command::new("cargo")
         .args(["nextest", "--version"])
         .output()
         .is_ok_and(|o| o.status.success());
-    if has_nextest {
-        println!("[xtask] Running workspace tests via cargo-nextest (+ doctests)...");
-        run_cmd(
-            root,
-            "cargo",
-            &["nextest", "run", "--workspace", "--no-tests=pass"],
-            &[],
-        )?;
-        run_cmd(root, "cargo", &["test", "--workspace", "--doc"], &[])
-    } else {
-        run_cmd(root, "cargo", &["test", "--workspace"], &[])
+    if !has_nextest {
+        return run_cmd(root, "cargo", &[&["test"], packages].concat(), &[]);
     }
+    println!("[xtask] Running tests via cargo-nextest (+ doctests)...");
+    let nextest = [&["nextest", "run"], packages, &["--no-tests=pass"]].concat();
+    run_cmd(root, "cargo", &nextest, &[])?;
+    // Cargo refuses `--doc` for a package without a library.
+    let has_library = |name: &str| {
+        let dir = if name == "xtask" { "" } else { "crates" };
+        root.join(dir).join(name).join("src/lib.rs").exists()
+    };
+    let documented = packages.chunks(2).filter(|it| match it {
+        ["-p", name] => has_library(name),
+        _ => true,
+    });
+    let docs: Vec<&str> = documented.flatten().copied().collect();
+    if docs.is_empty() {
+        return Ok(());
+    }
+    run_cmd(
+        root,
+        "cargo",
+        &[&["test", "--doc"], &docs[..]].concat(),
+        &[],
+    )
 }
 
 /// Holds the dependencies to `deny.toml`: their licenses, where they come from, no wildcard
