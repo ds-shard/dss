@@ -11,6 +11,7 @@ Entity-Component-System-Relationship ("Not-a-Tree") RPG world backed by Flecs v4
 | File | What it is |
 | --- | --- |
 | [`chemistry.rs`](../../../crates/uo-ecsr/src/chemistry.rs) | Multiplicative material physics & forensic terrain marks ([RFC-0006](../../rfcs/0006-design-pillars.md) Pillar B1, [RFC-0009](../../rfcs/0009-terrain-cells-biomes.md)). |
+| [`chemistry/burns.rs`](../../../crates/uo-ecsr/src/chemistry/burns.rs) | Burns: what the heat of burning matter does to the bodies near it ([RFC-0067](../../rfcs/0067-one-language-for-places.md), Emenda 4). |
 | [`command.rs`](../../../crates/uo-ecsr/src/command.rs) | Commands: the world-changing intents the shard loop applies at tick boundaries ([RFC-0008](../../rfcs/0008-op-log-ledger.md)). |
 | [`command/combat.rs`](../../../crates/uo-ecsr/src/command/combat.rs) | The commands of fighting ([RFC-0023](../../rfcs/0023-combat-and-death.md)), poison ([RFC-0029](../../rfcs/0029-poison-and-paralysis.md)) and lying knocked out ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §6). |
 | [`command/creature.rs`](../../../crates/uo-ecsr/src/command/creature.rs) | The commands on creatures and townspeople ([RFC-0019](../../rfcs/0019-creatures-that-wander.md), [RFC-0026](../../rfcs/0026-people-and-vendors.md)), and on pets, mounts and stables ([RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md)). |
@@ -81,8 +82,16 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `MIN_CONDUCTIVE_TILE` | `250` | Minimum tile conductance (`0..=1000`) needed to sustain onward electric propagation. |
 | `MAX_CONTAINMENT_DEPTH` | `32` | Maximum containment hops when walking `ContainedIn` ancestors. |
 | `IGNITION_SCORE_THRESHOLD` | `90` | Multiplicative threshold above which heated flammable matter ignites. |
+| `HEAT_REACH` | `1` | How many tiles away the heat of what burns still reaches. |
 | `MIASMA_SPREAD_MIN_INTENSITY` | `350` | Minimum `MiasmaResidue` mark intensity required to spread to cardinal neighbor tiles. |
 | `MIASMA_BITE_MIN_INTENSITY` | `200` | Minimum `MiasmaResidue` mark intensity that eats into what lies in it. |
+
+### `chemistry/burns.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `HEAT_PER_HIT` | `50` | Heat that takes one hit from a bare body each time: a burning oak chest takes 5 on its tile and 2 beside it. |
+| `MOST_HEAT` | `10 * HEAT_PER_HIT` | The most heat a body takes, however much burns around it: 10 hits each time, as in the worst air, so that 100 hits last the 10 s that [RFC-0067](../../rfcs/0067-one-language-for-places.md) gives to flee. |
 
 ### `components.rs`
 

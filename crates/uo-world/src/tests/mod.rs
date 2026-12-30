@@ -54,6 +54,7 @@ mod miasma;
 mod minds;
 mod movement;
 mod noise;
+mod open_fire;
 mod openings;
 mod packs;
 mod persistence;
