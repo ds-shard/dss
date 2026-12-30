@@ -57,6 +57,33 @@ async fn a_wrong_entry_is_refused_and_the_error_says_which() -> Result<(), Strin
             "npcs \"Tobias\": day Work",
         ),
         (
+            "\"ferreiro\"",
+            "\"Ferreiro\"",
+            "npcs \"Brom\": called \"Ferreiro\": one word",
+        ),
+        (
+            "\"botica\"",
+            "\"botica \"",
+            "npcs \"Nadia\": called \"botica \": one word",
+        ),
+        (
+            "\"estalagem\"",
+            "\"estalagem da praça\"",
+            "npcs \"Tobias\": called \"estalagem da praça\": one word",
+        ),
+        (
+            // The banker's bed, where the exchange broker sleeps.
+            "at = [6, 20]",
+            "at = [-6, 20]",
+            "npcs \"Ruy the banker\": day Sleep: (-6, 20) is somebody's",
+        ),
+        (
+            // The innkeeper's errand, at the blacksmith's post.
+            "at = [3, 8]",
+            "at = [4, -4]",
+            "npcs \"Tobias the innkeeper\": day Errand: (4, -4) is somebody's",
+        ),
+        (
             "from = 17, until = 18",
             "from = 17, until = 24",
             "npcs \"Tobias\": day Errand",

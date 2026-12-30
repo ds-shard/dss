@@ -21,7 +21,7 @@ use crate::npcs::NpcSpawn;
 use crate::routines::Activity;
 use crate::skills_catalog::SkillCatalog;
 use crate::vendors::Ware;
-use crate::{blacksmithy, fauna, harvest, smelting, townsfolk};
+use crate::{blacksmithy, fauna, harvest, smelting, townsfolk, words};
 
 /// The file as written.
 pub(crate) const SOURCE: &str = include_str!("../../../data/rafdonia/plaza.toml");
@@ -119,6 +119,8 @@ struct ResidentFile {
     name: String,
     title: Option<String>,
     role: Option<String>,
+    body: u16,
+    hue: u16,
     at: Offset,
     #[serde(default)]
     thinks: bool,
@@ -133,6 +135,14 @@ struct ResidentFile {
 impl ResidentFile {
     fn into_resident(self) -> Result<Resident, String> {
         let name = self.name.clone();
+        for word in &self.called {
+            // What was said is compared word by word, each as `words::plain` writes it.
+            let one = !word.is_empty() && word.chars().all(char::is_alphanumeric);
+            if !one || words::plain(word) != *word {
+                let why = "one word, in lower case and without accents, or nobody finds it";
+                return Err(format!("npcs {name:?}: called {word:?}: {why}"));
+            }
+        }
         for outing in &self.day {
             let wrong = |why: &str| Err(format!("npcs {name:?}: day {:?}: {why}", outing.activity));
             if matches!(outing.activity, Activity::Work | Activity::Home) {
@@ -147,8 +157,8 @@ impl ResidentFile {
             name: self.name,
             title: self.title,
             role: self.role,
-            body: 0x0190,
-            hue: 0x83EA,
+            body: self.body,
+            hue: self.hue,
             facet: 0,
             x: 0,
             y: 0,
@@ -315,6 +325,17 @@ impl Plaza {
                 return Err(format!(
                     "items {item_type:?}: something stands at {at:?} already"
                 ));
+            }
+        }
+        for Resident { npc, day, .. } in &self.people {
+            // It may do two things at one place, but nobody else's.
+            let places: BTreeMap<Offset, Activity> =
+                day.iter().map(|it| (it.at, it.activity)).collect();
+            for (at, activity) in places {
+                if !taken.insert(at) {
+                    let why = format!("{at:?} is somebody's or something's place already");
+                    return Err(format!("npcs {:?}: day {activity:?}: {why}", npc.name));
+                }
             }
         }
         let graphic = |name: &str| {
