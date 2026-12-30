@@ -415,10 +415,11 @@ async fn a_fragment_stone_tells_of_falls_deaths_and_waking() -> Result<(), Strin
     // The same, as the window has it.
     let ann = r.state.sessions.get(&r.session).ok_or("a session")?;
     let shown = ann.replay.as_ref().ok_or("a reading")?;
-    let rows = shown.rows(r.state.tick).into_iter().rev();
-    let sentences: Vec<String> = rows.map(|[_, what]| what).collect();
+    let mut rows = shown.rows(r.state.tick);
+    rows.reverse();
+    let sentences = rows.iter().map(|row| row.trim_start_matches(JUST_NOW));
     assert_eq!(
-        sentences,
+        sentences.collect::<Vec<_>>(),
         [
             "Ann golpeou a rat.",
             "Ann matou a rat.",
@@ -893,6 +894,8 @@ async fn a_fragment_stone_waits_its_turn() -> Result<(), String> {
 }
 
 const REPLAY: u32 = Window::Replay.number();
+/// How a line of the window of what happened in the last minute begins.
+const JUST_NOW: &str = "agora há pouco: ";
 
 impl Reader {
     /// Ann's client draws windows from now on.
@@ -937,8 +940,8 @@ const TEN: [&str; 10] = [
 
 /// What the window reads as when it shows that `names` hid just now.
 fn hid(names: &[&str]) -> Vec<String> {
-    let line = |name: &&str| format!("agora há pouco | {name} sumiu de vista.");
-    let head = "Quando | O que aconteceu".to_string();
+    let line = |name: &&str| format!("{JUST_NOW}{name} sumiu de vista.");
+    let head = "O que aconteceu".to_string();
     [head].into_iter().chain(names.iter().map(line)).collect()
 }
 
@@ -966,7 +969,7 @@ async fn a_reading_is_a_window_that_turns_its_pages() -> Result<(), String> {
         assert_eq!(&screen.reads(REPLAY), there);
     }
 
-    // What happens afterwards is no part of it, nor is what anybody is called by then.
+    // What happens afterwards is no part of it.
     let updates = screen.updates;
     r.apply(GameCommand::Reveal { mobile: people[0] })?;
     r.hide(people[0], 0)?;
@@ -1035,5 +1038,31 @@ async fn a_client_without_windows_is_told_the_reading_in_words() -> Result<(), S
     let line = |name: &&str| format!("[moments ago] {name} vanished from sight.");
     told.extend(TEN[2..].iter().map(line));
     assert_eq!(screen.lines, told);
+    Ok(())
+}
+
+/// The window shows the reading asked last: one with nothing to tell takes away what the one
+/// before it showed, and of two that run at once the older does not come back over the newer.
+#[tokio::test]
+async fn the_window_is_of_the_reading_asked_last() -> Result<(), String> {
+    let mut r = Reader::new("window-last").await?;
+    r.draws_windows()?;
+    r.hiders(&["Bob"])?;
+    let older = r.ask().await?;
+    r.hiders(&["Cid"])?;
+    let mut screen = Screen::default();
+    r.read_into(&mut screen).await?;
+    let both = hid(&["Cid", "Bob"]);
+    assert_eq!(screen.reads(REPLAY), both);
+    r.state.push_event(ShardEvent::Reading(Box::new(older)));
+    r.state.run_tick(0.05).await;
+    screen.look(&mut r.rx)?;
+    assert_eq!(screen.reads(REPLAY), both, "the older one came late");
+
+    let (facet, here) = r.here()?;
+    r.put(r.ann, facet, Point3D::new(here.x + 40, here.y, here.z))?;
+    r.read_into(&mut screen).await?;
+    assert_eq!(screen.windows.len(), 0, "that was somewhere else");
+    assert_eq!(screen.lines, [NOTHING]);
     Ok(())
 }

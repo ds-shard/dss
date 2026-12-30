@@ -40,7 +40,7 @@ use tracing::warn;
 use uo_db::{CommandRecord, LogEntry};
 use uo_ecsr::{Fact, GameCommand, ItemRoot, RelationKind, SnapshotComponent};
 use uo_net::SessionId;
-use uo_types::{Facet, Point3D, Serial};
+use uo_types::{Capabilities, Facet, Point3D, Serial};
 
 use crate::containers::{self, ContainerGump};
 use crate::interactions::{UseTarget, UseTargetHandler};
@@ -236,19 +236,19 @@ impl Replay {
         told.collect()
     }
 
-    /// What the window shows at tick `now`, newest first: how long ago, and what happened.
-    pub(crate) fn rows(&self, now: u64) -> Vec<[String; 2]> {
+    /// What the window shows at tick `now`, newest first: how long ago, and what happened, in one
+    /// text, since a client breaks a long one into lines on its own.
+    pub(crate) fn rows(&self, now: u64) -> Vec<String> {
         let rows = self.seen.iter().rev().map(|seen| {
             let when = match now.saturating_sub(seen.tick) / TICKS_PER_MINUTE {
                 0 => "agora há pouco".to_string(),
                 1 => "há 1 minuto".to_string(),
                 n => format!("há {n} minutos"),
             };
-            let what = match seen.times {
-                1 => seen.sentence.clone(),
-                times => format!("{} ({times} vezes)", seen.sentence),
-            };
-            [when, what]
+            match seen.times {
+                1 => format!("{when}: {}", seen.sentence),
+                times => format!("{when}: {} ({times} vezes)", seen.sentence),
+            }
         });
         rows.collect()
     }
@@ -431,15 +431,26 @@ impl ShardState {
                 return;
             }
         };
-        let seen = self.seen(&past, spot);
-        if seen.is_empty() {
+        let seen = joined(self.seen(&past, spot));
+        let nothing = seen.is_empty();
+        let mut late = false;
+        if let Some(state) = self.sessions.get_mut(&session) {
+            // Two may run at once: the one asked last keeps the window, whichever ends first.
+            let newer = state.replay.as_ref().is_some_and(|it| it.asked > now);
+            late = newer && state.capabilities.contains(Capabilities::UI_TREE);
+            if !late {
+                state.replay = Some(Replay { asked: now, seen });
+            }
+        }
+        if nothing {
             self.tell(session, "The stone shows nothing of note here.")
                 .await;
+            // What an earlier reading showed goes away.
+            self.open_window(own, Window::Replay).await;
             return;
         }
-        let seen = joined(seen);
-        if let Some(state) = self.sessions.get_mut(&session) {
-            state.replay = Some(Replay { asked: now, seen });
+        if late {
+            return;
         }
         let show = requests::Request::Show(Window::Replay);
         self.ask(own, show, None).await;
@@ -692,13 +703,24 @@ mod tests {
             "[moments ago] 1 fell.",
         ];
         assert_eq!(replay.lines(), lines);
-        let when = |now| replay.rows(now).into_iter().map(|[when, _]| when);
-        let what: Vec<String> = replay.rows(50).into_iter().map(|[_, what]| what).collect();
-        assert_eq!(what, ["1 caiu.", "2 caiu.", "1 caiu. (2 vezes)"]);
-        assert!(when(50).all(|when| when == "agora há pouco"));
-        let later: Vec<String> = when(30 + TICKS_PER_MINUTE).collect();
-        assert_eq!(later, ["agora há pouco", "há 1 minuto", "há 1 minuto"]);
-        assert!(when(40 + 3 * TICKS_PER_MINUTE).all(|when| when == "há 3 minutos"));
+        assert_eq!(
+            replay.rows(50),
+            [
+                "agora há pouco: 1 caiu.",
+                "agora há pouco: 2 caiu.",
+                "agora há pouco: 1 caiu. (2 vezes)",
+            ]
+        );
+        assert_eq!(
+            replay.rows(30 + TICKS_PER_MINUTE),
+            [
+                "agora há pouco: 1 caiu.",
+                "há 1 minuto: 2 caiu.",
+                "há 1 minuto: 1 caiu. (2 vezes)",
+            ]
+        );
+        let later = replay.rows(40 + 3 * TICKS_PER_MINUTE);
+        assert!(later.iter().all(|row| row.starts_with("há 3 minutos: ")));
         assert_eq!(replay.lines(), lines, "the words stay as they were told");
     }
 
@@ -711,7 +733,7 @@ mod tests {
         };
         let rows = replay.rows(0);
         assert_eq!(rows.len(), MAX_KEPT);
-        assert_eq!(rows[0][1], format!("{} caiu.", MAX_KEPT + 4));
+        assert_eq!(rows[0], format!("agora há pouco: {} caiu.", MAX_KEPT + 4));
         assert_eq!(replay.lines().len(), MAX_LINES);
     }
 }

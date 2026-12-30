@@ -233,11 +233,7 @@ impl ShardState {
     pub(crate) fn replay_page(&self, session: SessionId, nth: u16) -> Option<Page> {
         let replay = self.sessions.get(&session)?.replay.as_ref()?;
         let rows = replay.rows(self.tick).into_iter();
-        let lines = rows.map(|row| row.map(UiWidget::Text));
-        only_table(
-            ["Quando", "O que aconteceu"],
-            &lines.collect::<Vec<_>>(),
-            nth,
-        )
+        let lines = rows.map(|row| [UiWidget::Text(row)]);
+        only_table(["O que aconteceu"], &lines.collect::<Vec<_>>(), nth)
     }
 }
