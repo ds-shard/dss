@@ -122,7 +122,7 @@ pub(super) struct Chart {
 }
 
 /// The chart the city is built on.
-const CHART: &str = include_str!("../../../../data/rafdonia/chart.toml");
+pub(super) const CHART: &str = include_str!("../../../../data/rafdonia/chart.toml");
 
 impl Chart {
     /// The chart compiled in.

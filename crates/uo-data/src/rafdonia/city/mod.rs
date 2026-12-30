@@ -31,6 +31,7 @@ pub use self::building::{BuildingKind, Fixture};
 use self::canvas::{Area, Canvas, Ground, Piece, Tile};
 pub(crate) use self::drawn::{check_drawing, project_drawing};
 use self::layout::{Plan, Site};
+pub(super) use self::manifest::CITY;
 use self::manifest::{CityManifest, Program};
 pub use self::people::Person;
 use self::people::Register;

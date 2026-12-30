@@ -1095,3 +1095,13 @@ No file cites it.
 - [`crates/uo-world/src/wake_sleep.rs`](../../../crates/uo-world/src/wake_sleep.rs)
 - [`crates/uo-world/src/wilds.rs`](../../../crates/uo-world/src/wilds.rs)
 - [`xtask/src/bim.rs`](../../../xtask/src/bim.rs)
+
+## RFC-0068
+
+[A Carta: um Formato de Mapa que Guarda Relações, Não Imagens (pt-BR)](../../rfcs/0068-the-carta-map-format.md)
+
+- [`crates/uo-data/src/carta/lock.rs`](../../../crates/uo-data/src/carta/lock.rs)
+- [`crates/uo-data/src/carta/mod.rs`](../../../crates/uo-data/src/carta/mod.rs)
+- [`crates/uo-data/src/dungeon/open.rs`](../../../crates/uo-data/src/dungeon/open.rs)
+- [`xtask/src/carta.rs`](../../../xtask/src/carta.rs)
+- [`xtask/src/main.rs`](../../../xtask/src/main.rs)

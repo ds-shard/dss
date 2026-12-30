@@ -26,7 +26,7 @@ pub use manifest::{
     DungeonManifest, MAX_BASE_LIGHT, MAX_NARROW_WIDTH, MAX_PERMILLE, ManifestError, OpeningKind,
     OpeningSpec, PortalSlot, ResetMode, SpaceSpec, TunnelState,
 };
-pub use open::{Ground, OpenFloor, OpenManifest, RegionSpec, TrailSpec};
+pub use open::{Ground, OPEN_FLOOR_VERSION, OpenFloor, OpenManifest, RegionSpec, TrailSpec};
 pub use synth::{
     Corridor, CycleEchoSummary, Fall, ResolvedOpening, SYNTH_SCHEMA_VERSION, SynthError,
     SynthesizedDungeon, synthesize,
