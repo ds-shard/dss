@@ -49,6 +49,10 @@ use self::city::{is_set_down, is_underfoot, stair_of, wall_of};
 use self::core::Core;
 use self::wilds::{FREE, Lie, Wilds};
 
+/// The version of what [`RafdoniaTerrain`] grows. Raise it whenever its documents and a seed come
+/// to give another island (RFC-0068 §1).
+pub const RAFDONIA_VERSION: u32 = 1;
+
 /// Side of the island's square, in tiles. A facet must be at least this big on both axes.
 pub const ISLAND_SIDE: u16 = 2400;
 /// Side of the walled core, in tiles.
@@ -233,6 +237,9 @@ struct Ruin {
     /// The eastern tile of the two-tile doorway in the south side.
     door: u32,
 }
+
+/// The documents [`RafdoniaTerrain`] is grown from that are not places, each with its name.
+pub(crate) const DOCUMENTS: [(&str, &str); 2] = [("chart", chart::CHART), ("city", city::CITY)];
 
 impl RafdoniaTerrain {
     /// Rafdonia from `seed`, in the middle of a `width`x`height`-tile facet of sea (for

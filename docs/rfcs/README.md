@@ -85,3 +85,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0065](0065-parametric-bim-lite-buildings.md) | Edificações Paramétricas BIM-Lite (`dss-bim`) (pt-BR) | Proposed |
 | [0066](0066-field-of-view.md) | Campo de Visão: Só se Vê para Onde se Olha (pt-BR) | Proposed |
 | [0067](0067-one-language-for-places.md) | Uma Linguagem para Prédios, Andares e Paisagem (pt-BR) | Proposed |
+| [0068](0068-the-carta-map-format.md) | A Carta: um Formato de Mapa que Guarda Relações, Não Imagens (pt-BR) | Proposed |

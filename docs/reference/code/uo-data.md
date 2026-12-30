@@ -14,6 +14,13 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 | [`blob.rs`](../../../crates/uo-data/src/blob.rs) | Thin positional-I/O layer shared by every reader. |
 | [`bytes.rs`](../../../crates/uo-data/src/bytes.rs) | Bounds-checked little-endian decoding of in-memory client data. |
 | [`cache.rs`](../../../crates/uo-data/src/cache.rs) | Bounded least-recently-used cache for decoded client data blocks. |
+| [`carta/compiled.rs`](../../../crates/uo-data/src/carta/compiled.rs) | A whole carta: the leaves of a facet's chunks, its root, and how it is compiled. |
+| [`carta/digest.rs`](../../../crates/uo-data/src/carta/digest.rs) | The name of a piece of content: the SHA-256 of its bytes. |
+| [`carta/file.rs`](../../../crates/uo-data/src/carta/file.rs) | A carta as a file. |
+| [`carta/leaf.rs`](../../../crates/uo-data/src/carta/leaf.rs) | The leaves of a chunk, and the one way to write each. |
+| [`carta/lock.rs`](../../../crates/uo-data/src/carta/lock.rs) | The land the shard grows, held to what it was: every place in `LANDS` compiled, against the recipe and the roots written in `data/carta.lock.toml`. |
+| [`carta/mod.rs`](../../../crates/uo-data/src/carta/mod.rs) | The Carta: a map as content with a name, compiled from what a generator grows ([RFC-0068](../../rfcs/0068-the-carta-map-format.md)). |
+| [`carta/recipe.rs`](../../../crates/uo-data/src/carta/recipe.rs) | What a carta was made of. |
 | [`client.rs`](../../../crates/uo-data/src/client.rs) | `ClientData`: the facade that ties tiledata, land and statics together and answers the terrain questions the shard asks (tile contents, walk Z, line of sight). |
 | [`dungeon/carving.rs`](../../../crates/uo-data/src/dungeon/carving.rs) | What a floor is carved from: rects at a height or along a ramp, and which of them wins a tile. |
 | [`dungeon/corridors.rs`](../../../crates/uo-data/src/dungeon/corridors.rs) | The tunnels of a floor: where each opening leaves its rooms, how it bends and climbs, and the branches the grammar adds. |
@@ -86,6 +93,36 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `MAX_WHOLE_FILE_BYTES` | `64 * 1024 * 1024` | Largest file that is loaded into memory in one piece (`tiledata.mul` is about 3 MiB). |
 
+### `carta/compiled.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `SIDE` | `LAND_BLOCK_SIDE as u16` | Tiles across a block. |
+
+### `carta/file.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `MAGIC` | `*b"DSCARTA\0"` |  |
+| `LEAF_LINE` | `40` | Bytes of a leaf's line in the table. |
+| `CHUNK_LINE` | `8` | Bytes of a chunk's line. |
+| `MAX_LEAF_BYTES` | `4 * 1024 * 1024` | The longest leaf read, compressed or not. The longest the shard grows takes some 20 KiB. |
+
+### `carta/leaf.rs`
+
+| Number | Value |
+| --- | --- |
+| `RELIEF` | `*b"RELF"` |
+| `LOOK` | `*b"LOOK"` |
+
+### `carta/mod.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `CHUNK_SIDE` | `32` | Tiles across a chunk: four blocks of the client, two cells of the shard's grid ([RFC-0035](../../rfcs/0035-spatial-grid-cells.md)). |
+| `CHUNK_BLOCKS` | `CHUNK_SIDE / crate::map::LAND_BLOCK_SIDE as u16` | Blocks across a chunk. |
+| `FORMAT` | `1` | The way leaves, roots and files are written. It is part of every recipe: change it with any of them. |
+
 ### `client.rs`
 
 | Number | Value | What it is |
@@ -153,6 +190,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
+| `OPEN_FLOOR_VERSION` | `1` | The version of what `OpenFloor` grows. Raise it whenever a manifest and a seed come to give another floor ([RFC-0068](../../rfcs/0068-the-carta-map-format.md) §1). |
 | `ROCK` | `[0x00DC, 0x00DD, 0x00DE, 0x00DF]` | The face of a cliff (land, `IMPASSABLE`; what mountains are made of, so it is mined). |
 | `GRAVES` | `[0x1165, 0x1166, 0x1167, 0x1168]` | Gravestones (static, `IMPASSABLE`). |
 | `CACTI` | `[0x0D25, 0x0D26, 0x0D27, 0x0D28]` | Cacti (static, `IMPASSABLE`). |
@@ -402,6 +440,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
+| `RAFDONIA_VERSION` | `1` | The version of what `RafdoniaTerrain` grows. Raise it whenever its documents and a seed come to give another island ([RFC-0068](../../rfcs/0068-the-carta-map-format.md) §1). |
 | `ISLAND_SIDE` | `2400` | Side of the island's square, in tiles. A facet must be at least this big on both axes. |
 | `CORE_SIDE` | `core::SIDE as u16` | Side of the walled core, in tiles. |
 | `DISTRICT_COUNT` | `13` | Number of districts in the core, numbered `1..=DISTRICT_COUNT`. |
