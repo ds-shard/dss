@@ -253,6 +253,9 @@ impl EcsrWorld {
             let pos = holder.try_get::<&Position>(|p| p.0).unwrap_or_default();
             let facet = self.facet_of_entity(mobile_id).unwrap_or(Facet::Felucca);
             self.place_item_on_ground(item, facet, pos)?;
+            if !matches!(origin, Some(LiftOrigin::Ground { .. })) {
+                self.note_fallen_at_feet(mobile, item);
+            }
         }
         Ok(Some(item))
     }
