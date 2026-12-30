@@ -12,6 +12,15 @@ use crate::plaza_file::{Plaza, SOURCE};
 use crate::skills_catalog::EMBEDDED_SKILLS_TOML;
 use crate::{Content, ShardConfig, catalog, play_rafdonia_plaza, spawn_shard};
 
+/// The smallest shop of the file, whole.
+const CITY_TAILOR: &str = "\
+[[shops]]
+key = \"city_tailor\"
+sells = [
+    { item_type = \"Bandage\", price = 5, stock = 200 },
+]
+";
+
 /// Opens a shard that plays the plaza `source` writes, and closes it again.
 async fn open_with(source: &str) -> Result<(), String> {
     let content = Content::from_sources(
@@ -112,6 +121,37 @@ async fn a_wrong_entry_is_refused_and_the_error_says_which() -> Result<(), Strin
             "key = \"armorer\"",
             "key = \"armourer\"",
             "npcs: no vendor has the key \"armorer\"",
+        ),
+        (
+            "key = \"city_baker\"",
+            "key = \"city_bakery\"",
+            "shops \"city_bakery\": no such shop",
+        ),
+        (
+            "key = \"city_baker\"",
+            "key = \"city_tailor\"",
+            "shops \"city_tailor\": written twice",
+        ),
+        (
+            "key = \"city_tailor\"\nsells = [\n    { item_type = \"Bandage\"",
+            "key = \"city_tailor\"\nsells = [\n    { item_type = \"Bandaid\"",
+            "shops \"city_tailor\": sells \"Bandaid\", which is no item",
+        ),
+        (
+            "key = \"city_tailor\"\nsells = [\n    { item_type = \"Bandage\", price = 5",
+            "key = \"city_tailor\"\nsells = [\n    { item_type = \"Bandage\", price = 0",
+            "shops \"city_tailor\": sells \"Bandage\" for nothing",
+        ),
+        (
+            "key = \"city_tailor\"\nsells = [\n    { item_type = \"Bandage\", price = 5, stock = 200",
+            "key = \"city_tailor\"\nsells = [\n    { item_type = \"Bandage\", price = 5, stock = 0",
+            "shops \"city_tailor\": Bandage has no stock",
+        ),
+        (CITY_TAILOR, "", "shops: none has the key \"city_tailor\""),
+        (
+            CITY_TAILOR,
+            "[[shops]]\nkey = \"city_tailor\"\nsells = []\n",
+            "shops \"city_tailor\": sells nothing",
         ),
         (
             "[[items]]\ntype = \"TownAnvil\"",

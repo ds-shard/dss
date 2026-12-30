@@ -41,33 +41,6 @@ pub(crate) const CITY_SHOPS: [&str; 5] = [
 pub(crate) const ANVIL: &str = "TownAnvil";
 pub(crate) const FORGE: &str = "TownForge";
 
-/// Item types and prices.
-type Wares = &'static [(&'static str, u32)];
-
-/// Units of each ware after a restock, as ModernUO's shops mostly have, and of the supplies,
-/// which an explorer buys by the dozen.
-const STOCK: u16 = 20;
-const SUPPLY_STOCK: u16 = 200;
-
-/// What one takes below besides weapons: tools of the gatherers, bandages and food.
-const PROVISIONS: [(&str, u32); 6] = [
-    ("Pickaxe", 25),
-    ("Hatchet", 25),
-    (crate::uses::BANDAGE_TYPE, 5),
-    ("RefreshPotion", 15),
-    ("BreadLoaf", 6),
-    ("CookedBird", 17),
-];
-const BREAD: [(&str, u32); 1] = [("BreadLoaf", 6)];
-const SUPPER: [(&str, u32); 2] = [("BreadLoaf", 6), ("CookedBird", 17)];
-const CLOTH: [(&str, u32); 1] = [(crate::uses::BANDAGE_TYPE, 5)];
-const JOINERY: [(&str, u32); 4] = [
-    ("Saw", 15),
-    ("Hatchet", 25),
-    ("QuarterStaff", 19),
-    ("SmithHammer", 21),
-];
-
 /// What whoever keeps a building does there: the key and the title they go by, the role they
 /// play, and what they sell. The keys are not the plaza's, so whoever thinks there
 /// ([`crate::config::MindsConfig`]) thinks alone.
@@ -78,10 +51,11 @@ struct Post {
     sells: Sells,
 }
 
-/// What a post of the city sells.
+/// What a post of the city sells, all of it in the plaza's file ([`crate::plaza_file`]).
 enum Sells {
-    /// So many of each of these.
-    These(Wares, u16),
+    Nothing,
+    /// The wares written there for its own key, one of [`CITY_SHOPS`].
+    ItsOwn,
     /// What the plaza's vendor with this key does, one of [`PLAZA_SHOPS`].
     AsThePlazas(&'static str),
 }
@@ -92,7 +66,7 @@ impl Post {
             key,
             title: role.title(),
             role: Some(role),
-            sells: Sells::These(&[], 0),
+            sells: Sells::Nothing,
         }
     }
 
@@ -111,7 +85,7 @@ impl Post {
             key,
             title,
             role: None,
-            sells: Sells::These(&[], 0),
+            sells: Sells::Nothing,
         }
     }
 
@@ -141,31 +115,11 @@ impl Post {
                 "the apothecary",
                 Sells::AsThePlazas("apothecary"),
             ),
-            Kind::Provisioner => Self::shop(
-                "city_provisioner",
-                "the provisioner",
-                Sells::These(&PROVISIONS, SUPPLY_STOCK),
-            ),
-            Kind::Bakery => Self::shop(
-                "city_baker",
-                "the baker",
-                Sells::These(&BREAD, SUPPLY_STOCK),
-            ),
-            Kind::Tavern => Self::shop(
-                "city_taverner",
-                "the taverner",
-                Sells::These(&SUPPER, SUPPLY_STOCK),
-            ),
-            Kind::Tailor => Self::shop(
-                "city_tailor",
-                "the tailor",
-                Sells::These(&CLOTH, SUPPLY_STOCK),
-            ),
-            Kind::Carpenter => Self::shop(
-                "city_carpenter",
-                "the carpenter",
-                Sells::These(&JOINERY, STOCK),
-            ),
+            Kind::Provisioner => Self::shop("city_provisioner", "the provisioner", Sells::ItsOwn),
+            Kind::Bakery => Self::shop("city_baker", "the baker", Sells::ItsOwn),
+            Kind::Tavern => Self::shop("city_taverner", "the taverner", Sells::ItsOwn),
+            Kind::Tailor => Self::shop("city_tailor", "the tailor", Sells::ItsOwn),
+            Kind::Carpenter => Self::shop("city_carpenter", "the carpenter", Sells::ItsOwn),
             Kind::Library => Self::hand("city_librarian", "the librarian"),
             Kind::Barracks => Self::hand("city_guard_captain", "the guard captain"),
             Kind::MageTower => Self::hand("city_tower_mage", "the mage"),
@@ -178,17 +132,12 @@ impl Post {
 
     /// What it sells, in a city around `plaza`.
     fn wares(&self, plaza: &Plaza) -> Vec<Ware> {
-        match self.sells {
-            Sells::AsThePlazas(key) => plaza.wares_of(key).to_vec(),
-            Sells::These(sold, stock) => {
-                let ware = |&(item_type, price): &(&str, u32)| Ware {
-                    item_type: item_type.to_string(),
-                    price,
-                    stock,
-                };
-                sold.iter().map(ware).collect()
-            }
-        }
+        let sold = match self.sells {
+            Sells::Nothing => &[],
+            Sells::ItsOwn => plaza.shop(self.key),
+            Sells::AsThePlazas(key) => plaza.wares_of(key),
+        };
+        sold.to_vec()
     }
 }
 
@@ -386,29 +335,4 @@ fn place(config: &mut ShardConfig, item_type: &str, (x, y): (u16, u16)) {
         amount: 1,
         hue: None,
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `data/rafdonia/plaza.toml` says what the tables of this file say, entry by entry (RFC-0055
-    /// step 5a). It goes with them.
-    #[test]
-    fn the_file_says_what_the_tables_say() {
-        let plaza = &crate::Content::test_embedded().plaza;
-        let mut compared = 0;
-        for kind in BuildingKind::ALL {
-            let Some(post) = Post::in_a(kind) else {
-                continue;
-            };
-            let of_its_own = matches!(post.sells, Sells::These(sold, _) if !sold.is_empty());
-            assert_eq!(CITY_SHOPS.contains(&post.key), of_its_own, "{}", post.key);
-            if of_its_own {
-                assert_eq!(plaza.shops.get(post.key), Some(&post.wares(plaza)));
-                compared += 1;
-            }
-        }
-        assert_eq!((compared, plaza.shops.len()), (5, 5));
-    }
 }

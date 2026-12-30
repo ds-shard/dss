@@ -41,7 +41,7 @@ pub(crate) struct Plaza {
     pub(crate) items: Vec<(String, Offset)>,
     pub(crate) herds: Vec<Herd>,
     /// What the city's shops of [`townsfolk::CITY_SHOPS`] sell, by the key of who keeps them.
-    pub(crate) shops: BTreeMap<String, Vec<Ware>>,
+    shops: BTreeMap<String, Vec<Ware>>,
 }
 
 /// Someone who keeps a post on the plaza.
@@ -93,6 +93,11 @@ impl Plaza {
         let mut people = self.people.iter();
         let whose = people.find(|it| it.npc.key.as_str() == key);
         whose.map_or(&[], |it| &it.npc.sells)
+    }
+
+    /// What whoever keeps a shop of the city with the key `key` sells.
+    pub(crate) fn shop(&self, key: &str) -> &[Ware] {
+        self.shops.get(key).map_or(&[], Vec::as_slice)
     }
 
     /// The herd of the species `key`.
