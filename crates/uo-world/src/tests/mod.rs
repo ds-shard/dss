@@ -70,6 +70,7 @@ mod requests;
 mod rescue;
 mod restarts;
 mod rift;
+mod roles;
 mod routines;
 mod rubble;
 mod rule_keys;

@@ -26,8 +26,10 @@ use crate::cavern::Chamber;
 use crate::creature_file::{CreatureFile, LootFile};
 use crate::creatures::{CreatureSpawn, MAX_SPAWNS_PER_TICK};
 use crate::items::ItemType;
-use crate::plans::Plans;
+use crate::plans::{Plans, WayDown};
 
+/// The catalog's file, as errors name it.
+pub(crate) const FILE: &str = "data/labyrinth/floors_1_2.toml";
 /// The catalog as written.
 pub(crate) const SOURCE: &str = include_str!("../../../data/labyrinth/floors_1_2.toml");
 /// The one schema this code reads.
@@ -47,6 +49,28 @@ pub(crate) enum Place {
     Floor,
     /// In the Bloody Citadel, rising when its rift opens (first floor only).
     Citadel,
+}
+
+/// What a creature is to the rules, which look for the role and never for a species' key
+/// (RFC-0055, decision 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Role {
+    /// The citadel's guardian, whose death closes the rift ([`crate::rift`]). There is one.
+    RiftGuardian,
+    /// Rises on the first floor where explorers died ([`crate::floor1`], RFC-0040 §3). At most
+    /// one species does.
+    Echo,
+}
+
+impl Role {
+    /// The role as the file writes it.
+    const fn written(self) -> &'static str {
+        match self {
+            Self::RiftGuardian => "rift_guardian",
+            Self::Echo => "echo",
+        }
+    }
 }
 
 /// An essence kind: the prefab a creature's drop is made of.
@@ -81,6 +105,8 @@ pub(crate) struct CatalogCreature {
     /// Its rule, on its floor's facet, with its home at the origin until [`Self::spawn_at`]
     /// puts it somewhere.
     spawn: CreatureSpawn,
+    /// What it is to the rules, if to any.
+    role: Option<Role>,
     /// The essence kind its kill may leave.
     pub(crate) essence: Option<String>,
     /// The tag its nests have in the floor's plan (`data/places/`, RFC-0045 §3, RFC-0067 §5). The guardian
@@ -171,6 +197,12 @@ impl Catalog {
         creatures.find(|creature| creature.place == Place::Floor && creature.key() == key)
     }
 
+    /// The creature that has `role`. A catalog that was read has a [`Role::RiftGuardian`].
+    pub(crate) fn of_role(&self, role: Role) -> Option<&CatalogCreature> {
+        let mut creatures = self.creatures.iter();
+        creatures.find(|creature| creature.role == Some(role))
+    }
+
     /// The essence kind named `id`.
     pub(crate) fn essence(&self, id: &str) -> Option<&EssenceKind> {
         self.essences.iter().find(|kind| kind.id == id)
@@ -228,9 +260,10 @@ impl Catalog {
 
 // --- The file ------------------------------------------------------------------------------
 
+/// The catalog as written, before it is checked against the floors' plans.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CatalogFile {
+pub(crate) struct CatalogFile {
     schema: u32,
     magic_stone: ItemFile,
     #[serde(default)]
@@ -380,6 +413,11 @@ struct CreatureEntry {
     floor: u8,
     place: Place,
     #[serde(default)]
+    role: Option<Role>,
+    /// The region of the second floor its people's way down leads to ([`CatalogFile::ways`]).
+    #[serde(default)]
+    leads_to: Option<String>,
+    #[serde(default)]
     essence: Option<String>,
     key: String,
     name: String,
@@ -477,6 +515,7 @@ impl CreatureEntry {
         Ok(CatalogCreature {
             floor: self.floor,
             place: self.place,
+            role: self.role,
             spawn: file.into_spawn_with(skills)?,
             essence: self.essence,
             nest: self.nest,
@@ -516,13 +555,8 @@ const fn color_named(name: &str) -> Option<EssenceColor> {
     })
 }
 
-/// The catalog written in `source`, resolving creature skills against `skills` and their nests
-/// against `plans`.
-pub(crate) fn parse(
-    source: &str,
-    skills: &crate::skills_catalog::SkillCatalog,
-    plans: &Plans,
-) -> Result<Catalog, String> {
+/// The file written in `source`.
+pub(crate) fn read(source: &str) -> Result<CatalogFile, String> {
     let file: CatalogFile = toml::from_str(source).map_err(|why| why.to_string())?;
     if file.schema != SCHEMA {
         return Err(format!(
@@ -530,6 +564,102 @@ pub(crate) fn parse(
             file.schema
         ));
     }
+    Ok(file)
+}
+
+impl CatalogFile {
+    /// The ways down to the second floor, in the file's order: each people of the first floor
+    /// that `leads_to` a region, by its nest.
+    ///
+    /// # Errors
+    /// One that leads there has no nest on the first floor, or another already leads to its
+    /// region or from its nest.
+    pub(crate) fn ways(&self) -> Result<Vec<WayDown<'_>>, String> {
+        let mut ways: Vec<WayDown<'_>> = Vec::new();
+        for creature in &self.creatures {
+            let Some(region) = creature.leads_to.as_deref() else {
+                continue;
+            };
+            let key = &creature.key;
+            let below = (creature.floor, creature.place) == (1, Place::Floor);
+            let Some(people) = creature.nest.as_deref().filter(|_| below) else {
+                return Err(format!(
+                    "creature {key:?}: leads_to {region:?}, and only a species with a nest on the \
+                     first floor has a way down in it"
+                ));
+            };
+            let taken = |way: &WayDown<'_>| way.region == region || way.people == people;
+            if let Some(way) = ways.iter().find(|&way| taken(way)) {
+                return Err(format!(
+                    "creature {key:?}: leads_to {region:?} from `{people}`, and `{}` already leads \
+                     to {:?}",
+                    way.people, way.region
+                ));
+            }
+            ways.push(WayDown {
+                key,
+                people,
+                region,
+            });
+        }
+        Ok(ways)
+    }
+}
+
+/// The creature of `creatures` that has `role`, if one does.
+///
+/// # Errors
+/// Two have it.
+fn only(creatures: &[CatalogCreature], role: Role) -> Result<Option<&CatalogCreature>, String> {
+    let mut having = creatures.iter().filter(|it| it.role == Some(role));
+    let first = having.next();
+    if let (Some(first), Some(second)) = (first, having.next()) {
+        return Err(format!(
+            "creature {:?}: role {:?}, which {:?} already has",
+            second.key(),
+            role.written(),
+            first.key()
+        ));
+    }
+    Ok(first)
+}
+
+/// Checks that `creatures` can play the roles they have.
+fn check_roles(creatures: &[CatalogCreature]) -> Result<(), String> {
+    let role = Role::RiftGuardian.written();
+    let guardian = only(creatures, Role::RiftGuardian)?.ok_or_else(|| {
+        format!("creatures: none has role {role:?}, and only its death closes a rift")
+    })?;
+    let key = guardian.key();
+    if guardian.place != Place::Citadel || guardian.count() != 1 {
+        return Err(format!(
+            "creature {key:?}: role {role:?} is for one creature of the citadel (place \
+             \"citadel\", count 1)"
+        ));
+    }
+    if guardian.essence.is_none() {
+        return Err(format!(
+            "creature {key:?}: role {role:?} needs the essence it leaves"
+        ));
+    }
+    let echo = only(creatures, Role::Echo)?;
+    if let Some(echo) = echo.filter(|echo| (echo.floor, echo.place) != (1, Place::Floor)) {
+        return Err(format!(
+            "creature {:?}: role {:?} is for a species of the first floor (place \"floor\")",
+            echo.key(),
+            Role::Echo.written()
+        ));
+    }
+    Ok(())
+}
+
+/// The catalog `file` writes, resolving creature skills against `skills` and their nests against
+/// `plans`.
+pub(crate) fn parse(
+    file: CatalogFile,
+    skills: &crate::skills_catalog::SkillCatalog,
+    plans: &Plans,
+) -> Result<Catalog, String> {
     let grade = file
         .magic_stone
         .grade
@@ -599,25 +729,7 @@ pub(crate) fn parse(
              in a tick"
         ));
     }
-    // The rift knows its knights and its guardian by their keys, and the guardian by its essence.
-    if citadel > 0 {
-        let at_citadel = |key: &str| {
-            creatures
-                .iter()
-                .find(|c| c.place == Place::Citadel && c.key() == key)
-        };
-        let guardian = at_citadel(crate::rift::GUARDIAN);
-        if at_citadel(crate::rift::KNIGHT).is_none()
-            || guardian.and_then(|g| g.essence.as_deref()) != Some(crate::rift::GUARDIAN_ESSENCE)
-        {
-            return Err(format!(
-                "the citadel needs {:?} and {:?}, who leaves {:?}",
-                crate::rift::KNIGHT,
-                crate::rift::GUARDIAN,
-                crate::rift::GUARDIAN_ESSENCE
-            ));
-        }
-    }
+    check_roles(&creatures)?;
 
     let artifacts = file
         .artifacts
@@ -691,11 +803,14 @@ fn unique<'a>(names: impl Iterator<Item = &'a str>, what: &str) -> Result<(), St
 mod tests {
     use super::*;
 
+    fn parsed(source: &str) -> Result<Catalog, String> {
+        let crate::Content { skills, plans, .. } = crate::Content::test_embedded();
+        parse(read(source)?, skills, plans)
+    }
+
     #[test]
     fn the_catalog_parses() {
-        let content = crate::Content::test_embedded();
-        let catalog =
-            parse(SOURCE, &content.skills, &content.plans).unwrap_or_else(|why| panic!("{why}"));
+        let catalog = parsed(SOURCE).unwrap_or_else(|why| panic!("{why}"));
         assert!(catalog.creatures_of(1, Place::Floor).count() >= 1);
         assert!(catalog.creatures_of(2, Place::Floor).count() >= 1);
         assert!(!catalog.artifacts.is_empty());
@@ -741,11 +856,13 @@ mod tests {
         let base = |extra: &str| {
             format!(
                 "schema = 1\n[magic_stone]\ntype = \"MagicStone\"\nname = \"magic stone\"\n\
-                 graphic = 1\ngrade = 9\n{extra}"
+                 graphic = 1\ngrade = 9\n[[essences]]\nid = \"G\"\ncolor = \"red\"\ngrade = 7\n\
+                 passive = 1\nactives = [1]\nsoul_cost = 1\n[[creatures]]\nfloor = 1\n\
+                 place = \"citadel\"\nrole = \"rift_guardian\"\nkey = \"g\"\nname = \"g\"\nbody = 1\n\
+                 range = 1\ncount = 1\nessence = \"G\"\n{extra}"
             )
         };
-        let crate::Content { skills, plans, .. } = crate::Content::test_embedded();
-        assert!(parse(&base(""), skills, plans).is_ok());
+        assert_eq!(parsed(&base("")).err(), None);
         let wrong = [
             ("schema = 2", "schema"),
             (
@@ -785,7 +902,7 @@ mod tests {
             ),
             (
                 "[[creatures]]\nfloor = 1\nplace = \"citadel\"\nkey = \"a\"\nname = \"a\"\nbody = 1\n\
-                 range = 1\ncount = 9",
+                 range = 1\ncount = 8",
                 "citadel holds 9",
             ),
             (
@@ -800,7 +917,7 @@ mod tests {
             ),
         ];
         for (extra, says) in wrong {
-            let why = parse(&base(extra), skills, plans).err().unwrap_or_default();
+            let why = parsed(&base(extra)).err().unwrap_or_default();
             assert!(why.contains(says), "{extra:?} gave {why:?}");
         }
     }

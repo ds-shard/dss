@@ -4,9 +4,8 @@
 //! stands too, and leads back up to it (RFC-0045 §4).
 //!
 //! Whichever nest of a species the way down stands in, it leads to that species' side of the
-//! floor below: the goblins' to the forest, the blade wolves' to the canyon of the beasts, the
-//! ghouls' to the land of the dead and the gnomes' to the desert. Places stay where they are
-//! whatever the seed, so none of this asks for the grown land.
+//! floor below, which the catalog names (`leads_to`, [`crate::catalog`]). Places stay where they
+//! are whatever the seed, so none of this asks for the grown land.
 
 use std::io;
 
@@ -14,25 +13,18 @@ use uo_data::dungeon::{DungeonFacet, OpenFloor, OpenManifest};
 use uo_data::{BlockPos, DataError};
 use uo_types::{Facet, Point3D, Serial};
 
+use crate::catalog;
 use crate::cavern::{self, Cavern, Chamber};
 use crate::creatures::mix;
-use crate::plans;
+use crate::plans::{self, WayDown};
 
 /// The facet the floor lies on ([`uo_ecsr::floor_facet`] of 2).
 const FLOOR2: Facet = Facet::Ilshenar;
-/// The people of the first floor in whose nests the ways down stand, and the region of the
-/// second each of them leads to.
-const WAYS: [(&str, &str); 4] = [
-    ("goblin_pack", "forest"),
-    ("bladewolf_pack", "beasts"),
-    ("ghoul_brood", "dead"),
-    ("gnome_conclave", "desert"),
-];
 /// Salts that keep the draws of a cycle apart from each other.
 const WAY_SALT: u64 = 0xD035_0000_0000_0001;
 const LANDING_SALT: u64 = 0x2A4D_0000_0000_0001;
 
-/// One of [`WAYS`] as the plans of both floors have it.
+/// A [`WayDown`] as the plans of both floors have it.
 #[derive(Debug)]
 struct Way {
     /// The nests of its people, in one of which it stands. Never empty.
@@ -46,8 +38,9 @@ struct Way {
 #[derive(Debug)]
 pub(crate) struct Wilds {
     plan: OpenManifest,
-    /// Each of [`WAYS`], in its order.
-    ways: [Way; 4],
+    /// The ways down, in the order the plan gives the regions they lead to: each draws by its place
+    /// here ([`Self::ways_down`]).
+    ways: Vec<Way>,
     /// Each nest of the floor with the tag of the species that owns it.
     nests: Vec<(String, Chamber)>,
 }
@@ -59,33 +52,52 @@ pub(crate) fn embedded() -> &'static Wilds {
 }
 
 impl Wilds {
-    /// The floor `plan` lays out, below `cavern`.
+    /// The floor `plan` lays out, below `cavern`, with `ways` down to it.
     ///
     /// # Errors
-    /// A way down has no nest of its people to stand in, or no tile to lead to: the document at
-    /// fault, and where in it and why.
-    pub(crate) fn of(plan: OpenManifest, cavern: &Cavern) -> Result<Self, (&'static str, String)> {
-        let way = |(people, region): (&str, &str)| {
+    /// A way down has no nest of its people to stand in, or no tile to lead to, or a region
+    /// explorers may arrive at has no way down to it: the document that lacks it, where in it, and
+    /// the creature of the catalog that asks for it, since the slip may be in either file.
+    pub(crate) fn of(
+        plan: OpenManifest,
+        cavern: &Cavern,
+        ways: &[WayDown<'_>],
+    ) -> Result<Self, (&'static str, String)> {
+        let way = |way: &WayDown<'_>| {
+            let &WayDown { people, region, .. } = way;
+            let who = format!("creature {:?} of {}", way.key, catalog::FILE);
             let nests: Vec<Chamber> = cavern.nests(people).collect();
             if nests.is_empty() {
-                let why = format!(
-                    "spaces: no nest of `{people}`, where the way down to `{region}` stands"
-                );
+                let why = format!("spaces: no nest of `{people}`, where {who} lives");
                 return Err((plans::CAVERN, why));
             }
-            if !plan.regions.iter().any(|it| it.name == region) {
-                let why = format!("regions: no `{region}`, where a way down leads");
+            let Some(nth) = plan.regions.iter().position(|it| it.name == region) else {
+                let why = format!("regions: no `{region}`, where {who} leads_to");
                 return Err((plans::WILDS, why));
-            }
+            };
             let landings = landings_of(&plan, region);
             if landings.is_empty() {
-                let why = format!("portals: none in region `{region}`, where a way down leads");
+                let why = format!("portals: none in region `{region}`, where {who} leads_to");
                 return Err((plans::WILDS, why));
             }
-            Ok(Way { nests, landings })
+            Ok((nth, Way { nests, landings }))
         };
-        let [forest, beasts, dead, desert] = WAYS.map(way);
-        let ways = [forest?, beasts?, dead?, desert?];
+        let led_to = ways;
+        let mut ways = ways.iter().map(way).collect::<Result<Vec<_>, _>>()?;
+        ways.sort_by_key(|&(nth, _)| nth);
+        let ways = ways.into_iter().map(|(_, way)| way).collect();
+        let cut_off = plan.regions.iter().find(|region| {
+            !led_to.iter().any(|way| way.region == region.name)
+                && !landings_of(&plan, &region.name).is_empty()
+        });
+        if let Some(region) = cut_off {
+            let why = format!(
+                "regions: `{}` has portals, and no creature of {} leads_to it",
+                region.name,
+                catalog::FILE
+            );
+            return Err((plans::WILDS, why));
+        }
         let spaces = plan.spaces.values();
         let nests = spaces
             .filter_map(|space| Some((space.owner_tag.clone()?, Chamber::of(space))))
@@ -193,6 +205,15 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+
+    /// The people of the shipped content in whose nests the ways down stand, and the region each
+    /// leads to, in the order they draw.
+    const WAYS: [(&str, &str); 4] = [
+        ("goblin_pack", "forest"),
+        ("bladewolf_pack", "beasts"),
+        ("ghoul_brood", "dead"),
+        ("gnome_conclave", "desert"),
+    ];
 
     #[test]
     fn a_cycle_draws_a_nest_of_each_people_for_its_ways_down() {

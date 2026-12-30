@@ -233,6 +233,13 @@ provisional = true
 #                     câmara vai;
 #   place = "citadel" na Cidadela Sangrenta, que só sobe quando a fenda abre (1º andar), a até
 #                     `range` tiles do meio dela.
+# `role` é o papel da criatura nas regras, que procuram o papel e nunca a `key` (RFC-0055, decisão 6):
+#   role = "rift_guardian"  o guardião da Cidadela: a morte dele fecha a fenda e deixa sempre a
+#                           `essence` dele. Um só, com place = "citadel" e count = 1;
+#   role = "echo"           a espécie do 1º andar que sobe onde exploradores morreram de vez no
+#                           ciclo anterior (RFC-0040 §3). No máximo uma.
+# `leads_to` é a região do 2º andar (`[[regions]]` em data/places/open_lands.toml) a que leva a
+# descida que se abre num dos ninhos da espécie, no 1º andar. Cada região com portais tem uma.
 # `essence` é a essência que o abate pode deixar (curva p0 = 1%, K = 20, teto 5%, em floor1.rs).
 # `skills` é o que faz da criatura um perigo: sem luta corporal e táticas, só um golpe em quatro
 # acerta, e tira 1 ou 2 pontos. Os valores são os da criatura mais parecida do ModernUO.
@@ -249,6 +256,7 @@ name = "a goblin"
 pt = "goblin"
 body = 0x0011
 nest = "goblin_pack"
+leads_to = "forest"
 count = 80
 temper = "aggressive"
 hits = 40
@@ -273,6 +281,7 @@ name = "a gnome"
 pt = "gnomo"
 body = 0x0033
 nest = "gnome_conclave"
+leads_to = "desert"
 count = 60
 temper = "calm"
 hits = 25
@@ -293,10 +302,12 @@ provisional = true
 floor = 1
 place = "floor"
 key = "ghoul"
+role = "echo"
 name = "a ghoul"
 pt = "ghoul"
 body = 0x0099
 nest = "ghoul_brood"
+leads_to = "dead"
 count = 48
 temper = "aggressive"
 hits = 60
@@ -321,6 +332,7 @@ name = "a blade wolf"
 pt = "lobo-lâmina"
 body = 0x00E1
 nest = "bladewolf_pack"
+leads_to = "beasts"
 count = 40
 temper = "aggressive"
 hits = 70
@@ -386,6 +398,7 @@ decided = ["count", "hits"]
 floor = 1
 place = "citadel"
 key = "bloody_castellan"
+role = "rift_guardian"
 name = "the Bloody Castellan"
 pt = "o Castelão Sangrento (guardião da Cidadela)"
 body = 0x0018
