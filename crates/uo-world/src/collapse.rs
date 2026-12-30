@@ -73,6 +73,12 @@ impl ShardState {
             .sum()
     }
 
+    /// Whether some of `structure` is queued to come down.
+    pub(crate) fn is_coming_down(&self, structure: Serial) -> bool {
+        let mut pending = self.pending_collapses.iter();
+        pending.any(|it| it.structure == structure)
+    }
+
     /// Schedules top-down collapses for walls that lost all load-bearing support due to
     /// `broken_walls`, skipping any wall already queued in [`ShardState::pending_collapses`].
     pub(crate) async fn schedule_collapses_for_broken_walls(
@@ -114,7 +120,10 @@ impl ShardState {
     /// Checks active or woken buildings for load-bearing walls burned down to `0` HP whose
     /// supported upper walls are still intact, scheduling top-down collapse (RFC-0067 Cycle 22).
     pub(crate) async fn tick_fire_collapses(&mut self) {
-        if !self.world.has_active_atmosphere() && self.woken_buildings.is_empty() {
+        if !self.world.has_active_atmosphere()
+            && self.woken_buildings.is_empty()
+            && self.houses_awake().next().is_none()
+        {
             return;
         }
         let mut active: BTreeSet<Serial> = self
@@ -123,40 +132,39 @@ impl ShardState {
             .into_iter()
             .collect();
         active.extend(self.woken_buildings.keys().copied());
+        active.extend(self.houses_awake());
 
         for s_serial in active {
+            let walls = self.world.structure_walls(s_serial);
+            let bearing = walls.iter().filter(|(_, it)| it.load_bearing && it.hp == 0);
+            if bearing.clone().next().is_none() {
+                continue;
+            }
             let already_queued: BTreeSet<Serial> = self
                 .pending_collapses
                 .iter()
                 .filter(|p| p.structure == s_serial)
                 .flat_map(|p| p.walls_top_down.iter().copied())
                 .collect();
-            let Some(structure) = self.world.structure(s_serial) else {
-                continue;
+            let intact = |wall: &Serial| {
+                let at = walls.binary_search_by_key(wall, |&(serial, _)| serial);
+                at.is_ok_and(|at| walls[at].1.hp > 0)
             };
-            let facet = structure.facet;
-            let origin = structure.root.origin;
-            let intact: BTreeSet<Serial> = structure
-                .walls
-                .iter()
-                .filter(|w| w.wall.hp > 0)
-                .map(|w| w.serial)
-                .collect();
-            let broken_walls: Vec<Serial> = structure
-                .walls
-                .iter()
-                .filter(|w| w.wall.load_bearing && w.wall.hp == 0)
-                .filter(|w| {
-                    self.world
-                        .supported_walls(w.serial)
-                        .into_iter()
-                        .any(|u| intact.contains(&u) && !already_queued.contains(&u))
+            let broken_walls: Vec<Serial> = bearing
+                .map(|&(wall, _)| wall)
+                .filter(|&wall| {
+                    let upper = self.world.supported_walls(wall);
+                    upper
+                        .iter()
+                        .any(|u| intact(u) && !already_queued.contains(u))
                 })
-                .map(|w| w.serial)
                 .collect();
-            if !broken_walls.is_empty() {
+            if !broken_walls.is_empty()
+                && let Some(structure) = self.world.structure(s_serial)
+            {
+                let origin = structure.root.origin;
                 self.schedule_collapses_for_broken_walls(
-                    facet,
+                    structure.facet,
                     s_serial,
                     origin,
                     &broken_walls,
@@ -223,6 +231,8 @@ impl ShardState {
         self.ensure_builtin_type(RUBBLE_ITEM_TYPE);
 
         for pending in ready {
+            // Where the map has the walls, each tile leaves its own rubble (`city_fire.rs`).
+            let on_map = self.world.walls_on_map(pending.structure);
             let collapsed_set: BTreeSet<Serial> = pending.walls_top_down.iter().copied().collect();
             let mut dropped_mobiles: BTreeSet<Serial> = BTreeSet::new();
             let mut debris_hits: BTreeSet<Serial> = BTreeSet::new();
@@ -250,13 +260,15 @@ impl ShardState {
 
                 // 2. Spawn rubble on the ground beneath the collapsed wall.
                 let rubble_at = Point3D::new(wx, wy, pending.origin.z);
-                if let Ok(Some(item)) = self.apply_command(GameCommand::SpawnItem {
-                    item_type: RUBBLE_ITEM_TYPE.to_string(),
-                    facet: pending.facet,
-                    at: rubble_at,
-                    amount: 1,
-                    hue: None,
-                }) {
+                if !on_map
+                    && let Ok(Some(item)) = self.apply_command(GameCommand::SpawnItem {
+                        item_type: RUBBLE_ITEM_TYPE.to_string(),
+                        facet: pending.facet,
+                        at: rubble_at,
+                        amount: 1,
+                        hue: None,
+                    })
+                {
                     self.announce_item(item).await;
                 }
 

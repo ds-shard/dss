@@ -18,12 +18,28 @@ const MIN_HEAT_MILLI_C: i32 = -50_000;
 const MAX_HEAT_MILLI_C: i32 = 1_000_000;
 /// Temperature cap reached by self-sustaining wall combustion (`600.000 °C`).
 const FIRE_HEAT_CAP_MILLI_C: i32 = 600_000;
+/// The fewest steps a whole wall takes to burn through, however hot it is: 5 s, for whoever is
+/// inside to flee (RFC-0067, cycle 22).
+const BURNS_FOR: u32 = 100;
 
 impl EcsrWorld {
     /// Whether any room currently holds active smoke or non-ambient heat.
     #[must_use]
     pub fn has_active_atmosphere(&self) -> bool {
         self.queries.active_atmospheres.is_true()
+    }
+
+    /// The rooms that hold smoke or heat, by serial, and how much.
+    #[must_use]
+    pub fn active_atmospheres(&self) -> Vec<(Serial, CellAtmosphere)> {
+        let mut cells = Vec::new();
+        self.queries.active_atmospheres.each(|it| cells.push(it.0));
+        cells.sort_unstable();
+        let air = |cell| {
+            let view = self.world.entity_from_id(self.lookup_id(cell).ok()?);
+            Some((cell, view.try_get::<&CellAtmosphere>(|it| *it)?))
+        };
+        cells.into_iter().filter_map(air).collect()
     }
 
     /// Sorted serials of buildings that currently hold at least one active [`CellAtmosphere`].
@@ -146,14 +162,15 @@ impl EcsrWorld {
                 }
                 let excess_c =
                     u32::try_from((max_heat - IGNITION_HEAT_MILLI_C) / 1_000).unwrap_or(u32::MAX);
-                let damage = u32::try_from(
+                let blaze = u32::try_from(
                     u64::from(excess_c.max(1)) * u64::from(wall.wall.flammability) / 1_000,
                 )
                 .unwrap_or(u32::MAX)
                 .max(1);
+                let damage = blaze.min(wall.wall.max_hp.div_ceil(BURNS_FOR));
                 let _ = self.strike_wall(wall.serial, damage)?;
                 let smoke_feed = u64::from(damage).saturating_mul(4);
-                let heat_feed = i32::try_from(damage)
+                let heat_feed = i32::try_from(blaze)
                     .unwrap_or(i32::MAX)
                     .saturating_mul(2_000);
                 for &cell_serial in &wall.cells {

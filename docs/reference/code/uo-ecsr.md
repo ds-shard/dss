@@ -155,6 +155,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `MIN_HEAT_MILLI_C` | `-50_000` | Lower bound on simulated room temperature (`-50.000 °C`). |
 | `MAX_HEAT_MILLI_C` | `1_000_000` | Upper bound on simulated room temperature (`1_000.000 °C`). |
 | `FIRE_HEAT_CAP_MILLI_C` | `600_000` | Temperature cap reached by self-sustaining wall combustion (`600.000 °C`). |
+| `BURNS_FOR` | `100` | The fewest steps a whole wall takes to burn through, however hot it is: 5 s, for whoever is inside to flee ([RFC-0067](../../rfcs/0067-one-language-for-places.md), cycle 22). |
 
 ### `world/essences.rs`
 

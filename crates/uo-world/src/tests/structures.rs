@@ -643,7 +643,8 @@ async fn hall_fire_spreads_to_bedroom_breaches_timber_and_spares_stone() -> Resu
         .map_err(|err| format!("{err:?}"))?;
     assert!(shard.world().has_active_atmosphere());
 
-    for _ in 0..12 {
+    // The partition stands for 5 s, however hot the hall is.
+    for _ in 0..105 {
         shard.state.run_structures();
     }
 

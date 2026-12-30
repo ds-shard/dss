@@ -572,6 +572,30 @@ impl EcsrWorld {
         restless
     }
 
+    /// Where matter burns, by the serial of what does, and how much heat it gives off there: what
+    /// is shut away in a container gives off less.
+    #[must_use]
+    pub fn burning_matter(&self) -> Vec<(Facet, Point3D, u32)> {
+        let mut burning = Vec::new();
+        self.queries.active_chemistry.each(|(serial, state)| {
+            if state.ignited {
+                burning.push((serial.0, *state));
+            }
+        });
+        burning.sort_unstable_by_key(|&(serial, _)| serial);
+        let given_off = |(serial, state): (Serial, MaterialState)| {
+            let (facet, pos) = self.resolve_tile_of(serial)?;
+            let props = self.material_props(serial).ok()??;
+            let heat = radiant_heat(effective_flammability(&props, &state));
+            Some((
+                facet,
+                pos,
+                attenuate_by_shield(heat, self.ancestor_shielding(serial)),
+            ))
+        };
+        burning.into_iter().filter_map(given_off).collect()
+    }
+
     /// The matter in miasma that eats into it, sorted by serial.
     fn matter_in_miasma(&self) -> Vec<Serial> {
         let mut clouds = Vec::new();
@@ -901,8 +925,7 @@ impl EcsrWorld {
                     report.total_integrity_lost += u32::from(before - state.integrity);
 
                     if let Some((facet, pos)) = tile {
-                        let raw_radiant = (120 + eff_flam / 4).min(450);
-                        let radiant = attenuate_by_shield(raw_radiant, shield);
+                        let radiant = attenuate_by_shield(radiant_heat(eff_flam), shield);
                         if radiant > 0 {
                             radiant_sources.push((serial, facet, pos, radiant));
                         }
@@ -1706,6 +1729,12 @@ pub const fn effective_flammability(props: &MaterialProps, state: &MaterialState
 #[must_use]
 pub const fn effective_conductivity(props: &MaterialProps, state: &MaterialState) -> u32 {
     props.conductivity as u32 + (state.wetness as u32 * props.porosity as u32) / 1000
+}
+
+/// The heat that burning matter of this effective flammability gives off.
+const fn radiant_heat(flammability: u32) -> u32 {
+    let heat = 120 + flammability / 4;
+    if heat > 450 { 450 } else { heat }
 }
 
 const fn attenuate_by_shield(intensity: u32, shield: u32) -> u32 {

@@ -440,21 +440,13 @@ impl EcsrWorld {
         let Some(building) = self.serial_of(building_id.id()) else {
             return Vec::new();
         };
-        let Some(structure) = self.structure(building) else {
-            return Vec::new();
-        };
         let mut out = Vec::new();
-        for w in &structure.walls {
-            if w.wall.hp > 0
-                && w.serial != upper_wall
-                && self
-                    .targets(w.serial, RelationKind::Supports)
-                    .contains(&upper_wall)
-            {
-                out.push(w.serial);
+        for (serial, wall) in self.structure_walls(building) {
+            let holds = || self.targets(serial, RelationKind::Supports);
+            if wall.hp > 0 && serial != upper_wall && holds().contains(&upper_wall) {
+                out.push(serial);
             }
         }
-        out.sort_unstable();
         out
     }
 
@@ -974,6 +966,41 @@ impl EcsrWorld {
             .filter(|&serial| !self.walls_on_map(serial))
             .filter_map(|serial| self.structure(serial))
             .collect()
+    }
+
+    /// Every building whose walls and doors stand on the map, by serial.
+    #[must_use]
+    pub fn structures_on_map(&self) -> Vec<Serial> {
+        let mut on_map = Vec::new();
+        self.queries.structures.each(|(serial, root)| {
+            if root.walls_on_map {
+                on_map.push(serial.0);
+            }
+        });
+        on_map.sort_unstable();
+        on_map
+    }
+
+    /// The walls of `building` alone, by serial: far less to read than the whole [`Structure`], for
+    /// whoever asks on every tick.
+    #[must_use]
+    pub fn structure_walls(&self, building: Serial) -> Vec<(Serial, BoundarySegment)> {
+        let mut walls = Vec::new();
+        if let Ok(id) = self.lookup_id(building) {
+            self.queries.walls_of.each(id, |(serial, wall)| {
+                walls.push((serial.0, *wall));
+            });
+        }
+        walls.sort_unstable_by_key(|&(serial, _)| serial);
+        walls
+    }
+
+    /// How the way `portal` through a wall stands; `None` when it is none.
+    #[must_use]
+    pub fn wall_portal_state(&self, portal: Serial) -> Option<WallPortalState> {
+        let id = self.lookup_id(portal).ok()?;
+        let view = self.world.entity_from_id(id);
+        view.try_get::<&WallPortal>(|it| it.state)
     }
 
     /// Every building of rooms, by serial.

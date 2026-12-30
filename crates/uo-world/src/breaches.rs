@@ -22,7 +22,7 @@ use crate::items::ItemType;
 use crate::state::ShardState;
 
 /// The facet the city stands on.
-const CITY: Facet = Facet::Felucca;
+pub(crate) const CITY: Facet = Facet::Felucca;
 /// Item types of a struck tile of a wall, by what it is built of, softest first.
 const WOODEN_WALL: &str = "WoodenWall";
 const PLASTER_WALL: &str = "PlasterWall";
@@ -152,6 +152,12 @@ pub(crate) fn hole_of(world: &EcsrWorld, command: &GameCommand) -> Option<((u16,
             facet: CITY,
             tiles,
         } if builtin_wall(item_type).is_some() => (tiles.first()?.0, true),
+        GameCommand::SpawnItem {
+            item_type,
+            facet: CITY,
+            at,
+            ..
+        } if item_type == RUBBLE => (*at, true),
         GameCommand::ClearAway { item } => {
             is_wall(world, *item)?;
             (world.entity_tile(*item).ok()?.1, false)
@@ -230,6 +236,50 @@ impl ShardState {
         self.announce_item(item).await;
         self.publish(DomainEvent::CityWallStruck { doer: own });
         Some(item)
+    }
+
+    /// The wall that stands on `floor`, or the piece that was left of it, falls: rubble lies there
+    /// until masons put it up again. Nothing happens where none stands.
+    pub(crate) async fn bring_down_wall(&mut self, floor: Point3D) {
+        self.know_breaches();
+        let place = (floor.x, floor.y, floor.z);
+        let known = self.breaches.as_ref().and_then(|it| it.get(&place));
+        let piece = known.map(|it| (it.item, it.open));
+        let stands = match piece {
+            Some((_, open)) => !open,
+            None => self.config.terrain.as_deref().is_some_and(|land| {
+                let there = land.statics(CITY, floor.x, floor.y);
+                there.is_ok_and(|it| it.iter().any(|tile| stands_on(tile, floor.z)))
+            }),
+        };
+        if !stands || !self.ensure_builtin_type(RUBBLE) {
+            return;
+        }
+        if let Some((piece, _)) = piece
+            && self
+                .apply_command(GameCommand::ClearAway { item: piece })
+                .is_ok()
+        {
+            self.remove_ground_item_from_view(CITY, floor, piece).await;
+        }
+        let rubble = self.apply_command(GameCommand::SpawnItem {
+            item_type: RUBBLE.to_string(),
+            facet: CITY,
+            at: floor,
+            amount: 1,
+            hue: None,
+        });
+        let Ok(Some(rubble)) = rubble else {
+            return;
+        };
+        let until = self.tick + MENDED_AFTER;
+        let known = self.breaches.as_mut();
+        if let Some(breach) = known.and_then(|it| it.get_mut(&place)) {
+            (breach.item, breach.open, breach.until) = (rubble, true, until);
+        } else {
+            self.take_out(floor, rubble, true);
+        }
+        self.announce_item(rubble).await;
     }
 
     /// Takes the walls that stand on `floor` out of the land, `item` lying there in their place.

@@ -283,6 +283,7 @@ impl ShardState {
         self.tick_fire_warnings().await;
         self.tick_fire_collapses().await;
         self.tick_collapses().await;
+        self.run_city_fires().await;
         self.tick_wake_sleep();
         self.sync_bim_sessions().await;
         self.metrics.lap("planned", &mut lap);
