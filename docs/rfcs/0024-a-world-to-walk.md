@@ -46,7 +46,9 @@ The weather (`0x65`) is ModernUO's `Weather`: three fixed fronts (the ice island
 
 Every 600 ticks the weather planner sends each player the weather it stands under, as ModernUO's fronts do each stage; a client draws it only when the kind changes. A player that walked out from under a front is sent `0xFF`, which stops its client's weather at once instead of letting it run out. `ShardConfig::sky.weather` (`weather = false`) keeps the sky dry.
 
-Rejected: weather as world state with a planner that rolls dice each stage. It would have to be saved or logged to replay the same rain, and no rule of the game read the weather then. Since RFC-0067, Emenda 5, one does, and it writes what the rain did to the log.
+> Amended by [RFC-0067](0067-one-language-for-places.md), Emenda 5: one rule of the game now reads the weather, the rain on fires in the open, and what the rain does to them is a logged command. The weather itself is still neither saved nor logged.
+
+Rejected: weather as world state with a planner that rolls dice each stage. It would have to be saved or logged to replay the same rain, and no rule of the game reads the weather.
 
 ### 4. Doors
 
@@ -84,7 +86,9 @@ Not yet: ModernUO also refuses a player that is casting; that waits for spells (
 
 ## Invariants
 
-1. The sky changes the world only through a logged command, and only by wetting fires in the open (RFC-0067, Emenda 5): light, season and weather are computed from the tick, the configuration and a position, and nothing about them is saved or logged.
+> Invariant 1 is amended by [RFC-0067](0067-one-language-for-places.md), Emenda 5: rain and snow wet fires in the open, by a logged command. That is the only way in which the sky changes the world.
+
+1. The sky never changes the world: light, season and weather are computed from the tick, the configuration and a mobile's position, and nothing about them is saved or logged.
 2. A client is sent `0x4F` only when its level differs from the last one it got.
 3. Rain and snow fall on the island only, never on a floor of the Labyrinth.
 4. *(Went with the doors of §4.)*

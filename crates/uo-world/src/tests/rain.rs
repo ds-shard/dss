@@ -56,15 +56,19 @@ async fn a_fire_in_the_open_goes_out_sooner_in_the_rain() -> Result<(), String> 
 
 #[tokio::test]
 async fn a_fire_under_a_roof_burns_as_on_a_dry_day() -> Result<(), String> {
-    let mut lasted = Vec::new();
-    for falls in [false, true] {
-        let mut scene = in_a_house(false, 1).await?;
-        assert!(!scene.state.world.has_structures(), "the house is asleep");
-        let hearth = scene.hearth;
-        lasted.push(burns_for(&mut scene, hearth, falls).await?);
-        assert!(scene.state.world.has_structures(), "it woke");
+    // Where clients are not told of the land no house wakes, and only the map knows of the roof.
+    for wakes in [true, false] {
+        let mut lasted = Vec::new();
+        for falls in [false, true] {
+            let mut scene = in_a_house(false, 1).await?;
+            scene.state.config.live_map = wakes;
+            assert!(!scene.state.world.has_structures(), "the house is asleep");
+            let hearth = scene.hearth;
+            lasted.push(burns_for(&mut scene, hearth, falls).await?);
+            assert_eq!(scene.state.world.has_structures(), wakes);
+        }
+        assert_eq!(lasted[0], lasted[1], "wakes: {wakes}");
     }
-    assert_eq!(lasted[0], lasted[1]);
     Ok(())
 }
 

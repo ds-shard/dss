@@ -349,8 +349,8 @@ Como a cobrança é uma vez por segundo, quem atravessa um fogo pequeno correndo
 
 Até aqui a chuva só era desenhada (issue #640).
 
-1. **A chuva e a neve molham o que queima ou está quente,** e mais nada no mundo. Quanto mais forte, mais molham: a tempestade cheia apaga em menos de 2 s um baú de carvalho que queimaria por 4,5 s, e um chuvisco quase nada faz.
-2. **Só a céu aberto.** Quem está sob um piso ou telhado do mapa não se molha, com o prédio dormindo ou acordado.
+1. **A chuva e a neve molham o que queima ou está quente,** e mais nada no mundo, salvo o que está no mesmo baú ou mochila: a água cai no recipiente, e o que o material dele deixa passar molha tudo lá dentro. Quanto mais forte, mais molham: a tempestade cheia apaga em menos de 2 s um baú de carvalho que queimaria por 4,5 s, e um chuvisco quase nada faz.
+2. **Só a céu aberto.** Quem está sob um piso ou telhado do mapa não se molha, com o prédio dormindo ou acordado. Uma casa queimada ou desabada ainda abriga: só as paredes saem do mapa, e o telhado fica.
 3. **O comando é o `ApplyStimulus` de umidade,** duas vezes por segundo para cada coisa, dentro do log. O clima continua a ser função do tick e não se salva ([RFC-0024](0024-a-world-to-walk.md) §3). A chuva não deixa poça.
 
 ## Follow-ups
