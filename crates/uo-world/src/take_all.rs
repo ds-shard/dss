@@ -73,11 +73,7 @@ impl ShardState {
     /// what it carries itself (its backpack, its bank box, what it offers in a trade), or what it
     /// would be a crime to take from while it is at peace.
     pub(crate) fn takeable_in(&self, me: &MobileSnapshot, from: Serial) -> Vec<Serial> {
-        let its_own = matches!(
-            self.world.item_root(from),
-            Ok(ItemRoot::Worn { mobile, .. }) if mobile == me.serial
-        );
-        if its_own
+        if self.is_carried_by(me.serial, from)
             || self.reachable_container(me.serial, from).is_none()
             || self.leads_into_a_crime(me, from)
         {
@@ -86,6 +82,12 @@ impl ShardState {
         let mut inside = self.world.items_in_container(from).unwrap_or_default();
         inside.retain(|&item| !self.world.stays_put(item) && self.reach(me, item).is_ok());
         inside
+    }
+
+    /// Whether `container` is on `own`, its bank box included.
+    fn is_carried_by(&self, own: Serial, container: Serial) -> bool {
+        let root = self.world.item_root(container);
+        matches!(root, Ok(ItemRoot::Worn { mobile, .. }) if mobile == own)
     }
 
     /// Whether to take something out of `from` would make a criminal of `me`, who is at peace.
@@ -130,7 +132,8 @@ impl ShardState {
     }
 
     /// `own` takes the next item that nothing keeps it from. Who left the game, fell or died has
-    /// stopped.
+    /// stopped, and so has who took the container itself: nothing stayed behind, so nothing is
+    /// told.
     async fn take_next(&mut self, own: Serial) {
         let Some(mut round) = self.taking_all.rounds.remove(&own) else {
             return;
@@ -141,23 +144,29 @@ impl ShardState {
         ) else {
             return;
         };
-        if self.world.dead(own).is_some() || self.world.downed(own).is_some() {
+        if self.world.dead(own).is_some()
+            || self.world.downed(own).is_some()
+            || self.is_carried_by(own, round.from)
+        {
             return;
         }
-        while let Some(&item) = round.to_take.front() {
-            if self.lies_in(item, round.from) {
-                if let Some(why) = self.why_not_take(&me, item, round.from) {
-                    round.left.push((item, why));
-                } else {
-                    // A hand busy with a drag of the player's own is waited for.
-                    if self.world.held_item(own).is_none() {
-                        round.to_take.pop_front();
-                        self.take_or_wear(session, own, item, Act::Take).await;
-                    }
-                    break;
-                }
+        // A hand busy with a drag of the player's own is waited for before anything is judged:
+        // what it holds weighs on the player only until it is put down.
+        if self.world.held_item(own).is_some() {
+            round.next = self.tick + BEAT;
+            self.taking_all.rounds.insert(own, round);
+            return;
+        }
+        while let Some(item) = round.to_take.pop_front() {
+            if !self.lies_in(item, round.from) {
+                continue;
             }
-            round.to_take.pop_front();
+            if let Some(why) = self.why_not_take(&me, item, round.from) {
+                round.left.push((item, why));
+                continue;
+            }
+            self.take_or_wear(session, own, item, Act::Take).await;
+            break;
         }
         if round.to_take.is_empty() {
             self.tell_what_stays(session, &round).await;

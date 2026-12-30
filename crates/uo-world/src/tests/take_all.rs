@@ -2,7 +2,7 @@
 
 use super::context_menu::{ANN, BOB, Shard, beast, lies, named, picks, plaza, reads, stands};
 use super::context_menu::{texts, told};
-use super::law::spawn_player;
+use super::law::{PLAZA, spawn_player};
 use super::portals::{run, sent};
 use super::*;
 use crate::loot::{GOLD, gold_coin};
@@ -348,6 +348,78 @@ async fn it_goes_on_only_while_she_can() -> Result<(), String> {
     Ok(())
 }
 
+/// What lies in a trade window changes hands with the trade and no other way, whoever offers it.
+#[tokio::test]
+async fn it_is_not_offered_in_a_trade() -> Result<(), String> {
+    let ((mut state, mut rx, ann), _) = by_a_chest().await?;
+    let bob = spawn_player(&mut state, 2, "Bob", BOB)?;
+    let nowhere = Point3D::new(0, 0, 0);
+    let mut bags = Vec::new();
+    for (session, giver, other) in [(BOB, bob, ann), (ANN, ann, bob)] {
+        let pack = state.worn_backpack(giver).ok_or("a pack")?;
+        let bag = put(&mut state, pack, "Chest", 1)?;
+        put(&mut state, bag, "Lute", 1)?;
+        state.lift(session, bag, 1).await;
+        state.drop_held(session, bag, nowhere, other).await;
+        assert!(state.in_trade(bag).is_some());
+        bags.push(bag);
+    }
+    for bag in bags {
+        let says = reads(&mut state, &mut rx, bag).await?;
+        assert!(says.contains(&"Examinar".to_string()), "{says:?}");
+        assert!(!says.iter().any(|act| act.contains(ALL)), "{says:?}");
+    }
+    Ok(())
+}
+
+/// What is in her hand is put down before anything is judged: it does not weigh on the rest.
+#[tokio::test]
+async fn a_heavy_hand_only_makes_it_wait() -> Result<(), String> {
+    let ((mut state, mut rx, ann), chest) = by_a_chest().await?;
+    strong(&mut state, ann, 50)?;
+    for _ in 0..3 {
+        put(&mut state, chest, "Lute", 1)?;
+    }
+    let anvil = lies(&mut state, "Anvil", 0)?;
+    picks(&mut state, &mut rx, chest, ALL).await?;
+    state.lift(ANN, anvil, 1).await;
+    assert_eq!(state.world.held_item(ann), Some(anvil));
+    let said = wait(&mut state, &mut rx, 3 * BEAT).await;
+    assert_eq!(said, Vec::<String>::new());
+    assert_eq!(inside(&state, chest).len(), 2);
+
+    state.drop_held(ANN, anvil, PLAZA, Serial::MINUS_ONE).await;
+    assert_eq!(state.world.held_item(ann), None);
+    let said = wait(&mut state, &mut rx, 3 * BEAT).await;
+    assert_eq!(said, Vec::<String>::new());
+    assert_eq!(inside(&state, chest), []);
+    Ok(())
+}
+
+/// Once she carries the container itself, all that was in it is hers where it is.
+#[tokio::test]
+async fn a_container_she_takes_is_emptied_no_more() -> Result<(), String> {
+    for strength in [50, 1_000] {
+        let ((mut state, mut rx, ann), chest) = by_a_chest().await?;
+        strong(&mut state, ann, strength)?;
+        let pack = state.worn_backpack(ann).ok_or("a pack")?;
+        // The first is too heavy for the weaker of the two.
+        put(&mut state, chest, "Anvil", 1)?;
+        for _ in 0..3 {
+            put(&mut state, chest, "Lute", 1)?;
+        }
+        picks(&mut state, &mut rx, chest, ALL).await?;
+        let left = inside(&state, chest);
+        assert_eq!(left.len(), 3);
+        picks(&mut state, &mut rx, chest, "Pegar").await?;
+        assert!(inside(&state, pack).contains(&chest));
+        let said = wait(&mut state, &mut rx, 4 * BEAT).await;
+        assert_eq!(said, Vec::<String>::new(), "with strength {strength}");
+        assert_eq!(inside(&state, chest), left, "with strength {strength}");
+    }
+    Ok(())
+}
+
 /// Nothing that is hers already, nor what a vendor sells; a corpse from afar says how near to come.
 #[tokio::test]
 async fn it_is_offered_on_what_is_there_to_be_emptied() -> Result<(), String> {
@@ -370,10 +442,10 @@ async fn it_is_offered_on_what_is_there_to_be_emptied() -> Result<(), String> {
     assert!(!offered(&mut state, &mut rx, kept).await?);
 
     let vendor = named(&state, "Bram the baker")?;
-    for worn in state.world.worn_items(vendor).unwrap_or_default() {
-        put(&mut state, worn.serial, "Bread", 1).ok();
-        assert!(!offered(&mut state, &mut rx, worn.serial).await?);
-    }
+    let goods = state.pack_of(vendor).ok_or("the vendor's pack")?;
+    put(&mut state, goods, "Bread", 1)?;
+    let says = reads(&mut state, &mut rx, goods).await?;
+    assert_eq!(says, ["(Abrir)", "Examinar"]);
 
     // The load of an animal of hers is not on her back.
     let horse = beast(&mut state, "pack_horse", "a pack horse", 0x0123, 1)?;
