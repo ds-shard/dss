@@ -732,6 +732,7 @@ No file cites it.
 - [`crates/uo-world/src/atlas.rs`](../../../crates/uo-world/src/atlas.rs)
 - [`crates/uo-world/src/bearings.rs`](../../../crates/uo-world/src/bearings.rs)
 - [`crates/uo-world/src/breaches.rs`](../../../crates/uo-world/src/breaches.rs)
+- [`crates/uo-world/src/catalog.rs`](../../../crates/uo-world/src/catalog.rs)
 - [`crates/uo-world/src/cavern.rs`](../../../crates/uo-world/src/cavern.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
 - [`crates/uo-world/src/doors.rs`](../../../crates/uo-world/src/doors.rs)
@@ -980,6 +981,7 @@ No file cites it.
 [Os Dados do Mundo Fora do Binário (pt-BR)](../../rfcs/0055-world-data-out-of-the-binary.md)
 
 - [`crates/uo-db/src/schema.rs`](../../../crates/uo-db/src/schema.rs)
+- [`crates/uo-world/src/catalog.rs`](../../../crates/uo-world/src/catalog.rs)
 - [`crates/uo-world/src/command.rs`](../../../crates/uo-world/src/command.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
 - [`crates/uo-world/src/content.rs`](../../../crates/uo-world/src/content.rs)

@@ -47,9 +47,10 @@ impl Content {
         skills_toml: &str,
     ) -> Result<Self, String> {
         let skills = SkillCatalog::parse_toml(skills_toml).map_err(|err| err.to_string())?;
-        let plans = Plans::read(places)?;
-        let catalog = catalog::parse(labyrinth_toml, &skills, &plans)
-            .map_err(|err| format!("data/labyrinth/floors_1_2.toml: {err}"))?;
+        let in_catalog = |err| format!("{}: {err}", catalog::FILE);
+        let labyrinth = catalog::read(labyrinth_toml).map_err(in_catalog)?;
+        let plans = Plans::read(places, &labyrinth.ways().map_err(in_catalog)?)?;
+        let catalog = catalog::parse(labyrinth, &skills, &plans).map_err(in_catalog)?;
         let echo_rules = floor1::echo_rules(&catalog, &plans.cavern);
         let plaza = plaza_file::parse(plaza_toml, &skills, &catalog)
             .map_err(|err| format!("data/rafdonia/plaza.toml: {err}"))?;

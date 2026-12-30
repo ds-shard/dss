@@ -37,7 +37,7 @@ use uo_ecsr::{
 };
 use uo_types::{Facet, Notoriety, Point3D, Serial, TileRect};
 
-use crate::catalog::{Catalog, CatalogCreature, Place};
+use crate::catalog::{Catalog, CatalogCreature, Place, Role};
 use crate::cavern::{self, Cavern, Chamber};
 use crate::config::ShardConfig;
 use crate::content::Content;
@@ -387,16 +387,15 @@ fn lies_elsewhere(content: &Content, rule: &CreatureSpawn, start_tick: u64) -> b
         && !cavern.lair(start_tick).is_some_and(at_home)
 }
 
-/// The species that rises where explorers died: the floor's undead (RFC-0040 §3).
-pub(crate) const ECHO_SPECIES: &str = "ghoul";
-/// How many of it each death brings, and the most that rise in one chamber. Provisional.
+/// How many of the species that rises where explorers died ([`Role::Echo`], RFC-0040 §3) each
+/// death brings, and the most that rise in one chamber. Provisional.
 pub(crate) const ECHO_PER_DEATH: u16 = 3;
 pub(crate) const ECHO_MOST: u16 = 12;
 
 /// The rules of whatever an echo raises, wherever it was, for their loot
 /// ([`Content::echo_rules`]).
 pub(crate) fn echo_rules(catalog: &Catalog, cavern: &Cavern) -> Vec<CreatureSpawn> {
-    let species = catalog.on_a_floor(ECHO_SPECIES).into_iter();
+    let species = catalog.of_role(Role::Echo).into_iter();
     species
         .flat_map(|species| {
             let chambers = cavern.lodes().iter();
@@ -406,7 +405,7 @@ pub(crate) fn echo_rules(catalog: &Catalog, cavern: &Cavern) -> Vec<CreatureSpaw
 }
 
 /// What rises on the first floor beside its own creatures because of those who died there for
-/// good in the cycle before `cycle_id` (RFC-0040 §3): ghouls, in the chamber nearest to where
+/// good in the cycle before `cycle_id` (RFC-0040 §3): [`Role::Echo`], in the chamber nearest to where
 /// each fell. No one rises in the four empty corners, nor for a death in the citadel, which is no
 /// part of the cavern.
 fn echo(content: &Content, world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpawn> {
