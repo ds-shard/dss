@@ -89,7 +89,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`lodes.rs`](../../../crates/uo-world/src/lodes.rs) | The veins of tier ore a cycle lays on the Labyrinth's first floor ([RFC-0044](../../rfcs/0044-tier-ore-in-veins-and-bodies.md)). The banks of `veins.rs` are the rock of the map, which the floor's chambers have none of, so these are laid there. |
 | [`login_guard.rs`](../../../crates/uo-world/src/login_guard.rs) | Limits on password logins ([RFC-0012](../../rfcs/0012-accounts-and-characters.md)): how many Argon2 checks run at once, how many wrong passwords an account or an address may send, and how many accounts an address may create. All of it is kept in memory and starts empty at each boot. |
 | [`loot.rs`](../../../crates/uo-world/src/loot.rs) | Loot ([RFC-0023](../../rfcs/0023-combat-and-death.md) §8): what a creature's corpse holds when it dies. |
-| [`metal_tiers.rs`](../../../crates/uo-world/src/metal_tiers.rs) | Metal crafting tiers ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §7 front 4 & 15): pure data table mapping Steel -> Lythinium -> Iridium -> Mithril directly onto orthogonal `MaterialProps` with zero item-vs-item branches ([RFC-0006](../../rfcs/0006-design-pillars.md) Pillar B1). |
+| [`metal_tiers.rs`](../../../crates/uo-world/src/metal_tiers.rs) | Metal crafting tiers ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §7 front 4 & 15): Steel -> Lythinium -> Iridium -> Mithril, the item types each is known by, and what the orthogonal `MaterialProps` of a piece are worth in a fight, with zero item-vs-item branches ([RFC-0006](../../rfcs/0006-design-pillars.md) Pillar B1). What each metal is, those properties too, is in `data/labyrinth/metals.toml` (`crate::metals`). |
 | [`metals.rs`](../../../crates/uo-world/src/metals.rs) | The metals of the Labyrinth, as `data/labyrinth/metals.toml` writes them ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 5b): what each tier is, how much of it the first floor holds, what steel takes and how often an essence drops. That file owns these numbers; `crate::metal_tiers`, `crate::veins`, `crate::lodes`, `crate::alloys` and `crate::floor1` say what becomes of them. |
 | [`metrics.rs`](../../../crates/uo-world/src/metrics.rs) | What the shard measures about itself ([RFC-0022](../../rfcs/0022-performance-pipeline.md)). |
 | [`miasma.rs`](../../../crates/uo-world/src/miasma.rs) | The witch's miasma on Rafdonia ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1) and in the Labyrinth's flooded tunnels ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §2): a player standing in the grey sees the world dimmed. |
@@ -153,7 +153,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`townsfolk.rs`](../../../crates/uo-world/src/townsfolk.rs) | Who serves in the city's buildings ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): the keeper of every shop and public building the island grows, the sign by its door and the anvil and forge of its smithies. |
 | [`trade.rs`](../../../crates/uo-world/src/trade.rs) | Secure trade between two players ([RFC-0030](../../rfcs/0030-secure-trade-and-parties.md) §1–§2): the window both players drop items in, tick to accept, and close to cancel. |
 | [`uses.rs`](../../../crates/uo-world/src/uses.rs) | Using things by double-clicking them (basic parity front 8). |
-| [`veins.rs`](../../../crates/uo-world/src/veins.rs) | Where the metal tiers are mined ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.3, provisional numbers of 2026-12-23). |
+| [`veins.rs`](../../../crates/uo-world/src/veins.rs) | Where the metal tiers are mined ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.3). |
 | [`vendors.rs`](../../../crates/uo-world/src/vendors.rs) | Vendors ([RFC-0026](../../rfcs/0026-people-and-vendors.md) §4, §6): people the shard plays who sell wares for gold, and buy back what they list. |
 | [`view.rs`](../../../crates/uo-world/src/view.rs) | What each player sees ([RFC-0014](../../rfcs/0014-mobiles-in-view.md), [RFC-0021](../../rfcs/0021-items-on-the-ground.md)): mobiles and items entering and leaving view, and how they are drawn. |
 | [`wake_sleep.rs`](../../../crates/uo-world/src/wake_sleep.rs) | Wake-on-demand and sleep-when-quiet lifecycle for buildings, plus ephemeral open-air plumes ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §7, Emenda 1 §3). |
@@ -180,13 +180,6 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `ALCHEMY` | `uo_types::skill_ids::ALQUIMIA_AGUA_MAGICA` | Catalog id of `alquimia_agua_magica` ([RFC-0046](../../rfcs/0046-original-skills-catalog.md)), the alchemist's skill. |
 | `MORTAR_GRAPHIC` | `0x0E9B` | Graphic of the mortar and pestle (ModernUO `MortarPestle`). |
-
-### `alloys.rs`
-
-| Number | Value | What it is |
-| --- | --- | --- |
-| `IRON` | `2` | Iron ingots in a steel ingot. |
-| `LOGS` | `1` | Logs burnt for a steel ingot. |
 
 ### `appearance.rs`
 
@@ -463,12 +456,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `DROP_P0_BASIS_POINTS` | `100` | `p0`, the drop chance of a species' first kill, in hundredths of a percent: 1%. |
-| `DROP_K` | `20` | `K`, the kills of one species that double the drop chance. |
-| `DROP_CAP_BASIS_POINTS` | `500` | The drop chance never passes this, in hundredths of a percent: 5%. |
-| `ESSENCE_FADE_TICKS` | `6_000` | How long an essence lies on the floor before it fades: 5 minutes at 20 Hz. |
 | `TRIES` | `8` | Seeds tried for a cycle's floor before it takes the shape the shard opened it with. Of two thousand tried by hand none was refused. |
-| `VEINS` | `4` | How many veins a cycle lays on the first floor. Their metals follow the shares of the floor's rock, iron left out (`veins.rs`). |
 | `ECHO_PER_DEATH` | `3` | How many of the species that rises where explorers died (`Role::Echo`, [RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §3) each death brings, and the most that rise in one chamber. Provisional. |
 | `ECHO_MOST` | `12` |  |
 

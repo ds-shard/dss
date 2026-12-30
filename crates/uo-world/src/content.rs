@@ -1,9 +1,10 @@
 //! Validated world content carried as a value instead of read from globals (RFC-0055 step 1).
 //!
 //! `Content` holds the Labyrinth catalog (`data/labyrinth/floors_1_2.toml`), the plans of its
-//! floors (`data/places/`, `plans.rs`), its metals (`data/labyrinth/metals.toml`, `metals.rs`), the plaza (`data/rafdonia/plaza.toml`, `plaza_file.rs`),
-//! the recipes of the crafts (`data/recipes.toml`, `recipes.rs`), the two-layer skills catalog
-//! (`data/skills.toml`) and the pre-packed wire chunks for `0xBF 0x4E57` (`skills_ext`).
+//! floors (`data/places/`, `plans.rs`), its metals (`data/labyrinth/metals.toml`, `metals.rs`), the
+//! plaza (`data/rafdonia/plaza.toml`, `plaza_file.rs`), the recipes of the crafts
+//! (`data/recipes.toml`, `recipes.rs`), the two-layer skills catalog (`data/skills.toml`) and the
+//! pre-packed wire chunks for `0xBF 0x4E57` (`skills_ext`).
 //! Rules read it from [`crate::ShardConfig`] or [`crate::command::CommandRules`]; only
 //! [`ShardConfig::default`] and standalone test/reference helpers call [`Content::default_embedded`].
 
@@ -83,11 +84,18 @@ impl Content {
             .map_err(|err| format!("data/{}: {err}", metals::FILE))?;
         let in_recipes = |err| format!("data/{}: {err}", recipes::FILE);
         let recipes = recipes::parse(text(recipes::FILE)?, &skills).map_err(in_recipes)?;
-        let catalog = catalog::parse(labyrinth, &skills, &plans, &recipes).map_err(in_catalog)?;
-        recipes.check(&catalog).map_err(in_recipes)?;
+        let catalog =
+            catalog::parse(labyrinth, &skills, &plans, &recipes, &metals).map_err(in_catalog)?;
+        recipes.check(&catalog, &metals).map_err(in_recipes)?;
         let echo_rules = floor1::echo_rules(&catalog, &plans.cavern);
-        let plaza = plaza_file::parse(text(plaza_file::FILE)?, &skills, &catalog, &recipes)
-            .map_err(|err| format!("data/{}: {err}", plaza_file::FILE))?;
+        let plaza = plaza_file::parse(
+            text(plaza_file::FILE)?,
+            &skills,
+            &catalog,
+            &recipes,
+            &metals,
+        )
+        .map_err(|err| format!("data/{}: {err}", plaza_file::FILE))?;
         let skills_wire = build_wire_catalog(&skills)?;
         Ok(Self {
             files: files.into_inner(),

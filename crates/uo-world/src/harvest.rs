@@ -26,6 +26,7 @@ use uo_types::{Facet, Layer, Point3D, SKILL_CAP, Serial};
 use crate::bodies::{self, BodyKind};
 use crate::creatures::mix;
 use crate::items::ItemType;
+use crate::metals::Metals;
 use crate::recipes::Recipes;
 use crate::targeting::{Picked, Purpose};
 use crate::{alchemy, blacksmithy, containers, crafting, smelting, tester_box};
@@ -474,24 +475,26 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
 pub(crate) fn any_builtin_type(
     catalog: &crate::catalog::Catalog,
     recipes: &Recipes,
+    metals: &Metals,
     item_type: &str,
 ) -> Option<ItemType> {
     let made = recipes.builtin_type(item_type);
-    made.or_else(|| not_crafted_type(catalog, item_type))
+    made.or_else(|| not_crafted_type(catalog, metals, item_type))
 }
 
 /// [`any_builtin_type`] of every system but the recipes, which make none of these.
 pub(crate) fn not_crafted_type(
     catalog: &crate::catalog::Catalog,
+    metals: &Metals,
     item_type: &str,
 ) -> Option<ItemType> {
     builtin_type(item_type)
         .or_else(|| crafting::builtin_type(item_type))
-        .or_else(|| smelting::builtin_type(item_type))
+        .or_else(|| smelting::builtin_type(metals, item_type))
         .or_else(|| tester_box::builtin_type(item_type))
         .or_else(|| crate::fragment::builtin_type(item_type))
         .or_else(|| crate::rift::builtin_type(item_type))
-        .or_else(|| crate::lodes::builtin_type(item_type))
+        .or_else(|| crate::lodes::builtin_type(metals, item_type))
         .or_else(|| crate::breaches::builtin_type(item_type))
         .or_else(|| catalog.builtin_type(item_type))
 }
@@ -500,9 +503,10 @@ pub(crate) fn not_crafted_type(
 /// ore, ingot or gear, what bars a tunnel, or a wall of the city.
 pub(crate) fn builtin_matter(
     recipes: &Recipes,
+    metals: &Metals,
     item_type: &str,
 ) -> Option<(ItemType, uo_ecsr::MaterialProps)> {
-    crate::metal_tiers::material_builtin_type(recipes, item_type)
+    crate::metal_tiers::material_builtin_type(recipes, metals, item_type)
         .or_else(|| crate::rubble::builtin_type(item_type))
         .or_else(|| crate::breaches::builtin_wall(item_type))
 }
@@ -512,12 +516,13 @@ pub(crate) fn builtin_matter(
 pub(crate) fn builtin_command(
     catalog: &crate::catalog::Catalog,
     recipes: &Recipes,
+    metals: &Metals,
     item_type: &str,
 ) -> Option<GameCommand> {
     if item_type == crate::floor1::MAGIC_STONE {
         return Some(crate::floor1::magic_stone_type(catalog));
     }
-    if let Some((t, props)) = builtin_matter(recipes, item_type) {
+    if let Some((t, props)) = builtin_matter(recipes, metals, item_type) {
         return Some(GameCommand::DefineMaterialPrefab {
             name: t.item_type,
             display_name: t.name,
@@ -527,7 +532,7 @@ pub(crate) fn builtin_command(
             props,
         });
     }
-    any_builtin_type(catalog, recipes, item_type).map(|t| t.define())
+    any_builtin_type(catalog, recipes, metals, item_type).map(|t| t.define())
 }
 
 /// Whether `a` stands in `facet` within `range` tiles of `pos`.
@@ -544,7 +549,12 @@ impl ShardState {
             return true;
         }
         let content = &self.config.content;
-        let define = builtin_command(&content.catalog, &content.recipes, item_type);
+        let define = builtin_command(
+            &content.catalog,
+            &content.recipes,
+            &content.metals,
+            item_type,
+        );
         define.is_some_and(|define| self.apply_command(define).is_ok())
     }
 
@@ -777,7 +787,7 @@ impl ShardState {
                 Finished::Gathered(None) => def.success,
                 Finished::Gathered(Some(metal)) => {
                     if let Some(&session) = self.serial_to_session.get(&own) {
-                        let name = crate::metal_tiers::spec_for(metal).name;
+                        let name = &self.config.content.metals.of(metal).name;
                         self.tell(
                             session,
                             format!("Você tira um pouco de minério de {name} e guarda na mochila."),
@@ -826,14 +836,15 @@ impl ShardState {
                         crate::veins::vein_metal(&self.config, work.facet, (bx, by))
                     }
                 };
-                crate::veins::dug_metal(vein, self.skill_base(own, def.skill))
+                let mining = self.skill_base(own, def.skill);
+                crate::veins::dug_metal(&self.config.content.metals, vein, mining)
             }
             Resource::Wood => None,
         };
         let (item_type, hue) = match metal {
             Some(tier) => (
                 crate::metal_tiers::ore_type_for(tier),
-                crate::metal_tiers::spec_for(tier).hue,
+                self.config.content.metals.of(tier).hue,
             ),
             None => (def.item_type, 0),
         };

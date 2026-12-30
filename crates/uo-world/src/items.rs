@@ -14,6 +14,7 @@ use uo_types::{Facet, Point3D};
 use crate::catalog::EssenceKind;
 use crate::command::{self, CommandRules};
 use crate::harvest::{builtin_command, builtin_matter};
+use crate::metals::Metals;
 use crate::recipes::Recipes;
 use crate::state::ShardState;
 use crate::{creatures, tick};
@@ -27,11 +28,12 @@ use crate::{creatures, tick};
 pub(crate) fn is_shards_own_type(
     new_world: &EcsrWorld,
     recipes: &Recipes,
+    metals: &Metals,
     item_type: &str,
 ) -> bool {
     item_type == crate::floor1::MAGIC_STONE
         || item_type.starts_with("Essence_")
-        || builtin_matter(recipes, item_type).is_some()
+        || builtin_matter(recipes, metals, item_type).is_some()
         || is_born_with_the_world(new_world, item_type)
 }
 
@@ -128,8 +130,14 @@ fn redefine_commands(
     let ours = saved.filter(|it| !configured.iter().any(|t| t.item_type == it.name));
     let differing = ours.filter_map(|it| {
         let essence = catalog.essence(&it.name).map(EssenceKind::define);
-        let define =
-            essence.or_else(|| builtin_command(catalog, &rules.content.recipes, &it.name))?;
+        let define = essence.or_else(|| {
+            builtin_command(
+                catalog,
+                &rules.content.recipes,
+                &rules.content.metals,
+                &it.name,
+            )
+        })?;
         command::execute(&mut fresh, rules, &define).ok()?;
         let now = fresh.prefab_definition(&it.name)?;
         (now != it.components).then_some(define)

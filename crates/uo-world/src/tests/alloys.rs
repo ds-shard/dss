@@ -3,7 +3,6 @@
 use super::lodes::{give, piles, said, train, use_on};
 use super::portals::{ANN, plaza, run, sent};
 use super::*;
-use crate::alloys::{IRON, LOGS};
 use crate::metal_tiers::MetalTier;
 use crate::smelting::INGOT;
 use uo_ecsr::FIXED_WEIGHT;
@@ -103,10 +102,11 @@ async fn iron_and_charcoal_make_steel_at_a_forge() -> Result<(), String> {
     let made = smithy.hears(iron, forge).await?;
     assert!(made.ends_with("guarda o aço na mochila."), "{made}");
     assert_eq!(smithy.count(pack, STEEL), 4);
-    assert_eq!(smithy.count(pack, INGOT), 9 - 4 * IRON);
+    let alloy = crate::Content::test_embedded().metals.steel;
+    assert_eq!(smithy.count(pack, INGOT), 9 - 4 * alloy.iron);
     assert_eq!(
         smithy.count(pack, "Log") + smithy.count(bag, "Log"),
-        4 - 4 * LOGS
+        4 - 4 * alloy.logs
     );
 
     let short = "Cada lingote de aço pede dois lingotes de ferro e uma tora.";
@@ -155,15 +155,11 @@ async fn a_green_smelter_risks_nothing_and_a_poor_one_half() -> Result<(), Strin
 /// Steel is no ore: no rock, vein or body has any.
 #[test]
 fn nothing_gives_steel() {
+    let rock = &crate::Content::test_embedded().metals.floor1;
     for nth in 0..1_000 {
-        assert_ne!(crate::lodes::metal_of(nth), Some(MetalTier::Steel));
+        assert_ne!(crate::lodes::metal_of(rock, nth), Some(MetalTier::Steel));
     }
-    let shares = crate::veins::FLOOR1;
-    assert!(
-        shares
-            .iter()
-            .all(|&(metal, _)| metal != Some(MetalTier::Steel))
-    );
+    assert!(rock.metals.iter().all(|it| it.tier != MetalTier::Steel));
     let rules = crate::floor1::creatures(crate::Content::test_embedded());
     let loot = rules.iter().flat_map(|rule| &rule.loot);
     let steel: Vec<_> = loot

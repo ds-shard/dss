@@ -660,6 +660,7 @@ pub(crate) fn parse(
     skills: &crate::skills_catalog::SkillCatalog,
     plans: &Plans,
     recipes: &crate::recipes::Recipes,
+    metals: &crate::metals::Metals,
 ) -> Result<Catalog, String> {
     let grade = file
         .magic_stone
@@ -708,7 +709,8 @@ pub(crate) fn parse(
         for line in creature.loot() {
             let known = line.item_type == magic_stone.0.item_type
                 || item_types.iter().any(|t| t.item_type == line.item_type)
-                || crate::metal_tiers::material_builtin_type(recipes, &line.item_type).is_some()
+                || crate::metal_tiers::material_builtin_type(recipes, metals, &line.item_type)
+                    .is_some()
                 || crate::harvest::builtin_type(&line.item_type).is_some();
             if !known {
                 return Err(format!(
@@ -809,9 +811,10 @@ mod tests {
             skills,
             plans,
             recipes,
+            metals,
             ..
         } = crate::Content::test_embedded();
-        parse(read(source)?, skills, plans, recipes)
+        parse(read(source)?, skills, plans, recipes, metals)
     }
 
     #[test]

@@ -11,6 +11,7 @@
 use uo_types::{Facet, Serial};
 
 use crate::metal_tiers::{self, MetalTier};
+use crate::metals::Metals;
 use crate::recipes::Recipe;
 use crate::smelting;
 use crate::state::ShardState;
@@ -71,11 +72,15 @@ pub(crate) fn crafted_type_for(tier: Option<MetalTier>, recipe_item_type: &str) 
 }
 
 /// Effective `(min, max)` Blacksmithy skill range (in tenths) for `recipe` forged from `tier`.
-pub(crate) fn skill_range_for(tier: Option<MetalTier>, recipe: &Recipe) -> (i16, i16) {
+pub(crate) fn skill_range_for(
+    metals: &Metals,
+    tier: Option<MetalTier>,
+    recipe: &Recipe,
+) -> (i16, i16) {
     let Some(tier) = tier else {
         return (recipe.min, recipe.max);
     };
-    let spec = metal_tiers::spec_for(tier);
+    let spec = metals.of(tier);
     let min = recipe
         .min
         .max(i16::try_from(spec.min_skill_tenths).unwrap_or(i16::MAX));

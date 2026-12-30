@@ -860,7 +860,6 @@ No file cites it.
 - [`crates/uo-world/src/metals.rs`](../../../crates/uo-world/src/metals.rs)
 - [`crates/uo-world/src/targeting.rs`](../../../crates/uo-world/src/targeting.rs)
 - [`crates/uo-world/src/uses.rs`](../../../crates/uo-world/src/uses.rs)
-- [`crates/uo-world/src/veins.rs`](../../../crates/uo-world/src/veins.rs)
 - [`xtask/src/tables.rs`](../../../xtask/src/tables.rs)
 
 ## RFC-0045

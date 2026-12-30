@@ -1,37 +1,26 @@
-//! Where the metal tiers are mined (RFC-0033 §3.3, provisional numbers of 2026-12-23).
+//! Where the metal tiers are mined (RFC-0033 §3.3).
 //!
-//! Each ore bank of the Labyrinth's first floor is a vein of one metal: iron 70%, lythinium 25%,
-//! iridium 5%. The metal is a pure function of the bank's place, so the vein holds the same metal
+//! Each ore bank of the Labyrinth's first floor is a vein of one metal, by the shares that
+//! `data/labyrinth/metals.toml` gives ([`Floor1Rock`]). The metal is a pure function of the bank's place, so the vein holds the same metal
 //! every time someone digs there, after a refill and after a restart. Rafdonia's wild ring has
 //! iron only. Two metals are never mined: steel is an alloy ([`crate::alloys`]) and mithril comes
 //! from the Bloody Castellan's corpse ([`crate::rift`]).
 //!
-//! A miner below the metal's minimum Mining (its tier's [`MetalTierSpec::min_skill_tenths`],
-//! lythinium 45.0, iridium 70.0) digs iron from that vein. Every other facet
-//! keeps ModernUO's iron only.
+//! A miner below the metal's minimum Mining ([`Metal::min_skill_tenths`]) digs iron from that
+//! vein. Every other facet keeps ModernUO's iron only.
 //!
-//! [`MetalTierSpec::min_skill_tenths`]: crate::metal_tiers::MetalTierSpec::min_skill_tenths
+//! [`Metal::min_skill_tenths`]: crate::metals::Metal::min_skill_tenths
 
 use uo_types::Facet;
 
 use crate::config::ShardConfig;
 use crate::creatures::mix;
 use crate::harvest::Tile;
-use crate::metal_tiers::{self, MetalTier};
+use crate::metal_tiers::MetalTier;
+use crate::metals::{Floor1Rock, Metals};
 
 /// Salt that keeps the choice of a vein's metal apart from the bank's other rolls.
 const VEIN_SALT: u64 = 0x7E15_0000_0000_0003;
-
-/// Percent of the veins of each metal, iron first, summing to 100.
-type Shares = [(Option<MetalTier>, u64); 3];
-
-/// The rock of the Labyrinth's first floor. The veins a cycle lays there have the metals of this
-/// table too, iron left out ([`crate::lodes`], RFC-0044).
-pub(crate) const FLOOR1: Shares = [
-    (None, 70),
-    (Some(MetalTier::Lythinium), 25),
-    (Some(MetalTier::Iridium), 5),
-];
 
 /// Whether `facet` is Rafdonia's island under `config`.
 fn is_island(config: &ShardConfig, facet: Facet) -> bool {
@@ -46,9 +35,9 @@ pub(crate) fn island_rock(config: &ShardConfig, facet: Facet, tile: Tile) -> boo
 }
 
 /// The share of the veins on `facet` under `config`, or `None` where only iron is mined.
-fn shares(config: &ShardConfig, facet: Facet) -> Option<&'static Shares> {
+fn shares(config: &ShardConfig, facet: Facet) -> Option<&Floor1Rock> {
     let labyrinth = config.explorers || config.labyrinth.is_some();
-    (labyrinth && Some(facet) == uo_ecsr::floor_facet(1)).then_some(&FLOOR1)
+    (labyrinth && Some(facet) == uo_ecsr::floor_facet(1)).then_some(&config.content.metals.floor1)
 }
 
 /// The metal of the vein of the bank `bank` (its block of tiles) on `facet`; `None` is iron.
@@ -60,30 +49,35 @@ pub(crate) fn vein_metal(
     let shares = shares(config, facet)?;
     let place = (u64::from(facet as u8) << 48) | (u64::from(bank.0) << 24) | u64::from(bank.1);
     let mut pick = mix(mix(place ^ VEIN_SALT)) % 100;
-    for &(metal, share) in shares {
-        if pick < share {
-            return metal;
+    // Iron comes first, then the rest in the order of the file.
+    pick = pick.checked_sub(shares.iron)?;
+    for metal in &shares.metals {
+        if pick < metal.share {
+            return Some(metal.tier);
         }
-        pick -= share;
+        pick -= metal.share;
     }
     None
 }
 
 /// What a miner with `mining` (base, in tenths) digs from a vein of `metal`: the metal, or
 /// iron below its minimum. A steel vein of a world saved when there were some gives iron too.
-pub(crate) fn dug_metal(metal: Option<MetalTier>, mining: u16) -> Option<MetalTier> {
+pub(crate) fn dug_metal(
+    metals: &Metals,
+    metal: Option<MetalTier>,
+    mining: u16,
+) -> Option<MetalTier> {
     metal
         .filter(|&tier| tier != MetalTier::Steel)
-        .filter(|&tier| mining >= metal_tiers::spec_for(tier).min_skill_tenths)
+        .filter(|&tier| mining >= metals.of(tier).min_skill_tenths)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_shares_sum_to_a_hundred() {
-        assert_eq!(FLOOR1.iter().map(|&(_, share)| share).sum::<u64>(), 100);
+    fn dug_metal(metal: Option<MetalTier>, mining: u16) -> Option<MetalTier> {
+        super::dug_metal(&crate::Content::test_embedded().metals, metal, mining)
     }
 
     #[test]

@@ -31,7 +31,7 @@ use uo_types::{Point3D, Serial};
 use crate::creatures::mix;
 use crate::gains::{self, ODDS};
 use crate::items::ItemType;
-use crate::metal_tiers::{MetalTier, spec_for};
+use crate::metal_tiers::{MetalTier, ingot_type_for};
 use crate::recipes::{CraftBook, Recipe, Words};
 use crate::{alchemy, blacksmithy, containers, state::ShardState, weight};
 
@@ -264,7 +264,7 @@ fn white(text: &str) -> String {
 /// The item type `recipe` uses up, with `material` picked: only a smith picks one.
 fn resource_of(material: Option<MetalTier>, recipe: &Recipe) -> &str {
     let usual = recipe.supply.item_type.as_str();
-    material.map_or(usual, |tier| spec_for(tier).ingot_type)
+    material.map_or(usual, |tier| ingot_type_for(tier))
 }
 
 /// The craft menu's layout (ModernUO `CraftGump`, without the parts plain resources do not use)
@@ -482,7 +482,7 @@ impl ShardState {
     ) -> Option<Words> {
         let skill = self.config.content.recipes.of(craft).skill;
         let (min, _) = if craft == Craft::Blacksmithy {
-            blacksmithy::skill_range_for(material, recipe)
+            blacksmithy::skill_range_for(&self.config.content.metals, material, recipe)
         } else {
             (recipe.min, recipe.max)
         };
@@ -596,7 +596,7 @@ impl ShardState {
         }
         let pack = self.worn_backpack(own)?;
         let (min, max) = if job.craft == Craft::Blacksmithy {
-            blacksmithy::skill_range_for(job.material, recipe)
+            blacksmithy::skill_range_for(&content.metals, job.material, recipe)
         } else {
             (recipe.min, recipe.max)
         };

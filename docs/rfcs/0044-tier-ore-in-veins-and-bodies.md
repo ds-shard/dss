@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-23; §7 em 2026-12-24)
 - **Amends:** [RFC-0028](0028-gathering-and-crafting.md) §1 e §2 (minério também sai de veios que o ciclo põe, e o que resta neles está no mundo) e §4 (na forja também se faz aço, de lingotes de ferro), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §3.3 (veios que vêm com o ciclo no 1º andar, e minério no saque das criaturas dele)
-- **Owner:** `uo-world` (`lodes.rs`: os veios do ciclo; `floor1.rs`: os números daqui; `harvest.rs`: a escavação; `loot.rs`: o saque; `alloys.rs`: o aço), `uo-ecsr` (`DecayCorpse` também recolhe um veio)
+- **Owner:** `uo-world` (`lodes.rs`: os veios do ciclo; `data/labyrinth/metals.toml`, lido por `metals.rs`: os números daqui; `harvest.rs`: a escavação; `loot.rs`: o saque; `alloys.rs`: o aço), `uo-ecsr` (`DecayCorpse` também recolhe um veio)
 - **Depends on:** RFC-0008 (op-log), RFC-0021 (tipos de item), RFC-0028 (mineração, fundição e forja), RFC-0033 §3.3 (o metal de cada rocha e o mithril do Castellan) e §7 (os quatro metais), RFC-0043 §5 (o andar se renova com o ciclo)
 
 ## Context

@@ -32,7 +32,7 @@ use uo_types::{Facet, Point3D, Serial};
 
 use crate::catalog::{Catalog, Place, Role};
 use crate::creatures::{self, CreatureSpawn};
-use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
+use crate::floor1::FLOOR1_HOME;
 use crate::items::ItemType;
 use crate::ledger::EconomyLedger;
 use crate::requests::Want;
@@ -275,7 +275,9 @@ impl ShardState {
                 prefab: kind.id.clone(),
                 facet: fallen.facet,
                 pos: fallen.pos,
-                expires_tick: self.tick.saturating_add(ESSENCE_FADE_TICKS),
+                expires_tick: self
+                    .tick
+                    .saturating_add(self.config.content.metals.essence_drop.fade_ticks),
             }) {
                 self.announce_item(essence).await;
             }

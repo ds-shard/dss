@@ -171,10 +171,6 @@ pub use item_file::ItemTypeFile;
 pub use items::{ItemPlacement, ItemType};
 pub use law::GuardedArea;
 pub use loot::{GOLD, Loot, gold_coin};
-pub use metal_tiers::{
-    ALL_METAL_TIERS, MetalTier, MetalTierSpec, material_props_for, spec_for, tier_by_name,
-    tier_for_ingot,
-};
 pub use metrics::{Histogram, LifeMetrics, MetricsLine, MindMetrics, ShardMetrics};
 pub use minds::thinkers::MindsConfig;
 pub use minds::{
