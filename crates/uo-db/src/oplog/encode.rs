@@ -36,6 +36,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
     };
     let json = match &record.command {
         GameCommand::Creature(command) => super::creature::encode(command, result),
+        GameCommand::Drag(command) => super::drag::encode(command, result),
         GameCommand::Labyrinth(command) => super::labyrinth::encode(command, result),
         GameCommand::Economy(command) => super::economy::encode(command, result),
         GameCommand::Combat(command) => super::combat::encode(command, result),

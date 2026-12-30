@@ -2456,6 +2456,16 @@ fn mobiles_vitals_notoriety_and_equip_replay() {
     w.equip_item_as(ann, sword, ann, Layer::OneHanded)
         .expect("equip as");
     check_step(&mut w, &start, &mut facts, "equip_item_as");
+
+    let pack = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+    w.equip_item(pack, ann, Layer::Backpack).expect("pack on");
+    let axe = w.spawn_item("Axe", None, Some(0x0F49)).expect("axe");
+    w.put_in_container(axe, pack).expect("axe in pack");
+    w.lift_item(ann, axe).expect("axe in hand");
+    check_step(&mut w, &start, &mut facts, "an axe in hand");
+    w.swap_worn(ann, axe, Layer::TwoHanded, &[sword])
+        .expect("swap worn");
+    check_step(&mut w, &start, &mut facts, "swap_worn");
 }
 
 #[test]

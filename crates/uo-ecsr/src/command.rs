@@ -18,6 +18,7 @@ use crate::snapshot::RelationKind;
 
 mod combat;
 mod creature;
+mod drag;
 mod economy;
 mod labyrinth;
 mod physical;
@@ -25,6 +26,7 @@ mod structure;
 
 pub use combat::CombatCmd;
 pub use creature::CreatureCmd;
+pub use drag::DragCmd;
 pub use economy::EconomyCmd;
 pub use labyrinth::LabyrinthCmd;
 pub use physical::PhysicalAction;
@@ -892,6 +894,8 @@ pub enum GameCommand {
     Structure(StructureCmd),
     /// Creatures and townspeople, and pets, mounts and stables (RFC-0019, RFC-0026, RFC-0032).
     Creature(CreatureCmd),
+    /// What a player does with the things at hand (RFC-0021).
+    Drag(DragCmd),
     /// The Labyrinth's cycle, floors, gates and rifts (RFC-0033 §1–3).
     Labyrinth(LabyrinthCmd),
     /// Trade, crafts, gathering, taxes and repairs (RFC-0026, RFC-0028, RFC-0030, RFC-0033).
@@ -1148,6 +1152,7 @@ impl GameCommand {
     pub const fn actor(&self) -> Option<Serial> {
         match self {
             Self::Creature(command) => command.actor(),
+            Self::Drag(command) => command.actor(),
             Self::Labyrinth(command) => command.actor(),
             Self::Economy(command) => command.actor(),
             Self::Combat(command) => command.actor(),

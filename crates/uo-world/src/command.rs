@@ -11,8 +11,8 @@ use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
     Body, CharacterLook, ClaimRecord, CommandRejection, Creature, CreatureCmd, CreatureStats,
-    DropTarget, EconomyCmd, EcsrWorld, GameCommand, Hue, MindAction, Name, RuleKey, Skills,
-    SnapshotComponent, Temper, Vitals, Weight, WornLook,
+    DragCmd, DropTarget, EconomyCmd, EcsrWorld, GameCommand, Hue, MindAction, Name, RuleKey,
+    Skills, SnapshotComponent, Temper, Vitals, Weight, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, skill_ids};
 
@@ -21,6 +21,8 @@ use crate::content::Content;
 use crate::minds::thinkers;
 
 mod combat;
+
+mod drag;
 
 mod economy;
 
@@ -120,6 +122,7 @@ pub(crate) fn execute(
     }
     match command {
         GameCommand::Creature(change) => creature::execute(world, command, change),
+        GameCommand::Drag(change) => drag::execute(world, command, change),
         GameCommand::Labyrinth(change) => labyrinth::execute(world, rules, command, change),
         GameCommand::Economy(change) => economy::execute(world, command, change),
         GameCommand::Combat(change) => combat::execute(world, rules, command, change),
@@ -1142,6 +1145,7 @@ fn doers(command: &GameCommand) -> [Option<Serial>; 2] {
         | GameCommand::Creature(CreatureCmd::ClaimPet { master: doer, .. })
         | GameCommand::Creature(CreatureCmd::RenamePet { master: doer, .. })
         | GameCommand::Economy(EconomyCmd::Sell { seller: doer, .. })
+        | GameCommand::Drag(DragCmd::SwapWorn { mobile: doer, .. })
         | GameCommand::Creature(CreatureCmd::Tame { tamer: doer, .. }) => [Some(*doer), None],
         _ => [None, None],
     }

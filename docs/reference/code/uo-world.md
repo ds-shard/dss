@@ -35,6 +35,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`command.rs`](../../../crates/uo-world/src/command.rs) | Applying `GameCommand`s to the world ([RFC-0008](../../rfcs/0008-op-log-ledger.md) §2–3). |
 | [`command/combat.rs`](../../../crates/uo-world/src/command/combat.rs) | What the commands of fighting do to the world: blows, poison, knockouts and executions. |
 | [`command/creature.rs`](../../../crates/uo-world/src/command/creature.rs) | What the commands on creatures do to the world: who comes and goes, and pets, mounts and stables. |
+| [`command/drag.rs`](../../../crates/uo-world/src/command/drag.rs) | What the commands of dragging and wearing things do to the world. |
 | [`command/economy.rs`](../../../crates/uo-world/src/command/economy.rs) | What the commands of the economy do to the world: vendors, crafts, trades, taxes, repairs. |
 | [`command/labyrinth.rs`](../../../crates/uo-world/src/command/labyrinth.rs) | What the commands of the Labyrinth do to the world: cycles, floors, gates and rifts. |
 | [`config.rs`](../../../crates/uo-world/src/config.rs) | The shard's configuration: every knob `uo-server` reads from its TOML. |

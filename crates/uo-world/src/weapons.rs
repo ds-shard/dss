@@ -319,6 +319,36 @@ pub(crate) fn weapon_of(graphic: u16) -> Option<Weapon> {
         .map(|index| WEAPONS[index].1)
 }
 
+/// Whether an item with `graphic` worn on `layer` leaves no hand free: a weapon on the two-handed
+/// layer. What else goes there, a shield or a torch, takes one hand.
+pub(crate) fn takes_both_hands(layer: Layer, graphic: u16) -> bool {
+    layer == Layer::TwoHanded && weapon_of(graphic).is_some()
+}
+
+/// What `mobile` wears that comes off for `item` to go on its `layer`, by layer: what is there
+/// already and, as a weapon that takes both hands shares them with nothing, the one-handed item
+/// for such a weapon and such a weapon for a one-handed item.
+pub(crate) fn in_the_way(
+    world: &EcsrWorld,
+    mobile: Serial,
+    item: Serial,
+    layer: Layer,
+) -> Vec<Serial> {
+    let graphic = world.item_graphic(item).unwrap_or(0);
+    let both_hands = takes_both_hands(layer, graphic);
+    world
+        .worn_items(mobile)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|worn| {
+            worn.layer == layer
+                || (both_hands && worn.layer == Layer::OneHanded)
+                || (layer == Layer::OneHanded && takes_both_hands(worn.layer, worn.graphic))
+        })
+        .map(|worn| worn.serial)
+        .collect()
+}
+
 /// The weapon item `mobile` wields (if any) and its stats, including any bonus derived from its
 /// orthogonal [`uo_ecsr::MaterialProps`] and [`uo_ecsr::MaterialState`] (RFC-0006 Pillar B1).
 pub(crate) fn wielded_item(world: &EcsrWorld, mobile: Serial) -> (Option<Serial>, Weapon) {

@@ -209,7 +209,8 @@ impl ShardState {
         match held(Layer::TwoHanded) {
             None => true,
             Some(two) => {
-                held(Layer::OneHanded).is_none() && weapons::weapon_of(two.graphic).is_none()
+                held(Layer::OneHanded).is_none()
+                    && !weapons::takes_both_hands(two.layer, two.graphic)
             }
         }
     }

@@ -147,6 +147,17 @@ pub enum EcsrError {
         /// Requested layer.
         layer: Layer,
     },
+    /// The mobile wears no backpack to put things in.
+    #[error("{0} wears no backpack")]
+    NoBackpack(Serial),
+    /// The mobile does not wear that item.
+    #[error("{mobile} does not wear {item}")]
+    NotWorn {
+        /// The mobile.
+        mobile: Serial,
+        /// The item.
+        item: Serial,
+    },
     /// A ground position lies outside its facet.
     #[error("({x}, {y}) lies outside {facet:?}")]
     OutOfFacet {

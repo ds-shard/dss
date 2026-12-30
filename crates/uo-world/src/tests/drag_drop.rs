@@ -317,13 +317,63 @@ impl Scene {
         Ok(raw)
     }
 
-    /// The `0x13` of `item` as Ann's shirt.
-    fn wear(&self, item: Serial) -> Vec<u8> {
+    /// The `0x13` of `item` on Ann's `layer`.
+    fn wear(&self, item: Serial, layer: Layer) -> Vec<u8> {
         let mut raw = vec![0x13];
         raw.extend(item.raw().to_be_bytes());
-        raw.push(Layer::Shirt as u8);
+        raw.push(layer.to_wire());
         raw.extend(self.ann.raw().to_be_bytes());
         raw
+    }
+
+    /// Something in Ann's pack.
+    fn packed(&mut self, (name, graphic): (&str, u16)) -> Result<Serial, String> {
+        put_in(&mut self.state, self.pack, name, graphic, 1)
+    }
+
+    /// Something Ann wears on `layer`.
+    fn worn(&mut self, thing: (&str, u16), layer: Layer) -> Result<Serial, String> {
+        let item = self.packed(thing)?;
+        let wear = GameCommand::EquipItem {
+            mobile: self.ann,
+            item,
+            wearer: self.ann,
+            layer,
+        };
+        run(&mut self.state, wear)?;
+        Ok(item)
+    }
+
+    /// Ann drags `item` on her `layer`: what was sent from the drop on.
+    async fn wears(
+        &mut self,
+        item: Serial,
+        layer: Layer,
+    ) -> Result<Vec<(SessionId, ServerPacket)>, String> {
+        self.state.show_put_back(item, None).await;
+        self.hear();
+        self.lifts(item, 1).await?;
+        assert_eq!(self.state.world.held_item(self.ann), Some(item));
+        if let Some(hold) = &mut self.client.hold {
+            hold.dropped = true;
+        }
+        let raw = self.wear(item, layer);
+        self.state.handle_equip_request(ANN, &raw).await;
+        assert_eq!(self.state.world.held_item(self.ann), None);
+        let packets = sent(&mut self.rx);
+        for (_, packet) in packets.iter().filter(|(to, _)| *to == ANN) {
+            self.client.hear(packet);
+        }
+        Ok(packets)
+    }
+
+    /// What Ann has in hand, by layer.
+    fn hands(&self) -> Vec<Serial> {
+        let worn = self.state.world.worn_items(self.ann).unwrap_or_default();
+        let hands = |worn: &uo_ecsr::WornItem| {
+            matches!(worn.layer, Layer::OneHanded | Layer::TwoHanded).then_some(worn.serial)
+        };
+        worn.iter().filter_map(hands).collect()
     }
 
     /// Ann lets go of `item` over a tile far out of her reach.
@@ -689,7 +739,7 @@ async fn a_late_drop_takes_nothing_else_off_the_cursor() -> Result<(), String> {
 
         scene.client.pick_up(mine)?;
         if worn {
-            let raw = scene.wear(taken);
+            let raw = scene.wear(taken, Layer::Shirt);
             scene.state.handle_equip_request(ANN, &raw).await;
         } else {
             let raw = scene.drop_too_far(taken)?;
@@ -759,5 +809,177 @@ async fn whoever_lies_knocked_out_sees_things_where_they_are() -> Result<(), Str
     assert_eq!(scene.state.world.held_item(ann), None);
     assert!(scene.lies(coins).is_some(), "it went back");
     assert_eq!(scene.drawn(coins), None, "on the other map");
+    Ok(())
+}
+
+const SWORD: (&str, u16) = ("TestSword", 0x0F5E);
+const KATANA: (&str, u16) = ("TestKatana", 0x13FF);
+const HALBERD: (&str, u16) = ("TestHalberd", 0x143E);
+const SHIELD: (&str, u16) = ("TestShield", 0x1B7A);
+const TORCH: (&str, u16) = ("TestTorch", 0x0F6B);
+
+/// Issue #477: one thing takes the place of another, which goes into the backpack.
+#[tokio::test]
+async fn what_is_worn_over_another_swaps_the_two() -> Result<(), String> {
+    let mut scene = Scene::new().await?;
+    let old = scene.worn(SWORD, Layer::OneHanded)?;
+    let new = scene.packed(KATANA)?;
+    let packets = scene.wears(new, Layer::OneHanded).await?;
+    assert_eq!(scene.hands(), [new]);
+    assert_eq!(scene.drawn(new), Some((At::On(scene.ann), 1)));
+    assert_eq!(scene.drawn(old), Some((At::In(scene.pack), 1)));
+
+    // Bob sees the one come off and the other go on, and nothing else.
+    let to_bob: Vec<_> = packets.iter().filter(|(to, _)| *to == BOB).collect();
+    let one_change = matches!(
+        to_bob[..],
+        [
+            (_, ServerPacket::RemoveEntity { serial: off }),
+            (_, ServerPacket::WornItem { serial: on, .. }),
+        ] if *off == old && *on == new
+    );
+    assert!(one_change, "{to_bob:?}");
+    let to_ann = |which: fn(&ServerPacket) -> bool| {
+        let hers = packets.iter().filter(|(to, p)| *to == ANN && which(p));
+        hers.count()
+    };
+    assert_eq!(
+        to_ann(|p| matches!(p, ServerPacket::MobileStatus { .. })),
+        1
+    );
+    assert_eq!(to_ann(|p| matches!(p, ServerPacket::DropAck)), 1);
+    assert_eq!(
+        to_ann(|p| matches!(p, ServerPacket::UnicodeMessage { .. })),
+        0
+    );
+
+    scene.state.run_tick(0.05).await;
+    super::floor1::replays(&scene.state)?;
+    Ok(())
+}
+
+/// A weapon that takes both hands shares them with nothing; a shield or a torch only with what
+/// goes in the other hand.
+#[tokio::test]
+async fn a_two_handed_weapon_takes_the_place_of_weapon_and_shield() -> Result<(), String> {
+    let (one, two) = (Layer::OneHanded, Layer::TwoHanded);
+    for (before, new, on, kept) in [
+        (vec![(SWORD, one), (SHIELD, two)], HALBERD, two, vec![]),
+        (vec![(SWORD, one)], HALBERD, two, vec![]),
+        (vec![(SWORD, one), (TORCH, two)], HALBERD, two, vec![]),
+        (vec![(HALBERD, two)], SWORD, one, vec![]),
+        (vec![(HALBERD, two)], SHIELD, two, vec![]),
+        (vec![(SWORD, one), (TORCH, two)], SHIELD, two, vec![0]),
+        (vec![(SWORD, one), (SHIELD, two)], KATANA, one, vec![1]),
+        (vec![(SWORD, one)], SHIELD, two, vec![0]),
+        (vec![(SHIELD, two)], SWORD, one, vec![0]),
+    ] {
+        let mut scene = Scene::new().await?;
+        let mut worn = Vec::new();
+        for &(thing, layer) in &before {
+            worn.push(scene.worn(thing, layer)?);
+        }
+        let new_one = scene.packed(new)?;
+        scene.wears(new_one, on).await?;
+        let mut hands: Vec<Serial> = kept.iter().map(|&place: &usize| worn[place]).collect();
+        hands.push(new_one);
+        let mut now = scene.hands();
+        hands.sort_unstable();
+        now.sort_unstable();
+        assert_eq!(now, hands, "{new:?} over {before:?}");
+        let inside = scene.state.world.items_in_container(scene.pack);
+        let inside = inside.map_err(|e| e.to_string())?;
+        for item in worn {
+            let stays = hands.contains(&item);
+            assert_ne!(inside.contains(&item), stays, "{new:?} over {before:?}");
+            let there = At::In(scene.pack);
+            assert!(stays || scene.drawn(item) == Some((there, 1)), "{item}");
+        }
+        scene.state.run_tick(0.05).await;
+        super::floor1::replays(&scene.state)?;
+    }
+    Ok(())
+}
+
+/// What cannot all be put away stays on, all of it, and the player reads why once.
+#[tokio::test]
+async fn a_swap_that_cannot_be_moves_nothing() -> Result<(), String> {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Trouble {
+        None,
+        FullPack,
+        Stuck,
+        NoPack,
+    }
+    for (trouble, said) in [
+        (Trouble::None, None),
+        (
+            Trouble::FullPack,
+            Some("Sua mochila não aguenta o peso do que você está usando no lugar."),
+        ),
+        (
+            Trouble::Stuck,
+            Some("Você não consegue tirar o que está usando no lugar."),
+        ),
+        (
+            Trouble::NoPack,
+            Some("Você não tem mochila para guardar o que está usando no lugar."),
+        ),
+    ] {
+        let mut scene = Scene::new().await?;
+        let sword = scene.worn(SWORD, Layer::OneHanded)?;
+        let shield = scene.worn(SHIELD, Layer::TwoHanded)?;
+        let halberd = scene.packed(HALBERD)?;
+        // Full but for one stone: room for the sword or the shield, not for both. With room for
+        // two, both fit.
+        let room = if trouble == Trouble::FullPack { 1 } else { 2 };
+        let stones =
+            u16::try_from(crate::weight::BACKPACK_MAX_WEIGHT).map_err(|e| e.to_string())?;
+        put_in(
+            &mut scene.state,
+            scene.pack,
+            "TestRock",
+            0x1363,
+            stones - room,
+        )?;
+        match trouble {
+            Trouble::None | Trouble::FullPack => {}
+            Trouble::Stuck => {
+                let heavy = GameCommand::DefineItemType {
+                    item_type: SHIELD.0.to_string(),
+                    name: "a shield that stays on".to_string(),
+                    graphic: SHIELD.1,
+                    hue: 0,
+                    weight: uo_ecsr::FIXED_WEIGHT,
+                };
+                run(&mut scene.state, heavy)?;
+            }
+            Trouble::NoPack => {
+                let (facet, at) = scene.stands()?;
+                let world = &mut scene.state.world;
+                let laid = world.place_item_on_ground(halberd, facet, at);
+                laid.map_err(|e| e.to_string())?;
+                world.despawn(scene.pack).map_err(|e| e.to_string())?;
+            }
+        }
+        let was = scene.state.world.item_root(halberd);
+        let packets = scene.wears(halberd, Layer::TwoHanded).await?;
+        let read: Vec<&str> = packets
+            .iter()
+            .filter_map(|(_, packet)| match packet {
+                ServerPacket::UnicodeMessage { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(read, said.into_iter().collect::<Vec<_>>(), "{trouble:?}");
+        if trouble == Trouble::None {
+            assert_eq!(scene.hands(), [halberd]);
+            continue;
+        }
+        assert_eq!(scene.hands(), [sword, shield], "{trouble:?}");
+        assert_eq!(scene.state.world.item_root(halberd), was, "{trouble:?}");
+        let undressed = |(_, packet): &(SessionId, ServerPacket)| matches!(packet, ServerPacket::RemoveEntity { serial } if [sword, shield].contains(serial));
+        assert!(!packets.iter().any(undressed), "{packets:?}");
+    }
     Ok(())
 }

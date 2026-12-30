@@ -18,6 +18,9 @@ pub(super) fn decode_command(
     if let Some(kind) = EconomyKind::from_code(kind) {
         return economy::decode(kind, payload, context);
     }
+    if let Some(kind) = DragKind::from_code(kind) {
+        return drag::decode(kind, payload, context);
+    }
     if let Some(kind) = LabyrinthKind::from_code(kind) {
         return labyrinth::decode(kind, payload, context);
     }

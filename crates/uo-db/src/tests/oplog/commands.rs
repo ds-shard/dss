@@ -8,6 +8,7 @@ mod body_scale;
 mod chemistry;
 mod core;
 mod crafting;
+mod drag;
 mod essences;
 mod explorers;
 mod labyrinth;
@@ -31,7 +32,7 @@ use uo_ecsr::{CommandRejection, GameCommand};
 
 use crate::CommandRecord;
 use crate::oplog::{
-    CombatKind, CommandKind, CreatureKind, EconomyKind, LabyrinthKind, StructureKind,
+    CombatKind, CommandKind, CreatureKind, DragKind, EconomyKind, LabyrinthKind, StructureKind,
 };
 
 /// A command record, its op code and its pinned payload.
@@ -59,6 +60,7 @@ pub(super) fn every_case() -> Vec<Case> {
         vendors::cases(),
         travel::cases(),
         crafting::cases(),
+        drag::cases(),
         trade::cases(),
         poison::cases(),
         explorers::cases(),
@@ -92,6 +94,7 @@ fn every_command_code_has_a_case() {
         usize::from(CommandKind::from_code(code).is_some())
             + usize::from(StructureKind::from_code(code).is_some())
             + usize::from(CreatureKind::from_code(code).is_some())
+            + usize::from(DragKind::from_code(code).is_some())
             + usize::from(LabyrinthKind::from_code(code).is_some())
             + usize::from(EconomyKind::from_code(code).is_some())
             + usize::from(CombatKind::from_code(code).is_some())

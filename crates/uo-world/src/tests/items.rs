@@ -312,9 +312,9 @@ async fn a_refused_equip_puts_the_item_back_on() -> Result<(), String> {
     let (shard, mut alice, mut bob, _, bob_wears) = reach_shard(&[], Some(path)).await?;
     let shirt = worn_on(&bob_wears, Layer::Shirt)?;
 
-    // The pants layer is taken, a shirt is no hair, and Alice is not Bob's to dress.
+    // Nobody dresses in a bank box, a shirt is no hair, and Alice is not Bob's to dress.
     for (layer, wearer, reason) in [
-        (Layer::Pants, bob_wears.0, LiftRejectReason::CannotLift),
+        (Layer::Bank, bob_wears.0, LiftRejectReason::CannotLift),
         (Layer::Hair, bob_wears.0, LiftRejectReason::CannotLift),
         (
             Layer::Shirt,
