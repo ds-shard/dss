@@ -57,7 +57,8 @@ pub(crate) fn pet_named(text: &str) -> Option<String> {
 }
 
 impl ShardState {
-    /// `keeper` asks which animal to take in, with a target cursor, or says its price.
+    /// `keeper` says its price and asks which animal to take in, with a target cursor, or only says
+    /// its price. The price comes first, so whoever will not pay it puts the cursor away.
     pub(crate) async fn ask_what_to_stable(
         &mut self,
         session: SessionId,
@@ -75,8 +76,11 @@ impl ShardState {
         let purpose = Purpose::Stable { keeper };
         self.ask_target(session, purpose, TargetFlags::Neutral, false)
             .await;
-        self.npc_say(keeper, "Which animal wouldst thou like to stable here?")
-            .await;
+        let asks = format!(
+            "I keep an animal for {STABLE_FEE} magic stones, however long. Which one wouldst thou \
+             like to stable here?"
+        );
+        self.npc_say(keeper, &asks).await;
     }
 
     /// The `0x6C` pick for [`Purpose::Stable`].
