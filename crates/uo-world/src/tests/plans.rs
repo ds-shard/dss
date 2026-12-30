@@ -1,5 +1,5 @@
 //! Tests of the floors' plans in the shard's content: a shard opens on whole ones, and one that
-//! makes no sense stops the boot and says where (RFC-0055 step 1b).
+//! makes no sense is refused, and the error says where (RFC-0055 step 1b).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -34,7 +34,7 @@ async fn open_with(id: &str, source: Option<&str>) -> Result<(), String> {
 }
 
 #[tokio::test]
-async fn a_broken_plan_stops_the_boot_and_says_where() -> Result<(), String> {
+async fn a_broken_plan_is_refused_and_the_error_says_where() -> Result<(), String> {
     // The document, what is written there, what a slip makes of it, and what the error names.
     let slips = [
         (

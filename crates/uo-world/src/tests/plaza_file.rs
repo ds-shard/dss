@@ -1,6 +1,6 @@
 //! Tests of `data/rafdonia/plaza.toml` in the shard's content: a shard opens on it, a wrong entry
-//! stops the boot and says which (RFC-0055 step 5a), and what saved worlds know its people, items
-//! and beasts by stays.
+//! is refused and the error says which (RFC-0055 step 5a), and what saved worlds know its people,
+//! items and beasts by stays.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -29,7 +29,7 @@ async fn open_with(source: &str) -> Result<(), String> {
 }
 
 #[tokio::test]
-async fn a_wrong_entry_stops_the_boot_and_says_which() -> Result<(), String> {
+async fn a_wrong_entry_is_refused_and_the_error_says_which() -> Result<(), String> {
     open_with(SOURCE).await?;
     // What is written, what a slip makes of it, and what the error says after the file.
     let slips = [
