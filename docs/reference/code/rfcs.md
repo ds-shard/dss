@@ -778,6 +778,7 @@ No file cites it.
 - [`crates/uo-world/src/grapple.rs`](../../../crates/uo-world/src/grapple.rs)
 - [`crates/uo-world/src/movement.rs`](../../../crates/uo-world/src/movement.rs)
 - [`crates/uo-world/src/noise.rs`](../../../crates/uo-world/src/noise.rs)
+- [`crates/uo-world/src/pets.rs`](../../../crates/uo-world/src/pets.rs)
 - [`crates/uo-world/src/physical_verbs.rs`](../../../crates/uo-world/src/physical_verbs.rs)
 - [`crates/uo-world/src/senses.rs`](../../../crates/uo-world/src/senses.rs)
 - [`crates/uo-world/src/targeting.rs`](../../../crates/uo-world/src/targeting.rs)
