@@ -1,6 +1,7 @@
 //! A cycle keeps the content of its first floor over a restart, on a build whose data say
 //! otherwise: the citadel's land, and the rules that say where things live in the cavern.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use rusqlite::Connection;
@@ -8,6 +9,7 @@ use uo_ecsr::PortalKind;
 
 use super::floor1_shape::{boot_as, config};
 use super::*;
+use crate::config::Landing;
 use crate::floor1::{self, CITADEL_BLOCK};
 use crate::{Content, CreatureSpawn};
 
@@ -23,8 +25,10 @@ fn changed(path: &str, change: impl Fn(&str) -> String) -> Result<Arc<Content>, 
     Content::embedded_but(path, Some(&text)).map(Arc::new)
 }
 
-/// Goblins and ghouls live in each other's nests.
+/// Goblins and ghouls live in each other's nests, and the first chamber is the last on the plan,
+/// so that every draw among the chambers comes out otherwise.
 fn swapped(source: &str) -> String {
+    let source = source.replace("goblin_watch", "zz_watch");
     let (goblins, ghouls) = ("\"goblin_pack\"", "\"ghoul_brood\"");
     let source = source.replace(goblins, "\"?\"").replace(ghouls, goblins);
     source.replace("\"?\"", ghouls)
@@ -55,6 +59,26 @@ fn hall(state: &ShardState) -> Result<Vec<Option<i8>>, String> {
     let tiles = (0..64).flat_map(|x| (0..64).map(move |y| (west + x, north + y)));
     tiles
         .map(|(x, y)| land.walk_height(FLOOR, x, y, 0).map_err(|e| e.to_string()))
+        .collect()
+}
+
+/// Where the parties of some leaders arrive, on a shard that takes them to the nests.
+fn landings(state: &mut ShardState, start_tick: u64) -> Vec<Point3D> {
+    state.config.labyrinth_landing = Some(Landing::Nests);
+    let leaders = (1..60).map(Serial::new);
+    leaders
+        .map(|leader| state.landing(start_tick, leader))
+        .collect()
+}
+
+/// The veins on the first floor.
+fn veins(state: &ShardState) -> BTreeMap<Serial, Point3D> {
+    let items = state
+        .world
+        .items_in_range(FLOOR, floor1::FLOOR1_HOME, u16::MAX);
+    let veins = items.into_iter();
+    veins
+        .filter_map(|item| Some((item, state.vein(item)?.2)))
         .collect()
 }
 
@@ -101,14 +125,30 @@ async fn a_restart_keeps_the_rules_of_the_floor_until_the_next_cycle() -> Result
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
     let ways = ways_above(&state);
     assert!(!ways.is_empty() && ways.iter().all(Option::is_some));
-    let leader = Serial::new(7);
-    let landing = state.landing(cycle.start_tick, leader);
+    let start = cycle.start_tick;
+    let arrivals = landings(&mut state, start);
     drop(state);
 
     let mut state = with(&path, &opened, Arc::clone(&ours))?;
     assert_eq!(rules(&state), floor1::creatures(&theirs));
     assert_eq!(ways_above(&state), ways);
-    assert_eq!(state.landing(cycle.start_tick, leader), landing);
+    assert_eq!(landings(&mut state, start), arrivals);
+    let mut elsewhere = 0;
+    for _ in 0..10 {
+        let before = veins(&state);
+        state.run_tick(0.05).await;
+        let since = state.tick - start;
+        let laid = veins(&state).into_iter();
+        for (_, at) in laid.filter(|(item, _)| !before.contains_key(item)) {
+            let within = |content: &Content| {
+                let chamber = content.plans.cavern.lode_chamber(start, since);
+                chamber.is_some_and(|it| it.middle.chebyshev_distance(at) <= it.reach.into())
+            };
+            assert!(within(&theirs), "a vein at {at:?}");
+            elsewhere += u32::from(!within(&ours));
+        }
+    }
+    assert!(elsewhere > 0, "none that the build would lay in another");
 
     state.tick = cycle.floor1_expulsion_tick - 1;
     for _ in 0..3 {
@@ -117,6 +157,7 @@ async fn a_restart_keeps_the_rules_of_the_floor_until_the_next_cycle() -> Result
     let (_, next) = state.world.active_cycle().ok_or("the next cycle")?;
     assert_eq!(next.cycle_id, 2);
     assert_eq!(rules(&state), floor1::creatures(&ours));
+    assert_ne!(landings(&mut state, start), arrivals);
     let _ = std::fs::remove_dir_all(dir);
     Ok(())
 }

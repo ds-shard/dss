@@ -81,6 +81,35 @@ async fn no_cycle_opens_until_its_plan_is_saved() -> Result<(), String> {
     Ok(())
 }
 
+/// A document that the database gives back changed is no plan to open a cycle on, and what is
+/// logged names it, the tables and the way out.
+#[tokio::test]
+async fn no_cycle_opens_on_a_plan_that_reads_back_changed() -> Result<(), String> {
+    let opened = floor_lands()?.swap_remove(0);
+    for id in ["crystal_cavern", "bloody_citadel"] {
+        let (dir, path) = temp_db(&format!("changed-{id}"))?;
+        let mut state = boot(&path, &opened, true)?;
+        let change = format!(
+            "CREATE TRIGGER other AFTER INSERT ON place_documents WHEN NEW.id = '{id}' BEGIN \
+             UPDATE place_documents SET toml_source = 'other' WHERE id = NEW.id; END;"
+        );
+        outside(&path, &change)?;
+        state.run_tick(0.05).await;
+        assert!(state.world.active_cycle().is_none(), "{id}");
+        let unbound = state.unbound.as_ref().ok_or("why")?;
+        for part in [id, "cycle_places", "place_documents", "backup"] {
+            assert!(
+                unbound.why.contains(part),
+                "no {part:?} in: {}",
+                unbound.why
+            );
+        }
+        drop(state);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    Ok(())
+}
+
 /// A plan whose document was written another way by an earlier build, which this one cannot read,
 /// says the same and so has the same meaning. The cycle that opens is bound to the text of the
 /// build that opens it, and the shard boots on it.

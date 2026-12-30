@@ -374,13 +374,14 @@ pub fn write_atlas(
 static DRAWING: Mutex<()> = Mutex::new(());
 
 /// Draws `part` of the atlas on a thread of its own, when the shard was told where to keep it.
-pub(crate) fn redraw(config: &ShardConfig, part: Part) {
+/// The floors' chambers are those of `floors`.
+pub(crate) fn redraw(config: &ShardConfig, floors: &Arc<Content>, part: Part) {
     let (Some(dir), Some(land), Some(island)) = (&config.atlas, &config.terrain, &config.rafdonia)
     else {
         return;
     };
     let (dir, land, island) = (dir.clone(), Arc::clone(land), Arc::clone(island));
-    let content = Arc::clone(&config.content);
+    let content = Arc::clone(floors);
     let work = move || {
         let _turn = DRAWING.lock().unwrap_or_else(PoisonError::into_inner);
         match draw(&dir, &land, &island, &content.plans, part) {

@@ -7,6 +7,8 @@
 //! Rules read it from [`crate::ShardConfig`] or [`crate::command::CommandRules`]; only
 //! [`ShardConfig::default`] and standalone test/reference helpers call [`Content::default_embedded`].
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 use uo_data::places::Places;
@@ -39,6 +41,8 @@ pub(crate) fn embedded_source(path: &str) -> Option<&'static str> {
 /// Validated content value carried through shard state and command execution.
 #[derive(Debug)]
 pub struct Content {
+    /// The text of every file this was read from, by its path under `data/`.
+    files: BTreeMap<String, String>,
     pub(crate) catalog: Catalog,
     /// The rules of whatever an echo raises, wherever on the first floor, for their loot.
     pub(crate) echo_rules: Vec<CreatureSpawn>,
@@ -58,7 +62,12 @@ impl Content {
     /// if the wire skill catalog cannot be chunked. One in the Labyrinth's catalog, in a floor's
     /// plan or in the plaza names the file and the entry in it.
     pub fn from_sources<'a>(source: impl Fn(&str) -> Option<&'a str>) -> Result<Self, String> {
-        let text = |path: &str| source(path).ok_or_else(|| format!("data/{path}: missing"));
+        let files = RefCell::new(BTreeMap::new());
+        let text = |path: &str| {
+            let text = source(path).ok_or_else(|| format!("data/{path}: missing"))?;
+            files.borrow_mut().insert(path.to_owned(), text.to_owned());
+            Ok::<_, String>(text)
+        };
         let skills = SkillCatalog::parse_toml(text(skills_catalog::FILE)?);
         let skills = skills.map_err(|err| err.to_string())?;
         let in_catalog = |err| format!("data/{}: {err}", catalog::FILE);
@@ -70,6 +79,7 @@ impl Content {
             .map_err(|err| format!("data/{}: {err}", plaza_file::FILE))?;
         let skills_wire = build_wire_catalog(&skills)?;
         Ok(Self {
+            files: files.into_inner(),
             catalog,
             echo_rules,
             plans,
@@ -77,6 +87,19 @@ impl Content {
             skills,
             skills_wire,
         })
+    }
+
+    /// The text of the file at `path` under `data/`, if this was read from it.
+    pub(crate) fn text(&self, path: &str) -> Option<&str> {
+        self.files.get(path).map(String::as_str)
+    }
+
+    /// This content with the texts of `files`, by path under `data/`, in place of its own.
+    ///
+    /// # Errors
+    /// As [`Self::from_sources`]: the files do not go together.
+    pub(crate) fn with(&self, files: &BTreeMap<String, String>) -> Result<Self, String> {
+        Self::from_sources(|path| files.get(path).map(String::as_str).or(self.text(path)))
     }
 
     /// Parses and validates the embedded world content compiled into `uo-world`.

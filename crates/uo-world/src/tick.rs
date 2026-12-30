@@ -2,13 +2,11 @@
 //! commands and the facts they cause reach the op-log.
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
-use uo_data::ClientData;
 use uo_db::{CommandRecord, LogEntry};
 use uo_ecsr::{CombatCmd, CommandRejection, Fact, GameCommand, LabyrinthCmd};
 use uo_types::Serial;
@@ -16,6 +14,7 @@ use uo_types::Serial;
 use crate::boot::compact;
 use crate::command::CommandRules;
 use crate::config::ShardConfig;
+use crate::floor1::KeptFloor;
 use crate::metrics::ShardMetrics;
 use crate::state::{Persistence, ShardEvent, ShardState, without_session_mobiles};
 use crate::{atlas, command, metrics, regen};
@@ -26,8 +25,8 @@ pub(crate) struct LoopControl {
     pub(crate) metrics_tx: watch::Sender<ShardMetrics>,
     /// The broker who asks a model for the townsfolk who think, if any (RFC-0018 §4).
     pub(crate) minds: Option<uo_mind::Link>,
-    /// The land of the running cycle ([`crate::boot::land_of_the_cycle`]).
-    pub(crate) land: Option<Arc<ClientData>>,
+    /// The first floor of the running cycle ([`crate::boot::floor_of_the_cycle`]).
+    pub(crate) floor: KeptFloor,
 }
 
 /// What a command given after tick `tick` needs to know of a shard set as `config`.
@@ -382,7 +381,7 @@ pub(crate) async fn run_shard_loop(
         mut shutdown_rx,
         metrics_tx,
         minds,
-        land,
+        floor,
     } = control;
     let dt_secs = config.tick_interval.as_secs_f32().max(0.001);
     let tick_interval = config.tick_interval.max(Duration::from_millis(1));
@@ -393,7 +392,7 @@ pub(crate) async fn run_shard_loop(
 
     let commands_tx = net_handle.commands_tx.clone();
     let mut state = ShardState::on(
-        land,
+        floor,
         config,
         local_addr,
         advertise_ip,
@@ -401,7 +400,7 @@ pub(crate) async fn run_shard_loop(
         persistence,
     );
     state.thinkers.connect(minds);
-    atlas::redraw(&state.config, atlas::Part::Whole);
+    atlas::redraw(&state.config, &state.floor_content, atlas::Part::Whole);
     state.log_out_characters();
     state.give_rule_keys();
     state.follow_the_content();
