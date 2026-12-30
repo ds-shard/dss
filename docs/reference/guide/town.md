@@ -77,6 +77,7 @@ Cada loja repõe o estoque a cada 1 h. Os nomes são os que o jogo mostra hoje.
 | pickaxe | 25 | 20 |
 | hatchet | 25 | 20 |
 | saw | 15 | 20 |
+| bucket | 8 | 20 |
 
 ### Nadia the apothecary
 

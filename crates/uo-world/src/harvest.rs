@@ -468,8 +468,8 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
 }
 
 /// The built-in type `item_type` of whichever system has one: gathering's, crafting's, smelting's,
-/// alchemy's, the tester's box's, the fragment stone, the rift's, the veins or the Labyrinth
-/// catalog's (monster parts).
+/// alchemy's, the tester's box's, the fragment stone, the rift's, the veins, the buckets or the
+/// Labyrinth catalog's (monster parts).
 pub(crate) fn any_builtin_type(
     catalog: &crate::catalog::Catalog,
     item_type: &str,
@@ -483,6 +483,7 @@ pub(crate) fn any_builtin_type(
         .or_else(|| crate::rift::builtin_type(item_type))
         .or_else(|| crate::lodes::builtin_type(item_type))
         .or_else(|| crate::breaches::builtin_type(item_type))
+        .or_else(|| crate::bucket::builtin_type(item_type))
         .or_else(|| catalog.builtin_type(item_type))
 }
 

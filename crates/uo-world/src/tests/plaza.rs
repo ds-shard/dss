@@ -82,7 +82,8 @@ async fn every_ware_exists_and_does_what_its_shop_says() -> Result<(), String> {
                     _ => None,
                 })
                 .ok_or("a graphic")?;
-            let tool = ["SmithHammer", "Pickaxe", "Hatchet", "Saw"].contains(&name.as_str());
+            let tool = ["SmithHammer", "Pickaxe", "Hatchet", "Saw", "Bucket"];
+            let tool = tool.contains(&name.as_str());
             match shop.name.as_str() {
                 "Petra the armorer" => {
                     assert!(armor::rating_of(graphic).is_some(), "{name} stops no blow");

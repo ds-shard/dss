@@ -27,6 +27,11 @@ pub(crate) enum Purpose {
         /// The bandage double-clicked.
         bandage: Serial,
     },
+    /// Filling the empty bucket `bucket` with the water picked, or throwing what is in a full one.
+    Bucket {
+        /// The bucket double-clicked.
+        bucket: Serial,
+    },
     /// Taming the creature picked (RFC-0032 §2).
     Tame,
     /// Gathering `resource` with the tool `tool` where the player picks (RFC-0028 §1).
@@ -212,6 +217,7 @@ impl ShardState {
         }
         match pending.purpose {
             Purpose::Bandage { bandage } => self.bandage_target(session, bandage, picked).await,
+            Purpose::Bucket { bucket } => self.bucket_target(session, bucket, picked).await,
             Purpose::Tame => self.tame_target(session, picked).await,
             Purpose::Harvest { tool, resource } => {
                 self.harvest_target(session, tool, resource, picked).await;

@@ -25,6 +25,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`body_scale.rs`](../../../crates/uo-world/src/body_scale.rs) | How big a body is, who is told, and how far it reaches ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §1). |
 | [`boot.rs`](../../../crates/uo-world/src/boot.rs) | Booting a shard: client data, the database, the world it loads, and the handle that stops it. |
 | [`breaches.rs`](../../../crates/uo-world/src/breaches.rs) | Holes in the walls of the city's buildings ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): a tool brings a wall down tile by tile, and masons put it up again. |
+| [`bucket.rs`](../../../crates/uo-world/src/bucket.rs) | Buckets of water (#640): filled where there is water, and thrown on what burns. |
 | [`catalog.rs`](../../../crates/uo-world/src/catalog.rs) | The Labyrinth's catalog of its first two floors ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.3, §7 front 5): essences, creatures, monster parts and artifacts, written in `data/labyrinth/floors_1_2.toml` and embedded when the crate is built. That file owns these numbers; the code only says where the creatures live and when they rise (`crate::floor1`, `crate::floor2`, `crate::rift`). |
 | [`cavern.rs`](../../../crates/uo-world/src/cavern.rs) | Where things stand on the Labyrinth's first floor ([RFC-0045](../../rfcs/0045-labyrinth-floor-size-nests-and-exits.md) §3), read from the plan of the Crystal Cavern: the nests of each species, the great nests its guardian picks one of, where explorers arrive, and the chambers veins lie in. |
 | [`chemistry.rs`](../../../crates/uo-world/src/chemistry.rs) | What chemistry does to the screens ([RFC-0006](../../rfcs/0006-design-pillars.md) B1). |
@@ -240,6 +241,20 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `MENDED_AFTER` | `24 * 6_000` | Ticks from the first blow until masons have put a wall up again: a day of the world. |
 | `LOOK_TICKS` | `5` | Ticks between two looks at the holes. |
+
+### `bucket.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `EMPTY_GRAPHIC` | `0x14E0` |  |
+| `FULL_GRAPHIC` | `0x0FFA` |  |
+| `FILL_REACH` | `2` | How far, in tiles, the water may be from who fills a bucket: a bank may be a step wide. |
+| `THROW_REACH` | `3` | How far water is thrown: from where the heat of the fire does not reach ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §7). |
+| `HEIGHT_REACH` | `uo_data::rafdonia::STOREY.unsigned_abs()` | How far up or down water may be to be drawn, or a place to be thrown at: a storey. |
+| `SPLASH` | `1` | How many tiles around the one it is thrown on get wet, half as much. |
+| `WATER` | `1_000` | How wet a bucket makes the tile it is thrown on: as wet as a thing gets. |
+| `FILL_SOUND` | `0x4E` | The client's `pouring` and `splash02`. |
+| `SPLASH_SOUND` | `0x26` |  |
 
 ### `catalog.rs`
 

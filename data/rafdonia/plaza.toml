@@ -10,9 +10,9 @@
 # change (RFC-0053). A name may.
 #
 # Every place, ware and price here is provisional (RFC-0033 §3.3). Prices are ModernUO's (`SBInfo`),
-# but for the heal potion it does not sell, at twice its price for a lesser one. The shops stop at
-# chainmail: iron plate, and every metal above iron, is the players' smiths' to make at the forge.
-# No shields: they stop no blow yet.
+# but for the heal potion it does not sell, at twice its price for a lesser one, and the bucket's,
+# which is the shard's own. The shops stop at chainmail: iron plate, and every metal above iron, is
+# the players' smiths' to make at the forge. No shields: they stop no blow yet.
 
 schema = 1
 
@@ -193,6 +193,7 @@ sells = [
     { item_type = "Pickaxe", price = 25, stock = 20 },
     { item_type = "Hatchet", price = 25, stock = 20 },
     { item_type = "Saw", price = 15, stock = 20 },
+    { item_type = "Bucket", price = 8, stock = 20 },
 ]
 
 [[npcs]]
@@ -232,6 +233,7 @@ key = "city_provisioner"
 sells = [
     { item_type = "Pickaxe", price = 25, stock = 200 },
     { item_type = "Hatchet", price = 25, stock = 200 },
+    { item_type = "Bucket", price = 8, stock = 200 },
     { item_type = "Bandage", price = 5, stock = 200 },
     { item_type = "RefreshPotion", price = 15, stock = 200 },
     { item_type = "BreadLoaf", price = 6, stock = 200 },

@@ -40,7 +40,8 @@ const IGNITION_SCORE_THRESHOLD: u32 = 90;
 /// How many tiles away the heat of what burns still reaches.
 const HEAT_REACH: u16 = 1;
 
-/// How far up and down it does not reach any more: half a storey, which is 20 high (RFC-0067 §3).
+/// How far up and down it does not reach any more, nor does water that is thrown: half a storey,
+/// which is 20 high (RFC-0067 §3).
 /// So what burns on a table heats what lies on the floor by it, and nothing on the storey above.
 const HEAT_HEIGHT: u8 = 10;
 
@@ -748,6 +749,8 @@ impl EcsrWorld {
     }
 
     /// Applies a physical [`StimulusKind`] deterministically using multiplicative material rules.
+    /// Without a `target` it falls on all within `radius`; `Moisture` then stays on its storey and on
+    /// its side of a wall.
     ///
     /// # Errors
     /// [`EcsrError::OutOfFacet`] if `at` is outside `facet`, or [`EcsrError::UnknownSerial`] if
@@ -845,6 +848,9 @@ impl EcsrWorld {
             let Some((efacet, epos)) = self.resolve_tile_of(serial) else {
                 continue;
             };
+            if kind == StimulusKind::Moisture && !self.is_open_between(facet, at, epos) {
+                continue;
+            }
             touched_tiles.insert((epos.x, epos.y, epos.z));
             let dist = u32::from(epos.chebyshev_distance(at));
             let local_intensity =
@@ -874,6 +880,9 @@ impl EcsrWorld {
             for x in min_x..=max_x {
                 for y in min_y..=max_y {
                     let tile = Point3D::new(x, y, at.z);
+                    if kind == StimulusKind::Moisture && !self.is_open_between(facet, at, tile) {
+                        continue;
+                    }
                     let dist = u32::from(tile.chebyshev_distance(at));
                     let local_intensity = (u32::from(intensity) * (u32::from(radius) + 1 - dist))
                         / (u32::from(radius) + 1);
@@ -1233,13 +1242,16 @@ impl EcsrWorld {
             })
     }
 
-    /// Whether the heat given off at `from` reaches `at`: within [`HEAT_REACH`] and [`HEAT_HEIGHT`],
-    /// with no wall or shut door of a building between them. Those of the map take up a tile, and
-    /// so more than the reach.
+    /// Whether heat and water get from `from` to `at`, however far: within [`HEAT_HEIGHT`], with no
+    /// wall or shut door of a building between them.
+    fn is_open_between(&self, facet: Facet, from: Point3D, at: Point3D) -> bool {
+        from.z.abs_diff(at.z) < HEAT_HEIGHT && !self.blocks_sight(facet, from, at)
+    }
+
+    /// Whether the heat given off at `from` reaches `at`: within [`HEAT_REACH`], with nothing between
+    /// them. The walls of the map take up a tile, and so more than the reach.
     fn is_heated_from(&self, facet: Facet, from: Point3D, at: Point3D) -> bool {
-        from.chebyshev_distance(at) <= HEAT_REACH
-            && from.z.abs_diff(at.z) < HEAT_HEIGHT
-            && !self.blocks_sight(facet, from, at)
+        from.chebyshev_distance(at) <= HEAT_REACH && self.is_open_between(facet, from, at)
     }
 
     /// What reaches `at` of the heat given off at `from`: all of it on the same tile, half on the

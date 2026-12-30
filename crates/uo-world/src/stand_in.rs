@@ -34,6 +34,7 @@ pub fn stand_in_rafdonia(seed: u64) -> io::Result<(Arc<ClientData>, Arc<Rafdonia
 /// and `piles` those that stack among the walls.
 pub(crate) fn tiles(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, DataError> {
     const IMPASSABLE: u64 = 0x40;
+    const WET: u64 = 0x80;
     const SURFACE: u64 = 0x200;
     const STACKABLE: u64 = 0x800;
     const WEARABLE: u64 = 0x40_0000;
@@ -43,7 +44,8 @@ pub(crate) fn tiles(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, 
         if id % 32 == 0 {
             tiledata.extend_from_slice(&[0; 4]);
         }
-        let flags = if WATER.contains(&id) { IMPASSABLE } else { 0 };
+        let water = WATER.contains(&id);
+        let flags = if water { IMPASSABLE | WET } else { 0 };
         let mut entry = [0; 30];
         entry[..8].copy_from_slice(&flags.to_le_bytes());
         tiledata.extend_from_slice(&entry);

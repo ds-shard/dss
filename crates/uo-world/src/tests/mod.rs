@@ -6,6 +6,7 @@ mod alloys;
 mod bearings;
 mod body_scale;
 mod breaches;
+mod bucket;
 mod chemistry;
 mod city_fire;
 mod collapse;

@@ -14,13 +14,13 @@ use crate::rafdonia_structures::{burns, convert_rafdonia_building, extent, room_
 const HERE: Facet = Facet::Felucca;
 
 /// Ann in the ground floor of a house, and Bob in the street.
-struct Scene {
-    state: ShardState,
-    rx: mpsc::Receiver<NetCommand>,
-    ann: Serial,
+pub(super) struct Scene {
+    pub(super) state: ShardState,
+    pub(super) rx: mpsc::Receiver<NetCommand>,
+    pub(super) ann: Serial,
     nth: usize,
     /// A tile of the room Ann is in, a step from her.
-    hearth: Point3D,
+    pub(super) hearth: Point3D,
 }
 
 /// Whether every wall of `building` burns, or none does.
@@ -29,7 +29,7 @@ fn all_of(building: &Building, wood: bool) -> bool {
     walls.all(|wall| burns(wall.material) == wood)
 }
 
-async fn in_a_house(wood: bool, storeys: usize) -> Result<Scene, String> {
+pub(super) async fn in_a_house(wood: bool, storeys: usize) -> Result<Scene, String> {
     let (land, island) = crate::stand_in_rafdonia(42).map_err(|e| e.to_string())?;
     let (mut state, rx, ann, _) = plaza().await?;
     let homes = island.buildings().iter().enumerate();
@@ -69,7 +69,7 @@ async fn in_a_house(wood: bool, storeys: usize) -> Result<Scene, String> {
 
 impl Scene {
     /// Sets a chest alight at `at`.
-    fn light(&mut self, at: Point3D) -> Result<Serial, String> {
+    pub(super) fn light(&mut self, at: Point3D) -> Result<Serial, String> {
         let chest = GameCommand::SpawnItem {
             item_type: "oak_chest".to_string(),
             facet: HERE,
@@ -99,10 +99,10 @@ impl Scene {
 }
 
 /// What a fire leaves: how much is left of each wall, and where walls of the map are down.
-type Ruin = (Vec<u32>, Vec<(u16, u16, i8)>);
+pub(super) type Ruin = (Vec<u32>, Vec<(u16, u16, i8)>);
 
 impl Scene {
-    fn ruin(&self) -> Result<Ruin, String> {
+    pub(super) fn ruin(&self) -> Result<Ruin, String> {
         let house = self.house().ok_or("no house")?;
         let walls = house.walls.iter().map(|it| it.wall.hp).collect();
         let down = self.state.breaches.iter().flatten().map(|(&at, _)| at);
@@ -452,7 +452,7 @@ async fn a_whole_street_burns_though_houses_wake_a_few_at_a_time() -> Result<(),
 
 impl Scene {
     /// `mobile` moves to `at`, with `hits` left.
-    fn put(&mut self, mobile: Serial, at: Point3D, hits: u16) -> Result<(), String> {
+    pub(super) fn put(&mut self, mobile: Serial, at: Point3D, hits: u16) -> Result<(), String> {
         let go = GameCommand::Teleport {
             mobile,
             facet: HERE,
@@ -472,7 +472,7 @@ impl Scene {
         run(&mut self.state, GameCommand::Combat(hurt)).map(|_| ())
     }
 
-    fn hits(&self, mobile: Serial) -> Result<u16, String> {
+    pub(super) fn hits(&self, mobile: Serial) -> Result<u16, String> {
         let vitals = self.state.world.vitals_of(mobile);
         Ok(vitals.map_err(|e| e.to_string())?.hits)
     }

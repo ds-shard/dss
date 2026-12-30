@@ -28,7 +28,7 @@ use crate::interactions::{UseTarget, UseTargetHandler, UseTargetHandlers};
 use crate::items::ItemType;
 use crate::status::has_paperdoll;
 use crate::targeting::{Picked, Purpose};
-use crate::{alchemy, crafting, gains, harvest, smelting, state::ShardState, weapons};
+use crate::{alchemy, bucket, crafting, gains, harvest, smelting, state::ShardState, weapons};
 
 /// How far, in tiles, an item on the ground may be from the player who uses it (ModernUO
 /// `Bandage.Range` before Age of Shadows).
@@ -48,6 +48,11 @@ pub(crate) const STARTER_BANDAGES: u16 = 50;
 pub(crate) enum ItemUse {
     /// Clean bandages: ask whom to bandage.
     Bandage,
+    /// A bucket: asks for water, or where to throw it ([`crate::bucket`]).
+    Bucket {
+        /// Whether there is water in it.
+        full: bool,
+    },
     /// A potion to drink.
     Potion(Potion),
     /// An alchemy draught (RFC-0033 §7 front 15).
@@ -69,6 +74,9 @@ pub(crate) fn use_of(graphic: u16, item_type: &str) -> Option<ItemUse> {
     match graphic {
         // Clean bandages, both ways round.
         0x0E21 | 0x0EE9 => Some(ItemUse::Bandage),
+        _ if bucket::bucket_of(graphic).is_some() => {
+            bucket::bucket_of(graphic).map(|full| ItemUse::Bucket { full })
+        }
         _ if crafting::Craft::of_tool(graphic).is_some() => {
             crafting::Craft::of_tool(graphic).map(ItemUse::Craft)
         }
@@ -188,6 +196,7 @@ impl ShardState {
                 )
                 .await;
             }
+            ItemUse::Bucket { .. } => self.use_bucket(session, own, item).await,
             ItemUse::Potion(potion) => self.drink(session, own, item, potion).await,
             ItemUse::Alchemy(kind) => self.drink_alchemy(session, own, item, kind).await,
             ItemUse::Food(fill) => self.eat(session, own, item, fill).await,

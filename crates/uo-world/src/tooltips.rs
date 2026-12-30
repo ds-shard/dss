@@ -60,6 +60,8 @@ fn counted(count: u32, what: &str) -> String {
 const fn told_use(what: ItemUse) -> &'static str {
     match what {
         ItemUse::Bandage => "Use it on a wounded being to heal it",
+        ItemUse::Bucket { full: false } => "Use it on water to fill it",
+        ItemUse::Bucket { full: true } => "Throw it on a fire to put it out",
         ItemUse::Potion(Potion::Heal) => "Drink it to heal",
         ItemUse::Potion(Potion::Refresh) => "Drink it to get your breath back",
         ItemUse::Potion(Potion::Cure(_)) => "Drink it to cure poison",
