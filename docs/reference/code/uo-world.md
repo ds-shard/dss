@@ -1092,6 +1092,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `WETS_EVERY` | `10` | Ticks between two times that rain or snow wets what is hot: half a second. |
 | `WATER_PER_DROP` | `2` | How much water a drop of `Weather::density` is. The thickest storm stays below what leaves a puddle on the ground. |
 | `OVERHEAD` | `10` | From how high over a thing what stands on its tile keeps the rain off it: half a storey, so that the floor above and the roof do, and what it lies on or beside does not. |
+| `SETTLES_IN` | `20` | Ticks one stays under a roof, or out from under it, before its client is told: a second, so that a doorway does not stop and start the rain at every step. The client says each time that it begins. |
 | `STORMS` | `15` | How many storms drift (ModernUO's fifteen `AddDynamicWeather`). |
 | `STORM_SIZE` | `400` | A storm's side, in tiles. |
 | `STORM_SPEED` | `8` | Tiles a storm drifts each stage. |

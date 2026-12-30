@@ -341,6 +341,9 @@ pub(crate) struct ShardState {
     pub(crate) next_light_check: u64,
     /// The tick at which the shard next looks at every player's weather (RFC-0024 §3).
     pub(crate) next_weather_check: u64,
+    /// Players who went under a roof in the rain, or out from under it, and when their clients
+    /// are told (`weather.rs`).
+    pub(crate) weather_due: BTreeMap<SessionId, u64>,
     /// What the shard measures about itself (RFC-0022). Write-only: the simulation never
     /// reads it.
     pub(crate) metrics: ShardMetrics,
@@ -506,6 +509,7 @@ impl ShardState {
             next_tester_box_check: 0,
             next_light_check: 0,
             next_weather_check: 0,
+            weather_due: BTreeMap::new(),
             metrics,
             mind_scheduler: MindScheduler::new(),
             mind_provider: ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(

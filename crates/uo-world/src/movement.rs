@@ -129,6 +129,7 @@ impl ShardState {
                 self.announce_move(serial, &in_view_before).await;
                 if pos_before.map(|(_, pos)| pos) != Some(snapshot.pos) {
                     self.step_is_heard(serial, running);
+                    self.feel_weather(session, &snapshot);
                 }
                 self.close_bank_if_far(session, serial).await;
                 self.refresh_items_in_view(session, &items_before, &snapshot)

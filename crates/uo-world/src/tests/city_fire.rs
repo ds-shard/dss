@@ -16,8 +16,8 @@ pub(super) const HERE: Facet = Facet::Felucca;
 /// Ann in the ground floor of a house, and Bob in the street.
 pub(super) struct Scene {
     pub(super) state: ShardState,
-    rx: mpsc::Receiver<NetCommand>,
-    ann: Serial,
+    pub(super) rx: mpsc::Receiver<NetCommand>,
+    pub(super) ann: Serial,
     nth: usize,
     /// A tile of the room Ann is in, a step from her.
     pub(super) hearth: Point3D,
