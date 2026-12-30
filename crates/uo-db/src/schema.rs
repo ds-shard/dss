@@ -254,6 +254,7 @@ const SCHEMA_V8: &str = "
 
 /// Version 9: content-addressed place documents (`data/places/` TOML) bound to Labyrinth cycles
 /// so an open cycle finishes with the floor layout it started with (RFC-0055 step 3, RFC-0067 §8).
+/// `cycle_places.cycle_id` also says which branch the cycle opened on ([`crate::branch::cycle_key`]).
 const SCHEMA_V9: &str = "
     CREATE TABLE place_documents (
         meaning_hash TEXT PRIMARY KEY,

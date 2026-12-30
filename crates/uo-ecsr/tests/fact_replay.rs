@@ -2486,6 +2486,34 @@ fn partial_lift_and_stack_drop_replay() {
     check_step(&mut w, &start, &mut facts, "drop_item_on_stack");
 }
 
+/// What a player left on the ground, by every way its time is carried on, and its end.
+#[test]
+fn litter_replays() {
+    let mut w = EcsrWorld::new();
+    let at = Point3D::new(100, 100, 0);
+    let ann = w
+        .spawn_mobile("Ann", Some("Human"), Facet::Felucca, at, None)
+        .expect("ann");
+    let pile = w
+        .spawn_ground_item("IronLongsword", Facet::Felucca, at, 5, None)
+        .expect("a pile");
+    let start = w.snapshot();
+    w.set_fact_recording(true);
+    let mut facts = Vec::new();
+
+    w.leave_as_litter(pile, 10).expect("left");
+    check_step(&mut w, &start, &mut facts, "leave_as_litter");
+    let (_, rest) = w.lift_part(ann, pile, Some(2)).expect("lifted");
+    let rest = rest.expect("three stay");
+    check_step(&mut w, &start, &mut facts, "lift_part of litter");
+    w.rollback_held_item(ann).expect("back");
+    check_step(&mut w, &start, &mut facts, "rollback_held_item of litter");
+    assert_eq!(replay(&start, &facts).litter_due(10, 9), [pile, rest]);
+    w.decay_litter(pile, 10).expect("its time is up");
+    check_step(&mut w, &start, &mut facts, "decay_litter");
+    assert_eq!(replay(&start, &facts).litter_due(10, 9), [rest]);
+}
+
 #[test]
 fn economy_gather_craft_trade_and_vendor_replay() {
     use uo_ecsr::{ItemMade, NewStack, TradeSide, UnitsTaken};

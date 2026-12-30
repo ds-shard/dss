@@ -326,3 +326,49 @@ fn a_fork_of_another_branch_changes_nothing_until_it_succeeds() -> Result<(), Db
     assert_eq!(db.load_world()?, Some(world_with_faction("Two")));
     Ok(())
 }
+
+/// Each branch numbers its cycles on from the fork, so the same number is another cycle with a
+/// plan of its own; the cycles before the fork are the parent's.
+#[test]
+fn a_cycle_keeps_its_plan_when_another_branch_opens_one_of_the_same_number() -> Result<(), DbError>
+{
+    let mut db = WorldDb::open_in_memory()?;
+    for (hash, id) in [(1, "first"), (2, "old"), (3, "new"), (4, "newest")] {
+        db.save_place_document(hash, "floor", id, id)?;
+    }
+    let plan = |db: &WorldDb, cycle_id, start_tick| {
+        let bound = db.load_cycle_place(cycle_id, start_tick, 1)?;
+        Ok::<_, DbError>(bound.map(|(_, id, _)| id))
+    };
+    db.save_checkpoint(&empty_snapshot(), 0)?;
+    // Cycle 1 opens at tick 10, and cycle 2 at tick 20, ten ticks after the fork to come.
+    db.bind_cycle_place(1, 1, 1)?;
+    log(&mut db, 10, 1);
+    db.bind_cycle_place(2, 1, 2)?;
+    log(&mut db, 20, 2);
+
+    let one = db.fork_at(10, &world_with_faction("One"))?;
+    assert_eq!(plan(&db, 1, 10)?.as_deref(), Some("first"), "the parent's");
+    db.bind_cycle_place(2, 1, 3)?;
+    log(&mut db, 30, 3);
+    assert_eq!(plan(&db, 2, 30)?.as_deref(), Some("new"));
+
+    // A branch of the branch, whose third cycle is its own.
+    db.fork_at(30, &world_with_faction("Two"))?;
+    db.bind_cycle_place(3, 1, 4)?;
+    log(&mut db, 40, 4);
+    assert_eq!(plan(&db, 1, 10)?.as_deref(), Some("first"));
+    assert_eq!(plan(&db, 2, 30)?.as_deref(), Some("new"));
+    assert_eq!(plan(&db, 3, 40)?.as_deref(), Some("newest"));
+
+    db.switch_branch(one.id)?;
+    // Builds before the key told branches apart left the bare number, as the main timeline does.
+    db.switch_branch(0)?;
+    db.bind_cycle_place(7, 1, 4)?;
+    db.switch_branch(one.id)?;
+    assert_eq!(plan(&db, 7, 70)?.as_deref(), Some("newest"));
+    assert_eq!(plan(&db, 2, 30)?.as_deref(), Some("new"));
+    db.switch_branch(0)?;
+    assert_eq!(plan(&db, 2, 20)?.as_deref(), Some("old"));
+    Ok(())
+}
