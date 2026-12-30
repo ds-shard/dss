@@ -337,7 +337,7 @@ Até aqui a fumaça, o calor e a queda de um pavimento só baixavam os pontos de
 
 Até aqui o calor do que queima só chegava às coisas: dava para ficar de pé sobre um baú em chamas, na rua, sem perder nada (issue #641).
 
-1. **Uma regra para todos os corpos,** jogador ou criatura, seja de quem for o fogo. O calor chega ao corpo como chega às coisas: inteiro no mesmo tile, metade no tile ao lado, nada a dois. Não passa de um pavimento a outro.
+1. **Uma regra para todos os corpos,** jogador ou criatura, seja de quem for o fogo. O calor chega ao corpo como chega às coisas: inteiro no mesmo tile, metade no tile ao lado, nada a dois. Não passa de um pavimento a outro, nem por parede ou porta fechada, nem para o corpo nem para as coisas (issue #679): dentro de uma casa, quem leva o fogo para cima é o ar e a parede que queima.
 2. **Cada 50 de calor tiram um ponto por segundo.** Um baú de carvalho tira 5 de quem está em cima e 2 de quem está ao lado. Vários fogos se somam até 10 por segundo, o mesmo teto do pior ar de um cômodo, para que 100 pontos durem os 10 s de fuga do ciclo 22.
 3. **Ninguém paga duas vezes.** A chama cobra no mesmo tick em que o ar do cômodo cobra, e vale só o pior dos dois.
 4. **O que se veste protege pelo material,** como um baú protege o que guarda, mas só a parte do corpo que cobre (a "regra dos nove" das queimaduras). Peça quebrada, ou sem material conhecido, não protege.
