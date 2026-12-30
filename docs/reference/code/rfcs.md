@@ -988,6 +988,7 @@ No file cites it.
 [Os Dados do Mundo Fora do Binário (pt-BR)](../../rfcs/0055-world-data-out-of-the-binary.md)
 
 - [`crates/uo-db/src/schema.rs`](../../../crates/uo-db/src/schema.rs)
+- [`crates/uo-world/src/boot.rs`](../../../crates/uo-world/src/boot.rs)
 - [`crates/uo-world/src/catalog.rs`](../../../crates/uo-world/src/catalog.rs)
 - [`crates/uo-world/src/command.rs`](../../../crates/uo-world/src/command.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
@@ -996,6 +997,7 @@ No file cites it.
 - [`crates/uo-world/src/items.rs`](../../../crates/uo-world/src/items.rs)
 - [`crates/uo-world/src/plans.rs`](../../../crates/uo-world/src/plans.rs)
 - [`crates/uo-world/src/plaza_file.rs`](../../../crates/uo-world/src/plaza_file.rs)
+- [`crates/uo-world/src/portals.rs`](../../../crates/uo-world/src/portals.rs)
 - [`crates/uo-world/src/threat.rs`](../../../crates/uo-world/src/threat.rs)
 
 ## RFC-0056
@@ -1126,7 +1128,6 @@ No file cites it.
 - [`crates/uo-server/src/main.rs`](../../../crates/uo-server/src/main.rs)
 - [`crates/uo-world/src/blast.rs`](../../../crates/uo-world/src/blast.rs)
 - [`crates/uo-world/src/catalog.rs`](../../../crates/uo-world/src/catalog.rs)
-- [`crates/uo-world/src/cavern.rs`](../../../crates/uo-world/src/cavern.rs)
 - [`crates/uo-world/src/city_fire.rs`](../../../crates/uo-world/src/city_fire.rs)
 - [`crates/uo-world/src/collapse.rs`](../../../crates/uo-world/src/collapse.rs)
 - [`crates/uo-world/src/command/combat.rs`](../../../crates/uo-world/src/command/combat.rs)
