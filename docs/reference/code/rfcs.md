@@ -1124,6 +1124,7 @@ No file cites it.
 - [`crates/uo-world/src/state.rs`](../../../crates/uo-world/src/state.rs)
 - [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)
 - [`crates/uo-world/src/wake_sleep.rs`](../../../crates/uo-world/src/wake_sleep.rs)
+- [`crates/uo-world/src/weather.rs`](../../../crates/uo-world/src/weather.rs)
 - [`xtask/src/bim.rs`](../../../xtask/src/bim.rs)
 
 ## RFC-0068

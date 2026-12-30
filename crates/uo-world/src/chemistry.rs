@@ -59,6 +59,7 @@ impl ShardState {
             if self.apply_command(step).is_ok() {
                 self.show_losses(before).await;
             }
+            self.rain_on_fires();
             // For the tick at which what is planned is applied, as in `progress`.
             self.world.plan_burns(self.tick.saturating_add(1));
         } else if !self.houses_wait_for_heat() {

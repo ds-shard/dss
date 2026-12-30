@@ -5,10 +5,13 @@
 //! thins out. Where ModernUO draws dice, a storm here hashes its index, its facet and the cycle,
 //! so the weather is a function of the tick: nothing is saved or logged, and a replay sees the
 //! same rain (RFC-0008 §1).
+//!
+//! What falls puts out fires in the open (RFC-0067, Emenda 5): it wets what burns or is hot, by a
+//! logged command, and nothing else in the world.
 
 use uo_types::{Facet, Point3D};
 
-use uo_ecsr::{Enclosure, MobileSnapshot};
+use uo_ecsr::{Enclosure, GameCommand, MobileSnapshot, StimulusKind};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::Serial;
@@ -36,6 +39,15 @@ pub(crate) struct Weather {
     /// The temperature, as a signed byte.
     pub(crate) temperature: u8,
 }
+
+/// Ticks between two times that rain or snow wets what is hot: half a second.
+const WETS_EVERY: u64 = 10;
+/// How much water a drop of [`Weather::density`] is. The thickest storm stays below what leaves a
+/// puddle on the ground.
+const WATER_PER_DROP: u16 = 2;
+/// From how high over a thing what stands on its tile keeps the rain off it: half a storey, so that
+/// the floor above and the roof do, and what it lies on or beside does not.
+const OVERHEAD: i16 = 10;
 
 /// How many storms drift (ModernUO's fifteen `AddDynamicWeather`).
 const STORMS: u64 = 15;
@@ -198,6 +210,42 @@ const fn splitmix64(mut x: u64) -> u64 {
 }
 
 impl ShardState {
+    /// Wets what burns or is hot under the open sky, as much as it rains or snows there.
+    pub(crate) fn rain_on_fires(&mut self) {
+        if !self.config.sky.weather || !self.tick.is_multiple_of(WETS_EVERY) {
+            return;
+        }
+        let tick = self.tick;
+        for (item, facet, at) in self.world.hot_matter() {
+            let falls = effective_at(&self.world, tick, facet, at).filter(|it| it.density > 0);
+            let Some(weather) = falls else { continue };
+            if self.is_under_a_roof(facet, at) {
+                continue;
+            }
+            // Refused only if it is gone meanwhile.
+            let _ = self.apply_command(GameCommand::ApplyStimulus {
+                facet,
+                at,
+                radius: 0,
+                target: Some(item),
+                kind: StimulusKind::Moisture,
+                intensity: u16::from(weather.density) * WATER_PER_DROP,
+                tick,
+            });
+        }
+    }
+
+    /// Whether the map has a floor or a roof over `at`. The houses of the city have theirs there,
+    /// whether they are awake in the world or not.
+    fn is_under_a_roof(&self, facet: Facet, at: Point3D) -> bool {
+        let terrain = self.config.terrain.as_deref();
+        let there = terrain.and_then(|land| land.statics(facet, at.x, at.y).ok());
+        there.is_some_and(|there| {
+            let mut over = there.iter().map(|it| i16::from(it.z) - i16::from(at.z));
+            over.any(|height| height >= OVERHEAD)
+        })
+    }
+
     /// Every [`STAGE_TICKS`], sends each player the weather it stands under, as
     /// ModernUO's do each stage, and tells one that walked out from under its storm to
     /// stop (RFC-0024 §3).

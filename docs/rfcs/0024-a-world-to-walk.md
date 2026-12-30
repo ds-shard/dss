@@ -1,7 +1,7 @@
 # RFC-0024: A World to Walk
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-17)
-- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1, §2 and §7 (Rafdonia and the labyrinth floors replace Felucca and Trammel; the labyrinth's clock and light; the Blue, Red and descent portals). What was Britannia's is gone from the code: §1, §4, §5 and §6, and the music and fixed fronts of §3
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1, §2 and §7 (Rafdonia and the labyrinth floors replace Felucca and Trammel; the labyrinth's clock and light; the Blue, Red and descent portals). What was Britannia's is gone from the code: §1, §4, §5 and §6, and the music and fixed fronts of §3; [RFC-0067](0067-one-language-for-places.md) Emenda 5 (rain and snow put out fires in the open: §3 and invariant 1)
 - **Owner:** `uo-world` (the sky planner, the weather, the `Teleport` command), `uo-db` (its op-log code, 210), `uo-protocol` (`0x4F`, `0x4E`, `0xBC`, `0x6D`, `0x65`, `0xB1`), `uo-server` (`season`, `light`, `weather`)
 - **Depends on:** RFC-0008 (the tick is the clock; planners are never saved), RFC-0014 (what is in view), RFC-0021 (items on the ground)
 - **Front:** 10 of [Basic UO Parity](../design/basic-uo-parity.md)
@@ -46,7 +46,7 @@ The weather (`0x65`) is ModernUO's `Weather`: three fixed fronts (the ice island
 
 Every 600 ticks the weather planner sends each player the weather it stands under, as ModernUO's fronts do each stage; a client draws it only when the kind changes. A player that walked out from under a front is sent `0xFF`, which stops its client's weather at once instead of letting it run out. `ShardConfig::sky.weather` (`weather = false`) keeps the sky dry.
 
-Rejected: weather as world state with a planner that rolls dice each stage. It would have to be saved or logged to replay the same rain, and no rule of the game reads the weather.
+Rejected: weather as world state with a planner that rolls dice each stage. It would have to be saved or logged to replay the same rain, and no rule of the game read the weather then. Since RFC-0067, Emenda 5, one does, and it writes what the rain did to the log.
 
 ### 4. Doors
 
@@ -84,7 +84,7 @@ Not yet: ModernUO also refuses a player that is casting; that waits for spells (
 
 ## Invariants
 
-1. The sky never changes the world: light, season and weather are computed from the tick, the configuration and a mobile's position, and nothing about them is saved or logged.
+1. The sky changes the world only through a logged command, and only by wetting fires in the open (RFC-0067, Emenda 5): light, season and weather are computed from the tick, the configuration and a position, and nothing about them is saved or logged.
 2. A client is sent `0x4F` only when its level differs from the last one it got.
 3. Rain and snow fall on the island only, never on a floor of the Labyrinth.
 4. *(Went with the doors of §4.)*
