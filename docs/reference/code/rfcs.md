@@ -760,6 +760,7 @@ No file cites it.
 - [`crates/uo-ecsr/src/world/body_scale.rs`](../../../crates/uo-ecsr/src/world/body_scale.rs)
 - [`crates/uo-ecsr/src/world/floor_plan.rs`](../../../crates/uo-ecsr/src/world/floor_plan.rs)
 - [`crates/uo-ecsr/src/world/grapple.rs`](../../../crates/uo-ecsr/src/world/grapple.rs)
+- [`crates/uo-ecsr/src/world/labyrinth.rs`](../../../crates/uo-ecsr/src/world/labyrinth.rs)
 - [`crates/uo-ecsr/src/world/mod.rs`](../../../crates/uo-ecsr/src/world/mod.rs)
 - [`crates/uo-ecsr/src/world/physical_verbs.rs`](../../../crates/uo-ecsr/src/world/physical_verbs.rs)
 - [`crates/uo-ecsr/src/world/queries.rs`](../../../crates/uo-ecsr/src/world/queries.rs)
