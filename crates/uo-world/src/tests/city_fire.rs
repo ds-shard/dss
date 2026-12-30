@@ -639,7 +639,7 @@ async fn smoke_kills_whoever_is_no_explorer_and_nobody_is_to_blame() -> Result<(
     });
     let body = body.ok_or("Ann sees it die")?;
     let (_, at) = scene.state.world.entity_placement(body).ok_or("a body")?;
-    assert_eq!(scene.corpses(at), 1);
+    assert_ne!((at.x, at.y), (scene.hearth.x, scene.hearth.y), "it ran");
     let after = earned(&scene.state).map_err(|e| e.to_string())?;
     assert_eq!(after, before, "no kill of hers");
     replays(&scene.state)?;

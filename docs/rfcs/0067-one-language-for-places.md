@@ -353,7 +353,7 @@ Até aqui um morador cuja casa queimava seguia a rotina da hora, e dormia na fum
 2. **Sai pelo caminho livre mais perto,** com os passos e as portas da rotina. Primeiro procura um caminho longe do calor do que queima, depois um que só não pise no fogo, e atravessa o fogo só se não houver outro.
 3. **Espera na rua até o ar acalmar e nada mais estar para cair.** Depois volta ao que a hora pede, mesmo que a casa tenha perdido paredes: o piso e o telhado ficam.
 4. **Avisa em voz alta,** no alcance da fala: cada um grita no máximo uma vez ao fugir e outra já na rua, onde diz para que lado é o fogo, e sobre cada prédio há no máximo um aviso a cada 3 s.
-5. **Quem fugiu não se salva.** Os passos vão para o op-log como os da rotina; depois de um reinício, quem ainda está lá dentro foge de novo.
+5. **A lista de quem fugiu não é gravada.** Os passos vão para o op-log como os da rotina. Depois de um reinício, quem ainda está lá dentro foge de novo, e quem mora ali e está por perto continua esperando até o ar acalmar de todo.
 
 Fogo na rua, sem prédio com ar ruim, ainda não assusta ninguém. Os moradores continuam invulneráveis ([RFC-0026](0026-people-and-vendors.md)): a fumaça não os fere, e eles fogem assim mesmo.
 

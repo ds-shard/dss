@@ -241,6 +241,8 @@ async fn they_call_out_and_not_all_at_once() -> Result<(), String> {
             }
         }
     }
+    // Once it is over the owner says good night, as on any other.
+    calls.retain(|(_, _, text)| !text.starts_with("Boa noite"));
     assert!(calls.len() >= 3, "{calls:?}");
     assert!(
         calls
@@ -307,11 +309,19 @@ async fn nobody_walks_through_fire_while_another_way_is_free() -> Result<(), Str
 }
 
 impl Night {
-    /// The shard starts again: whatever its planners knew is gone.
-    fn forget_plans(&mut self) {
+    /// The shard starts again: nothing is left but the world it saved, on land made anew.
+    fn restart(&mut self) -> Result<(), String> {
+        let (land, _) = crate::stand_in_rafdonia(42).map_err(|e| e.to_string())?;
+        let world = EcsrWorld::from_snapshot(&self.state.world.snapshot());
+        self.state.world = world.map_err(|e| e.to_string())?;
+        self.state.config.terrain = Some(land);
+        self.state.breaches = None;
+        self.state.burnt_houses = None;
+        self.state.pending_collapses.clear();
         self.state.evacuation = crate::evacuation::Evacuation::default();
         self.state.routines = crate::routines::Routines::default();
         self.state.wander = crate::creatures::Wander::default();
+        Ok(())
     }
 
     fn smoke(&self) -> u32 {
@@ -351,14 +361,125 @@ async fn a_restart_sends_nobody_back_into_the_fire() -> Result<(), String> {
             };
             run(&mut night.state, go)?;
         }
-        night.forget_plans();
+        let waits_at = night.at(owner)?;
+        night.restart()?;
         let mut waited = 0;
         while night.state.world.has_active_atmosphere() {
             assert!(!night.is_in(owner)?, "{what}: in after {waited}");
+            let strays = night.at(owner)?.chebyshev_distance(waits_at);
+            assert!(strays <= 2, "{what}: {strays} tiles off after {waited}");
             ticks(&mut night.state, 1).await;
             waited += 1;
         }
         assert!(waited > 20, "{what}: only {waited} ticks");
+    }
+    Ok(())
+}
+
+/// A fire on the storey above the way out is in nobody's way: the way is not looked for again.
+#[tokio::test]
+async fn a_fire_upstairs_is_not_on_the_way_below() -> Result<(), String> {
+    let mut night = a_night(false).await?;
+    let owner = night.owner;
+    night.light(2)?;
+    while night.at(owner)?.z != 0 {
+        ticks(&mut night.state, 1).await;
+        assert!(night.is_in(owner)?, "it came by the ground floor");
+    }
+    let steps = night.state.wander.steps_left(owner).ok_or("it runs")?;
+    let step = *steps.front().ok_or("a step")?;
+    let (width, height) = HERE.dimensions();
+    let next = night.at(owner)?.stepped(step, width, height);
+    assert!(night.state.runs_clear(owner));
+    night.light_at(Point3D::new(next.x, next.y, 20), 1)?;
+    assert!(night.state.runs_clear(owner), "above it");
+    night.light_at(next, 1)?;
+    assert!(!night.state.runs_clear(owner), "on it");
+    Ok(())
+}
+
+/// Whoever keeps a shop with no routine goes back to it all the same, out of the largest building
+/// there is, whether or not somebody looks on.
+#[tokio::test]
+async fn whoever_has_no_routine_goes_back_too() -> Result<(), String> {
+    for seen in [false, true] {
+        let (mut state, rx, ann, _) = plaza().await?;
+        let (land, island) = crate::stand_in_rafdonia(42).map_err(|e| e.to_string())?;
+        let config = played(Some(Arc::clone(&island)));
+        let has_a_day = |npc: &NpcSpawn| {
+            let mut days = config.routines.iter();
+            days.any(|day| day.home == Some(npc.home))
+        };
+        let keeps = |it: &Building| {
+            let (west, north, east, south) = extent(it);
+            let mut npcs = config.npcs.iter().filter(|npc| !has_a_day(npc));
+            npcs.find(|npc| {
+                let at = npc.home;
+                (west..=east).contains(&at.x) && (north..=south).contains(&at.y)
+            })
+        };
+        let size = |it: &Building| {
+            let (west, north, east, south) = extent(it);
+            (east - west) * (south - north)
+        };
+        let kept = island.buildings().iter().filter(|it| !it.kind.is_home());
+        let kept = kept.filter_map(|it| Some((it, keeps(it)?)));
+        let (building, npc) = kept.max_by_key(|(it, _)| size(it)).ok_or("no shop")?;
+        let (building, npc) = (building.clone(), npc.clone());
+        let home = npc.home;
+        state.config.npcs = vec![npc];
+        state.config.routines = Vec::new();
+        state.config.doors.clone_from(&config.doors);
+        state.config.terrain = Some(land);
+        state.config.rafdonia = Some(island);
+        state.config.live_map = true;
+        state.config.labyrinth = None;
+        state.config.creatures = Vec::new();
+        state.open_doors = None;
+        state.breaches = None;
+        state.burnt_houses = None;
+        ticks(&mut state, 200).await;
+        let npcs = crate::npcs::at_their_posts(&state.world, &state.config.npcs);
+        let &(owner, _) = npcs.first().ok_or("nobody keeps it")?;
+        let mut night = Night {
+            state,
+            rx,
+            ann,
+            owner,
+            bed: home,
+            building,
+        };
+        assert_eq!(night.at(owner)?, home);
+        // It takes more than a chest or two to fill so large a room with smoke.
+        for _ in 0..5 {
+            night.light(2)?;
+            ticks(&mut night.state, 5).await;
+        }
+        let mut ran = 25;
+        while night.is_in(owner)? {
+            ticks(&mut night.state, 1).await;
+            ran += 1;
+            assert!(ran < 300, "seen {seen}: still in there");
+        }
+        if seen {
+            let go = GameCommand::Teleport {
+                mobile: ann,
+                facet: HERE,
+                to: night.at(owner)?,
+            };
+            run(&mut night.state, go)?;
+        }
+        let mut waited = 0;
+        while night.at(owner)? != home {
+            ticks(&mut night.state, 1).await;
+            waited += 1;
+            assert!(
+                waited < 3_000,
+                "seen {seen}: still at {:?}",
+                night.at(owner)?
+            );
+        }
+        assert!(!night.state.world.has_active_atmosphere());
     }
     Ok(())
 }

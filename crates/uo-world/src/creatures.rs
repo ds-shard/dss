@@ -457,12 +457,6 @@ impl Wander {
         self.plans.insert(mobile, plan);
     }
 
-    /// Has `mobile` keep to its home again.
-    pub(crate) fn let_go(&mut self, mobile: Serial, tick: u64) {
-        self.kept.remove(&mobile);
-        self.refused(mobile, tick);
-    }
-
     /// The steps `mobile` has yet to take, if it is walking somewhere.
     pub(crate) fn steps_left(&self, mobile: Serial) -> Option<&VecDeque<Direction>> {
         match self.plans.get(&mobile) {

@@ -357,12 +357,7 @@ impl ShardState {
             self.say_aloud(npc, doing.activity.farewell()).await;
         }
         let there = me.pos.chebyshev_distance(doing.at) <= u16::from(range);
-        let sees = |pos| {
-            let near = self.world.mobiles_in_range(facet, pos, WAKE_RANGE);
-            near.iter()
-                .any(|who| self.serial_to_session.contains_key(who))
-        };
-        if !there && !sees(me.pos) && !sees(doing.at) {
+        if !there && !self.is_watched(facet, me.pos) && !self.is_watched(facet, doing.at) {
             let go = GameCommand::Teleport {
                 mobile: npc,
                 facet,
@@ -373,6 +368,13 @@ impl ShardState {
         if self.is_asleep(npc) && (self.tick / LOOK_TICKS).is_multiple_of(SNORES) {
             self.say_aloud(npc, "*dorme*").await;
         }
+    }
+
+    /// Whether a player is near enough to `pos` to see who is there.
+    pub(crate) fn is_watched(&self, facet: Facet, pos: Point3D) -> bool {
+        let near = self.world.mobiles_in_range(facet, pos, WAKE_RANGE);
+        near.iter()
+            .any(|who| self.serial_to_session.contains_key(who))
     }
 
     /// Whether a player stands by `npc`.

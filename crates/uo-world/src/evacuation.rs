@@ -6,17 +6,19 @@
 //! (`routines.rs`). A plain rule, with no mind behind it.
 //!
 //! They run whether or not a player looks on, by logged steps. Who fled and where to is planner
-//! state: it is never saved, and after a restart whoever is still in there runs again.
+//! state: it is never saved. After a restart whoever is still in there runs again, and whoever
+//! lives there and stands by it goes on waiting.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use uo_data::StepOutcome;
 use uo_ecsr::{
-    HEAT_WARNING_MILLI_C, SMOKE_WARNING_THRESHOLD, Structure, StructurePortal, Temper,
+    GameCommand, HEAT_WARNING_MILLI_C, SMOKE_WARNING_THRESHOLD, Structure, StructurePortal, Temper,
     WallPortalKind,
 };
 use uo_types::{Facet, Point3D, Serial, TileRect};
 
-use crate::creatures::{ERRAND_PATH_NODES, mix};
+use crate::creatures::{ERRAND_PATH_NODES, mix, snapped};
 use crate::doors;
 use crate::routines::way;
 use crate::state::ShardState;
@@ -146,6 +148,8 @@ pub(crate) struct Evacuation {
     fled: BTreeMap<Serial, (Serial, Flight)>,
     /// Who waits for a way out.
     lost: VecDeque<Serial>,
+    /// Whether the buildings were looked at since the shard started.
+    looked: bool,
 }
 
 impl Evacuation {
@@ -163,12 +167,14 @@ impl Evacuation {
 impl ShardState {
     /// Sends the people near a fire away from it, and those whose fire is over back to their day.
     pub(crate) async fn run_evacuation(&mut self) {
+        // What burns as the shard starts is known before anybody is sent anywhere.
+        let boot = !std::mem::replace(&mut self.evacuation.looked, true);
         let quiet = self.evacuation.blazes.is_empty() && self.evacuation.fled.is_empty();
         if quiet && !self.world.has_active_atmosphere() {
             return;
         }
-        if self.tick.is_multiple_of(LOOK_TICKS) {
-            self.know_blazes();
+        if boot || self.tick.is_multiple_of(LOOK_TICKS) {
+            self.know_blazes(boot);
             self.go_back_to_the_day();
             self.alarm_the_near();
             self.call_out().await;
@@ -184,8 +190,9 @@ impl ShardState {
             .collect()
     }
 
-    /// Notes the buildings with a room of bad air, and forgets those whose air is calm.
-    fn know_blazes(&mut self) {
+    /// Notes the buildings with a room of bad air, and forgets those whose air is calm. At `boot`
+    /// any smoke or heat is bad: it may be what is left of a fire that people ran from.
+    fn know_blazes(&mut self, boot: bool) {
         let burning = self.world.structures_with_active_atmosphere();
         let coming_down = |it: &Serial| self.is_coming_down(*it);
         let over: Vec<Serial> = (self.evacuation.blazes.keys())
@@ -206,14 +213,15 @@ impl ShardState {
                 it.atmosphere.smoke >= SMOKE_WARNING_THRESHOLD
                     || it.atmosphere.heat_milli_c >= HEAT_WARNING_MILLI_C
             });
-            if bad {
+            if bad || boot {
                 let blaze = Blaze::new(&house);
                 self.evacuation.blazes.insert(building, blaze);
             }
         }
     }
 
-    /// Whoever fled from a building that burns no more is free again, and so is whoever is gone.
+    /// Whoever fled from a building that burns no more goes home, and `routines.rs` says what next
+    /// to whoever has a day. Whoever is gone is forgotten.
     fn go_back_to_the_day(&mut self) {
         let Evacuation { blazes, fled, .. } = &mut self.evacuation;
         let mut free = Vec::new();
@@ -225,7 +233,32 @@ impl ShardState {
             runs
         });
         for who in free {
-            self.wander.let_go(who, self.tick);
+            self.send_home(who);
+        }
+    }
+
+    /// Has `who` walk home, however long the way is. It is simply there if nobody sees it.
+    fn send_home(&mut self, who: Serial) {
+        let (Some((facet, at)), Some(creature)) =
+            (self.world.entity_placement(who), self.world.creature(who))
+        else {
+            return;
+        };
+        let home = snapped(self.config.terrain.as_deref(), facet, creature.home);
+        if self.evacuation.threatens(facet, home) {
+            self.wander.keep_to(who, at, 1, self.tick);
+            return;
+        }
+        let range = creature.range;
+        self.wander.keep_to(who, home, range, self.tick);
+        let there = at.chebyshev_distance(home) <= u16::from(range);
+        if !there && !self.is_watched(facet, at) && !self.is_watched(facet, home) {
+            let go = GameCommand::Teleport {
+                mobile: who,
+                facet,
+                to: home,
+            };
+            let _ = self.apply_command(go);
         }
     }
 
@@ -240,18 +273,37 @@ impl ShardState {
     }
 
     /// Alarms whoever is in a burning building or by it, and has whoever is still there and got
-    /// stuck, or whose way burns by now, look for another way.
+    /// stuck, or whose way burns by now, look for another way. Whoever lives there and stands where
+    /// one waits does that, though it never ran, or did before the shard started.
     fn alarm_the_near(&mut self) {
-        let mut alarmed = Vec::new();
+        let (mut alarmed, mut waiting) = (Vec::new(), Vec::new());
         for (&building, blaze) in &self.evacuation.blazes {
-            let zone = blaze.around(TOO_NEAR);
+            // They keep within a tile of the place they ran to.
+            let zone = blaze.around(WAITS_AT + 1);
             let reach = (zone.max_x - zone.min_x).max(zone.max_y - zone.min_y) / 2 + 1;
             let near = (self.world).mobiles_in_range(blaze.facet, blaze.middle(), reach);
-            alarmed.extend(near.into_iter().filter_map(|who| {
-                let (facet, at) = self.world.entity_placement(who)?;
-                let runs = blaze.threatens(facet, at) && self.runs_from_fire(who);
-                runs.then_some((who, building))
-            }));
+            for who in near {
+                let Some((facet, at)) = self.world.entity_placement(who) else {
+                    continue;
+                };
+                if !zone.contains(at.x, at.y) || !self.runs_from_fire(who) {
+                    continue;
+                }
+                let creature = self.world.creature(who);
+                if blaze.threatens(facet, at) {
+                    alarmed.push((who, building));
+                } else if creature.is_some_and(|it| blaze.threatens(facet, it.home)) {
+                    waiting.push((who, building, at));
+                }
+            }
+        }
+        for (who, building, at) in waiting {
+            if !self.evacuation.has_fled(who) {
+                self.routines.forget(who);
+                let flight = (building, Flight::default());
+                self.evacuation.fled.insert(who, flight);
+                self.wander.keep_to(who, at, 1, self.tick);
+            }
         }
         let flames = self.flames();
         for (who, building) in alarmed {
@@ -273,18 +325,29 @@ impl ShardState {
         let Some(steps) = self.wander.steps_left(who) else {
             return false;
         };
-        let Some((facet, mut at)) = self.world.entity_placement(who) else {
+        let (Some((facet, mut at)), Some(terrain)) = (
+            self.world.entity_placement(who),
+            self.config.terrain.as_deref(),
+        ) else {
             return false;
         };
-        let (width, height) = facet.dimensions();
         let Some(flames) = flames.get(&facet) else {
             return true;
         };
         steps.iter().all(|&step| {
-            at = at.stepped(step, width, height);
-            // The steps say nothing of Z: what burns on that tile on any storey is looked at.
-            !flames.iter().any(|&(x, y, _)| (x, y) == (at.x, at.y))
+            let landed = terrain.resolve_step(facet, at, step);
+            let Ok(StepOutcome::Stepped { position, .. }) = landed else {
+                return false;
+            };
+            at = position;
+            !burns_near(flames, at, 0)
         })
+    }
+
+    /// [`Self::has_a_clear_way`] past all that burns now.
+    #[cfg(test)]
+    pub(crate) fn runs_clear(&self, who: Serial) -> bool {
+        self.has_a_clear_way(who, &self.flames())
     }
 
     /// Where something burns.
@@ -322,14 +385,7 @@ impl ShardState {
         };
         let clearance = CLEARANCES[(tried / places.len()).min(CLEARANCES.len() - 1)];
         let flames = self.flames().remove(&facet).unwrap_or_default();
-        let burns = |at: Point3D| {
-            clearance.is_some_and(|clear| {
-                flames.iter().any(|&(x, y, z)| {
-                    x.abs_diff(at.x).max(y.abs_diff(at.y)) <= clear
-                        && z.abs_diff(at.z) < FLAME_HEIGHT
-                })
-            })
-        };
+        let burns = |at: Point3D| clearance.is_some_and(|clear| burns_near(&flames, at, clear));
         let walker = (facet, Some(who));
         let nodes = ERRAND_PATH_NODES;
         let steps = doors::way_round_but(&self.world, &terrain, walker, (from, to), nodes, burns);
@@ -426,3 +482,10 @@ impl ShardState {
 
 /// A tile on which something burns, and its Z.
 type Flame = (u16, u16, i8);
+
+/// Whether one of `flames` is within `clear` tiles of `at`, on its storey.
+fn burns_near(flames: &BTreeSet<Flame>, at: Point3D, clear: u16) -> bool {
+    flames.iter().any(|&(x, y, z)| {
+        x.abs_diff(at.x).max(y.abs_diff(at.y)) <= clear && z.abs_diff(at.z) < FLAME_HEIGHT
+    })
+}
