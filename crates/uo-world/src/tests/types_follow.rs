@@ -88,7 +88,12 @@ fn config() -> ShardConfig {
 fn content_with(was: &str, now: &str) -> Result<Arc<Content>, String> {
     let labyrinth = catalog::SOURCE.replacen(was, now, 1);
     assert_ne!(labyrinth, catalog::SOURCE, "the catalog has no {was:?}");
-    let content = Content::from_sources(&labyrinth, Places::raw_source, EMBEDDED_SKILLS_TOML)?;
+    let content = Content::from_sources(
+        &labyrinth,
+        Places::raw_source,
+        crate::recipes::SOURCE,
+        EMBEDDED_SKILLS_TOML,
+    )?;
     Ok(Arc::new(content))
 }
 

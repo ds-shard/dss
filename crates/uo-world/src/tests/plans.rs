@@ -19,7 +19,12 @@ async fn open_with(id: &str, source: Option<&str>) -> Result<(), String> {
             Places::raw_source(asked)
         }
     };
-    let content = Content::from_sources(catalog::SOURCE, places, EMBEDDED_SKILLS_TOML)?;
+    let content = Content::from_sources(
+        catalog::SOURCE,
+        places,
+        crate::recipes::SOURCE,
+        EMBEDDED_SKILLS_TOML,
+    )?;
     let mut config = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
     config.explorers = true;
     config.content = Arc::new(content);

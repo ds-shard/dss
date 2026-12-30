@@ -22,6 +22,7 @@
 
 use std::collections::BTreeMap;
 
+use serde::Deserialize;
 use tracing::{debug, warn};
 use uo_ecsr::{EconomyCmd, GameCommand, ItemMade, ItemRoot, UnitsTaken};
 use uo_net::SessionId;
@@ -69,7 +70,8 @@ pub(crate) const PLACED_AT_FEET: &str =
     "Sua mochila está cheia: o que você fez ficou no chão, aos seus pés.";
 
 /// A craft skill with a menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Craft {
     /// Carpentry, from logs.
     Carpentry,
@@ -417,22 +419,13 @@ pub(crate) const fn is_carpentry_tool(graphic: u16) -> bool {
     )
 }
 
-/// The built-in item types of crafting: the tools and what the crafts make, defined when the
-/// shard first needs them and the configuration does not define them. Draughts are
-/// [`alchemy::builtin_type`]'s, with their hues.
-pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
+/// The built-in item type of a craft's tool.
+pub(crate) fn tool_type(item_type: &str) -> Option<ItemType> {
     let (name, graphic, weight) = match item_type {
         "Saw" => ("saw", 0x1034, 2),
         blacksmithy::HAMMER => ("smith's hammer", blacksmithy::HAMMER_GRAPHIC, 8),
         alchemy::MORTAR => ("mortar and pestle", alchemy::MORTAR_GRAPHIC, 1),
-        _ => {
-            let r = [Craft::Carpentry, Craft::Blacksmithy]
-                .iter()
-                .flat_map(|craft| craft.system().menu)
-                .flat_map(|c| c.recipes)
-                .find(|r| r.item_type == item_type)?;
-            (r.name, r.graphic, r.weight)
-        }
+        _ => return None,
     };
     Some(ItemType {
         item_type: item_type.to_string(),
@@ -440,6 +433,27 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
         graphic,
         hue: 0,
         weight,
+    })
+}
+
+/// The built-in item types of crafting: the tools and what the crafts make, defined when the
+/// shard first needs them and the configuration does not define them. Draughts are
+/// [`alchemy::builtin_type`]'s, with their hues.
+pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
+    if let Some(tool) = tool_type(item_type) {
+        return Some(tool);
+    }
+    let r = [Craft::Carpentry, Craft::Blacksmithy]
+        .iter()
+        .flat_map(|craft| craft.system().menu)
+        .flat_map(|c| c.recipes)
+        .find(|r| r.item_type == item_type)?;
+    Some(ItemType {
+        item_type: item_type.to_string(),
+        name: r.name.to_string(),
+        graphic: r.graphic,
+        hue: 0,
+        weight: r.weight,
     })
 }
 
@@ -1146,5 +1160,66 @@ mod tests {
         assert!(layout.contains("{ xmfhtmlgumpcolor 255 83 220 18 1022602 0 0 32767 }"));
         assert!(layout.contains("{ htmlgump 170 295 350 40 0 0 0 }"));
         assert_eq!(texts.len(), 1);
+    }
+
+    /// `data/recipes.toml` says what the tables of the three crafts say, entry by entry (RFC-0055
+    /// step 5c). It goes with them.
+    #[test]
+    fn the_file_says_what_the_tables_say() {
+        use crate::recipes::{self, Draught};
+        let words = |it: Words| match it {
+            Words::Cliloc(cliloc) => recipes::Words::Cliloc(cliloc),
+            Words::Text(text) => recipes::Words::Text(text.into()),
+        };
+        let supply = |it: Supply| recipes::Supply {
+            item_type: it.item_type.to_string(),
+            unit_weight: it.unit_weight,
+            short: words(it.short),
+        };
+        let mut compared = 0;
+        for craft in Craft::ALL {
+            let (new, old) = (
+                crate::Content::test_embedded().recipes.of(craft),
+                craft.system(),
+            );
+            assert_eq!(
+                (new.skill, new.title, new.sound),
+                (old.skill, old.title, old.sound)
+            );
+            assert_eq!(new.menu.len(), old.menu.len());
+            for (new, old) in new.menu.iter().zip(old.menu) {
+                assert_eq!(new.label, words(old.label));
+                assert_eq!(new.recipes.len(), old.recipes.len());
+                for (new, old) in new.recipes.iter().zip(old.recipes) {
+                    let draught = alchemy::alchemy_of(old.item_type).map(|kind| {
+                        let old = alchemy::recipe_for(kind);
+                        match kind {
+                            alchemy::AlchemyKind::MagicWater => {
+                                assert_eq!(old.protection_ticks, 0);
+                                Draught::RestoresSoul(old.soul_power_gain)
+                            }
+                            alchemy::AlchemyKind::MiasmaAntidote => {
+                                assert_eq!(old.soul_power_gain, 0);
+                                Draught::ShieldsFromMiasma(old.protection_ticks)
+                            }
+                        }
+                    });
+                    let item = builtin_type(old.item_type)
+                        .or_else(|| alchemy::builtin_type(old.item_type));
+                    let expected = recipes::Recipe {
+                        item: item.expect("a type"),
+                        label: words(old.label),
+                        min: old.min,
+                        max: old.max,
+                        supply: supply(old.supply.unwrap_or(craft.system().supply)),
+                        units: old.units,
+                        draught,
+                    };
+                    assert_eq!(*new, expected);
+                    compared += 1;
+                }
+            }
+        }
+        assert_eq!(compared, 20 + 48 + 2);
     }
 }

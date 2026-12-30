@@ -97,6 +97,7 @@ mod plaza;
 mod poison;
 mod portals;
 mod rafdonia_structures;
+mod recipes;
 pub mod reference;
 mod regen;
 mod repairs;

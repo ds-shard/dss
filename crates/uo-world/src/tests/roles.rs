@@ -99,7 +99,12 @@ essence = "Essence_Queen_Blue"
 "#;
 
 fn content(labyrinth: &str) -> Result<Content, String> {
-    Content::from_sources(labyrinth, Places::raw_source, EMBEDDED_SKILLS_TOML)
+    Content::from_sources(
+        labyrinth,
+        Places::raw_source,
+        crate::recipes::SOURCE,
+        EMBEDDED_SKILLS_TOML,
+    )
 }
 
 /// The offering raises the citadel of the content. The death of its page changes nothing; that of
