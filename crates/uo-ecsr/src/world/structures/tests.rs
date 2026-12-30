@@ -822,6 +822,14 @@ fn a_building_with_its_walls_on_the_map_has_air_and_bars_nothing() -> Result<(),
             .raise_structure(LAND, at, 0, &plan)
             .map_err(|err| err.to_string())?;
         assert_eq!(world.walls_on_map(house), walls_on_map);
+        assert_eq!(world.has_structure_walls(), !walls_on_map);
+        let mut again =
+            EcsrWorld::from_snapshot(&world.snapshot()).map_err(|err| err.to_string())?;
+        assert_eq!(again.has_structure_walls(), !walls_on_map);
+        again
+            .demolish_structure(house)
+            .map_err(|err| err.to_string())?;
+        assert!(!again.has_structure_walls());
         let it = world.structure(house).ok_or("no house")?;
         let feet = it.root.footprint;
         let tiles = (feet.min_x - 1..=feet.max_x + 1)
