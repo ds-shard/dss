@@ -2,28 +2,344 @@
 # Opt a PR into the autonomous Land pipeline (.github/workflows/land.yml) and,
 # optionally, wait for the outcome without hammering the GitHub API.
 #
-#   scripts/agent/land <pr>                         # add `land` (only when truly ready)
-#   scripts/agent/land --stack <pr>                 # land it with every PR it is stacked on, as one
-#   scripts/agent/land --watch <pr> [--deadline s]  # run with run_in_background
-#   scripts/agent/land --status <pr>                # one-shot verdict
+#   scripts/agent/land <pr>                                   # add `land` (only when truly ready)
+#   scripts/agent/land --stack <pr>                           # land it with every PR it is stacked on, as one
+#   scripts/agent/land --train [--dry-run] [--max N] [pr ...] # bundle 2..N independent PRs into one train PR
+#   scripts/agent/land --train-abort <train_pr>               # close a failed train PR and restore `land`
+#   scripts/agent/land --watch <pr> [--deadline s]            # run with run_in_background
+#   scripts/agent/land --status <pr>                          # one-shot verdict
 #
 # --watch exit codes: 0 merged, 3 needs you (failed check, conflict, draft,
 # blocking label, no `land`), 4 closed unmerged, 124 deadline.
 # --stack sends the last PR of a stack to main in place of them all: it holds their commits, so
 # there is one gate and one trip through the queue. stack-retarget.yml closes the others once it
 # merges. Exit 3, with nothing changed, when the stack is not fit to land.
+# --train merges 2..N independent PRs targeting main onto one temporary train branch off origin/main,
+# opens a single train PR carrying their closing keywords, strips `land` from the member PRs while
+# the train runs, and labels the train PR `land` so Tier 2 runs once for the whole batch. When the
+# train PR merges, stack-retarget.yml closes every member PR whose head commit it carries.
 # Polls every 90 s: one GraphQL call per poll, ~40 calls an hour per PR.
 
 set -euo pipefail
 
-land_yml="$(cd "$(dirname "$0")/../.." && pwd)/.github/workflows/land.yml"
+repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+land_yml="$repo_root/.github/workflows/land.yml"
 mode=add
 case "${1:-}" in
   --watch) mode=watch; shift ;;
   --status) mode=status; shift ;;
   --stack) mode=stack; shift ;;
+  --train) mode=train; shift ;;
+  --train-abort) mode=train-abort; shift ;;
 esac
-pr=${1:?usage: scripts/agent/land [--stack|--watch|--status] <pr> [--deadline seconds]}
+
+if [ "$mode" = train ]; then
+  dry_run=0
+  max_prs=4
+  explicit=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dry-run) dry_run=1; shift ;;
+      --max) max_prs=${2:?--max needs a number}; shift 2 ;;
+      -*) echo "land --train: unknown option: $1" >&2; exit 2 ;;
+      *) explicit+=("$1"); shift ;;
+    esac
+  done
+  if ! [[ "$max_prs" =~ ^[0-9]+$ ]] || [ "$max_prs" -lt 2 ] || [ "$max_prs" -gt 5 ]; then
+    echo "land --train: --max must be between 2 and 5 (got $max_prs)" >&2
+    exit 3
+  fi
+
+  open=$(gh pr list --state open --limit 100 \
+    --json number,title,body,isDraft,labels,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,statusCheckRollup)
+  if ! queued=$(gh api graphql \
+    -F owner='{owner}' -F repo='{repo}' \
+    -f query='query($owner: String!, $repo: String!) {
+      repository(owner: $owner, name: $repo) {
+        mergeQueue(branch: "main") {
+          entries(first: 100) { nodes { pullRequest { number } } }
+        }
+      }
+    }'); then
+    echo "land --train: failed to query GitHub Merge Queue state" >&2
+    exit 3
+  fi
+  plan_dir=$(mktemp -d "${TMPDIR:-/tmp}/land-train.XXXXXX")
+  wt_dir=""
+  cleanup_train() {
+    if [ -n "$wt_dir" ] && [ -d "$wt_dir" ]; then
+      git -C "$repo_root" worktree remove --force "$wt_dir" >/dev/null 2>&1 || rm -rf "$wt_dir"
+    fi
+    rm -rf "$plan_dir"
+  }
+  trap cleanup_train EXIT
+
+  # Select eligible candidates and emit "<number>\t<headRefName>\t<headRefOid>\t<has_land>\t<title>"
+  candidates="$plan_dir/candidates.tsv"
+  LAND_YML="$land_yml" MAX_PRS="$max_prs" EXPLICIT="${explicit[*]:-}" QUEUED_JSON="$queued" \
+  python3 -c '
+import json, os, re, sys
+
+prs = json.load(sys.stdin)
+gates = set(re.findall(r"statusOf\(\x27([^\x27]+)\x27\)", open(os.environ["LAND_YML"]).read()))
+smoke_gate = "E2E TCP Handshake, Huffman & Movement Smoke"
+
+def stop(msg):
+    print("land --train: " + msg, file=sys.stderr)
+    sys.exit(3)
+
+explicit = []
+seen_explicit = set()
+for raw in os.environ["EXPLICIT"].split():
+    if not raw.strip():
+        continue
+    try:
+        n = int(raw)
+    except ValueError:
+        stop(f"invalid PR number: {raw}")
+    if n <= 0:
+        stop(f"invalid PR number: {raw}")
+    if n not in seen_explicit:
+        seen_explicit.add(n)
+        explicit.append(n)
+
+queued_nums = set()
+qraw = (os.environ.get("QUEUED_JSON") or "").strip()
+if qraw:
+    qdata = json.loads(qraw)
+    nodes = (((qdata.get("data") or {}).get("repository") or {}).get("mergeQueue") or {}).get("entries", {}).get("nodes") or []
+    for node in nodes:
+        pr_node = (node or {}).get("pullRequest") or {}
+        if isinstance(pr_node.get("number"), int):
+            queued_nums.add(pr_node["number"])
+
+# Member PRs already carried by an open train PR cannot be bundled a second time.
+already_in_train = set()
+for p in prs:
+    if (p.get("headRefName") or "").startswith("train/"):
+        m = re.search(r"<!-- train -->(.*?)<!-- /train -->", p.get("body") or "", flags=re.S)
+        if m:
+            already_in_train.update(int(n) for n in re.findall(r"^- #(\d+)\b", m.group(1), flags=re.M))
+
+def check_eligible(p, require_land):
+    num = p["number"]
+    labels = {l["name"] for l in (p.get("labels") or [])}
+    if p.get("isCrossRepository"):
+        return f"#{num} is from a fork"
+    if p.get("isDraft"):
+        return f"#{num} is a draft"
+    if p.get("baseRefName") != "main":
+        base = p.get("baseRefName")
+        return f"#{num} targets {base}, not main"
+    if (p.get("headRefName") or "").startswith("train/"):
+        return f"#{num} is already a train PR"
+    held = labels & {"incomplete", "hold"}
+    if held:
+        return f"#{num} is blocked by label: " + ", ".join(sorted(held))
+    if require_land and "land" not in labels:
+        return f"#{num} has no land label"
+    if num in already_in_train:
+        return f"#{num} is already bundled in an open train PR"
+    if num in queued_nums:
+        return f"#{num} is already in the merge queue"
+    if p.get("mergeable") == "CONFLICTING":
+        return f"#{num} conflicts with main"
+    last = {}
+    for c in sorted(p.get("statusCheckRollup") or [], key=lambda c: c.get("startedAt") or ""):
+        name = c.get("name") or c.get("context") or ""
+        status = (c.get("status") or "").upper()
+        concl = (c.get("conclusion") or c.get("state") or "").upper()
+        last[name] = concl if status in ("COMPLETED", "") else "PENDING"
+    missing = []
+    for g in sorted(gates):
+        if g == smoke_gate and "smoke-waived" in labels:
+            continue
+        state = last.get(g, "MISSING")
+        if state != "SUCCESS":
+            missing.append(f"{g}={state}")
+    if missing:
+        return f"#{num} waiting on gates: " + ", ".join(missing)
+    return None
+
+by_num = {p["number"]: p for p in prs}
+selected = []
+if explicit:
+    for n in explicit:
+        if n not in by_num:
+            stop(f"#{n} is not an open PR")
+        err = check_eligible(by_num[n], require_land=False)
+        if err:
+            stop(err)
+        selected.append(by_num[n])
+else:
+    for p in sorted(prs, key=lambda it: it["number"]):
+        if check_eligible(p, require_land=True) is None:
+            selected.append(p)
+
+if len(selected) < 2:
+    stop(f"need at least 2 eligible PRs for a train (found {len(selected)})")
+
+for p in selected:
+    labels = {l["name"] for l in (p.get("labels") or [])}
+    has_land = "1" if "land" in labels else "0"
+    title = (p.get("title") or "").replace("\t", " ").replace("\n", " ")
+    num = p["number"]
+    ref = p["headRefName"]
+    oid = p["headRefOid"]
+    print(f"{num}\t{ref}\t{oid}\t{has_land}\t{title}")
+' <<<"$open" >"$candidates" || exit 3
+
+  # Fetch origin/main and candidate branches (skip fetch when LAND_TRAIN_NO_FETCH=1 for offline tests).
+  if [ "${LAND_TRAIN_NO_FETCH:-0}" != "1" ]; then
+    refs=(main)
+    while IFS=$'\t' read -r _num ref _oid _land _title; do
+      refs+=("$ref")
+    done <"$candidates"
+    git -C "$repo_root" fetch -q origin "${refs[@]}"
+  fi
+
+  wt_dir="$plan_dir/wt"
+  git -C "$repo_root" worktree add -q --detach "$wt_dir" origin/main
+
+  included_nums=()
+  included_land=()
+  skipped_conflicts=()
+  total_commits=0
+  while IFS=$'\t' read -r num ref oid has_land _title; do
+    [ "${#included_nums[@]}" -lt "$max_prs" ] || break
+    if ! git -C "$wt_dir" cat-file -e "${oid}^{commit}" 2>/dev/null; then
+      skipped_conflicts+=("#$num (head moved or missing)")
+      continue
+    fi
+    pr_commits=$(git -C "$wt_dir" rev-list --count "origin/main..$oid" 2>/dev/null || echo 1)
+    if [ $((total_commits + pr_commits + 1)) -gt 100 ]; then
+      skipped_conflicts+=("#$num (commit cap > 100)")
+      continue
+    fi
+    before_head=$(git -C "$wt_dir" rev-parse HEAD)
+    if git -C "$wt_dir" -c user.name="dss-train" -c user.email="train@ds-shard.local" \
+      merge --no-ff --no-edit -m "train: include #$num ($ref)" "$oid" >/dev/null 2>&1; then
+      after_head=$(git -C "$wt_dir" rev-parse HEAD)
+      if [ "$before_head" = "$after_head" ]; then
+        skipped_conflicts+=("#$num (already in HEAD)")
+        continue
+      fi
+      included_nums+=("$num")
+      included_land+=("$has_land")
+      total_commits=$((total_commits + pr_commits + 1))
+    else
+      git -C "$wt_dir" merge --abort >/dev/null 2>&1 || true
+      skipped_conflicts+=("#$num (conflict)")
+    fi
+  done <"$candidates"
+
+  if [ "${#included_nums[@]}" -lt 2 ]; then
+    echo "land --train: fewer than 2 compatible PRs merged cleanly (included=${#included_nums[@]}, skipped: ${skipped_conflicts[*]:-none})" >&2
+    exit 3
+  fi
+
+  body="$plan_dir/body.md"
+  title_file="$plan_dir/title.txt"
+  INCLUDED="${included_nums[*]}" BODY="$body" TITLE_FILE="$title_file" python3 -c '
+import json, os, re, sys
+prs = {p["number"]: p for p in json.load(sys.stdin)}
+nums = [int(x) for x in os.environ["INCLUDED"].split()]
+picked = [prs[n] for n in nums]
+closes = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)"
+issues = sorted({int(n) for p in picked for n in re.findall(closes, p.get("body") or "", re.I)})
+title = "train: land " + ", ".join(f"#{n}" for n in nums)
+lines = ["<!-- train -->", "## Lands this train", ""]
+lines += ["- #%d %s" % (p["number"], p["title"]) for p in picked]
+if issues:
+    lines += ["", ", ".join("closes #%d" % n for n in issues).capitalize() + "."]
+lines += ["<!-- /train -->"]
+open(os.environ["TITLE_FILE"], "w").write(title)
+open(os.environ["BODY"], "w").write("\n".join(lines) + "\n")
+' <<<"$open"
+
+  branch="train/batch-$(date -u +%Y%m%d-%H%M%S)"
+  title=$(cat "$title_file")
+  if [ "$dry_run" = "1" ]; then
+    echo "DRY RUN — would open $branch: $title"
+    [ "${#skipped_conflicts[@]}" -eq 0 ] || echo "Skipped: ${skipped_conflicts[*]}"
+    cat "$body"
+    exit 0
+  fi
+
+  git -C "$wt_dir" push -q -u origin "HEAD:refs/heads/$branch"
+  train_url=$(gh pr create --base main --head "$branch" --title "$title" --body-file "$body")
+  train_pr=${train_url##*/}
+
+  for i in "${!included_nums[@]}"; do
+    num=${included_nums[$i]}
+    if [ "${included_land[$i]}" = "1" ]; then
+      gh pr edit "$num" --remove-label land >/dev/null || true
+    fi
+    gh pr comment "$num" --body "Bundled into train PR #$train_pr (Tier 2 runs once for the batch; \`stack-retarget.yml\` closes this PR when #$train_pr merges)." >/dev/null || true
+  done
+
+  gh pr edit "$train_pr" --add-label land >/dev/null
+  echo "Opened train PR #$train_pr ($branch) for: $(printf '#%s ' "${included_nums[@]}" | sed 's/ $//')"
+  [ "${#skipped_conflicts[@]}" -eq 0 ] || echo "Skipped: ${skipped_conflicts[*]}"
+  echo "Watch it: scripts/agent/land --watch $train_pr  (run_in_background)"
+  exit 0
+fi
+
+if [ "$mode" = train-abort ]; then
+  train_pr=${1:?usage: scripts/agent/land --train-abort <train_pr>}
+  info=$(gh pr view "$train_pr" --json number,state,headRefName,body)
+  parsed=$(python3 -c '
+import json, re, sys
+p = json.load(sys.stdin)
+num = p["number"]
+state = (p.get("state") or "").upper()
+head = p.get("headRefName") or ""
+if state == "MERGED":
+    print(f"land --train-abort: #{num} is already merged", file=sys.stderr)
+    sys.exit(3)
+if not head.startswith("train/"):
+    print(f"land --train-abort: #{num} is not a train PR ({head})", file=sys.stderr)
+    sys.exit(3)
+m = re.search(r"<!-- train -->(.*?)<!-- /train -->", p.get("body") or "", flags=re.S)
+if not m:
+    print(f"land --train-abort: #{num} has no <!-- train --> block", file=sys.stderr)
+    sys.exit(3)
+nums = re.findall(r"^- #(\d+)\b", m.group(1), flags=re.M)
+if not nums:
+    print(f"land --train-abort: #{num} lists no member PRs", file=sys.stderr)
+    sys.exit(3)
+print(state + "\t" + " ".join(nums))
+' <<<"$info") || exit 3
+
+  train_state=${parsed%%$'\t'*}
+  members=${parsed#*$'\t'}
+  if [ "$train_state" = "OPEN" ]; then
+    gh pr close "$train_pr" --delete-branch --comment "Aborted via \`scripts/agent/land --train-abort\`; restoring \`land\` on open member PRs." >/dev/null
+  fi
+  open=$(gh pr list --state open --limit 100 --json number,isDraft,labels)
+  restore=$(MEMBERS="$members" python3 -c '
+import json, os, sys
+by_num = {
+    p["number"]: (bool(p.get("isDraft")), {l["name"] for l in (p.get("labels") or [])})
+    for p in json.load(sys.stdin)
+}
+for raw in os.environ["MEMBERS"].split():
+    n = int(raw)
+    if n in by_num:
+        is_draft, labels = by_num[n]
+        if not is_draft and not (labels & {"incomplete", "hold"}):
+            print(n)
+' <<<"$open")
+  restored=()
+  for n in $restore; do
+    gh pr edit "$n" --add-label land >/dev/null
+    restored+=("#$n")
+  done
+  echo "Aborted train PR #$train_pr; restored land on: ${restored[*]:-(none open)}"
+  exit 0
+fi
+
+pr=${1:?usage: scripts/agent/land [--stack|--train|--train-abort|--watch|--status] <pr> [--deadline seconds]}
 deadline=3600
 [ "${2:-}" = "--deadline" ] && deadline=${3:?}
 
