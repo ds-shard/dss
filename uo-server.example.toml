@@ -48,6 +48,9 @@ port = 2593
 # keeps one world per day and drops the rest. Default 7.
 # history_days = 7
 
+# Seconds between SQLite autosaves (and op-log history compaction) when db_path is set. Default 300.
+# autosave_interval_s = 300
+
 # Whether a login with an unknown account name creates that account with the password it gave
 # (needs db_path). Set to false to allow only accounts made beforehand with
 # `uo-server --add-account <name>` (password on stdin, shard stopped). Default true.

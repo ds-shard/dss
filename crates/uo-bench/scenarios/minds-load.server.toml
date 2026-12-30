@@ -1,0 +1,8 @@
+# Rafdonia on made-up tile data with played (off-tick) minds enabled for load testing.
+stand_in_land = true
+
+[minds]
+model = "played"
+calls_each = 100
+calls_in_all = 1000
+tokens_in_all = 1000000
