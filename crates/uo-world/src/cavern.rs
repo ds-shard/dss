@@ -6,7 +6,6 @@
 //! inside (RFC-0040 §2), so a shard on a flat world has the same places. Only an arrival, which
 //! may fall in a tunnel, asks for the dug floor ([`Cavern::landing`]).
 
-use blake2::{Blake2s256, Digest};
 use uo_data::dungeon::{DungeonManifest, SpaceSpec};
 use uo_types::{Point3D, Serial};
 
@@ -53,8 +52,6 @@ impl Chamber {
 #[derive(Debug)]
 pub(crate) struct Cavern {
     plan: DungeonManifest,
-    /// The document the plan was read from.
-    source: String,
     /// Each nest with the tag of the species that owns it.
     nests: Vec<(String, Chamber)>,
     /// The greatest nest of each species.
@@ -63,14 +60,6 @@ pub(crate) struct Cavern {
     grounds: Vec<[u16; 4]>,
     /// The chambers that are neither one of the four empty corners nor the Monument Hall.
     lodes: Vec<Chamber>,
-}
-
-/// The rock plan written in `source`, a `crystal_cavern` floor document.
-///
-/// # Errors
-/// The document does not read or is not a rock floor: the file, where in it and why.
-pub(crate) fn plan_from_place_source(source: &str) -> Result<DungeonManifest, String> {
-    plans::rock(plans::CAVERN, &plans::document(plans::CAVERN, source)?)
 }
 
 /// The cavern of the embedded content.
@@ -83,10 +72,9 @@ impl Cavern {
     /// The cavern as `source`, its floor document, plans it.
     ///
     /// # Errors
-    /// As [`plan_from_place_source`].
+    /// As [`plans::rock_plan`].
     pub(crate) fn read(source: &str) -> Result<Self, String> {
-        let place = plans::document(plans::CAVERN, source)?;
-        let plan = plans::rock(plans::CAVERN, &place)?;
+        let plan = plans::rock_plan(plans::CAVERN, source)?;
         let (mut nests, mut grounds, mut lodes) = (Vec::new(), Vec::new(), Vec::new());
         let mut greatest: Vec<(&str, u32, Chamber)> = Vec::new();
         for (name, space) in &plan.spaces {
@@ -112,7 +100,6 @@ impl Cavern {
         }
         let lairs = greatest.into_iter().map(|(.., nest)| nest).collect();
         Ok(Self {
-            source: source.to_owned(),
             nests,
             lairs,
             grounds,
@@ -124,18 +111,6 @@ impl Cavern {
     /// The floor's plan.
     pub(crate) const fn plan(&self) -> &DungeonManifest {
         &self.plan
-    }
-
-    /// The floor's document, and the key it is saved under: a hash of the text, not of what it
-    /// means ([`Place::meaning`]). A document may be written another way and mean the same, and a
-    /// cycle must find the one that the build which opened it can read.
-    ///
-    /// [`Place::meaning`]: uo_data::places::Place::meaning
-    pub(crate) fn place_record(&self) -> (u64, &str) {
-        let text = Blake2s256::digest(&self.source);
-        let key = text.iter().take(8);
-        let key = key.fold(0, |key, &byte| key << 8 | u64::from(byte));
-        (key, &self.source)
     }
 
     /// The nests of the species the plan calls `owner`.

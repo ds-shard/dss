@@ -166,7 +166,7 @@ impl ShardState {
     ) {
         let catalog = &self.config.content.catalog;
         let citadel = crate::rift::citadel_rules(catalog, fallen.facet);
-        let echo = &self.config.content.echo_rules;
+        let echo = &self.floor_content.echo_rules;
         let Some(rule) = loot::rule_of(&self.config.creatures, creature, fallen)
             .or_else(|| loot::rule_of(&citadel, creature, fallen))
             .or_else(|| loot::rule_of(echo, creature, fallen))
