@@ -4,7 +4,7 @@
 
 Written from the comments and constants of the code, which own what is said here. To change a line, change it there and run `cargo xtask docs`.
 
-Mechanical governance ratchets and local-CI parity runner for `dss`.
+Mechanical governance ratchets and the local gate of `dss`.
 
 ## Files
 
@@ -14,10 +14,11 @@ Mechanical governance ratchets and local-CI parity runner for `dss`.
 | [`carta.rs`](../../../xtask/src/carta.rs) | `cargo xtask carta`: the shard's land as cartas, and whether it is still what `data/carta.lock.toml` says ([RFC-0068](../../rfcs/0068-the-carta-map-format.md)). The rules are `uo_data::carta`'s; a test of `uo-data` holds every change to the lock. |
 | [`code_docs.rs`](../../../xtask/src/code_docs.rs) | `docs/reference/code/`: the code described by itself, written by `cargo xtask docs`, and `code-reference-guard`, which fails when a page no longer says what the code says ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md)). |
 | [`fuzz.rs`](../../../xtask/src/fuzz.rs) | `cargo xtask fuzz` — runs the libFuzzer targets in `fuzz/` (issue #153). |
-| [`main.rs`](../../../xtask/src/main.rs) | Mechanical governance ratchets and local-CI parity runner for `dss`. |
+| [`main.rs`](../../../xtask/src/main.rs) | Mechanical governance ratchets and the local gate of `dss`. |
 | [`perf.rs`](../../../xtask/src/perf.rs) | `cargo xtask perf`: builds `uo-server` at two revisions and compares them under load with `uo-bench` ([RFC-0022](../../rfcs/0022-performance-pipeline.md) §5). |
 | [`rfcs.rs`](../../../xtask/src/rfcs.rs) | `rfc-index-guard` (#161): `docs/rfcs/README.md` stays true to the RFC files, numbers are never reused or skipped, and every supersession is marked on both sides. The rules live in that README ("Status, supersession and numbers"); this guard only checks them. |
 | [`roadmap.rs`](../../../xtask/src/roadmap.rs) | `docs/reference/roadmap/`: the shard maturity matrix generated from `docs/roadmap.toml`, and `roadmap-guard`, which validates the manifest and fails when the generated pages drift ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md)). |
+| [`scope.rs`](../../../xtask/src/scope.rs) | Which crates a change affects: those it touches and every crate that depends on them. |
 | [`swarm.rs`](../../../xtask/src/swarm.rs) | Confidence-gated routing for external swarm workers ([RFC-0011](../../rfcs/0011-confidence-gated-swarm-routing.md)). |
 | [`tables.rs`](../../../xtask/src/tables.rs) | `cargo xtask tables`: the catalogs of `data/`, written out as Markdown tables to read (`docs/design/catalogs/`), and `catalog-tables-guard`, which fails when a table no longer says what its catalog says. |
 | [`wiki.rs`](../../../xtask/src/wiki.rs) | `cargo xtask wiki`: the pages of `docs/` as a site with a menu and a search box, and `wiki-guard`, which fails when a page of it links to a file that is not there ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md)). |

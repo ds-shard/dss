@@ -37,9 +37,9 @@ Two agents working on two systems should not touch the same lines, so their PRs 
 
 ## Landing
 
-1. Get `scripts/agent/run cargo xtask check` green in your worktree (the local gate matches `ci.yml`).
+1. Get `scripts/agent/run cargo xtask check` green in your worktree. It tests the crates your change affects; the PR's CI runs no tests, so a failure you skip shows up in the queue, which takes `land` off.
 2. Push, open the PR, and run a `boundary-reviewer` round (`.agents/agents/` in `agy`, `.claude/agents/` in Claude Code). Add a `wire-verifier` round when packets changed.
-3. Run `scripts/agent/land <pr>` only when it is truly done: green, threads resolved, no owner decision pending. `land.yml` puts it in the Merge Queue once guards, check and smoke pass, and the queue runs the full gate on top of the latest `main` before it squash-merges ([RFC-0003](../../docs/rfcs/0003-agent-governance-and-land.md)).
+3. Run `scripts/agent/land <pr>` only when it is truly done: green, threads resolved, no owner decision pending. `land.yml` puts it in the Merge Queue once guards, check and smoke pass, and the queue runs every test on top of the latest `main` before it squash-merges ([RFC-0003](../../docs/rfcs/0003-agent-governance-and-land.md)).
 4. Run `scripts/agent/land --watch <pr>` in the background (`run_command` with `WaitMsBeforeAsync=500` in `agy`, or `run_in_background` in Claude Code; exit 0 merged, 3 needs you, 4 closed, 124 deadline). Never poll the API in a tight loop: every agent shares the owner's 5,000 calls an hour.
 - Labels: `land` opts in; `incomplete` and `hold` block; `smoke-waived` needs a one-line reason in the PR body.
 
