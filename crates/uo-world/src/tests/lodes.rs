@@ -144,7 +144,10 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
     state.config.terrain = terrain;
     ticks(&mut state, ALL_LAID).await;
     for (mobile, _) in state.world.creatures() {
-        run(&mut state, GameCommand::DespawnCreature { mobile })?;
+        run(
+            &mut state,
+            GameCommand::Creature(CreatureCmd::DespawnCreature { mobile }),
+        )?;
     }
     let laid = veins(&state);
     assert_eq!(counted(&laid), full(), "the cycle laid its veins");

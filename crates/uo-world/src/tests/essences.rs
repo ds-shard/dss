@@ -28,7 +28,7 @@ async fn essences_replay_without_divergence() -> Result<(), String> {
     };
     let explorer = apply(
         &mut state,
-        GameCommand::SpawnCreature {
+        GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "an explorer".to_string(),
             key: None,
             body: 0x0190,
@@ -39,7 +39,7 @@ async fn essences_replay_without_divergence() -> Result<(), String> {
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        },
+        }),
     )?
     .ok_or("explorer")?;
     apply(
@@ -116,6 +116,7 @@ async fn essences_replay_without_divergence() -> Result<(), String> {
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");
@@ -182,7 +183,7 @@ async fn floor1_essence_combat_loop_casts_effects_interrupts_and_replays() -> Re
     state.serial_to_session.insert(ann, session);
 
     let gob = state
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "a goblin".to_string(),
             key: Some(RuleKey::of("goblin")),
             body: 0x0011,
@@ -193,12 +194,13 @@ async fn floor1_essence_combat_loop_casts_effects_interrupts_and_replays() -> Re
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("goblin")?;
 
-    let dmg_before = crate::combat::status_damage(&state.world, ann);
-    let hit_before = crate::combat::hit_chance(&state.world, ann, gob);
+    let dmg_before = crate::combat::status_damage(&state.config.content.skills, &state.world, ann);
+    let hit_before =
+        crate::combat::hit_chance(&state.config.content.skills, &state.world, ann, gob);
 
     state
         .apply_command(GameCommand::DefineEssence {
@@ -236,8 +238,8 @@ async fn floor1_essence_combat_loop_casts_effects_interrupts_and_replays() -> Re
     );
 
     // Passive modifier boosts combat damage and hit chance immediately after absorption.
-    let dmg_after = crate::combat::status_damage(&state.world, ann);
-    let hit_after = crate::combat::hit_chance(&state.world, ann, gob);
+    let dmg_after = crate::combat::status_damage(&state.config.content.skills, &state.world, ann);
+    let hit_after = crate::combat::hit_chance(&state.config.content.skills, &state.world, ann, gob);
     assert!(
         dmg_after.0 > dmg_before.0 && dmg_after.1 > dmg_before.1,
         "expected passive damage boost: {dmg_before:?} -> {dmg_after:?}"
@@ -526,7 +528,7 @@ async fn killing_a_players_pet_with_one_cast_is_a_crime() -> Result<(), String> 
     };
     let pet = run(
         &mut state,
-        GameCommand::SpawnCreature {
+        GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "a dog".to_string(),
             key: Some(RuleKey::of("dog")),
             body: 0x00D9,
@@ -537,15 +539,15 @@ async fn killing_a_players_pet_with_one_cast_is_a_crime() -> Result<(), String> 
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        },
+        }),
     )?
     .ok_or("a dog")?;
     run(
         &mut state,
-        GameCommand::Tame {
+        GameCommand::Creature(CreatureCmd::Tame {
             tamer: bob,
             creature: pet,
-        },
+        }),
     )?;
     state.world.set_hits(pet, 1).map_err(|e| format!("{e:?}"))?;
     run(
@@ -615,7 +617,7 @@ async fn whoever_an_essence_strikes_recovers_and_a_creature_fights_back() -> Res
     let (mut state, ann, bob) = ann_casting_at_bob().await?;
     let (facet, at) = state.config.spawn;
     let gob = state
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "a goblin".to_string(),
             key: Some(RuleKey::of("goblin")),
             body: 0x0011,
@@ -626,7 +628,7 @@ async fn whoever_an_essence_strikes_recovers_and_a_creature_fights_back() -> Res
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("a goblin")?;
     // As above: whoever is below its max is looked for on the first tick only.
@@ -820,7 +822,7 @@ async fn double_click(state: &mut ShardState, session: SessionId, serial: Serial
 fn goblin(state: &mut ShardState, hits: u16) -> Result<Serial, String> {
     let home = crate::floor1::FLOOR1_HOME;
     let at = Point3D::new(home.x + 1, home.y, home.z);
-    let spawn = GameCommand::SpawnCreature {
+    let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: "a goblin".to_string(),
         key: Some(RuleKey::of("goblin")),
         body: 0x0011,
@@ -840,7 +842,7 @@ fn goblin(state: &mut ShardState, hits: u16) -> Result<Serial, String> {
             damage: uo_ecsr::DamageRange { min: 1, max: 1 },
             skills: Vec::new(),
         }),
-    };
+    });
     portals::run(state, spawn)?.ok_or_else(|| "a goblin".to_string())
 }
 
@@ -1132,6 +1134,7 @@ fn replays(state: &ShardState) -> Result<(), String> {
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source.ok_or("a checkpoint")?, rules)?;
     assert_eq!(report.divergence, None, "{report}");

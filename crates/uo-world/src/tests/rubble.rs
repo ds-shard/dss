@@ -44,7 +44,10 @@ fn raise(state: &mut ShardState, item_type: &str, at: &[Point3D]) -> Result<(), 
 /// Bars floor 1's tunnels as the cycle that digs it from `seed` does, and none of another's.
 pub(super) fn raise_falls(state: &mut ShardState, seed: u64) -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    run(state, GameCommand::ClearFloor { facet: floor })?;
+    run(
+        state,
+        GameCommand::Labyrinth(LabyrinthCmd::ClearFloor { facet: floor }),
+    )?;
     let plan = crate::cavern::plan().map_err(|e| e.to_string())?;
     let echo = uo_data::dungeon::CycleEchoSummary::default();
     let dungeon = uo_data::dungeon::synthesize(&plan, seed, &echo);
@@ -77,7 +80,7 @@ fn step_east(state: &mut ShardState, mobile: Serial) -> Result<(), String> {
 }
 
 fn wolf(state: &mut ShardState, at: Point3D) -> Result<Serial, String> {
-    let wolf = GameCommand::SpawnCreature {
+    let wolf = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: "a wolf".to_string(),
         key: Some(RuleKey::of("wolf")),
         body: 0x00E1,
@@ -88,7 +91,7 @@ fn wolf(state: &mut ShardState, at: Point3D) -> Result<Serial, String> {
         range: 0,
         temper: Temper::Aggressive,
         stats: None,
-    };
+    });
     run(state, wolf)?.ok_or_else(|| "a wolf".to_string())
 }
 

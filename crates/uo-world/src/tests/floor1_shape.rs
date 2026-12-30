@@ -83,6 +83,7 @@ pub(super) fn replays(state: &ShardState, opened: &ClientData, least: usize) -> 
         terrain: Some(opened),
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source.ok_or("a checkpoint")?, rules)?;
     assert_eq!(report.divergence, None, "{report}");

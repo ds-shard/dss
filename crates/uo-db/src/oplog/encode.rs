@@ -35,6 +35,8 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         Err(rejection) => rejection.as_str().to_string(),
     };
     let json = match &record.command {
+        GameCommand::Creature(command) => super::creature::encode(command, result),
+        GameCommand::Labyrinth(command) => super::labyrinth::encode(command, result),
         GameCommand::Economy(command) => super::economy::encode(command, result),
         GameCommand::Combat(command) => super::combat::encode(command, result),
         GameCommand::EnterWorld { name } => serde_json::to_vec(&EnterWorldJson {
@@ -79,39 +81,6 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             item: item.to_string(),
             result,
         }),
-        GameCommand::DespawnCreature { mobile } => serde_json::to_vec(&DespawnCreatureJson {
-            mobile: mobile.to_string(),
-            result,
-        }),
-        GameCommand::Tame { tamer, creature } => serde_json::to_vec(&TameJson {
-            tamer: tamer.to_string(),
-            creature: creature.to_string(),
-            result,
-        }),
-        GameCommand::OrderPet { master, pet, order } => serde_json::to_vec(&OrderPetJson {
-            master: master.to_string(),
-            pet: pet.to_string(),
-            order: order.as_str().to_string(),
-            target: order.target().map(|target| target.to_string()),
-            result,
-        }),
-        GameCommand::ReleasePet { master, pet } => serde_json::to_vec(&ReleasePetJson {
-            master: master.to_string(),
-            pet: pet.to_string(),
-            result,
-        }),
-        GameCommand::Mount { rider, mount } => serde_json::to_vec(&MountJson {
-            rider: rider.to_string(),
-            mount: mount.to_string(),
-            result,
-        }),
-        GameCommand::Dismount { rider } => serde_json::to_vec(&DismountJson {
-            rider: rider.to_string(),
-            result,
-        }),
-        command @ (GameCommand::StablePet { .. }
-        | GameCommand::ClaimPet { .. }
-        | GameCommand::RenamePet { .. }) => stables::encode(command, result),
         GameCommand::Regenerate {
             mobile,
             hits,
@@ -155,59 +124,6 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
                 result,
             })
         }
-        GameCommand::SpawnCreature {
-            name,
-            key,
-            body,
-            hue,
-            facet,
-            at,
-            home,
-            range,
-            temper,
-            stats,
-        } => serde_json::to_vec(&SpawnCreatureJson {
-            name: name.clone(),
-            key: key.as_ref().map(ToString::to_string),
-            body: *body,
-            hue: *hue,
-            facet: facet.id(),
-            at: (*at).into(),
-            home: (*home).into(),
-            range: *range,
-            temper: temper_json(*temper),
-            stats: stats.as_ref().map(CreatureStatsJson::from),
-            result,
-        }),
-        GameCommand::SpawnNpc {
-            name,
-            key,
-            body,
-            hue,
-            facet,
-            at,
-            home,
-            range,
-            outfit,
-        } => serde_json::to_vec(&SpawnNpcJson {
-            name: name.clone(),
-            key: key.as_ref().map(ToString::to_string),
-            body: *body,
-            hue: *hue,
-            facet: facet.id(),
-            at: (*at).into(),
-            home: (*home).into(),
-            range: *range,
-            outfit: outfit
-                .iter()
-                .map(|worn| WornLookJson {
-                    layer: worn.layer.to_wire(),
-                    graphic: worn.graphic,
-                    hue: worn.hue,
-                })
-                .collect(),
-            result,
-        }),
         GameCommand::DefineItemType {
             item_type,
             name,
@@ -625,16 +541,6 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::SeverEntanglement { .. }
         | GameCommand::PerturbMirror { .. }
         | GameCommand::StepMirrorPhase { .. }) => mirror::encode(command, result),
-        command @ (GameCommand::StartLabyrinthCycle { .. }
-        | GameCommand::SetPortalState { .. }
-        | GameCommand::EnterPortal { .. }
-        | GameCommand::ExpelFloor { .. }
-        | GameCommand::OpenRift { .. }
-        | GameCommand::CloseRift { .. }
-        | GameCommand::OpenRiftExit { .. }
-        | GameCommand::StandDescent { .. }
-        | GameCommand::StandAscent { .. }
-        | GameCommand::ClearFloor { .. }) => labyrinth::encode(command, result),
         command @ (GameCommand::DefineEssence { .. }
         | GameCommand::DefineMagicStone { .. }
         | GameCommand::SpawnEssenceDrop { .. }

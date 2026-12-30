@@ -1,6 +1,6 @@
 //! Op-log cases: what the shard's rules know an entity by, and what they spawned before the keys.
 
-use uo_ecsr::{CommandRejection, GameCommand, RuleKey, Temper};
+use uo_ecsr::{CommandRejection, CreatureCmd, GameCommand, RuleKey, Temper};
 use uo_types::{Facet, Point3D, Serial};
 
 use super::{Case, record};
@@ -24,7 +24,7 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::SpawnCreature {
+                GameCommand::Creature(CreatureCmd::SpawnCreature {
                     name: "a goblin".to_string(),
                     key: Some(RuleKey::of("goblin")),
                     body: 17,
@@ -35,7 +35,7 @@ pub(super) fn cases() -> Vec<Case> {
                     range: 5,
                     temper: Temper::Calm,
                     stats: None,
-                },
+                }),
                 Ok(()),
             ),
             kind: 109,
@@ -47,7 +47,7 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::SpawnNpc {
+                GameCommand::Creature(CreatureCmd::SpawnNpc {
                     name: "Ada the banker".to_string(),
                     key: Some(RuleKey::of("banker")),
                     body: 401,
@@ -57,7 +57,7 @@ pub(super) fn cases() -> Vec<Case> {
                     home: at,
                     range: 1,
                     outfit: Vec::new(),
-                },
+                }),
                 Ok(()),
             ),
             kind: 190,

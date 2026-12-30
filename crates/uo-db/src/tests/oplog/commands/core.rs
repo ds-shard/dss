@@ -1,8 +1,8 @@
 //! Op-log cases: Entering and leaving the world, movement, combat, death, characters, creatures and items.
 
 use uo_ecsr::{
-    CharacterLook, CombatCmd, CommandRejection, CreatureStats, DamageRange, GameCommand, Stats,
-    Temper, WornLook,
+    CharacterLook, CombatCmd, CommandRejection, CreatureCmd, CreatureStats, DamageRange,
+    GameCommand, Stats, Temper, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
@@ -118,9 +118,9 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::DespawnCreature {
+                GameCommand::Creature(CreatureCmd::DespawnCreature {
                     mobile: Serial::new(0x23),
-                },
+                }),
                 Err(CommandRejection::Failed),
             ),
             kind: 201,
@@ -262,7 +262,7 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::SpawnCreature {
+                GameCommand::Creature(CreatureCmd::SpawnCreature {
                     name: "a rabbit".to_string(),
                     key: None,
                     body: 0x00CD,
@@ -282,7 +282,7 @@ pub(super) fn cases() -> Vec<Case> {
                         damage: DamageRange { min: 1, max: 1 },
                         skills: vec![(uo_types::skill_ids::BRIGA, 75)],
                     }),
-                },
+                }),
                 Ok(()),
             ),
             kind: 109,

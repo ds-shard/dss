@@ -21,10 +21,13 @@
 //! ([`crate::catalog`]), which marks what is still a placeholder. The citadel's hall is
 //! `data/places/bloody_citadel.toml`, laid by `floor1::map`.
 
-use uo_ecsr::{Creature, FIXED_WEIGHT, GameCommand, MobileSnapshot, PortalKind, RuleKey};
+use uo_ecsr::{
+    Creature, CreatureCmd, FIXED_WEIGHT, GameCommand, LabyrinthCmd, MobileSnapshot, PortalKind,
+    RuleKey,
+};
 use uo_types::{Facet, Point3D, Serial};
 
-use crate::catalog::{Place, catalog};
+use crate::catalog::{Catalog, Place};
 use crate::creatures::{self, CreatureSpawn};
 use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
 use crate::items::ItemType;
@@ -88,8 +91,8 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
 }
 
 /// The citadel's creatures on `facet`, as the catalog has them: the knights and the guardian.
-pub(crate) fn citadel_rules(facet: Facet) -> Vec<CreatureSpawn> {
-    catalog()
+pub(crate) fn citadel_rules(catalog: &Catalog, facet: Facet) -> Vec<CreatureSpawn> {
+    catalog
         .creatures_of(1, Place::Citadel)
         .map(|creature| creature.spawn_at(facet, CITADEL))
         .collect()
@@ -173,12 +176,12 @@ impl ShardState {
             return;
         }
         let stood = self.portals_standing();
-        let Ok(Some(rift)) = self.apply_command(GameCommand::OpenRift {
+        let Ok(Some(rift)) = self.apply_command(GameCommand::Labyrinth(LabyrinthCmd::OpenRift {
             explorer,
             at: RIFT_AT,
             cost_stones: OFFERING,
             paid: stones.paid.clone(),
-        }) else {
+        })) else {
             self.tell_mobile(explorer, "The monument does not heed you.")
                 .await;
             return;
@@ -227,14 +230,16 @@ impl ShardState {
     fn raise_citadel(&mut self, facet: Facet) {
         for (mobile, creature) in self.world.creatures() {
             if of_the_citadel(&creature) && self.world.controlled_by(mobile).is_none() {
-                let _ = self.apply_command(GameCommand::DespawnCreature { mobile });
+                let _ = self.apply_command(GameCommand::Creature(CreatureCmd::DespawnCreature {
+                    mobile,
+                }));
             }
         }
         let terrain = self.config.terrain.clone();
         let (risen, _) = creatures::spawn_commands(
             &self.world,
             terrain.as_deref(),
-            &citadel_rules(facet),
+            &citadel_rules(&self.config.content.catalog, facet),
             self.tick,
         );
         for command in risen {
@@ -255,11 +260,17 @@ impl ShardState {
         if !of_the_citadel(creature) || !guardian {
             return;
         }
-        if let Some(kind) = catalog().essence(GUARDIAN_ESSENCE) {
+        let guardian_essence = self
+            .config
+            .content
+            .catalog
+            .essence(GUARDIAN_ESSENCE)
+            .map(|kind| (kind.define(), kind.props.grade));
+        if let Some((define_cmd, grade)) = guardian_essence {
             if self.world.prefab_definition(GUARDIAN_ESSENCE).is_none() {
-                let _ = self.apply_command(kind.define());
+                let _ = self.apply_command(define_cmd);
             }
-            self.count_kills(learners, &fallen.name, GUARDIAN_ESSENCE, kind.props.grade)
+            self.count_kills(learners, &fallen.name, GUARDIAN_ESSENCE, grade)
                 .await;
         }
         if let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {
@@ -272,7 +283,7 @@ impl ShardState {
         }
         let stood = self.portals_standing();
         for portal in self.world.portals_of(PortalKind::Rift) {
-            let _ = self.apply_command(GameCommand::CloseRift { portal });
+            let _ = self.apply_command(GameCommand::Labyrinth(LabyrinthCmd::CloseRift { portal }));
         }
         let [north, south] = EXITS;
         let away = |exit: Point3D| exit.chebyshev_distance(fallen.pos);
@@ -281,11 +292,11 @@ impl ShardState {
         } else {
             south
         };
-        let opened = self.apply_command(GameCommand::OpenRiftExit {
+        let opened = self.apply_command(GameCommand::Labyrinth(LabyrinthCmd::OpenRiftExit {
             facet: fallen.facet,
             at,
             far_end: RIFT_AT,
-        });
+        }));
         self.hide_fallen_portals(stood).await;
         if opened.is_err() {
             return;

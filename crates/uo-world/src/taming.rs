@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use uo_ecsr::GameCommand;
+use uo_ecsr::{CreatureCmd, GameCommand};
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
 use uo_types::Serial;
@@ -259,7 +259,12 @@ impl ShardState {
                 .await;
             return;
         }
-        let base = gains::effective(&self.world, tamer, ANIMAL_TAMING);
+        let base = gains::effective(
+            &self.config.content.skills,
+            &self.world,
+            tamer,
+            ANIMAL_TAMING,
+        );
         if no_chance(base, min) {
             self.tell(
                 session,
@@ -320,7 +325,7 @@ impl ShardState {
             };
             let tamed = self.use_skill(tamer, ANIMAL_TAMING, difficulty(min)).await
                 && self
-                    .apply_command(GameCommand::Tame { tamer, creature })
+                    .apply_command(GameCommand::Creature(CreatureCmd::Tame { tamer, creature }))
                     .is_ok();
             if tamed {
                 self.refresh_notoriety(&std::iter::once(creature).collect())

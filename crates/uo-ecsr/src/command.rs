@@ -17,12 +17,16 @@ use crate::components::{
 use crate::snapshot::RelationKind;
 
 mod combat;
+mod creature;
 mod economy;
+mod labyrinth;
 mod physical;
 mod structure;
 
 pub use combat::CombatCmd;
+pub use creature::CreatureCmd;
 pub use economy::EconomyCmd;
+pub use labyrinth::LabyrinthCmd;
 pub use physical::PhysicalAction;
 pub use structure::StructureCmd;
 
@@ -257,54 +261,6 @@ pub enum GameCommand {
         /// Whether another stat set to fall gives up a point first, even under the cap.
         atrophy: bool,
     },
-    /// The shard spawns a creature it plays by itself (RFC-0019). The spawn rule already chose
-    /// the tile (Z included), so a replay puts it in the same place whatever terrain it has.
-    SpawnCreature {
-        /// Name shown when the creature is clicked.
-        name: String,
-        /// What the shard's rules know it by (`"goblin"`, RFC-0053). `None` for a town guard, and for creatures logged before.
-        key: Option<RuleKey>,
-        /// Body graphic.
-        body: u16,
-        /// Body hue.
-        hue: u16,
-        /// Facet it appears in.
-        facet: Facet,
-        /// Tile it appears on.
-        at: Point3D,
-        /// Tile it wanders around.
-        home: Point3D,
-        /// How far from `home` it wanders, in tiles.
-        range: u8,
-        /// How it reacts to a player coming near (RFC-0020).
-        temper: Temper,
-        /// Its hits, attributes, damage and skills from its rule (RFC-0023 §11); `None` keeps
-        /// the defaults (100 hits, fists, no skills), as for creatures logged before.
-        stats: Option<CreatureStats>,
-    },
-    /// The shard spawns a person it plays (RFC-0026): a creature that wanders around `home`
-    /// like a calm one, wears `outfit`, and is invulnerable. The spawn rule already chose the
-    /// tile.
-    SpawnNpc {
-        /// Name shown when the person is clicked, title included (`"Ada the banker"`).
-        name: String,
-        /// What the shard's rules know it by (`"banker"`, RFC-0053). `None` for people logged before.
-        key: Option<RuleKey>,
-        /// Body graphic (`0x0190` a man, `0x0191` a woman).
-        body: u16,
-        /// Skin hue.
-        hue: u16,
-        /// Facet it appears in.
-        facet: Facet,
-        /// Tile it appears on.
-        at: Point3D,
-        /// Tile it wanders around.
-        home: Point3D,
-        /// How far from `home` it wanders, in tiles.
-        range: u8,
-        /// What it wears, one item a layer.
-        outfit: Vec<WornLook>,
-    },
     /// The shard defines an item type, or redefines it, from its configuration (RFC-0021).
     /// Every item of the type shares its name, graphic, hue and weight.
     DefineItemType {
@@ -455,103 +411,6 @@ pub enum GameCommand {
         achievement_id: u16,
         /// Experience earned.
         xp_awarded: u32,
-    },
-    /// Opens Labyrinth cycle `cycle_id` now (RFC-0033 §2.2): the Blue portal at `blue_at` and
-    /// the Red one at `red_at` on `plaza`, both onto the first floor, on the RFC's schedule.
-    /// Refused while a cycle runs or when `cycle_id` is not after every earlier cycle.
-    StartLabyrinthCycle {
-        /// Which cycle.
-        cycle_id: u64,
-        /// The Dimensional Plaza's facet.
-        plaza: Facet,
-        /// Where the Blue portal stands.
-        blue_at: Point3D,
-        /// Where the Red portal stands.
-        red_at: Point3D,
-        /// What the first floor is dug from while it runs (RFC-0040 §3); 0 leaves it as the
-        /// shard opened it.
-        floor1_seed: u64,
-    },
-    /// Opens or closes `portal`, as the shard does on its ticks (RFC-0033 §2.2). Refused
-    /// when it is not a portal or already in that state.
-    SetPortalState {
-        /// The portal.
-        portal: Serial,
-        /// Whether it opens.
-        open: bool,
-    },
-    /// A way down to the second floor stands at `at` on the first floor, for the running
-    /// cycle (RFC-0033 §2.2): it opens [`crate::DESCENT_OPENS_TICKS`] into the cycle and closes
-    /// with the first floor. Refused with no cycle running or when `at` lies off the floor.
-    StandDescent {
-        /// Where it stands, on the first floor.
-        at: Point3D,
-    },
-    /// The lower end of a way down stands at `at` on the second floor, for the running cycle
-    /// (RFC-0045 §4): it leads back up to the first floor, and opens and closes with the ways
-    /// down. Refused with no cycle running or when `at` lies off the floor.
-    StandAscent {
-        /// Where it stands, on the second floor.
-        at: Point3D,
-    },
-    /// `mobile` walks through the open `portal` and arrives at `dest_pos` on the floor it
-    /// leads to; through a plaza portal it enters the running cycle (RFC-0033 §2.2). The
-    /// arrival spot is the shard's draw, carried so a replay never draws.
-    EnterPortal {
-        /// Who enters.
-        mobile: Serial,
-        /// The portal.
-        portal: Serial,
-        /// Where it arrives.
-        dest_pos: Point3D,
-    },
-    /// The floor on `facet` closes now: every player on it goes to `to_pos` on
-    /// `to_facet` and leaves the cycle; the first floor's close ends the cycle (RFC-0033
-    /// §2.2). Refused before the floor's expulsion tick.
-    ExpelFloor {
-        /// The floor.
-        facet: Facet,
-        /// Where the expelled go: Rafdonia's facet.
-        to_facet: Facet,
-        /// And the tile: the Dimensional Plaza.
-        to_pos: Point3D,
-    },
-    /// The Labyrinth floor on `facet` starts anew (RFC-0033 §1): whatever lies loose on it is
-    /// gone, corpses and terrain marks too, with all they hold. What the shard stood there stays
-    /// (portals and things of `FIXED_WEIGHT`). Refused for a facet that is no floor.
-    ClearFloor {
-        /// The floor.
-        facet: Facet,
-    },
-    /// The explorer `explorer` offers `cost_stones` magic stones (the units `paid`) at the
-    /// floor's monument and a rift opens at `at` (RFC-0033 §1). Refused outside the running
-    /// cycle or a floor, while a rift stands open, or when `paid` is not exactly the cost. The
-    /// way out of the last rift goes (RFC-0043 §6).
-    OpenRift {
-        /// Who offers.
-        explorer: Serial,
-        /// Where the rift stands, on the explorer's floor.
-        at: Point3D,
-        /// Magic stones offered.
-        cost_stones: u32,
-        /// The magic stone piles it offers and the units taken from each.
-        paid: Vec<UnitsTaken>,
-    },
-    /// The rift `portal` closes: its guardian fell (RFC-0033 §1). Refused for anything else.
-    CloseRift {
-        /// The rift.
-        portal: Serial,
-    },
-    /// The way out of the rift whose guardian fell opens on the floor on `facet` (RFC-0043 §6):
-    /// a portal at `at`, and at `far_end` its other end, which lets nobody in. Refused outside
-    /// a running cycle or a floor, and while a rift stands open.
-    OpenRiftExit {
-        /// The floor.
-        facet: Facet,
-        /// Where the way out stands, inside the rift's place.
-        at: Point3D,
-        /// Where its other end stands.
-        far_end: Point3D,
     },
     /// Defines essence kind `name`, the prefab its drops share (RFC-0033 §3.1). Refused for a
     /// bad name or grade.
@@ -759,86 +618,6 @@ pub enum GameCommand {
         amount: u16,
         /// Hue, when it differs from its type's.
         hue: Option<u16>,
-    },
-    /// A creature leaves the world for good, with everything it wears (RFC-0027): a guard
-    /// dismissed after its work, so it leaves no corpse.
-    DespawnCreature {
-        /// The creature.
-        mobile: Serial,
-    },
-    /// `tamer` becomes the master of `creature` (RFC-0032 §2): Animal Taming succeeded, so
-    /// the creature drops its fight and follows its new master. The shard rolled the skill;
-    /// the command carries the result.
-    Tame {
-        /// Who tamed it.
-        tamer: Serial,
-        /// The creature tamed.
-        creature: Serial,
-    },
-    /// `master` gives its pet `pet` a standing order by speech (RFC-0032 §3). An `Attack`
-    /// order also makes the target the pet's combatant, and `Stop` ends its fight. Refused
-    /// when `pet` is not `master`'s.
-    OrderPet {
-        /// Who orders.
-        master: Serial,
-        /// The pet ordered.
-        pet: Serial,
-        /// The order.
-        order: PetOrder,
-    },
-    /// `master` releases its pet `pet`, which turns wild (RFC-0032 §3). Refused when `pet` is
-    /// not `master`'s.
-    ReleasePet {
-        /// Who releases it.
-        master: Serial,
-        /// The pet released.
-        pet: Serial,
-    },
-    /// `rider` mounts its pet `mount` (RFC-0032 §4) and wears the mount item. Refused unless
-    /// `mount` is a living, rideable pet of the living `rider` and neither already rides.
-    Mount {
-        /// Who mounts.
-        rider: Serial,
-        /// The pet ridden.
-        mount: Serial,
-    },
-    /// `rider` gets off its mount, which stands on the rider's tile (RFC-0032 §4).
-    Dismount {
-        /// Who dismounts.
-        rider: Serial,
-    },
-    /// `keeper`, a stablemaster, takes in the pet `pet` of `master` (RFC-0032 §5) for
-    /// `cost_stones` magic stones, taken from the `paid` piles. Refused unless `pet` is a living
-    /// pet of `master` that is out, unloaded and not fighting, and the piles add up to the price.
-    StablePet {
-        /// Whose pet it is, who pays.
-        master: Serial,
-        /// The pet taken in.
-        pet: Serial,
-        /// Who keeps it.
-        keeper: Serial,
-        /// Magic stones paid for it.
-        cost_stones: u32,
-        /// The magic stone piles it pays with and the units taken from each.
-        paid: Vec<UnitsTaken>,
-    },
-    /// `master` takes its pet `pet` out of the stable (RFC-0032 §5): it stands by its master and
-    /// follows.
-    ClaimPet {
-        /// Whose pet it is.
-        master: Serial,
-        /// The pet taken out.
-        pet: Serial,
-    },
-    /// `master` gives its pet `pet` a name (RFC-0032 §6). Refused unless `name` is
-    /// [a pet's name](crate::is_pet_name).
-    RenamePet {
-        /// Whose pet it is.
-        master: Serial,
-        /// The pet named.
-        pet: Serial,
-        /// Its new name.
-        name: String,
     },
     /// Spawns a Mirror Spirit entity at congruent coordinates `at` in `mirror_facet` (RFC-0006 B4).
     SpawnMirrorSpirit {
@@ -1111,6 +890,10 @@ pub enum GameCommand {
     },
     /// A change to a building of rooms or to the air in it (RFC-0065 §4).
     Structure(StructureCmd),
+    /// Creatures and townspeople, and pets, mounts and stables (RFC-0019, RFC-0026, RFC-0032).
+    Creature(CreatureCmd),
+    /// The Labyrinth's cycle, floors, gates and rifts (RFC-0033 §1–3).
+    Labyrinth(LabyrinthCmd),
     /// Trade, crafts, gathering, taxes and repairs (RFC-0026, RFC-0028, RFC-0030, RFC-0033).
     Economy(EconomyCmd),
     /// Fighting, poison, falling and rising (RFC-0023, RFC-0029, RFC-0033 §6).
@@ -1359,22 +1142,21 @@ impl SocialRelation {
 impl GameCommand {
     /// The mobile that issued the command, or `None` when it has none yet
     /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`],
-    /// [`GameCommand::SpawnCreature`], mirror-world, collective/crisis/chemistry commands, or
+    /// [`CreatureCmd::SpawnCreature`], mirror-world, collective/crisis/chemistry commands, or
     /// shard-defined items, worn items included).
     #[must_use]
     pub const fn actor(&self) -> Option<Serial> {
         match self {
+            Self::Creature(command) => command.actor(),
+            Self::Labyrinth(command) => command.actor(),
             Self::Economy(command) => command.actor(),
             Self::Combat(command) => command.actor(),
             Self::EnterWorld { .. }
             | Self::CreateCharacter { .. }
-            | Self::SpawnCreature { .. }
-            | Self::SpawnNpc { .. }
             | Self::DefineItemType { .. }
             | Self::SpawnItem { .. }
             | Self::GiveWornItem { .. }
             | Self::DecayCorpse { .. }
-            | Self::DespawnCreature { .. }
             | Self::SpawnItemIn { .. }
             | Self::SpawnMirrorSpirit { .. }
             | Self::EntangleEntities { .. }
@@ -1389,12 +1171,6 @@ impl GameCommand {
             | Self::SpawnCrisis { .. }
             | Self::SetCrisisStage { .. }
             | Self::RecomputeCollectiveAggregates { .. }
-            | Self::StartLabyrinthCycle { .. }
-            | Self::SetPortalState { .. }
-            | Self::StandDescent { .. }
-            | Self::StandAscent { .. }
-            | Self::ExpelFloor { .. }
-            | Self::ClearFloor { .. }
             | Self::SetNarrowPassages { .. }
             | Self::RaiseBarrier { .. }
             | Self::HangDoors { .. }
@@ -1414,9 +1190,6 @@ impl GameCommand {
             Self::CastInnateActive { creature, .. } => Some(*creature),
             Self::InspectFragmentStone { mobile, .. } => Some(*mobile),
             Self::ChargeFragmentStone { .. } => None,
-            Self::EnterPortal { mobile, .. } => Some(*mobile),
-            Self::OpenRift { explorer, .. } => Some(*explorer),
-            Self::CloseRift { .. } | Self::OpenRiftExit { .. } => None,
             Self::SetSocialRelation { subject, .. }
             | Self::RemoveSocialRelation { subject, .. } => {
                 if subject.is_mobile() {
@@ -1471,13 +1244,6 @@ impl GameCommand {
             Self::BreakSeal { actor, .. }
             | Self::DestroyDocument { actor, .. }
             | Self::PerformAction { actor, .. } => Some(*actor),
-            Self::Tame { tamer, .. } => Some(*tamer),
-            Self::OrderPet { master, .. }
-            | Self::ReleasePet { master, .. }
-            | Self::StablePet { master, .. }
-            | Self::ClaimPet { master, .. }
-            | Self::RenamePet { master, .. } => Some(*master),
-            Self::Mount { rider, .. } | Self::Dismount { rider } => Some(*rider),
             Self::Restore { actor, .. } => Some(*actor),
             Self::VerifyClaim { verifier, .. } => Some(*verifier),
             Self::Tell { teller, .. } => Some(*teller),

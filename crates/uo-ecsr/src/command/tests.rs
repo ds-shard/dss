@@ -13,7 +13,7 @@ fn actor_is_the_mobile_that_acts() {
         None
     );
     assert_eq!(
-        GameCommand::SpawnCreature {
+        GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "a rabbit".to_string(),
             key: None,
             body: 0x00CD,
@@ -24,7 +24,7 @@ fn actor_is_the_mobile_that_acts() {
             range: 4,
             temper: Temper::Timid,
             stats: None,
-        }
+        })
         .actor(),
         None
     );
@@ -201,11 +201,11 @@ fn actor_is_the_mobile_that_acts() {
             mobile,
         ),
         (
-            GameCommand::EnterPortal {
+            GameCommand::Labyrinth(LabyrinthCmd::EnterPortal {
                 mobile,
                 portal: biter,
                 dest_pos: Point3D::new(1, 1, 0),
-            },
+            }),
             mobile,
         ),
         (
@@ -264,26 +264,26 @@ fn actor_is_the_mobile_that_acts() {
         assert_eq!(command.actor(), Some(actor), "{command:?}");
     }
     for command in [
-        GameCommand::StartLabyrinthCycle {
+        GameCommand::Labyrinth(LabyrinthCmd::StartLabyrinthCycle {
             cycle_id: 1,
             plaza: Facet::Felucca,
             blue_at: Point3D::new(1, 1, 0),
             red_at: Point3D::new(2, 1, 0),
             floor1_seed: 0,
-        },
-        GameCommand::SetPortalState {
+        }),
+        GameCommand::Labyrinth(LabyrinthCmd::SetPortalState {
             portal: biter,
             open: true,
-        },
-        GameCommand::StandDescent {
+        }),
+        GameCommand::Labyrinth(LabyrinthCmd::StandDescent {
             at: Point3D::new(1, 1, 0),
-        },
-        GameCommand::StandAscent {
+        }),
+        GameCommand::Labyrinth(LabyrinthCmd::StandAscent {
             at: Point3D::new(1, 1, 0),
-        },
-        GameCommand::ClearFloor {
+        }),
+        GameCommand::Labyrinth(LabyrinthCmd::ClearFloor {
             facet: Facet::Trammel,
-        },
+        }),
         GameCommand::SetNarrowPassages {
             facet: Facet::Trammel,
             passages: Vec::new(),
@@ -337,11 +337,11 @@ fn actor_is_the_mobile_that_acts() {
             mobile: biter,
             damage: 4,
         }),
-        GameCommand::ExpelFloor {
+        GameCommand::Labyrinth(LabyrinthCmd::ExpelFloor {
             facet: Facet::Trammel,
             to_facet: Facet::Felucca,
             to_pos: Point3D::new(1, 1, 0),
-        },
+        }),
         GameCommand::DefineMagicStone {
             item_type: "MagicStone".to_string(),
             name: "magic stone".to_string(),
@@ -390,60 +390,60 @@ fn actor_is_the_mobile_that_acts() {
     );
     assert_eq!(GameCommand::Reveal { mobile }.actor(), Some(mobile));
     assert_eq!(
-        GameCommand::Tame {
+        GameCommand::Creature(CreatureCmd::Tame {
             tamer: mobile,
             creature: Serial::new(8)
-        }
+        })
         .actor(),
         Some(mobile)
     );
     assert_eq!(
-        GameCommand::OrderPet {
+        GameCommand::Creature(CreatureCmd::OrderPet {
             master: mobile,
             pet: Serial::new(8),
             order: PetOrder::Stay
-        }
+        })
         .actor(),
         Some(mobile)
     );
     assert_eq!(
-        GameCommand::ReleasePet {
+        GameCommand::Creature(CreatureCmd::ReleasePet {
             master: mobile,
             pet: Serial::new(8)
-        }
+        })
         .actor(),
         Some(mobile)
     );
     assert_eq!(
-        GameCommand::Mount {
+        GameCommand::Creature(CreatureCmd::Mount {
             rider: mobile,
             mount: Serial::new(8)
-        }
+        })
         .actor(),
         Some(mobile)
     );
     assert_eq!(
-        GameCommand::Dismount { rider: mobile }.actor(),
+        GameCommand::Creature(CreatureCmd::Dismount { rider: mobile }).actor(),
         Some(mobile)
     );
     let pet = Serial::new(0x24);
     for named in [
-        GameCommand::StablePet {
+        GameCommand::Creature(CreatureCmd::StablePet {
             master: mobile,
             pet,
             keeper: Serial::new(0x30),
             cost_stones: 2,
             paid: Vec::new(),
-        },
-        GameCommand::ClaimPet {
+        }),
+        GameCommand::Creature(CreatureCmd::ClaimPet {
             master: mobile,
             pet,
-        },
-        GameCommand::RenamePet {
+        }),
+        GameCommand::Creature(CreatureCmd::RenamePet {
             master: mobile,
             pet,
             name: "Biscuit".to_string(),
-        },
+        }),
     ] {
         assert_eq!(named.actor(), Some(mobile));
     }
@@ -509,7 +509,7 @@ fn rejection_codes_round_trip() {
 /// its domain's enum, or starts one.
 #[test]
 fn commands_outside_a_domain_only_get_fewer() {
-    const MOST: usize = 104;
+    const MOST: usize = 83;
     let source = include_str!("../command.rs");
     let variants = source
         .split_once("pub enum GameCommand {\n")

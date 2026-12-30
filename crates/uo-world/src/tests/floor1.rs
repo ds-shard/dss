@@ -176,6 +176,7 @@ pub(super) fn replays(state: &ShardState) -> Result<usize, String> {
         terrain: state.config.terrain.as_deref(),
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source.ok_or("a checkpoint")?, rules)?;
     assert_eq!(report.divergence, None, "{report}");
@@ -204,10 +205,10 @@ async fn the_dead_of_the_first_floor_rise_only_with_the_next_cycle() -> Result<(
     slay(&mut state, ann, "a cave bat", 1).await?;
     slay(&mut state, ann, "a rabbit", 1).await?;
     let gnome = named(&state, "a gnome")[0];
-    let tame = GameCommand::Tame {
+    let tame = GameCommand::Creature(CreatureCmd::Tame {
         tamer: ann,
         creature: gnome,
-    };
+    });
     run(&mut state, tame)?;
     let gone = [
         ("a goblin", 2),
@@ -297,7 +298,7 @@ async fn a_new_cycle_is_seen_by_whoever_is_already_below() -> Result<(), String>
     let nest = cavern::nests("goblin_pack").next().ok_or("a nest")?;
     let nest = nest.middle;
     let near = Point3D::new(nest.x + 2, nest.y, nest.z);
-    let stray = GameCommand::SpawnCreature {
+    let stray = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: "a stray".to_string(),
         key: None,
         body: 0x00CD,
@@ -308,9 +309,9 @@ async fn a_new_cycle_is_seen_by_whoever_is_already_below() -> Result<(), String>
         range: 0,
         temper: Temper::Calm,
         stats: None,
-    };
+    });
     let stray = run(&mut state, stray)?.ok_or("a stray")?;
-    let healer = GameCommand::SpawnNpc {
+    let healer = GameCommand::Creature(CreatureCmd::SpawnNpc {
         name: "Mara the healer".to_string(),
         key: Some(RuleKey::of("mara_the_healer")),
         body: 0x0191,
@@ -320,7 +321,7 @@ async fn a_new_cycle_is_seen_by_whoever_is_already_below() -> Result<(), String>
         home: near,
         range: 0,
         outfit: default_outfit(0x0191),
-    };
+    });
     let healer = run(&mut state, healer)?.ok_or("a healer")?;
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
     state.tick = cycle.floor1_expulsion_tick - 1;
@@ -581,7 +582,10 @@ async fn ghouls_rise_where_the_last_cycle_lost_explorers() -> Result<(), String>
 #[test]
 fn every_chamber_of_an_echo_has_floor_in_its_middle() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    assert_eq!(crate::floor1::echo_rules().len(), cavern::lodes().len());
+    assert_eq!(
+        crate::floor1::echo_rules(&crate::Content::test_embedded().catalog).len(),
+        cavern::lodes().len()
+    );
     for land in floor_lands()? {
         for chamber in cavern::lodes() {
             let at = chamber.middle;

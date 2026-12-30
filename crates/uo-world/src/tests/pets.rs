@@ -33,17 +33,19 @@ async fn a_master_mounts_its_horse_by_double_click_and_gets_off_again() -> Resul
         .world
         .mobile_snapshot(rider)
         .map_err(|e| e.to_string())?;
-    let spawn = |name: &str, body: u16, dx: u16| GameCommand::SpawnCreature {
-        name: name.to_string(),
-        key: Some(key_of(name)),
-        body,
-        hue: 0,
-        facet: me.facet,
-        at: Point3D::new(me.pos.x + dx, me.pos.y, me.pos.z),
-        home: Point3D::new(me.pos.x + dx, me.pos.y, me.pos.z),
-        range: 4,
-        temper: Temper::Calm,
-        stats: None,
+    let spawn = |name: &str, body: u16, dx: u16| {
+        GameCommand::Creature(CreatureCmd::SpawnCreature {
+            name: name.to_string(),
+            key: Some(key_of(name)),
+            body,
+            hue: 0,
+            facet: me.facet,
+            at: Point3D::new(me.pos.x + dx, me.pos.y, me.pos.z),
+            home: Point3D::new(me.pos.x + dx, me.pos.y, me.pos.z),
+            range: 4,
+            temper: Temper::Calm,
+            stats: None,
+        })
     };
     let horse = state
         .apply_command(spawn("a horse", 0x00C8, 3))
@@ -74,17 +76,17 @@ async fn a_master_mounts_its_horse_by_double_click_and_gets_off_again() -> Resul
     state.handle_double_click(session, horse, false).await;
     assert!(said(&sent(&mut rx), "Essa montaria não é sua."));
     state
-        .apply_command(GameCommand::Tame {
+        .apply_command(GameCommand::Creature(CreatureCmd::Tame {
             tamer: rider,
             creature: horse,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     state
-        .apply_command(GameCommand::OrderPet {
+        .apply_command(GameCommand::Creature(CreatureCmd::OrderPet {
             master: rider,
             pet: horse,
             order: uo_ecsr::PetOrder::Stay,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     state.handle_double_click(session, horse, false).await;
     assert!(said(&sent(&mut rx), "Isso está longe demais."));
@@ -113,10 +115,10 @@ async fn a_master_mounts_its_horse_by_double_click_and_gets_off_again() -> Resul
             .iter()
             .filter_map(|entry| entry.command.as_ref())
             .any(|record| record.command
-                == GameCommand::Mount {
+                == GameCommand::Creature(CreatureCmd::Mount {
                     rider,
                     mount: horse
-                }),
+                })),
         "mounting is logged"
     );
     let item = state.mount_item_of(rider).ok_or("the mount item")?;
@@ -197,17 +199,19 @@ async fn a_tamer_tames_a_horse_that_then_follows_it() -> Result<(), String> {
         .world
         .set_skills(tamer, skills)
         .map_err(|e| e.to_string())?;
-    let spawn = |name: &str, body: u16, dx: u16| GameCommand::SpawnCreature {
-        name: name.to_string(),
-        key: Some(key_of(name)),
-        body,
-        hue: 0,
-        facet: me.facet,
-        at: Point3D::new(me.pos.x + dx, me.pos.y, me.pos.z),
-        home: Point3D::new(me.pos.x + dx, me.pos.y, me.pos.z),
-        range: 4,
-        temper: Temper::Calm,
-        stats: None,
+    let spawn = |name: &str, body: u16, dx: u16| {
+        GameCommand::Creature(CreatureCmd::SpawnCreature {
+            name: name.to_string(),
+            key: Some(key_of(name)),
+            body,
+            hue: 0,
+            facet: me.facet,
+            at: Point3D::new(me.pos.x + dx, me.pos.y, me.pos.z),
+            home: Point3D::new(me.pos.x + dx, me.pos.y, me.pos.z),
+            range: 4,
+            temper: Temper::Calm,
+            stats: None,
+        })
     };
     let horse = state
         .apply_command(spawn("a horse", 0x00C8, 1))
@@ -297,10 +301,10 @@ async fn a_tamer_tames_a_horse_that_then_follows_it() -> Result<(), String> {
             .iter()
             .filter_map(|entry| entry.command.as_ref())
             .any(|record| record.command
-                == GameCommand::Tame {
+                == GameCommand::Creature(CreatureCmd::Tame {
                     tamer,
                     creature: horse
-                }),
+                })),
         "taming is logged"
     );
 
@@ -487,6 +491,7 @@ async fn a_new_account_character_gets_a_tamed_mountable_horse_without_duplicates
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, replayed) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

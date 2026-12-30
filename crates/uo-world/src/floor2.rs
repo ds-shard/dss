@@ -8,10 +8,12 @@
 //! down are logged commands (`StandDescent`, and `StandAscent` for their lower ends), and the
 //! expulsion and which creatures rise on a tick follow from the floor's rule.
 
-use uo_ecsr::{DESCENT_OPENS_TICKS, FLOOR2_EXPULSION_TICKS, GameCommand, PortalKind, floor_facet};
+use uo_ecsr::{
+    DESCENT_OPENS_TICKS, FLOOR2_EXPULSION_TICKS, GameCommand, LabyrinthCmd, PortalKind, floor_facet,
+};
 use uo_types::{Facet, Point3D, Serial};
 
-use crate::catalog::{CatalogCreature, Place, catalog};
+use crate::catalog::{Catalog, Place};
 use crate::creatures::CreatureSpawn;
 use crate::floor1::{risen_by, rises_on, shared};
 use crate::state::ShardState;
@@ -22,16 +24,17 @@ pub(crate) const DESCENTS_OPEN: &str = "As descidas para o segundo andar se abre
 
 /// The spawn rules of the floor's creatures, one for each nest, added when the shard runs
 /// explorers. The guardian has a nest of its own.
-pub(crate) fn creatures() -> Vec<CreatureSpawn> {
-    let rules = |species: &'static CatalogCreature| {
-        let nests = species.nest.as_deref().map(wilds::nests);
-        let homes = nests.map(|nests| shared(species.count(), nests));
-        let homes = homes.into_iter().flatten();
-        homes.map(move |(nest, count)| species.living_in(nest, count))
-    };
-    catalog()
+pub(crate) fn creatures(catalog: &Catalog) -> Vec<CreatureSpawn> {
+    catalog
         .creatures_of(2, Place::Floor)
-        .flat_map(rules)
+        .flat_map(|species| {
+            let nests = species.nest.as_deref().map(wilds::nests);
+            let homes = nests.map(|nests| shared(species.count(), nests));
+            homes
+                .into_iter()
+                .flatten()
+                .map(move |(nest, count)| species.living_in(nest, count))
+        })
         .collect()
 }
 
@@ -65,10 +68,10 @@ impl ShardState {
     pub(crate) fn stand_descents(&mut self, start_tick: u64) {
         for at in wilds::ways_down(start_tick) {
             // The command fails with no cycle or off the floor; neither changes anything.
-            let _ = self.apply_command(GameCommand::StandDescent { at });
+            let _ = self.apply_command(GameCommand::Labyrinth(LabyrinthCmd::StandDescent { at }));
         }
         for at in wilds::landings() {
-            let _ = self.apply_command(GameCommand::StandAscent { at });
+            let _ = self.apply_command(GameCommand::Labyrinth(LabyrinthCmd::StandAscent { at }));
         }
     }
 
@@ -97,11 +100,11 @@ impl ShardState {
         for facet in due {
             let leaving = self.players_on(facet);
             let returning = self.explorers_inside(facet);
-            let command = GameCommand::ExpelFloor {
+            let command = GameCommand::Labyrinth(LabyrinthCmd::ExpelFloor {
                 facet,
                 to_facet: plaza.facet,
                 to_pos: plaza.blue_at,
-            };
+            });
             if self.apply_command(command).is_ok() {
                 for player in leaving {
                     self.show_moved(

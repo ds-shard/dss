@@ -27,7 +27,7 @@ async fn a_labyrinth_cycle_replays_without_divergence() -> Result<(), String> {
     };
     let explorer = apply(
         &mut state,
-        GameCommand::SpawnCreature {
+        GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "an explorer".to_string(),
             key: None,
             body: 0x0190,
@@ -38,18 +38,18 @@ async fn a_labyrinth_cycle_replays_without_divergence() -> Result<(), String> {
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        },
+        }),
     )?
     .ok_or("explorer")?;
     state.run_tick(0.05).await;
 
-    let start = GameCommand::StartLabyrinthCycle {
+    let start = GameCommand::Labyrinth(LabyrinthCmd::StartLabyrinthCycle {
         cycle_id: 1,
         plaza: Facet::Felucca,
         blue_at: Point3D::new(plaza.x + 1, plaza.y, plaza.z),
         red_at: Point3D::new(plaza.x + 3, plaza.y, plaza.z),
         floor1_seed: 0,
-    };
+    });
     apply(&mut state, start.clone())?.ok_or("the cycle")?;
     assert_eq!(
         state.apply_command(start),
@@ -67,11 +67,11 @@ async fn a_labyrinth_cycle_replays_without_divergence() -> Result<(), String> {
     };
     let red = gate(&state, uo_ecsr::PortalKind::Red)?;
     let blue = gate(&state, uo_ecsr::PortalKind::Blue)?;
-    let through_red = GameCommand::EnterPortal {
+    let through_red = GameCommand::Labyrinth(LabyrinthCmd::EnterPortal {
         mobile: explorer,
         portal: red,
         dest_pos: Point3D::new(20, 20, 0),
-    };
+    });
     assert_eq!(
         state.apply_command(through_red),
         Err(CommandRejection::Failed),
@@ -79,25 +79,25 @@ async fn a_labyrinth_cycle_replays_without_divergence() -> Result<(), String> {
     );
     apply(
         &mut state,
-        GameCommand::EnterPortal {
+        GameCommand::Labyrinth(LabyrinthCmd::EnterPortal {
             mobile: explorer,
             portal: blue,
             dest_pos: Point3D::new(20, 20, 0),
-        },
+        }),
     )?;
     apply(
         &mut state,
-        GameCommand::SetPortalState {
+        GameCommand::Labyrinth(LabyrinthCmd::SetPortalState {
             portal: blue,
             open: false,
-        },
+        }),
     )?;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    let expel = GameCommand::ExpelFloor {
+    let expel = GameCommand::Labyrinth(LabyrinthCmd::ExpelFloor {
         facet: floor,
         to_facet: Facet::Felucca,
         to_pos: plaza,
-    };
+    });
     assert_eq!(
         state.apply_command(expel.clone()),
         Err(CommandRejection::Failed),
@@ -133,6 +133,7 @@ async fn a_labyrinth_cycle_replays_without_divergence() -> Result<(), String> {
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

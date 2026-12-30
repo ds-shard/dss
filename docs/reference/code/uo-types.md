@@ -78,6 +78,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `FIELD_OF_VIEW_SUBCOMMAND` | `0x4E5C` | `0xBF` General Information subcommand that tells a client how its player sees, server to client (`0x4E5C`; [RFC-0066](../../rfcs/0066-field-of-view.md) §6, gated behind `crate::Capabilities::FIELD_OF_VIEW`). |
 | `FIELD_OF_VIEW_PAYLOAD_LENGTH` | `3` | Payload length of the field of view subcommand, in bytes (cone 2B BE + near 1B). |
 | `FIELD_OF_VIEW_MAX_CONE` | `360` | The widest cone `0xBF 0x4E5C` may carry, in degrees: all around. |
+| `MAP_BASE_SUBCOMMAND` | `0x4E5D` | `0xBF` General Information subcommand that names the land each map of the shard is before the shard sends any of it, server to client (`0x4E5D`; [RFC-0017](../../rfcs/0017-shard-client.md) §3, gated behind `crate::Capabilities::MAP_DEFS`). Its length varies. |
+| `MAP_BASE_ENTRY_LENGTH` | `4` | Bytes of one map in `0xBF 0x4E5D` (map 1B + land tile 2B BE + z 1B). |
 | `BIM_MAX_CELLS` | `256` | Maximum cells allowed in one `0xBF 0x4E5B` structure snapshot. |
 | `BIM_MAX_WALLS` | `512` | Maximum walls allowed in one `0xBF 0x4E5B` structure snapshot. |
 | `BIM_MAX_PORTALS` | `512` | Maximum portals allowed in one `0xBF 0x4E5B` structure snapshot. |

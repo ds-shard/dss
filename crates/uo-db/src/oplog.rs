@@ -49,6 +49,7 @@ use crate::world::{check_format_version, read_world, write_world};
 mod body_scale;
 mod combat;
 mod consumption;
+mod creature;
 mod decode;
 mod documents;
 mod economy;
@@ -63,17 +64,18 @@ mod physical_verbs;
 mod read;
 mod rule_keys;
 mod sql;
-mod stables;
 mod structures;
 mod tales;
 
 pub(crate) use combat::CombatKind;
+pub(crate) use creature::CreatureKind;
 use decode::decode_command;
 pub(crate) use economy::EconomyKind;
 use encode::Row;
 pub(crate) use facts::RelationJson;
 use facts::encode_fact;
 pub(crate) use kind::CommandKind;
+pub(crate) use labyrinth::LabyrinthKind;
 use read::{OpFilter, read_facts_after, read_ops};
 pub(crate) use read::{read_all_ops, read_facts_through, visit_all_ops};
 pub(crate) use sql::{from_sql_int, to_sql_int};
@@ -469,46 +471,6 @@ struct HideJson {
     result: String,
 }
 
-/// `{"name": "a rabbit", "body": 205, "hue": 0, "facet": 0, "at": {...}, "home": {...},
-/// "range": 8, "temper": "timid", "result": "ok"}`; `facet` is the map id, and `temper` is
-/// left out for a calm creature (rows from before RFC-0020 read as calm).
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SpawnCreatureJson {
-    name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    key: Option<String>,
-    body: u16,
-    hue: u16,
-    facet: u8,
-    at: PointJson,
-    home: PointJson,
-    range: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    temper: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    stats: Option<CreatureStatsJson>,
-    result: String,
-}
-
-/// `{"name": "Ada the banker", "body": 401, "hue": 33770, "facet": 0, "at": {...}, "home":
-/// {...}, "range": 2, "outfit": [{"layer": 22, "graphic": 7939, "hue": 0}], "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SpawnNpcJson {
-    name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    key: Option<String>,
-    body: u16,
-    hue: u16,
-    facet: u8,
-    at: PointJson,
-    home: PointJson,
-    range: u8,
-    outfit: Vec<WornLookJson>,
-    result: String,
-}
-
 /// `{"hits": 6, "str": 9, "dex": 35, "int": 5, "damage": [1, 1], "skills": [...]}`: what a
 /// creature is made of (RFC-0023 §11); `skills` is left out when it has none.
 #[derive(Debug, Serialize, Deserialize)]
@@ -684,14 +646,6 @@ struct MoveJson {
     result: String,
 }
 
-/// `{"mobile": "0x00000001", "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DespawnCreatureJson {
-    mobile: String,
-    result: String,
-}
-
 /// `{"mobile": "0x00000001", "facet": 0, "to": {"x": 5394, "y": 127, "z": 0}, "result": "ok"}`
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -699,54 +653,6 @@ struct TeleportJson {
     mobile: String,
     facet: u8,
     to: PointJson,
-    result: String,
-}
-
-/// `{"tamer": "0x00000001", "creature": "0x00000002", "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TameJson {
-    tamer: String,
-    creature: String,
-    result: String,
-}
-
-/// `{"master": "0x00000001", "pet": "0x00000002", "order": "attack", "target": "0x00000003",
-/// "result": "ok"}`; `target` is left out for the orders that take none.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OrderPetJson {
-    master: String,
-    pet: String,
-    order: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    target: Option<String>,
-    result: String,
-}
-
-/// `{"master": "0x00000001", "pet": "0x00000002", "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReleasePetJson {
-    master: String,
-    pet: String,
-    result: String,
-}
-
-/// `{"rider": "0x00000001", "mount": "0x00000002", "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MountJson {
-    rider: String,
-    mount: String,
-    result: String,
-}
-
-/// `{"rider": "0x00000001", "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DismountJson {
-    rider: String,
     result: String,
 }
 

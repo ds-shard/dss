@@ -164,7 +164,7 @@ fn nothing_gives_steel() {
             .iter()
             .all(|&(metal, _)| metal != Some(MetalTier::Steel))
     );
-    let rules = crate::floor1::creatures();
+    let rules = crate::floor1::creatures(&crate::Content::test_embedded().catalog);
     let loot = rules.iter().flat_map(|rule| &rule.loot);
     let steel: Vec<_> = loot
         .filter(|entry| entry.item_type.starts_with("Steel"))

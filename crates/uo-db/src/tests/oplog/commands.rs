@@ -30,7 +30,9 @@ use std::collections::BTreeSet;
 use uo_ecsr::{CommandRejection, GameCommand};
 
 use crate::CommandRecord;
-use crate::oplog::{CombatKind, CommandKind, EconomyKind, StructureKind};
+use crate::oplog::{
+    CombatKind, CommandKind, CreatureKind, EconomyKind, LabyrinthKind, StructureKind,
+};
 
 /// A command record, its op code and its pinned payload.
 pub(super) struct Case {
@@ -89,6 +91,8 @@ fn every_command_code_has_a_case() {
     let readers = |code| {
         usize::from(CommandKind::from_code(code).is_some())
             + usize::from(StructureKind::from_code(code).is_some())
+            + usize::from(CreatureKind::from_code(code).is_some())
+            + usize::from(LabyrinthKind::from_code(code).is_some())
             + usize::from(EconomyKind::from_code(code).is_some())
             + usize::from(CombatKind::from_code(code).is_some())
     };

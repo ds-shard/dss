@@ -23,7 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use tracing::warn;
 use uo_data::dungeon::{
@@ -33,12 +33,12 @@ use uo_data::places::{self, Body, Places};
 use uo_data::{BlockPos, ClientData};
 use uo_db::WorldDb;
 use uo_ecsr::{
-    EcsrWorld, FloorPlan, GameCommand, LabyrinthCycle, MobileSnapshot, NarrowPassage, Opening,
-    Space,
+    CreatureCmd, EcsrWorld, FloorPlan, GameCommand, LabyrinthCmd, LabyrinthCycle, MobileSnapshot,
+    NarrowPassage, Opening, Space,
 };
 use uo_types::{Facet, Notoriety, Point3D, Serial, TileRect};
 
-use crate::catalog::{CatalogCreature, Place, catalog};
+use crate::catalog::{Catalog, CatalogCreature, Place};
 use crate::cavern::{self, Chamber};
 use crate::config::ShardConfig;
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK, mix};
@@ -358,13 +358,13 @@ pub(crate) const MAGIC_STONE: &str = "MagicStone";
 
 /// The command that defines [`MAGIC_STONE`], as the catalog writes it: a grade-9 stone, counted
 /// by the unit.
-pub(crate) fn magic_stone_type() -> GameCommand {
-    catalog().define_magic_stone()
+pub(crate) fn magic_stone_type(catalog: &Catalog) -> GameCommand {
+    catalog.define_magic_stone()
 }
 
 /// The species of the floor, in the catalog's order.
-fn species() -> impl Iterator<Item = &'static CatalogCreature> {
-    catalog().creatures_of(1, Place::Floor)
+fn species(catalog: &Catalog) -> impl Iterator<Item = &CatalogCreature> {
+    catalog.creatures_of(1, Place::Floor)
 }
 
 /// `count` creatures shared out among `nests`, each with how many of them live there.
@@ -391,9 +391,9 @@ fn homes(species: &CatalogCreature) -> Vec<(Chamber, u16)> {
 
 /// Whether `rule` is the guardian's in a great nest it does not rise in, in the cycle that
 /// started at `start_tick`.
-fn lies_elsewhere(rule: &CreatureSpawn, start_tick: u64) -> bool {
+fn lies_elsewhere(catalog: &Catalog, rule: &CreatureSpawn, start_tick: u64) -> bool {
     let at_home = |lair: Chamber| lair.middle == rule.home;
-    catalog()
+    catalog
         .on_a_floor(rule.key.as_str())
         .is_some_and(|species| species.nest.is_none())
         && cavern::lairs().iter().copied().any(at_home)
@@ -406,28 +406,22 @@ pub(crate) const ECHO_SPECIES: &str = "ghoul";
 pub(crate) const ECHO_PER_DEATH: u16 = 3;
 pub(crate) const ECHO_MOST: u16 = 12;
 
-/// The rule an echo's ghouls have in each chamber they may rise in: they are ghouls like the
-/// others, but for where they live.
-static ECHO_RULES: LazyLock<Vec<CreatureSpawn>> = LazyLock::new(|| {
-    let species = catalog().on_a_floor(ECHO_SPECIES).into_iter();
+/// The rules of whatever an echo raises, wherever it was, for their loot.
+pub(crate) fn echo_rules(catalog: &Catalog) -> Vec<CreatureSpawn> {
+    let species = catalog.on_a_floor(ECHO_SPECIES).into_iter();
     species
         .flat_map(|species| {
             let chambers = cavern::lodes().iter();
             chambers.map(|&chamber| species.living_in(chamber, ECHO_PER_DEATH))
         })
         .collect()
-});
-
-/// The rules of whatever an echo raises, wherever it was, for their loot.
-pub(crate) fn echo_rules() -> &'static [CreatureSpawn] {
-    &ECHO_RULES
 }
 
 /// What rises on the first floor beside its own creatures because of those who died there for
 /// good in the cycle before `cycle_id` (RFC-0040 §3): ghouls, in the chamber nearest to where
 /// each fell. No one rises in the four empty corners, nor for a death in the citadel, which is no
 /// part of the cavern.
-fn echo(world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpawn> {
+fn echo(catalog: &Catalog, world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpawn> {
     let cycles = world.labyrinth_cycles().into_iter().map(|(_, cycle)| cycle);
     let before = cycles
         .filter(|cycle| cycle.cycle_id < cycle_id)
@@ -441,11 +435,11 @@ fn echo(world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpawn> {
             *count = count.saturating_add(1);
         }
     }
-    let rules = ECHO_RULES.iter().filter_map(|rule| {
+    let rules = echo_rules(catalog).into_iter().filter_map(|rule| {
         let deaths = deaths.get(&(rule.home.x, rule.home.y))?;
         Some(CreatureSpawn {
             count: deaths.saturating_mul(ECHO_PER_DEATH).min(ECHO_MOST),
-            ..rule.clone()
+            ..rule
         })
     });
     rules.collect()
@@ -453,12 +447,14 @@ fn echo(world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpawn> {
 
 /// The spawn rules of the floor-1 creatures, one for each nest, added when the shard runs
 /// explorers. They rise with each cycle ([`rises_on`]).
-pub(crate) fn creatures() -> Vec<CreatureSpawn> {
-    let rules = |species: &'static CatalogCreature| {
-        let homes = homes(species).into_iter();
-        homes.map(move |(nest, count)| species.living_in(nest, count))
-    };
-    species().flat_map(rules).collect()
+pub(crate) fn creatures(catalog: &Catalog) -> Vec<CreatureSpawn> {
+    species(catalog)
+        .flat_map(|species| {
+            homes(species)
+                .into_iter()
+                .map(move |(nest, count)| species.living_in(nest, count))
+        })
+        .collect()
 }
 
 /// Whether the creatures of `rule` rise on the floor `floor_number` with a cycle and only then
@@ -527,7 +523,9 @@ impl ShardState {
             .collect();
         if lay.is_empty()
             || self
-                .apply_command(GameCommand::ClearFloor { facet: floor })
+                .apply_command(GameCommand::Labyrinth(LabyrinthCmd::ClearFloor {
+                    facet: floor,
+                }))
                 .is_err()
         {
             return;
@@ -550,7 +548,9 @@ impl ShardState {
             });
             if there && self.world.controlled_by(mobile).is_none() {
                 self.remove_from_others_view(mobile).await;
-                let _ = self.apply_command(GameCommand::DespawnCreature { mobile });
+                let _ = self.apply_command(GameCommand::Creature(CreatureCmd::DespawnCreature {
+                    mobile,
+                }));
             }
         }
     }
@@ -563,7 +563,8 @@ impl ShardState {
         let Some(since) = self.tick.saturating_add(1).checked_sub(start_tick) else {
             return;
         };
-        let echo = echo(&self.world, cycle.cycle_id);
+        let catalog = &self.config.content.catalog;
+        let echo = echo(catalog, &self.world, cycle.cycle_id);
         let rules = &self.config.creatures;
         let risen = risen_by(
             &self.world,
@@ -571,7 +572,7 @@ impl ShardState {
             rules
                 .iter()
                 .filter(|rule| rises_on(1, &self.config, rule))
-                .filter(|rule| !lies_elsewhere(rule, start_tick))
+                .filter(|rule| !lies_elsewhere(catalog, rule, start_tick))
                 .chain(&echo),
             since,
             self.tick,
@@ -604,17 +605,19 @@ impl ShardState {
         if !self.config.explorers || !explorers {
             return;
         }
+        let catalog = &self.config.content.catalog;
         let key = fallen.rule_key.as_ref();
-        let species = key.and_then(|key| catalog().on_a_floor(key.as_str()));
+        let species = key.and_then(|key| catalog.on_a_floor(key.as_str()));
         let essence = species.and_then(|species| species.essence.as_deref());
-        let Some(kind) = essence.and_then(|essence| catalog().essence(essence)) else {
+        let Some(kind) = essence.and_then(|essence| catalog.essence(essence)) else {
             return;
         };
-        if self.world.prefab_definition(&kind.id).is_none() {
-            let _ = self.apply_command(kind.define());
+        let (kind_id, kind_grade, define_cmd) = (kind.id.clone(), kind.props.grade, kind.define());
+        if self.world.prefab_definition(&kind_id).is_none() {
+            let _ = self.apply_command(define_cmd);
         }
         let Some(kills) = self
-            .count_kills(learners, &fallen.name, &kind.id, kind.props.grade)
+            .count_kills(learners, &fallen.name, &kind_id, kind_grade)
             .await
         else {
             return;
@@ -623,7 +626,7 @@ impl ShardState {
         let roll = mix(u64::from(corpse.raw()) ^ self.tick.rotate_left(17)) % 10_000;
         if roll < u64::from(drop_chance(kills))
             && let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {
-                prefab: kind.id.clone(),
+                prefab: kind_id,
                 facet: fallen.facet,
                 pos: fallen.pos,
                 expires_tick: self.tick.saturating_add(ESSENCE_FADE_TICKS),
@@ -647,15 +650,24 @@ mod tests {
 
     #[test]
     fn every_species_lives_on_floor_1_and_its_essence_has_a_valid_grade() {
-        let rules = creatures();
-        assert_eq!(rules.len(), 4 * species().count(), "a rule in each nest");
+        let content = crate::Content::default_embedded();
+        let catalog = &content.catalog;
+        let rules = creatures(catalog);
+        assert_eq!(
+            rules.len(),
+            4 * species(catalog).count(),
+            "a rule in each nest"
+        );
         // The guardian follows one of its rules a cycle.
         for start_tick in [0, 5, 900] {
             let rising = rules
                 .iter()
-                .filter(|rule| !lies_elsewhere(rule, start_tick));
+                .filter(|rule| !lies_elsewhere(catalog, rule, start_tick));
             let rising: u16 = rising.map(|rule| rule.count).sum();
-            assert_eq!(rising, species().map(CatalogCreature::count).sum::<u16>());
+            assert_eq!(
+                rising,
+                species(catalog).map(CatalogCreature::count).sum::<u16>()
+            );
             assert_eq!(rising, 229, "RFC-0045 §3");
         }
         assert!(
@@ -663,9 +675,9 @@ mod tests {
                 .iter()
                 .all(|rule| Some(rule.facet) == uo_ecsr::floor_facet(1))
         );
-        assert!(species().all(|species| {
+        assert!(species(catalog).all(|species| {
             let essence = species.essence.as_deref();
-            essence.is_some_and(|id| catalog().essence(id).is_some())
+            essence.is_some_and(|id| catalog.essence(id).is_some())
         }));
         assert_eq!(uo_types::Facet::from_id(1), uo_ecsr::floor_facet(1));
     }

@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use uo_ecsr::{
-    BoundarySegment, Enclosure, GameCommand, Permeability, PlannedCell, PlannedWall, SpaceCell,
-    StructurePlan, TILE_Q, Temper,
+    BoundarySegment, CreatureCmd, Enclosure, GameCommand, Permeability, PlannedCell, PlannedWall,
+    SpaceCell, StructurePlan, TILE_Q, Temper,
 };
 use uo_types::{Facet, Point3D};
 
@@ -49,7 +49,7 @@ async fn bomb_beside_two_storey_building_collapses_section_and_persists_on_resta
     // Place a mobile on storey 1 inside s1_r2 (above the west outer wall at local (0, 3)).
     let upper_pos = Point3D::new(at.x + 2, at.y + 2, 20);
     let bystander = shard
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "watcher".to_string(),
             key: None,
             body: 0x0190,
@@ -60,7 +60,7 @@ async fn bomb_beside_two_storey_building_collapses_section_and_persists_on_resta
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        })
+        }))
         .map_err(|err| format!("{err:?}"))?
         .ok_or("spawned watcher has no serial")?;
     let hits_before = shard

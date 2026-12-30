@@ -32,9 +32,12 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`combat.rs`](../../../crates/uo-world/src/combat.rs) | Combat ([RFC-0023](../../rfcs/0023-combat-and-death.md)): mobiles that swing at their combatant with what they wield, creatures that fight back and chase. |
 | [`command.rs`](../../../crates/uo-world/src/command.rs) | Applying `GameCommand`s to the world ([RFC-0008](../../rfcs/0008-op-log-ledger.md) §2–3). |
 | [`command/combat.rs`](../../../crates/uo-world/src/command/combat.rs) | What the commands of fighting do to the world: blows, poison, knockouts and executions. |
+| [`command/creature.rs`](../../../crates/uo-world/src/command/creature.rs) | What the commands on creatures do to the world: who comes and goes, and pets, mounts and stables. |
 | [`command/economy.rs`](../../../crates/uo-world/src/command/economy.rs) | What the commands of the economy do to the world: vendors, crafts, trades, taxes, repairs. |
+| [`command/labyrinth.rs`](../../../crates/uo-world/src/command/labyrinth.rs) | What the commands of the Labyrinth do to the world: cycles, floors, gates and rifts. |
 | [`config.rs`](../../../crates/uo-world/src/config.rs) | The shard's configuration: every knob `uo-server` reads from its TOML. |
 | [`containers.rs`](../../../crates/uo-world/src/containers.rs) | Containers a client can open: which gump each container graphic shows, and where in that gump an item may lie. |
+| [`content.rs`](../../../crates/uo-world/src/content.rs) | Validated world content carried as a value instead of read from globals ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 1a). |
 | [`context_menu.rs`](../../../crates/uo-world/src/context_menu.rs) | Context menus (`0xBF` `0x13` to `0x15`, [RFC-0010](../../rfcs/0010-server-driven-ui-and-client-fork.md) §3): what a player can do with what it points at, and doing it. |
 | [`crafting.rs`](../../../crates/uo-world/src/crafting.rs) | Crafting (basic parity front 15, [RFC-0028](../../rfcs/0028-gathering-and-crafting.md) §3, §5, §6): carpentry from logs, blacksmithy from ingots and Rafdonia's alchemy, with the classic craft menu. |
 | [`creature_casts.rs`](../../../crates/uo-world/src/creature_casts.rs) | Creatures that cast ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.3): in a fight, a kind of the Labyrinth strikes now and then with the power of the essence it leaves. |

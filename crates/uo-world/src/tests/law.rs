@@ -106,7 +106,7 @@ pub(super) fn spawn_player(
 fn spawn_guild_officer(state: &mut ShardState) -> Result<Serial, String> {
     let officer = state.config.npcs[0].clone();
     state
-        .apply_command(GameCommand::SpawnNpc {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnNpc {
             name: officer.name,
             key: Some(officer.key),
             body: officer.body,
@@ -116,7 +116,7 @@ fn spawn_guild_officer(state: &mut ShardState) -> Result<Serial, String> {
             home: officer.home,
             range: officer.range,
             outfit: officer.outfit,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or_else(|| "no guild officer".to_string())
 }
@@ -562,6 +562,7 @@ async fn authentic_evidence_in_rafdonia_triggers_lawful_enforcement_and_replays(
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");
@@ -855,17 +856,19 @@ async fn one_guard_is_enough_until_its_prey_gets_away() -> Result<(), String> {
     let (mut state, _rx) = law_shard(None, false)?;
     let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
     let tile = |tiles| Point3D::new(PLAZA.x + tiles, PLAZA.y, PLAZA.z);
-    let wolf = |at| GameCommand::SpawnCreature {
-        name: "a wolf".to_string(),
-        key: Some(RuleKey::of("wolf")),
-        body: 0x00E1,
-        hue: 0,
-        facet: Facet::Felucca,
-        at,
-        home: at,
-        range: 0,
-        temper: Temper::Aggressive,
-        stats: None,
+    let wolf = |at| {
+        GameCommand::Creature(CreatureCmd::SpawnCreature {
+            name: "a wolf".to_string(),
+            key: Some(RuleKey::of("wolf")),
+            body: 0x00E1,
+            hue: 0,
+            facet: Facet::Felucca,
+            at,
+            home: at,
+            range: 0,
+            temper: Temper::Aggressive,
+            stats: None,
+        })
     };
     let first = super::portals::run(&mut state, wolf(tile(1)))?.ok_or("a wolf")?;
     for (tiles, guards) in [(1, 1), (1, 1), (2, 1), (3, 2), (3, 2)] {

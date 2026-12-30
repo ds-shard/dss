@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::floor1::{boot, living, named, replays, slay_one, ticks};
 use super::portals::{ANN, arrivals, both_below, pet_left_at, plaza, run, sent};
 use super::*;
-use crate::catalog::{Place, catalog};
+use crate::catalog::Place;
 use crate::command::CommandRules;
 use crate::creatures::{SPAWN_PERIOD, WAKE_RANGE};
 use crate::floor2::DESCENTS_OPEN;
@@ -158,6 +158,7 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");
@@ -291,7 +292,9 @@ const RISEN: u64 = 40;
 
 /// The floor's creatures as the catalog counts them, less `gone`.
 fn full_but(gone: &[(&str, u16)]) -> BTreeMap<String, u16> {
-    let species = catalog().creatures_of(2, Place::Floor);
+    let species = crate::Content::test_embedded()
+        .catalog
+        .creatures_of(2, Place::Floor);
     let count = species.map(|species| {
         let dead = gone.iter().filter(|(name, _)| *name == species.name());
         let dead: u16 = dead.map(|(_, dead)| dead).sum();
@@ -365,10 +368,10 @@ async fn the_second_floor_fills_as_its_ways_open_and_empties_with_its_expulsion(
         "the kill counts for its essence: {told:?}"
     );
     let wolf = named(&state, "a dire blade wolf")[0];
-    let tame = GameCommand::Tame {
+    let tame = GameCommand::Creature(CreatureCmd::Tame {
         tamer: ann,
         creature: wolf,
-    };
+    });
     run(&mut state, tame)?;
     let gone = [
         ("a goblin swordsman", 1),
@@ -413,7 +416,10 @@ async fn every_creature_of_the_second_floor_rises_in_a_nest_of_its_own() -> Resu
         ticks(&mut state, RISEN).await;
         assert_eq!(living(&state, floor), full_but(&[]));
         let mut tiles = BTreeSet::new();
-        for species in catalog().creatures_of(2, Place::Floor) {
+        for species in crate::Content::test_embedded()
+            .catalog
+            .creatures_of(2, Place::Floor)
+        {
             let nests: Vec<_> = wilds::nests(species.nest.as_deref().ok_or("a nest")?).collect();
             for creature in named(&state, species.name()) {
                 let creature = state.world.mobile_snapshot(creature);

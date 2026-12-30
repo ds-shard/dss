@@ -27,7 +27,7 @@ async fn planned_wakes_and_portal_ticks_are_logged_and_replay() -> Result<(), St
     };
     let ann = apply(
         &mut state,
-        GameCommand::SpawnCreature {
+        GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "Ann".to_string(),
             key: None,
             body: 0x0190,
@@ -38,7 +38,7 @@ async fn planned_wakes_and_portal_ticks_are_logged_and_replay() -> Result<(), St
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        },
+        }),
     )?
     .ok_or("ann")?;
     let now = state.tick;
@@ -52,13 +52,13 @@ async fn planned_wakes_and_portal_ticks_are_logged_and_replay() -> Result<(), St
     )?;
     apply(
         &mut state,
-        GameCommand::StartLabyrinthCycle {
+        GameCommand::Labyrinth(LabyrinthCmd::StartLabyrinthCycle {
             cycle_id: 1,
             plaza: Facet::Felucca,
             blue_at: Point3D::new(at.x + 1, at.y, at.z),
             red_at: Point3D::new(at.x + 3, at.y, at.z),
             floor1_seed: 0,
-        },
+        }),
     )?;
     for _ in 0..4 {
         state.run_tick(0.05).await;
@@ -101,6 +101,7 @@ async fn planned_wakes_and_portal_ticks_are_logged_and_replay() -> Result<(), St
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

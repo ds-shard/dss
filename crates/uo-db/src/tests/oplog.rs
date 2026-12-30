@@ -2,9 +2,9 @@
 
 use rusqlite::Connection;
 use uo_ecsr::{
-    CollectiveRole, CommandRejection, ComponentKind, DocumentPlacement, DropTarget, EcsrWorld,
-    Fact, GameCommand, Hue, RelationData, RelationKind, RelationTarget, SnapshotComponent,
-    SnapshotRelation, Temper,
+    CollectiveRole, CommandRejection, ComponentKind, CreatureCmd, DocumentPlacement, DropTarget,
+    EcsrWorld, Fact, GameCommand, Hue, RelationData, RelationKind, RelationTarget,
+    SnapshotComponent, SnapshotRelation, Temper,
 };
 use uo_types::{Facet, Layer, Point3D, Serial};
 
@@ -837,7 +837,7 @@ fn a_spawn_row_without_a_temper_is_a_calm_creature() -> Result<(), DbError> {
         commands.as_slice(),
         [entry] if matches!(
             entry.record.command,
-            GameCommand::SpawnCreature { temper: Temper::Calm, .. }
+            GameCommand::Creature(CreatureCmd::SpawnCreature { temper: Temper::Calm, .. })
         )
     ));
     Ok(())

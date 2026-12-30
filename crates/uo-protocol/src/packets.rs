@@ -26,7 +26,7 @@ use crate::effects::{
     encode_hued_effect,
 };
 use crate::gump_answers::{decode_gump_response, encode_gump_response};
-use crate::live_map::{self, LiveMap, MapHashes};
+use crate::live_map::{self, LiveMap, MapBase, MapHashes};
 use crate::party::{self, PARTY_SUBCOMMAND, PartyRequest};
 use crate::pet_names::{RenameRequest, decode_rename, encode_rename};
 use crate::properties::{self, Properties};
@@ -977,15 +977,16 @@ pub enum ServerPacket {
         /// `1` on the wire in the grey, `0` out of it.
         grey: bool,
     },
-    /// `0xBF` sub `0x4E5C` (8 bytes): how a client's player sees (RFC-0066 §6). Sent only to
-    /// sessions that negotiated [`Capabilities::FIELD_OF_VIEW`], by a shard that hides whom a
-    /// player does not see.
+    /// `0xBF` sub `0x4E5C` (8 bytes): how a client's player sees (RFC-0066 §6). Sent only with
+    /// [`Capabilities::FIELD_OF_VIEW`], by a shard that hides whom a player does not see.
     FieldOfView {
         /// How wide it sees, in degrees; `360` is all around and `0` takes the rule off.
         cone: u16,
         /// How far it notices what is around it, in half tiles.
         near: u8,
     },
+    /// `0xBF` sub `0x4E5D` (dynamic): what each map is before the shard sends its land.
+    MapBases(Vec<MapBase>),
     /// `0xBF` sub `0x4E5B` (dynamic): BIM-lite structure snapshot or live delta (RFC-0065 §5).
     BimStructures(BimStructureMessage),
     /// `0xBF` sub [`UI_UPDATE_SUBCOMMAND`] (dynamic): a window opens, changes or closes. Sent only
@@ -2283,6 +2284,7 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
         ServerPacket::BodyScale { serial, scale_pct } => encode_body_scale(*serial, *scale_pct),
         ServerPacket::MiasmaGrey { grey } => encode_miasma_grey(*grey),
         ServerPacket::FieldOfView { cone, near } => encode_field_of_view(*cone, *near),
+        ServerPacket::MapBases(bases) => live_map::encode_map_bases(bases),
         ServerPacket::BimStructures(msg) => encode_bim_structures(msg),
         ServerPacket::Ui(update) => ui_tree::encode_update(update),
         ServerPacket::Menu(menu) => context_menu::encode_classic(menu),

@@ -229,11 +229,11 @@ impl Life {
         let gates = self.state.world.portal_gates().into_iter();
         let mut gates = gates.filter(|(_, gate)| gate.kind == kind && gate.open);
         let (portal, _) = gates.next().ok_or_else(|| format!("no open {kind:?}"))?;
-        self.run(GameCommand::EnterPortal {
+        self.run(GameCommand::Labyrinth(LabyrinthCmd::EnterPortal {
             mobile: self.me,
             portal,
             dest_pos: to,
-        })?;
+        }))?;
         Ok(())
     }
 

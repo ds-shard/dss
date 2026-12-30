@@ -1,12 +1,56 @@
 //! Op-log JSON of Labyrinth and rift commands (RFC-0033 §1–3; codes `310..=319`).
 
-use serde::{Deserialize, Serialize};
-use uo_ecsr::{CommandRejection, GameCommand, UnitsTaken};
-use uo_types::Facet;
+use super::*;
+use crate::mapping::is_zero;
+use uo_ecsr::LabyrinthCmd;
 
-use super::{CommandKind, CommandRecord, OpContext, RESULT_OK, UnitsTakenJson, parse_payload};
-use crate::error::DbError;
-use crate::mapping::{PointJson, is_zero, parse_serial};
+/// The stored code of each [`LabyrinthCmd`] in `ops.kind`: on-disk format, never renumbered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LabyrinthKind {
+    StartLabyrinthCycle = 310,
+    SetPortalState = 311,
+    EnterPortal = 312,
+    ExpelFloor = 313,
+    OpenRift = 314,
+    CloseRift = 315,
+    OpenRiftExit = 316,
+    StandDescent = 317,
+    ClearFloor = 318,
+    StandAscent = 319,
+}
+
+impl LabyrinthKind {
+    pub(super) const fn of(command: &LabyrinthCmd) -> Self {
+        match command {
+            LabyrinthCmd::StartLabyrinthCycle { .. } => Self::StartLabyrinthCycle,
+            LabyrinthCmd::SetPortalState { .. } => Self::SetPortalState,
+            LabyrinthCmd::EnterPortal { .. } => Self::EnterPortal,
+            LabyrinthCmd::ExpelFloor { .. } => Self::ExpelFloor,
+            LabyrinthCmd::StandDescent { .. } => Self::StandDescent,
+            LabyrinthCmd::StandAscent { .. } => Self::StandAscent,
+            LabyrinthCmd::ClearFloor { .. } => Self::ClearFloor,
+            LabyrinthCmd::OpenRift { .. } => Self::OpenRift,
+            LabyrinthCmd::CloseRift { .. } => Self::CloseRift,
+            LabyrinthCmd::OpenRiftExit { .. } => Self::OpenRiftExit,
+        }
+    }
+
+    pub(crate) const fn from_code(code: i64) -> Option<Self> {
+        Some(match code {
+            310 => Self::StartLabyrinthCycle,
+            311 => Self::SetPortalState,
+            312 => Self::EnterPortal,
+            313 => Self::ExpelFloor,
+            314 => Self::OpenRift,
+            315 => Self::CloseRift,
+            316 => Self::OpenRiftExit,
+            317 => Self::StandDescent,
+            318 => Self::ClearFloor,
+            319 => Self::StandAscent,
+            _ => return None,
+        })
+    }
+}
 
 /// `{"cycle_id": 1, "plaza": 0, "blue_at": {..}, "red_at": {..}, "floor1_seed": 7, "result":
 /// "ok"}`; facets by id, as `Teleport` stores them. Without a seed the floor is as the shard
@@ -99,9 +143,9 @@ struct OpenRiftExitJson {
     result: String,
 }
 
-pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Result<Vec<u8>> {
+pub(super) fn encode(command: &LabyrinthCmd, result: String) -> serde_json::Result<Vec<u8>> {
     match command {
-        GameCommand::StartLabyrinthCycle {
+        LabyrinthCmd::StartLabyrinthCycle {
             cycle_id,
             plaza,
             blue_at,
@@ -115,12 +159,12 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             floor1_seed: *floor1_seed,
             result,
         }),
-        GameCommand::SetPortalState { portal, open } => serde_json::to_vec(&SetPortalStateJson {
+        LabyrinthCmd::SetPortalState { portal, open } => serde_json::to_vec(&SetPortalStateJson {
             portal: portal.to_string(),
             open: *open,
             result,
         }),
-        GameCommand::EnterPortal {
+        LabyrinthCmd::EnterPortal {
             mobile,
             portal,
             dest_pos,
@@ -130,7 +174,7 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             dest_pos: (*dest_pos).into(),
             result,
         }),
-        GameCommand::ExpelFloor {
+        LabyrinthCmd::ExpelFloor {
             facet,
             to_facet,
             to_pos,
@@ -140,7 +184,7 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             to_pos: (*to_pos).into(),
             result,
         }),
-        GameCommand::OpenRift {
+        LabyrinthCmd::OpenRift {
             explorer,
             at,
             cost_stones,
@@ -158,35 +202,34 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
                 .collect(),
             result,
         }),
-        GameCommand::CloseRift { portal } => serde_json::to_vec(&CloseRiftJson {
+        LabyrinthCmd::CloseRift { portal } => serde_json::to_vec(&CloseRiftJson {
             portal: portal.to_string(),
             result,
         }),
-        GameCommand::OpenRiftExit { facet, at, far_end } => serde_json::to_vec(&OpenRiftExitJson {
-            facet: facet.id(),
-            at: (*at).into(),
-            far_end: (*far_end).into(),
-            result,
-        }),
-        GameCommand::StandDescent { at } | GameCommand::StandAscent { at } => {
+        LabyrinthCmd::OpenRiftExit { facet, at, far_end } => {
+            serde_json::to_vec(&OpenRiftExitJson {
+                facet: facet.id(),
+                at: (*at).into(),
+                far_end: (*far_end).into(),
+                result,
+            })
+        }
+        LabyrinthCmd::StandDescent { at } | LabyrinthCmd::StandAscent { at } => {
             serde_json::to_vec(&StandWayJson {
                 at: (*at).into(),
                 result,
             })
         }
-        GameCommand::ClearFloor { facet } => serde_json::to_vec(&ClearFloorJson {
+        LabyrinthCmd::ClearFloor { facet } => serde_json::to_vec(&ClearFloorJson {
             facet: facet.id(),
             result,
         }),
-        other => Err(serde::ser::Error::custom(format_args!(
-            "{other:?} is not a Labyrinth command"
-        ))),
     }
 }
 
-/// Rebuilds the Labyrinth command stored under `kind`.
+/// Rebuilds the command stored under `kind`.
 pub(super) fn decode(
-    kind: CommandKind,
+    kind: LabyrinthKind,
     payload: &[u8],
     context: OpContext,
 ) -> Result<CommandRecord, DbError> {
@@ -195,53 +238,58 @@ pub(super) fn decode(
     let facet = |id: u8| {
         Facet::from_id(id).ok_or_else(|| context.error(format_args!("unknown facet {id}")))
     };
-    let outcome = |code: &str| -> Result<Result<(), CommandRejection>, DbError> {
-        if code == RESULT_OK {
-            return Ok(Ok(()));
-        }
-        CommandRejection::parse(code)
-            .map(Err)
-            .ok_or_else(|| context.error(format_args!("unknown command result {code:?}")))
-    };
-    let (command, result) = match kind {
-        CommandKind::StartLabyrinthCycle => {
+    let result = |code: &str| kind::parse_result(code, context);
+    Ok(match kind {
+        LabyrinthKind::StartLabyrinthCycle => {
             let json: StartLabyrinthCycleJson = parse_payload(payload, context)?;
-            let command = GameCommand::StartLabyrinthCycle {
+            let command = GameCommand::Labyrinth(LabyrinthCmd::StartLabyrinthCycle {
                 cycle_id: json.cycle_id,
                 plaza: facet(json.plaza)?,
                 blue_at: json.blue_at.into(),
                 red_at: json.red_at.into(),
                 floor1_seed: json.floor1_seed,
-            };
-            (command, json.result)
+            });
+            CommandRecord {
+                command,
+                result: result(&json.result)?,
+            }
         }
-        CommandKind::SetPortalState => {
+        LabyrinthKind::SetPortalState => {
             let json: SetPortalStateJson = parse_payload(payload, context)?;
-            let command = GameCommand::SetPortalState {
+            let command = GameCommand::Labyrinth(LabyrinthCmd::SetPortalState {
                 portal: serial(&json.portal)?,
                 open: json.open,
-            };
-            (command, json.result)
+            });
+            CommandRecord {
+                command,
+                result: result(&json.result)?,
+            }
         }
-        CommandKind::EnterPortal => {
+        LabyrinthKind::EnterPortal => {
             let json: EnterPortalJson = parse_payload(payload, context)?;
-            let command = GameCommand::EnterPortal {
+            let command = GameCommand::Labyrinth(LabyrinthCmd::EnterPortal {
                 mobile: serial(&json.mobile)?,
                 portal: serial(&json.portal)?,
                 dest_pos: json.dest_pos.into(),
-            };
-            (command, json.result)
+            });
+            CommandRecord {
+                command,
+                result: result(&json.result)?,
+            }
         }
-        CommandKind::ExpelFloor => {
+        LabyrinthKind::ExpelFloor => {
             let json: ExpelFloorJson = parse_payload(payload, context)?;
-            let command = GameCommand::ExpelFloor {
+            let command = GameCommand::Labyrinth(LabyrinthCmd::ExpelFloor {
                 facet: facet(json.facet)?,
                 to_facet: facet(json.to_facet)?,
                 to_pos: json.to_pos.into(),
-            };
-            (command, json.result)
+            });
+            CommandRecord {
+                command,
+                result: result(&json.result)?,
+            }
         }
-        CommandKind::OpenRift => {
+        LabyrinthKind::OpenRift => {
             let json: OpenRiftJson = parse_payload(payload, context)?;
             let paid = json
                 .paid
@@ -253,53 +301,64 @@ pub(super) fn decode(
                     })
                 })
                 .collect::<Result<_, DbError>>()?;
-            let command = GameCommand::OpenRift {
+            let command = GameCommand::Labyrinth(LabyrinthCmd::OpenRift {
                 explorer: serial(&json.explorer)?,
                 at: json.at.into(),
                 cost_stones: json.cost_stones,
                 paid,
-            };
-            (command, json.result)
+            });
+            CommandRecord {
+                command,
+                result: result(&json.result)?,
+            }
         }
-        CommandKind::CloseRift => {
+        LabyrinthKind::CloseRift => {
             let json: CloseRiftJson = parse_payload(payload, context)?;
-            let command = GameCommand::CloseRift {
+            let command = GameCommand::Labyrinth(LabyrinthCmd::CloseRift {
                 portal: serial(&json.portal)?,
-            };
-            (command, json.result)
+            });
+            CommandRecord {
+                command,
+                result: result(&json.result)?,
+            }
         }
-        CommandKind::OpenRiftExit => {
+        LabyrinthKind::OpenRiftExit => {
             let json: OpenRiftExitJson = parse_payload(payload, context)?;
-            let command = GameCommand::OpenRiftExit {
+            let command = GameCommand::Labyrinth(LabyrinthCmd::OpenRiftExit {
                 facet: facet(json.facet)?,
                 at: json.at.into(),
                 far_end: json.far_end.into(),
-            };
-            (command, json.result)
+            });
+            CommandRecord {
+                command,
+                result: result(&json.result)?,
+            }
         }
-        CommandKind::StandDescent => {
+        LabyrinthKind::StandDescent => {
             let json: StandWayJson = parse_payload(payload, context)?;
-            let command = GameCommand::StandDescent { at: json.at.into() };
-            (command, json.result)
+            let command = GameCommand::Labyrinth(LabyrinthCmd::StandDescent { at: json.at.into() });
+            CommandRecord {
+                command,
+                result: result(&json.result)?,
+            }
         }
-        CommandKind::StandAscent => {
+        LabyrinthKind::StandAscent => {
             let json: StandWayJson = parse_payload(payload, context)?;
-            let command = GameCommand::StandAscent { at: json.at.into() };
-            (command, json.result)
+            let command = GameCommand::Labyrinth(LabyrinthCmd::StandAscent { at: json.at.into() });
+            CommandRecord {
+                command,
+                result: result(&json.result)?,
+            }
         }
-        CommandKind::ClearFloor => {
+        LabyrinthKind::ClearFloor => {
             let json: ClearFloorJson = parse_payload(payload, context)?;
-            let command = GameCommand::ClearFloor {
+            let command = GameCommand::Labyrinth(LabyrinthCmd::ClearFloor {
                 facet: facet(json.facet)?,
-            };
-            (command, json.result)
+            });
+            CommandRecord {
+                command,
+                result: result(&json.result)?,
+            }
         }
-        other => {
-            return Err(context.error(format_args!("{other:?} is not a Labyrinth command")));
-        }
-    };
-    Ok(CommandRecord {
-        command,
-        result: outcome(&result)?,
     })
 }

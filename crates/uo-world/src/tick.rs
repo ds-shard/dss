@@ -8,7 +8,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
 use uo_db::{CommandRecord, LogEntry};
-use uo_ecsr::{CombatCmd, CommandRejection, Fact, GameCommand};
+use uo_ecsr::{CombatCmd, CommandRejection, Fact, GameCommand, LabyrinthCmd};
 use uo_types::Serial;
 
 use crate::boot::compact;
@@ -32,6 +32,7 @@ pub(crate) fn rules(config: &ShardConfig, tick: u64) -> CommandRules<'_> {
         terrain: config.terrain.as_deref(),
         spawn: config.spawn,
         tick: tick.saturating_add(1),
+        content: &config.content,
     }
 }
 
@@ -305,25 +306,27 @@ impl ShardState {
     pub(crate) async fn run_planned(&mut self) {
         for command in self.world.drain_pending_commands() {
             let (expelled, portals) = match &command {
-                GameCommand::ExpelFloor { facet, .. } => {
+                GameCommand::Labyrinth(LabyrinthCmd::ExpelFloor { facet, .. }) => {
                     (self.players_on(*facet), self.portals_standing())
                 }
                 _ => (Vec::new(), Vec::new()),
             };
             let returning = match &command {
-                GameCommand::ExpelFloor { facet, .. } => self.explorers_inside(*facet),
+                GameCommand::Labyrinth(LabyrinthCmd::ExpelFloor { facet, .. }) => {
+                    self.explorers_inside(*facet)
+                }
                 _ => Vec::new(),
             };
             let closing = match &command {
-                GameCommand::ExpelFloor {
+                GameCommand::Labyrinth(LabyrinthCmd::ExpelFloor {
                     facet,
                     to_facet,
                     to_pos,
-                } => Some((*facet, *to_facet, *to_pos)),
+                }) => Some((*facet, *to_facet, *to_pos)),
                 _ => None,
             };
             let way_down = match &command {
-                GameCommand::SetPortalState { portal, open: true } => {
+                GameCommand::Labyrinth(LabyrinthCmd::SetPortalState { portal, open: true }) => {
                     self.is_closed_descent(*portal)
                 }
                 _ => false,

@@ -21,17 +21,19 @@ async fn knockouts_executions_and_first_kills_replay_without_divergence() -> Res
             tick,
         },
     );
-    let spawn = |name: &str, dx: u16| GameCommand::SpawnCreature {
-        name: name.to_string(),
-        key: Some(key_of(name)),
-        body: 0x0190,
-        hue: 0,
-        facet: Facet::Felucca,
-        at: Point3D::new(1495 + dx, 1629, 10),
-        home: Point3D::new(1495 + dx, 1629, 10),
-        range: 0,
-        temper: Temper::Calm,
-        stats: None,
+    let spawn = |name: &str, dx: u16| {
+        GameCommand::Creature(CreatureCmd::SpawnCreature {
+            name: name.to_string(),
+            key: Some(key_of(name)),
+            body: 0x0190,
+            hue: 0,
+            facet: Facet::Felucca,
+            at: Point3D::new(1495 + dx, 1629, 10),
+            home: Point3D::new(1495 + dx, 1629, 10),
+            range: 0,
+            temper: Temper::Calm,
+            stats: None,
+        })
     };
     let apply = |state: &mut ShardState, command: GameCommand| {
         state.apply_command(command).map_err(|e| format!("{e:?}"))
@@ -146,6 +148,7 @@ async fn knockouts_executions_and_first_kills_replay_without_divergence() -> Res
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

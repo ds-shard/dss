@@ -33,7 +33,7 @@ fn creature(
         damage: DamageRange { min: 1, max: 1 },
         skills: Vec::new(),
     };
-    let spawn = GameCommand::SpawnCreature {
+    let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: "a wolf".to_string(),
         key: Some(RuleKey::of("wolf")),
         body: 0x00E1,
@@ -44,7 +44,7 @@ fn creature(
         range: 0,
         temper,
         stats: Some(stats),
-    };
+    });
     run(state, spawn)?.ok_or_else(|| "a wolf".to_string())
 }
 
@@ -143,7 +143,9 @@ async fn a_pack_goes_for_the_more_dangerous() -> Result<(), String> {
     for wolf in pack {
         assert_eq!(state.world.combatant(wolf?), Some(bob), "armed and plated");
     }
-    let threat = |state: &ShardState, who| crate::threat::threat_of(&state.world, who);
+    let threat = |state: &ShardState, who| {
+        crate::threat::threat_of(&state.config.content, &state.world, who)
+    };
     let (hers, his) = (threat(&state, ann), threat(&state, bob));
     assert!(hers < his, "{hers} {his}");
     for (who, threat) in [(ann, hers), (bob, his)] {

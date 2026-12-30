@@ -146,11 +146,11 @@ async fn a_save() -> Result<(WorldSnapshot, u64, Serial), String> {
     state.enlist_explorer(ann);
     state.run_tick(0.05).await;
     let blue = state.world.portals_of(PortalKind::Blue);
-    let enter = GameCommand::EnterPortal {
+    let enter = GameCommand::Labyrinth(LabyrinthCmd::EnterPortal {
         mobile: ann,
         portal: *blue.first().ok_or("the Blue portal")?,
         dest_pos: FLOOR1_HOME,
-    };
+    });
     run(&mut state, enter)?;
     state.crown().ok_or("the Crown")?;
     let (pack, _) = state.backpack_of(ann).ok_or("a pack")?;
@@ -292,7 +292,10 @@ async fn play(
         .into_iter()
         .map(|(serial, _)| serial);
     let casters = below
-        .filter(|&one| crate::creature_casts::innate(&state.world, one).is_some())
+        .filter(|&one| {
+            crate::creature_casts::innate(&state.config.content.catalog, &state.world, one)
+                .is_some()
+        })
         .collect();
     let creatures = state.world.creatures().len();
 

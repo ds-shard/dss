@@ -27,7 +27,8 @@ use crate::state::ShardState;
 use crate::{floor1, npcs, pets};
 use uo_data::ClientData;
 use uo_ecsr::{
-    CombatCmd, Creature, CreatureStats, EcsrWorld, GameCommand, MobileSnapshot, RuleKey, Temper,
+    CombatCmd, Creature, CreatureCmd, CreatureStats, EcsrWorld, GameCommand, MobileSnapshot,
+    RuleKey, Temper,
 };
 use uo_net::SessionId;
 use uo_types::{Direction, Facet, Point3D, Serial};
@@ -656,7 +657,7 @@ impl CreatureSpawn {
     }
 }
 
-/// The [`GameCommand::SpawnCreature`]s that bring every rule back to its count at `tick`.
+/// The [`CreatureCmd::SpawnCreature`]s that bring every rule back to its count at `tick`.
 ///
 /// A rule counts the creatures that are its own ([`CreatureSpawn::owns`]), so giving a rule another
 /// key or home leaves the creatures of the old one where they are. Each new one
@@ -722,7 +723,7 @@ pub(crate) fn standable_home(
     Some(snapped(terrain, rule.facet, rule.home))
 }
 
-/// The [`GameCommand::SpawnCreature`] of one creature of `rule`, whose [`standable_home`] is
+/// The [`CreatureCmd::SpawnCreature`] of one creature of `rule`, whose [`standable_home`] is
 /// `home`: on a tile within the rule's range picked by `seed`, or on the home tile when
 /// none of those drawn can be walked to from home.
 pub(crate) fn birth(
@@ -748,7 +749,7 @@ pub(crate) fn birth(
         None => drawn.next(),
     }
     .unwrap_or(home);
-    GameCommand::SpawnCreature {
+    GameCommand::Creature(CreatureCmd::SpawnCreature {
         name: rule.name.clone(),
         key: Some(rule.key.clone()),
         body: rule.body,
@@ -759,7 +760,7 @@ pub(crate) fn birth(
         range: rule.range,
         temper: rule.temper,
         stats: rule.stats.clone(),
-    }
+    })
 }
 
 /// `pos` with Z on the surface of its tile it rests on ([`ClientData::rest_z`]), when terrain is
@@ -956,7 +957,7 @@ impl ShardState {
             }
             self.announce_move(mobile, &in_view_before).await;
         }
-        for (pet, foe) in pets::guard_attacks(&self.world) {
+        for (pet, foe) in pets::guard_attacks(&self.config.content, &self.world) {
             let _ = self.apply_command(GameCommand::Combat(CombatCmd::Attack {
                 mobile: pet,
                 target: Some(foe),
@@ -1000,6 +1001,7 @@ mod tests {
             terrain: None,
             spawn: (Facet::Felucca, Point3D::new(1, 1, 0)),
             tick: 0,
+            content: crate::Content::test_embedded(),
         };
         commands
             .iter()

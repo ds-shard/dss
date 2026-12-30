@@ -326,7 +326,7 @@ async fn perform_action_replays_deterministically_through_oplog() -> Result<(), 
     let (mut shard, _rx) = test_state(Some(db));
 
     let actor = shard
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "Brute".to_string(),
             key: None,
             body: 0x0190,
@@ -337,11 +337,11 @@ async fn perform_action_replays_deterministically_through_oplog() -> Result<(), 
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("actor")?;
     let target = shard
-        .apply_command(GameCommand::SpawnCreature {
+        .apply_command(GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: "Target".to_string(),
             key: None,
             body: 0x0190,
@@ -352,7 +352,7 @@ async fn perform_action_replays_deterministically_through_oplog() -> Result<(), 
             range: 0,
             temper: Temper::Calm,
             stats: None,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("target")?;
     let flask = shard
@@ -404,6 +404,7 @@ async fn perform_action_replays_deterministically_through_oplog() -> Result<(), 
         terrain: None,
         spawn: shard.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, replayed) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");
@@ -565,6 +566,7 @@ async fn shove_validates_eligibility_before_terrain_and_emits_single_position_fa
         terrain: shard.config.terrain.as_deref(),
         spawn: shard.config.spawn,
         tick: 1,
+        content: crate::Content::test_embedded(),
     };
     crate::command::execute(
         &mut shard.world,

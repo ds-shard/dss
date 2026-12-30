@@ -18,7 +18,7 @@ use super::labyrinth::floor_facet;
 use super::observers::Facets;
 use super::structures::SharedStructureIndex;
 use super::*;
-use crate::command::{CombatCmd, GameCommand, StructureCmd};
+use crate::command::{CombatCmd, GameCommand, LabyrinthCmd, StructureCmd};
 use crate::components::{
     ATMOSPHERE_HAZARD_INTERVAL_TICKS, AirtightDirty, CellAtmosphere, Downed,
     FLOOR1_EXPULSION_TICKS, PortalGate, PortalKind,
@@ -91,10 +91,10 @@ pub(super) fn register(
             if due_open != gate.open {
                 pending.push(
                     serial.0,
-                    GameCommand::SetPortalState {
+                    GameCommand::Labyrinth(LabyrinthCmd::SetPortalState {
                         portal: serial.0,
                         open: due_open,
-                    },
+                    }),
                 );
             }
         });
@@ -122,11 +122,11 @@ pub(super) fn register(
             if let (Some(to_facet), Some(facet)) = (plaza, floor_facet(1)) {
                 pending.push(
                     serial.0,
-                    GameCommand::ExpelFloor {
+                    GameCommand::Labyrinth(LabyrinthCmd::ExpelFloor {
                         facet,
                         to_facet,
                         to_pos: pos.0,
-                    },
+                    }),
                 );
             }
         });
@@ -273,10 +273,10 @@ mod tests {
                     mobile: bob,
                     rescuer: bob
                 }),
-                GameCommand::SetPortalState {
+                GameCommand::Labyrinth(LabyrinthCmd::SetPortalState {
                     portal: blue,
                     open: false
-                },
+                }),
             ],
             "by serial: the mobiles, then the portal item"
         );
@@ -305,7 +305,9 @@ mod tests {
         for tick in [0, 11_999, 12_000, 59_999, 60_000, 71_999, 72_000] {
             w.progress(tick, 0.05);
             for command in w.drain_pending_commands() {
-                if let GameCommand::SetPortalState { portal, open } = command {
+                if let GameCommand::Labyrinth(LabyrinthCmd::SetPortalState { portal, open }) =
+                    command
+                {
                     let kind = w.portal_gate(portal).map(|gate| gate.kind);
                     opened.push((tick, kind, open));
                     w.set_portal_open(portal, open)
@@ -342,7 +344,12 @@ mod tests {
         let expulsions = |w: &EcsrWorld| -> Vec<GameCommand> {
             w.drain_pending_commands()
                 .into_iter()
-                .filter(|command| matches!(command, GameCommand::ExpelFloor { .. }))
+                .filter(|command| {
+                    matches!(
+                        command,
+                        GameCommand::Labyrinth(LabyrinthCmd::ExpelFloor { .. })
+                    )
+                })
                 .collect()
         };
         w.progress(FLOOR1_EXPULSION_TICKS - 1, 0.05);
@@ -351,11 +358,11 @@ mod tests {
         let floor = floor_facet(1).unwrap_or_else(|| panic!("floor 1"));
         assert_eq!(
             expulsions(&w),
-            vec![GameCommand::ExpelFloor {
+            vec![GameCommand::Labyrinth(LabyrinthCmd::ExpelFloor {
                 facet: floor,
                 to_facet: Facet::Felucca,
                 to_pos: plaza,
-            }]
+            })]
         );
         w.expel_floor(floor, Facet::Felucca, plaza, FLOOR1_EXPULSION_TICKS)
             .unwrap_or_else(|e| panic!("expel: {e}"));

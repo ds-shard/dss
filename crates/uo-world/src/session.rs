@@ -36,7 +36,8 @@ pub(crate) const SHARD_CAPABILITIES: Capabilities = Capabilities::SKILLS_EXT
     .union(Capabilities::UI_TREE)
     .union(Capabilities::MENU_TEXT)
     .union(Capabilities::BIM_STRUCTURES)
-    .union(Capabilities::FIELD_OF_VIEW);
+    .union(Capabilities::FIELD_OF_VIEW)
+    .union(Capabilities::MAP_DEFS);
 
 /// Character list flags sent in `0xA9`: `0x10`, as many slots as the list shows; `0x08`, context
 /// menus (`context_menu.rs`), and `0x20`, tooltips (`tooltips.rs`), both of which the client asks

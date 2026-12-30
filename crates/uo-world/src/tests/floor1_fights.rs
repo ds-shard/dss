@@ -29,7 +29,7 @@ pub(super) struct Duels {
 
 /// The first floor's rule for the species called `name`.
 fn on_floor1(name: &str) -> Result<CreatureSpawn, String> {
-    let mut rules = floor1::creatures().into_iter();
+    let mut rules = floor1::creatures(&crate::Content::test_embedded().catalog).into_iter();
     let rule = rules.find(|rule| rule.name == name);
     rule.ok_or(name.to_string())
 }
@@ -104,7 +104,7 @@ pub(super) async fn duels(
             .set_vitals(ann, rested)
             .map_err(|e| e.to_string())?;
         let at = Point3D::new(spawn.x + 1, spawn.y, spawn.z);
-        let foe = GameCommand::SpawnCreature {
+        let foe = GameCommand::Creature(CreatureCmd::SpawnCreature {
             name: rule.name.clone(),
             key: Some(rule.key.clone()),
             body: rule.body,
@@ -115,7 +115,7 @@ pub(super) async fn duels(
             range: 0,
             temper: rule.temper,
             stats: rule.stats.clone(),
-        };
+        });
         let foe = run(&mut state, foe)?.ok_or("a creature")?;
         state.handle_war_mode(ANN, true).await;
         state.handle_attack_request(ANN, foe).await;
@@ -132,7 +132,10 @@ pub(super) async fn duels(
         duels.won += u64::from(!dead && state.world.creature(foe).is_none());
         duels.lost += u64::from(rested.hits - if dead { 0 } else { left });
         if state.world.creature(foe).is_some() {
-            run(&mut state, GameCommand::DespawnCreature { mobile: foe })?;
+            run(
+                &mut state,
+                GameCommand::Creature(CreatureCmd::DespawnCreature { mobile: foe }),
+            )?;
         }
         if dead {
             run(
