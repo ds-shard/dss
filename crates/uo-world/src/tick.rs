@@ -392,6 +392,7 @@ pub(crate) async fn run_shard_loop(
     atlas::redraw(&state.config, atlas::Part::Whole);
     state.log_out_characters();
     state.give_rule_keys();
+    state.follow_the_content();
     state.hang_doors();
     state.raise_configured_structures();
     state.know_breaches();

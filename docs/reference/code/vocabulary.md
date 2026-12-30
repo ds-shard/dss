@@ -90,7 +90,7 @@ What may change the world, each logged with its outcome. In [`crates/uo-ecsr/src
 | `ApplyStimulus` | Applies a physical stimulus to a tile/radius or target entity (`CommandKind` 140). |
 | `StepChemistryTick` | Advances deterministic material chemistry by one simulation tick (`CommandKind` 141). |
 | `PlaceTerrainMark` | Places or strengthens a forensic ground mark on a tile (`CommandKind` 142). |
-| `DefineMaterialPrefab` | Defines or redefines a material prefab with inheritable `MaterialProps` (`CommandKind` 143). |
+| `DefineMaterialPrefab` | Defines or redefines a material prefab with inheritable `MaterialProps` (`CommandKind` 143). What is made of it keeps the points of integrity it had lost, whatever the most is now. |
 | `SpawnCollective` | Spawns a first-class flat-ontology collective entity (guild, village, cult, market, polity). |
 | `SpawnCrisis` | Spawns a first-class crisis entity (invasion, miasma, plague, succession war). |
 | `SetSocialRelation` | Sets or updates a social/economic relationship edge between two serialised entities. |

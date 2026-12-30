@@ -1170,6 +1170,20 @@ impl MaterialState {
         }
     }
 
+    /// This state once the most its matter can lose goes from `was` to `now`: the points it had
+    /// lost stay lost. One that had lost all that `now` allows is left a point from breaking, for
+    /// only what happens to a thing breaks it, and what was broken stays so.
+    #[must_use]
+    pub const fn with_most(self, was: u16, now: u16) -> Self {
+        if self.integrity == 0 && was > 0 {
+            return self;
+        }
+        let lost = was.saturating_sub(self.integrity);
+        let left = now.saturating_sub(lost);
+        let integrity = if left == 0 && now > 0 { 1 } else { left };
+        Self { integrity, ..self }
+    }
+
     /// The state of a pile of `units` units in this state after `others` units in the state
     /// `other` join it: the mean of the units, and on fire if either was. It rounds down, so
     /// that putting piles together never gives integrity back.

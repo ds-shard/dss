@@ -222,7 +222,9 @@ struct TileMarkField {
 }
 
 impl EcsrWorld {
-    /// Defines or redefines a material prefab with shared `MaterialProps` (RFC-0021).
+    /// Defines or redefines a material prefab with shared `MaterialProps` (RFC-0021). When what it
+    /// can lose changes, each thing made of it keeps the points it had lost
+    /// ([`MaterialState::with_most`]), by serial.
     ///
     /// # Errors
     /// [`EcsrError::InvalidPrefab`] if `name` is invalid or `props` has values above `1000`,
@@ -247,6 +249,11 @@ impl EcsrWorld {
         if self.prefab_is_non_item(name) {
             return Err(EcsrError::NotAnItemType(name.to_string()));
         }
+        let most = |world: &Self| {
+            let view = world.world.entity_from_id(*world.prefabs.get(name)?);
+            view.try_get::<&MaterialProps>(|props| props.max_integrity)
+        };
+        let was = most(self);
         self.define_prefab(
             name,
             &[
@@ -256,7 +263,33 @@ impl EcsrWorld {
                 SnapshotComponent::Weight(Weight(weight)),
                 SnapshotComponent::MaterialProps(props),
             ],
-        )
+        )?;
+        if let Some(was) = was.filter(|&was| was != props.max_integrity) {
+            self.keep_losses(name, was, props.max_integrity);
+        }
+        Ok(())
+    }
+
+    /// Gives everything made of `prefab` the integrity it has now that the most of it went from
+    /// `was` to `now`. What has a matter of its own does not follow the prefab's, and what has no
+    /// state yet is whole.
+    fn keep_losses(&mut self, prefab: &str, was: u16, now: u16) {
+        let Some(&prefab) = self.prefabs.get(prefab) else {
+            return;
+        };
+        let made_of_it = self.by_serial.iter().filter_map(|(&serial, &id)| {
+            let view = self.world.entity_from_id(id);
+            let kind = view.target(flecs::IsA::id(), 0)?;
+            if kind.id() != prefab || view.owns(MaterialProps::id()) {
+                return None;
+            }
+            let state = view.try_get::<&MaterialState>(|state| *state)?;
+            Some((serial, id, state.with_most(was, now), state))
+        });
+        let changed: Vec<_> = made_of_it.filter(|(.., now, was)| now != was).collect();
+        for (serial, id, state, _) in changed {
+            self.set_component(serial, id, SnapshotComponent::MaterialState(state));
+        }
     }
 
     /// Sets per-instance [`MaterialProps`] on an entity, initializing [`MaterialState`] if absent.
