@@ -954,7 +954,6 @@ No file cites it.
 - [`crates/uo-ecsr/src/world/mod.rs`](../../../crates/uo-ecsr/src/world/mod.rs)
 - [`crates/uo-ecsr/src/world/social.rs`](../../../crates/uo-ecsr/src/world/social.rs)
 - [`crates/uo-server/src/main.rs`](../../../crates/uo-server/src/main.rs)
-- [`crates/uo-world/src/alchemy.rs`](../../../crates/uo-world/src/alchemy.rs)
 - [`crates/uo-world/src/catalog.rs`](../../../crates/uo-world/src/catalog.rs)
 - [`crates/uo-world/src/creature_file.rs`](../../../crates/uo-world/src/creature_file.rs)
 - [`crates/uo-world/src/creatures.rs`](../../../crates/uo-world/src/creatures.rs)
@@ -964,6 +963,7 @@ No file cites it.
 - [`crates/uo-world/src/minds/thinkers.rs`](../../../crates/uo-world/src/minds/thinkers.rs)
 - [`crates/uo-world/src/npcs.rs`](../../../crates/uo-world/src/npcs.rs)
 - [`crates/uo-world/src/plaza.rs`](../../../crates/uo-world/src/plaza.rs)
+- [`crates/uo-world/src/recipes.rs`](../../../crates/uo-world/src/recipes.rs)
 - [`crates/uo-world/src/routines.rs`](../../../crates/uo-world/src/routines.rs)
 - [`crates/uo-world/src/rule_keys.rs`](../../../crates/uo-world/src/rule_keys.rs)
 - [`crates/uo-world/src/taxes.rs`](../../../crates/uo-world/src/taxes.rs)
@@ -986,6 +986,7 @@ No file cites it.
 - [`crates/uo-world/src/floor1.rs`](../../../crates/uo-world/src/floor1.rs)
 - [`crates/uo-world/src/items.rs`](../../../crates/uo-world/src/items.rs)
 - [`crates/uo-world/src/plans.rs`](../../../crates/uo-world/src/plans.rs)
+- [`crates/uo-world/src/recipes.rs`](../../../crates/uo-world/src/recipes.rs)
 - [`crates/uo-world/src/threat.rs`](../../../crates/uo-world/src/threat.rs)
 
 ## RFC-0056

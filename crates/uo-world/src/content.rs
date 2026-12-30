@@ -50,10 +50,10 @@ impl Content {
         let in_catalog = |err| format!("{}: {err}", catalog::FILE);
         let labyrinth = catalog::read(labyrinth_toml).map_err(in_catalog)?;
         let plans = Plans::read(places, &labyrinth.ways().map_err(in_catalog)?)?;
-        let catalog = catalog::parse(labyrinth, &skills, &plans).map_err(in_catalog)?;
-        let echo_rules = floor1::echo_rules(&catalog, &plans.cavern);
         let in_recipes = |err| format!("{}: {err}", recipes::FILE);
         let recipes = recipes::parse(recipes_toml, &skills).map_err(in_recipes)?;
+        let catalog = catalog::parse(labyrinth, &skills, &plans, &recipes).map_err(in_catalog)?;
+        let echo_rules = floor1::echo_rules(&catalog, &plans.cavern);
         recipes.check(&catalog).map_err(in_recipes)?;
         let skills_wire = build_wire_catalog(&skills)?;
         Ok(Self {

@@ -425,7 +425,11 @@ async fn what_changed_is_defined_by_name_and_replays() -> Result<(), String> {
         ("GoldCoin", "old coin"),
         ("Log", "old log"),
     ] {
-        let ours = crate::harvest::builtin_command(&state.config.content.catalog, item_type);
+        let ours = crate::harvest::builtin_command(
+            &state.config.content.catalog,
+            &state.config.content.recipes,
+            item_type,
+        );
         assert!(ours.is_some(), "{item_type}");
         old.push(ItemType {
             item_type: item_type.to_string(),

@@ -6,6 +6,7 @@ use uo_ecsr::{MaterialProps, MaterialState};
 
 use crate::harvest::MINING_DEFINITION;
 use crate::items::ItemType;
+use crate::recipes::Recipes;
 use crate::smelting::INGOT_GRAPHIC;
 
 /// Kinetic stimulus intensity applied to a forged weapon with [`MaterialProps`] on each hit.
@@ -238,9 +239,12 @@ const fn material_combat_bonus(props: &MaterialProps, state: Option<&MaterialSta
 }
 
 /// Built-in [`ItemType`] and [`MaterialProps`] for a metal-tier ore, ingot, or forged
-/// blacksmithy item. Ingots are weighed as a tenth of a stone each by [`crate::weight::pile_weight`].
+/// blacksmithy item, one of `recipes`. Ingots are weighed as a tenth of a stone each by [`crate::weight::pile_weight`].
 #[must_use]
-pub(crate) fn material_builtin_type(item_type: &str) -> Option<(ItemType, MaterialProps)> {
+pub(crate) fn material_builtin_type(
+    recipes: &Recipes,
+    item_type: &str,
+) -> Option<(ItemType, MaterialProps)> {
     if let Some(tier) = tier_for_ingot(item_type) {
         let spec = spec_for(tier);
         return Some((
@@ -270,15 +274,15 @@ pub(crate) fn material_builtin_type(item_type: &str) -> Option<(ItemType, Materi
     for spec in ALL_METAL_TIERS {
         let prefix = prefix_for(spec.tier);
         if let Some(base) = item_type.strip_prefix(prefix)
-            && let Some(recipe) = crate::blacksmithy::recipe_by_type(base)
+            && let Some(forged) = recipes.forged(base)
         {
             return Some((
                 ItemType {
                     item_type: item_type.to_string(),
-                    name: format!("{} {}", spec.name, recipe.name),
-                    graphic: recipe.graphic,
+                    name: format!("{} {}", spec.name, forged.name),
+                    graphic: forged.graphic,
                     hue: spec.hue,
-                    weight: recipe.weight,
+                    weight: forged.weight,
                 },
                 spec.props,
             ));

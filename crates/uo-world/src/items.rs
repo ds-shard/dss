@@ -14,6 +14,7 @@ use uo_types::{Facet, Point3D};
 use crate::catalog::EssenceKind;
 use crate::command::{self, CommandRules};
 use crate::harvest::builtin_command;
+use crate::recipes::Recipes;
 use crate::state::ShardState;
 use crate::{creatures, tick};
 
@@ -23,9 +24,14 @@ use crate::{creatures, tick};
 /// forge gear that never wears.
 #[must_use]
 pub fn is_shards_own_type(item_type: &str) -> bool {
+    is_the_shards_own(&crate::Content::default_embedded().recipes, item_type)
+}
+
+/// [`is_shards_own_type`], where a smith forges what `recipes` say.
+pub(crate) fn is_the_shards_own(recipes: &Recipes, item_type: &str) -> bool {
     item_type == crate::floor1::MAGIC_STONE
         || item_type.starts_with("Essence_")
-        || crate::metal_tiers::material_builtin_type(item_type).is_some()
+        || crate::metal_tiers::material_builtin_type(recipes, item_type).is_some()
 }
 
 /// An item type: what every item of the type shares until it sets its own (RFC-0021).
@@ -116,7 +122,8 @@ fn redefine_commands(
     let ours = saved.filter(|it| !configured.iter().any(|t| t.item_type == it.name));
     let differing = ours.filter_map(|it| {
         let essence = catalog.essence(&it.name).map(EssenceKind::define);
-        let define = essence.or_else(|| builtin_command(catalog, &it.name))?;
+        let define =
+            essence.or_else(|| builtin_command(catalog, &rules.content.recipes, &it.name))?;
         command::execute(&mut fresh, rules, &define).ok()?;
         let now = fresh.prefab_definition(&it.name)?;
         (now != it.components).then_some(define)

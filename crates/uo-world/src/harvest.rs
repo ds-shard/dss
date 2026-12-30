@@ -26,6 +26,7 @@ use uo_types::{Facet, Layer, Point3D, SKILL_CAP, Serial};
 use crate::bodies::{self, BodyKind};
 use crate::creatures::mix;
 use crate::items::ItemType;
+use crate::recipes::Recipes;
 use crate::targeting::{Picked, Purpose};
 use crate::{alchemy, blacksmithy, containers, crafting, smelting, tester_box};
 use crate::{state::ShardState, weight};
@@ -467,17 +468,18 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
     })
 }
 
-/// The built-in type `item_type` of whichever system has one: gathering's, crafting's, smelting's,
-/// alchemy's, the tester's box's, the fragment stone, the rift's, the veins or the Labyrinth
+/// The built-in type `item_type` of whichever system has one: gathering's, crafting's, the recipes',
+/// smelting's, the tester's box's, the fragment stone, the rift's, the veins or the Labyrinth
 /// catalog's (monster parts).
 pub(crate) fn any_builtin_type(
     catalog: &crate::catalog::Catalog,
+    recipes: &Recipes,
     item_type: &str,
 ) -> Option<ItemType> {
     builtin_type(item_type)
         .or_else(|| crafting::builtin_type(item_type))
+        .or_else(|| recipes.builtin_type(item_type))
         .or_else(|| smelting::builtin_type(item_type))
-        .or_else(|| alchemy::builtin_type(item_type))
         .or_else(|| tester_box::builtin_type(item_type))
         .or_else(|| crate::fragment::builtin_type(item_type))
         .or_else(|| crate::rift::builtin_type(item_type))
@@ -491,12 +493,13 @@ pub(crate) fn any_builtin_type(
 /// city), which carries its [`uo_ecsr::MaterialProps`], or one of [`any_builtin_type`].
 pub(crate) fn builtin_command(
     catalog: &crate::catalog::Catalog,
+    recipes: &Recipes,
     item_type: &str,
 ) -> Option<GameCommand> {
     if item_type == crate::floor1::MAGIC_STONE {
         return Some(crate::floor1::magic_stone_type(catalog));
     }
-    if let Some((t, props)) = crate::metal_tiers::material_builtin_type(item_type)
+    if let Some((t, props)) = crate::metal_tiers::material_builtin_type(recipes, item_type)
         .or_else(|| crate::rubble::builtin_type(item_type))
         .or_else(|| crate::breaches::builtin_wall(item_type))
     {
@@ -509,7 +512,7 @@ pub(crate) fn builtin_command(
             props,
         });
     }
-    any_builtin_type(catalog, item_type).map(|t| t.define())
+    any_builtin_type(catalog, recipes, item_type).map(|t| t.define())
 }
 
 /// Whether `a` stands in `facet` within `range` tiles of `pos`.
@@ -525,7 +528,8 @@ impl ShardState {
         if self.world.is_spawnable_item(item_type) {
             return true;
         }
-        let define = builtin_command(&self.config.content.catalog, item_type);
+        let content = &self.config.content;
+        let define = builtin_command(&content.catalog, &content.recipes, item_type);
         define.is_some_and(|define| self.apply_command(define).is_ok())
     }
 

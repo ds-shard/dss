@@ -108,6 +108,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`poison.rs`](../../../crates/uo-world/src/poison.rs) | Poison ([RFC-0029](../../rfcs/0029-poison-and-paralysis.md)): a poisoned mobile loses hits in pulses until the poison wears off. |
 | [`portals.rs`](../../../crates/uo-world/src/portals.rs) | The Labyrinth on the shard ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2): a new cycle opens on the plaza whenever none is running, a player who steps onto an open portal goes down to the first floor, or from there to the second (`floor2.rs`), and the players a floor's expulsion sends back are shown arriving. Every change is a logged command (`StartLabyrinthCycle`, `StandDescent`, `StandAscent`, `EnterPortal`, `ExpelFloor`); the planners keep nothing. |
 | [`rafdonia_structures.rs`](../../../crates/uo-world/src/rafdonia_structures.rs) | Migration bridge from Rafdonia's procedural `Building` (`RFC-0040 §4`) to live BIM-lite `StructurePlan` entities (`RFC-0065` Cycle 8 / Option 2). |
+| [`recipes.rs`](../../../crates/uo-world/src/recipes.rs) | What players make by hand, as `data/recipes.toml` writes it ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 5c): the menu of each craft, what each item needs and what it uses up. That file owns these numbers; `crate::crafting`, `crate::blacksmithy` and `crate::alchemy` say what becomes of them. |
 | [`reference/guide.rs`](../../../crates/uo-world/src/reference/guide.rs) | The player's guide: what is said, bought, made and worn, and how one stays alive. |
 | [`reference/mod.rs`](../../../crates/uo-world/src/reference/mod.rs) | The game described by itself: the pages of `docs/reference/` that `cargo xtask docs` writes ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md)), in Portuguese, the language of the shard. |
 | [`reference/secrets.rs`](../../../crates/uo-world/src/reference/secrets.rs) | What the game leaves to find out: essences, creatures and metal. For who makes the game. |
@@ -171,13 +172,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `ALCHEMY` | `uo_types::skill_ids::ALQUIMIA_AGUA_MAGICA` | Catalog id of `alquimia_agua_magica` ([RFC-0046](../../rfcs/0046-original-skills-catalog.md)), which brews both draughts. The antidote has a skill of its own in the catalog, `antidotos_miasma`, a specialty of this one; it takes over once specialties draw on their trunk ([RFC-0046](../../rfcs/0046-original-skills-catalog.md) phase B3), for until then nobody could start it. |
+| `ALCHEMY` | `uo_types::skill_ids::ALQUIMIA_AGUA_MAGICA` | Catalog id of `alquimia_agua_magica` ([RFC-0046](../../rfcs/0046-original-skills-catalog.md)), the alchemist's skill. |
 | `MORTAR_GRAPHIC` | `0x0E9B` | Graphic of the mortar and pestle (ModernUO `MortarPestle`). |
-| `MAGIC_WATER_GRAPHIC` | `0x0F09` | Graphic for Magic Water (blue potion bottle; distinct from `food.rs` potions). |
-| `MIASMA_ANTIDOTE_GRAPHIC` | `0x0F06` | Graphic for Miasma Antidote (black potion bottle; distinct from `food.rs` potions). |
-| `MAGIC_WATER_SOUL_GAIN` | `10` | Default soul power restored by a dose of Magic Water. |
-| `MIASMA_ANTIDOTE_DURATION_TICKS` | `5 * 60 * 20` | Default duration of Miasma Antidote protection: 5 real minutes at 20 Hz. |
-| `DRAUGHT_WEIGHT` | `1` | Weight of a draught, in stones. |
 
 ### `alloys.rs`
 
@@ -801,6 +797,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `ASM_EXT_STONE_WALL` | `1` | Assembly IDs matching `blueprints/projection.toml`. |
 | `ASM_INT_TIMBER_PARTITION` | `2` |  |
+
+### `recipes.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `SCHEMA` | `1` | The one schema this code reads. |
+| `MOST_SHOWN` | `10` | The most categories, and the most items of one, that a page of the menu shows. |
 
 ### `reference/guide.rs`
 

@@ -64,6 +64,7 @@ mod planned;
 mod plans;
 mod plaza;
 mod portals;
+mod recipes;
 mod reference;
 mod repairs;
 mod requests;

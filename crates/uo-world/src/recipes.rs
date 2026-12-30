@@ -102,6 +102,30 @@ impl Recipes {
         &self.0[&craft]
     }
 
+    /// The type of the item a recipe makes, if one makes `item_type`: the shard's own, defined
+    /// when it first needs it and the configuration does not define it.
+    pub(crate) fn builtin_type(&self, item_type: &str) -> Option<ItemType> {
+        self.making(item_type).map(|it| it.item.clone())
+    }
+
+    /// What `item_type`, one of the alchemist's, does when drunk (RFC-0053). Its graphic would not
+    /// do: other bottles share it.
+    pub(crate) fn draught(&self, item_type: &str) -> Option<Draught> {
+        self.making(item_type)?.draught
+    }
+
+    /// The item of iron that a smith makes of the type `item_type`.
+    pub(crate) fn forged(&self, item_type: &str) -> Option<&ItemType> {
+        let menu = &self.of(Craft::Blacksmithy).menu;
+        let mut forged = menu.iter().flat_map(|category| &category.recipes);
+        let recipe = forged.find(|it| it.item.item_type == item_type)?;
+        Some(&recipe.item)
+    }
+
+    fn making(&self, item_type: &str) -> Option<&Recipe> {
+        self.all().find(|it| it.item.item_type == item_type)
+    }
+
     fn all(&self) -> impl Iterator<Item = &Recipe> {
         let menus = self.0.values().flat_map(|book| &book.menu);
         menus.flat_map(|category| &category.recipes)
@@ -280,15 +304,15 @@ impl Recipes {
         for Recipe { item, supply, .. } in self.all() {
             let (made, used) = (&item.item_type, &supply.item_type);
             let known = *used == catalog.magic_stone.0.item_type
-                || metal_tiers::material_builtin_type(used).is_some()
-                || harvest::any_builtin_type(catalog, used).is_some();
+                || metal_tiers::material_builtin_type(self, used).is_some()
+                || harvest::any_builtin_type(catalog, self, used).is_some();
             if !known {
                 let why = "is no item the shard knows";
                 return Err(format!("recipe {made:?}: uses up {used:?}, which {why}"));
             }
             let taken = *made == catalog.magic_stone.0.item_type
                 || harvest::builtin_type(made).is_some()
-                || crafting::tool_type(made).is_some();
+                || crafting::builtin_type(made).is_some();
             if taken {
                 let why = "the shard has an item of this type already";
                 return Err(format!("recipe {made:?}: {why}"));
