@@ -197,7 +197,7 @@ Por isso a imagem é parada e o prédio ainda cai. A imagem não sabe de nada; a
 
 Parede que chega a zero sai do mapa e deixa entulho. Aí a planta diz o que ela segurava. Se o apoio que resta não basta, há um aviso curto e o trecho cai, de cima para baixo, com quem estiver em cima. Contas e números são do ciclo 20.
 
-**Prédio acordado.** Fogo ou fumaça erguem o prédio vivo a partir da planta e do estrago que já existe. Quando acaba, ele some e o estrago fica.
+**Prédio acordado.** Fogo ou fumaça erguem o prédio vivo a partir da planta e do estrago que já existe. Quando acaba, o prédio intacto some; o que sofreu estrago fica, parado, até os pedreiros o consertarem (Emenda 2).
 
 - **A parede que está de pé continua sendo do mapa**, também com o prédio acordado. Quem barra passo e vista é o mapa; o prédio vivo só calcula ar, calor e som. Cada tile que cai sai do mapa na mesma hora, como `breaches.rs` já faz, e a vista abre ali. Assim nenhuma parede existe em dois lugares.
 - **A folha da porta é a dona do estado dela.** O prédio vivo lê se está aberta.
@@ -306,6 +306,18 @@ Em vez de uma RFC concorrente (`GeoBIM-lite`), quatro capacidades que faltavam e
 2. **Sustentação (`Supports`) fora de prédios (Ciclo 20):** usar a mesma consulta sob demanda da planta em quebra/desabamento para pilares de ponte natural e arcos de caverna — acordando no Flecs apenas o subgrafo estrutural do trecho atingido.
 3. **Dissipação de fumaça/calor para o ar livre (`ceiling_z == None`, Ciclos 21–22):** quando um incêndio acorda um prédio e encontra uma janela quebrada ou breach dando para fora, tratar o tile externo como um sumidouro efêmero com dissipação alta (sem acordar o bairro/distrito inteiro no Flecs), voltando a dormir assim que a pluma zera.
 4. **Drenagem D8 inteira no gerador `landscape` (Ciclo 23):** rodar o cálculo de escoamento D8 apenas na geração offline de `data/places/` para derivar riachos, vaus e pântanos deterministicamente, gravando só o tile final no mapa estático (custo zero no runtime).
+
+### Emenda 2 (2026-12-29) — O fogo chega às casas da cidade
+
+Até aqui só um teste acordava um prédio. Agora o que queima no mundo (a química do servidor) acorda a casa de Rafdonia em que está, ou a casa em cuja parede encosta, se essa parede queima (`crates/uo-world/src/city_fire.rs`).
+
+1. **Quem lembra o estrago é o prédio.** A §7 dizia que o prédio vivo some quando o fogo acaba. Isso vale para o que saiu inteiro. O que perdeu parede, ou parte dela, fica no mundo até os pedreiros o consertarem: é ele que sabe, também depois de um restart, o que sobrou de cada parede. Com o ar calmo ele não entra em conta nenhuma do tick, e a invariante 3 continua valendo para prédio em que nada aconteceu.
+2. **Uma parede leva pelo menos 5 s para queimar inteira**, por mais quente que esteja. Sem esse piso, uma casa pequena acabava em menos de um segundo, e o ciclo 22 pede tempo de fugir.
+3. **Casas vizinhas dividem a parede do mapa**, então duas delas podem estar acordadas uma ao lado da outra. Prédio que traz as próprias paredes continua sem dividir chão com ninguém.
+4. **O trabalho tem teto por tick:** uma casa acorda e poucas paredes saem do mapa em cada um. Numa rua inteira em chamas, o resto espera a vez, e o calor de quem espera fica guardado. Com 20 casas de madeira ardendo e 19 em ruína, o tick na `metis` ficou em 2,0 ms no meio e 3,7 ms no p99, contra a meta de 5.
+5. **Só onde o cliente recebe o mapa do servidor** (`live_map`). Em outro lugar o jogador continuaria vendo a parede que caiu, então nada queima.
+
+O que ainda falta: nada no jogo acende o primeiro fogo, e qual coisa pode fazê-lo é decisão do dono. A folha da porta fica de pé numa parede que queimou, e o piso fica quando as paredes do pavimento caem. Um buraco aberto com ferramenta não deixa a fumaça sair.
 
 ## Follow-ups
 

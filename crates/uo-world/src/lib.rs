@@ -26,6 +26,7 @@ mod catalog;
 mod cavern;
 mod chemistry;
 pub mod chronicler;
+mod city_fire;
 mod collapse;
 mod combat;
 mod command;

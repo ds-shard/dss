@@ -669,7 +669,12 @@ fn fire_spreads_smoke_and_heat_ignites_timber_and_spares_stone() {
         .expect("injected fire");
     assert!(world.has_active_atmosphere());
 
-    for _ in 0..12 {
+    // However hot, a wall stands for 5 s, and what burns keeps the fire going.
+    for step in 0..105 {
+        if step == 50 {
+            let walls = read(&world, building).walls;
+            assert!(walls.iter().all(|it| it.wall.hp > 0), "no time to flee");
+        }
         if !world.has_active_atmosphere() {
             break;
         }

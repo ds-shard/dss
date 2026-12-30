@@ -316,6 +316,9 @@ pub(crate) struct ShardState {
     pub(crate) outdoor_plumes: BTreeMap<(Facet, u16, u16, i8), crate::wake_sleep::OutdoorPlume>,
     /// Last tick each mobile received a fire/smoke warning message (RFC-0067 Cycle 22).
     pub(crate) fire_warned_at: BTreeMap<Serial, u64>,
+    /// The houses of the city that burn or did (`city_fire.rs`); `None` until the shard looked
+    /// which stand in the world.
+    pub(crate) burnt_houses: Option<crate::city_fire::BurntHouses>,
     /// The walls of the city that were struck (`breaches.rs`); `None` until they are looked for.
     pub(crate) breaches: Option<Breaches>,
     /// Strangers who were told to leave a private room (`bearings.rs`).
@@ -480,6 +483,7 @@ impl ShardState {
             woken_buildings: BTreeMap::new(),
             outdoor_plumes: BTreeMap::new(),
             fire_warned_at: BTreeMap::new(),
+            burnt_houses: None,
             breaches: None,
             intrusions: Intrusions::default(),
             next_tester_box_check: 0,

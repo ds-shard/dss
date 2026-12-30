@@ -50,14 +50,16 @@ impl ShardState {
     /// One step of the world's chemistry, while anything in it is active, and the screens after
     /// it.
     pub(crate) async fn run_chemistry(&mut self) {
-        if !self.world.has_active_chemistry() {
+        if self.world.has_active_chemistry() {
+            let before = self.noted(EcsrWorld::perishables);
+            let step = GameCommand::StepChemistryTick { tick: self.tick };
+            if self.apply_command(step).is_ok() {
+                self.show_losses(before).await;
+            }
+        } else if !self.houses_wait_for_heat() {
             return;
         }
-        let before = self.noted(EcsrWorld::perishables);
-        let step = GameCommand::StepChemistryTick { tick: self.tick };
-        if self.apply_command(step).is_ok() {
-            self.show_losses(before).await;
-        }
+        self.heat_houses();
     }
 
     /// Shows the marks laid on the ground since the last tick, whatever laid them, and takes off

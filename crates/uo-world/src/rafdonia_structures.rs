@@ -28,6 +28,30 @@ pub struct RafdoniaStructure {
     pub origin: Point3D,
     /// Deterministic BIM-lite structure plan ready for `StructureCmd::RaiseStructure`.
     pub plan: StructurePlan,
+    /// Where each wall of `plan` stands on the map, in the same order.
+    pub walls: Vec<WallTiles>,
+    /// The tile of the first leaf of each portal of `plan` that is a door, in the same order.
+    pub doors: Vec<Option<Point3D>>,
+}
+
+/// The tiles of the map a wall stands on: a straight run of one storey.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WallTiles {
+    /// The first tile, from the north or the west.
+    pub from: (u16, u16),
+    /// The last.
+    pub to: (u16, u16),
+    /// The floor of its storey.
+    pub floor: i8,
+}
+
+impl WallTiles {
+    /// Every tile of it, on the floor of its storey.
+    pub fn tiles(self) -> impl Iterator<Item = Point3D> {
+        let ((west, north), (east, south)) = (self.from, self.to);
+        (north..=south)
+            .flat_map(move |y| (west..=east).map(move |x| Point3D::new(x, y, self.floor)))
+    }
 }
 
 /// Summary of raising converted Rafdonia city buildings into a shard.
@@ -88,7 +112,8 @@ fn plan_fingerprint(
 /// Maps a Rafdonia wall material name to `(assembly_id, thickness_mm, max_hp, flammability, through)`.
 fn wall_physics(material: &str) -> (u16, u16, u16, u16, Permeability) {
     let lower = material.to_ascii_lowercase();
-    if lower.contains("wood") || lower.contains("timber") || lower.contains("plank") {
+    let timber = ["wood", "timber", "plank", "log"];
+    if timber.iter().any(|it| lower.contains(it)) {
         (
             ASM_INT_TIMBER_PARTITION,
             120,
@@ -115,6 +140,17 @@ fn wall_physics(material: &str) -> (u16, u16, u16, u16, Permeability) {
             },
         )
     }
+}
+
+/// What the cell of `room` on `storey` is called in the plan of its building.
+pub(crate) fn room_name(storey: usize, room: u8) -> String {
+    format!("s{storey}_r{room}")
+}
+
+/// Whether a wall of `material`, as `city.toml` calls it, burns.
+pub(crate) fn burns(material: &str) -> bool {
+    let (_, _, _, flammability, _) = wall_physics(material);
+    flammability > 0
 }
 
 fn door_leaf(exterior: bool) -> Permeability {
@@ -196,12 +232,32 @@ fn wall_segment_q(wall: &Wall, west: u16, north: u16) -> Option<([i32; 2], [i32;
     }
 }
 
+/// West, north, east and south of every room and wall of `building`, inclusive. A wing may reach
+/// beyond [`Building::bounds`].
+pub(crate) fn extent(building: &Building) -> (u16, u16, u16, u16) {
+    let rooms = building.storeys().flat_map(|plan| &plan.rooms);
+    let rooms = rooms.flat_map(|room| room.floor.iter().map(|&[w, n, e, s]| (w, n, e, s)));
+    let walls = building.storeys().flat_map(|plan| &plan.walls);
+    let walls = walls.map(|wall| {
+        let ((ax, ay), (bx, by)) = (wall.from, wall.to);
+        (ax.min(bx), ay.min(by), ax.max(bx), ay.max(by))
+    });
+    rooms.chain(walls).fold(building.bounds, |all, it| {
+        (
+            all.0.min(it.0),
+            all.1.min(it.1),
+            all.2.max(it.2),
+            all.3.max(it.3),
+        )
+    })
+}
+
 /// Converts one procedural Rafdonia [`Building`] into a valid, deterministic [`RafdoniaStructure`].
 ///
 /// Returns `None` if the building has no valid rooms or bounding geometry.
 #[must_use]
 pub fn convert_rafdonia_building(index: usize, building: &Building) -> Option<RafdoniaStructure> {
-    let (west, north, _east, _south) = building.bounds;
+    let (west, north, _east, _south) = extent(building);
     let storey_h_mm = u32::try_from(i32::from(STOREY) * 100)
         .unwrap_or(2_000)
         .max(2_000);
@@ -255,7 +311,7 @@ pub fn convert_rafdonia_building(index: usize, building: &Building) -> Option<Ra
             first_cell_on_storey.entry(storey_idx).or_insert(idx);
             cells.push(PlannedCell {
                 key: part_key(index, 1, u32::from(idx)),
-                name: format!("s{storey_idx}_r{}", room.id),
+                name: room_name(storey_idx, room.id),
                 cell: SpaceCell {
                     level: i16::try_from(storey_idx).unwrap_or(i16::MAX),
                     min_q,
@@ -277,8 +333,11 @@ pub fn convert_rafdonia_building(index: usize, building: &Building) -> Option<Ra
 
     let mut walls: Vec<PlannedWall> = Vec::new();
     let mut portals: Vec<PlannedPortal> = Vec::new();
+    let mut wall_tiles: Vec<WallTiles> = Vec::new();
+    let mut doors: Vec<Option<Point3D>> = Vec::new();
 
     for (storey_idx, plan) in building.storeys().enumerate() {
+        let floor = i8::try_from(storey_idx).ok()?.checked_mul(STOREY)?;
         for wall in &plan.walls {
             let Some(&room_cell) = cell_index.get(&(storey_idx, wall.room)) else {
                 continue;
@@ -319,6 +378,11 @@ pub fn convert_rafdonia_building(index: usize, building: &Building) -> Option<Ra
                 key: part_key(index, 2, u32::from(wall_idx)),
                 wall: seg,
                 cells: sides,
+            });
+            wall_tiles.push(WallTiles {
+                from: wall.from,
+                to: wall.to,
+                floor,
             });
 
             let along_x = matches!(wall.side, WallSide::North | WallSide::South);
@@ -379,6 +443,10 @@ pub fn convert_rafdonia_building(index: usize, building: &Building) -> Option<Ra
                         },
                     ),
                 };
+                doors.push(
+                    (opening.filling == Filling::Door)
+                        .then(|| Point3D::new(opening.from.0, opening.from.1, floor)),
+                );
                 let p_ord = u32::try_from(portals.len()).unwrap_or(u32::MAX);
                 portals.push(PlannedPortal {
                     key: part_key(index, 3, p_ord),
@@ -452,6 +520,8 @@ pub fn convert_rafdonia_building(index: usize, building: &Building) -> Option<Ra
             walls_on_map: false,
             stairs,
         },
+        walls: wall_tiles,
+        doors,
     })
 }
 

@@ -1043,7 +1043,9 @@ impl ShardState {
             } else {
                 BIM_AOI_ENTER_TILES
             };
-            if !footprint_within_tiles(footprint, me.pos, radius) {
+            // A client draws a house of the city from the map.
+            if !footprint_within_tiles(footprint, me.pos, radius) || self.world.walls_on_map(serial)
+            {
                 continue;
             }
             next_known.insert(serial);

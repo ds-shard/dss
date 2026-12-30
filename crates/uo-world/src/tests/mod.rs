@@ -7,6 +7,7 @@ mod bearings;
 mod body_scale;
 mod breaches;
 mod chemistry;
+mod city_fire;
 mod collapse;
 mod combat;
 mod context_menu;

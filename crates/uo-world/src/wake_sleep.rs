@@ -213,26 +213,18 @@ impl ShardState {
             }
             return;
         }
-        let structures = self.world.structures_with_active_atmosphere();
         let mut to_warn = Vec::new();
-        for s_serial in structures {
-            let Some(structure) = self.world.structure(s_serial) else {
+        for (cell, air) in self.world.active_atmospheres() {
+            if air.smoke < SMOKE_WARNING_THRESHOLD && air.heat_milli_c < HEAT_WARNING_MILLI_C {
                 continue;
-            };
-            for cell in &structure.cells {
-                if cell.atmosphere.smoke < SMOKE_WARNING_THRESHOLD
-                    && cell.atmosphere.heat_milli_c < HEAT_WARNING_MILLI_C
-                {
-                    continue;
-                }
-                for mobile in self.world.mobiles_in_cell(cell.serial) {
-                    let due = self.fire_warned_at.get(&mobile).is_none_or(|&last| {
-                        self.tick.saturating_sub(last) >= FIRE_WARNING_COOLDOWN_TICKS
-                    });
-                    if due {
-                        self.fire_warned_at.insert(mobile, self.tick);
-                        to_warn.push(mobile);
-                    }
+            }
+            for mobile in self.world.mobiles_in_cell(cell) {
+                let due = self.fire_warned_at.get(&mobile).is_none_or(|&last| {
+                    self.tick.saturating_sub(last) >= FIRE_WARNING_COOLDOWN_TICKS
+                });
+                if due {
+                    self.fire_warned_at.insert(mobile, self.tick);
+                    to_warn.push(mobile);
                 }
             }
         }
