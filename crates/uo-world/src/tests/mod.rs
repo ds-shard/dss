@@ -16,6 +16,7 @@ mod creatures;
 mod doors;
 mod drag_drop;
 mod essences;
+mod events;
 mod exchange;
 mod expedition;
 mod explorers;

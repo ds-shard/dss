@@ -8,6 +8,7 @@ use super::lodes::{give, said};
 use super::portals::{ANN, plaza, run, sent};
 use super::*;
 use crate::breaches::MENDED_AFTER;
+use crate::events::DomainEvent;
 use crate::harvest::HARVEST_DELAY_TICKS;
 
 const HERE: Facet = Facet::Felucca;
@@ -192,6 +193,25 @@ impl Scene {
         ticks(&mut self.state, 10).await;
         Ok(blows)
     }
+}
+
+#[tokio::test]
+async fn a_blow_at_a_wall_is_a_crime_once_the_law_hears_of_it() -> Result<(), String> {
+    let mut scene = before_a_wall(None).await?;
+    let known = |scene: &Scene| {
+        let state = &scene.state;
+        state.law.knows_criminal(scene.bob, scene.ann, state.tick)
+    };
+    scene.strike().await?;
+    let doer = scene.ann;
+    assert_eq!(
+        scene.state.unheard_events(),
+        [DomainEvent::CityWallStruck { doer }]
+    );
+    assert!(!known(&scene), "the wall knows no law");
+    scene.state.deliver_events().await;
+    assert!(known(&scene));
+    Ok(())
 }
 
 #[tokio::test]

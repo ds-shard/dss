@@ -17,6 +17,7 @@ use uo_data::{BlockPos, ClientData, DataError, StaticTile};
 use uo_ecsr::{EcsrWorld, FIXED_WEIGHT, GameCommand, MaterialProps};
 use uo_types::{Facet, Point3D, Serial};
 
+use crate::events::DomainEvent;
 use crate::items::ItemType;
 use crate::state::ShardState;
 
@@ -207,7 +208,7 @@ impl ShardState {
     }
 
     /// `own` strikes the wall that stands on `floor` for the first time: the piece of a barrier it
-    /// is from now on. In a town that is a crime, which whoever sees it knows of.
+    /// is from now on. What people make of that is for others ([`DomainEvent::CityWallStruck`]).
     pub(crate) async fn loosen_wall(&mut self, own: Serial, floor: Point3D) -> Option<Serial> {
         self.know_breaches();
         let terrain = self.config.terrain.clone()?;
@@ -227,10 +228,7 @@ impl ShardState {
         let item = there.find(|&item| self.barrier(item) == Some((CITY, floor)))?;
         self.take_out(floor, item, false);
         self.announce_item(item).await;
-        if self.in_town(own) {
-            let act = self.law.vandal(own, self.tick);
-            self.after_act(own, act, None).await;
-        }
+        self.publish(DomainEvent::CityWallStruck { doer: own });
         Some(item)
     }
 

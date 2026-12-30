@@ -603,6 +603,15 @@ impl AheadActionHandler for TakeStairAhead {
     }
 }
 
+/// Midpoint world tile `(wx, wy)` of a placed [`BoundarySegment`].
+pub(crate) fn wall_midpoint_tile(seg: &BoundarySegment) -> Option<(u16, u16)> {
+    let mx_q = (i64::from(seg.p0_q[0]) + i64::from(seg.p1_q[0])) / 2;
+    let my_q = (i64::from(seg.p0_q[1]) + i64::from(seg.p1_q[1])) / 2;
+    let wx = u16::try_from(mx_q.div_euclid(i64::from(TILE_Q))).ok()?;
+    let wy = u16::try_from(my_q.div_euclid(i64::from(TILE_Q))).ok()?;
+    Some((wx, wy))
+}
+
 impl ShardState {
     /// Raises every building in [`crate::ShardConfig::structures`] — and, when
     /// [`crate::ShardConfig::rafdonia_bim_structures`] is enabled with a loaded Rafdonia terrain,

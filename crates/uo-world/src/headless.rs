@@ -83,9 +83,11 @@ impl HeadlessShard {
         radius: u16,
         base_damage: u32,
     ) -> crate::BlastReport {
-        self.state
-            .detonate_bomb(facet, center, radius, base_damage)
-            .await
+        let coming_down = self.state.walls_coming_down();
+        let mut report = self.state.detonate_bomb(facet, center, radius, base_damage);
+        self.state.deliver_events().await;
+        report.collapses_scheduled = self.state.walls_coming_down() - coming_down;
+        report
     }
 
     /// Registers a `data/places/` building asleep as static map data with zero Flecs entities
