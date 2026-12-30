@@ -13,7 +13,6 @@
 //! running shard.
 
 use std::collections::BTreeSet;
-use std::sync::LazyLock;
 
 use serde::Deserialize;
 use uo_ecsr::{
@@ -39,17 +38,6 @@ const ESSENCE_GRAPHIC: u16 = 0x1F1C;
 const MOST_SIZE: i16 = 100;
 /// An artifact's chance is in hundredths of a percent: at most certain.
 const CHANCE_BASIS_POINTS: u16 = 10_000;
-
-static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
-    // The file is embedded and a test parses it, so this only fails on a build whose tests
-    // did not run.
-    parse(SOURCE).unwrap_or_else(|why| panic!("data/labyrinth/floors_1_2.toml: {why}"))
-});
-
-/// The catalog of floors 1 and 2.
-pub(crate) fn catalog() -> &'static Catalog {
-    &CATALOG
-}
 
 /// Where on its floor a creature lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -200,6 +188,11 @@ impl Catalog {
         self.item_types.iter().find(|t| t.item_type == item_type)
     }
 
+    /// The built-in type of a monster part of the catalog.
+    pub(crate) fn builtin_type(&self, item_type: &str) -> Option<ItemType> {
+        self.item_type(item_type).cloned()
+    }
+
     /// What the bestiary says of the species whose essence is `essence`. The citadel's knights
     /// leave none, and have no page.
     pub(crate) fn page(&self, essence: &str) -> Option<Page> {
@@ -231,11 +224,6 @@ impl Catalog {
             grade: *grade,
         }
     }
-}
-
-/// The built-in type of a monster part of the catalog.
-pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
-    catalog().item_type(item_type).cloned()
 }
 
 // --- The file ------------------------------------------------------------------------------
@@ -428,7 +416,10 @@ struct CreatureEntry {
 }
 
 impl CreatureEntry {
-    fn into_creature(self) -> Result<CatalogCreature, String> {
+    fn into_creature(
+        self,
+        skills: &crate::skills_catalog::SkillCatalog,
+    ) -> Result<CatalogCreature, String> {
         let facet = uo_ecsr::floor_facet(self.floor)
             .filter(|_| (1..=2).contains(&self.floor))
             .ok_or_else(|| {
@@ -485,7 +476,7 @@ impl CreatureEntry {
         Ok(CatalogCreature {
             floor: self.floor,
             place: self.place,
-            spawn: file.into_spawn()?,
+            spawn: file.into_spawn_with(skills)?,
             essence: self.essence,
             nest: self.nest,
         })
@@ -524,8 +515,11 @@ const fn color_named(name: &str) -> Option<EssenceColor> {
     })
 }
 
-/// The catalog written in `source`, or the first thing wrong with it.
-pub(crate) fn parse(source: &str) -> Result<Catalog, String> {
+/// The catalog written in `source`, resolving creature skills against `skills`.
+pub(crate) fn parse(
+    source: &str,
+    skills: &crate::skills_catalog::SkillCatalog,
+) -> Result<Catalog, String> {
     let file: CatalogFile = toml::from_str(source).map_err(|why| why.to_string())?;
     if file.schema != SCHEMA {
         return Err(format!(
@@ -563,7 +557,7 @@ pub(crate) fn parse(source: &str) -> Result<Catalog, String> {
     let creatures = file
         .creatures
         .into_iter()
-        .map(CreatureEntry::into_creature)
+        .map(|entry| entry.into_creature(skills))
         .collect::<Result<Vec<_>, _>>()?;
     let mut seen = BTreeSet::new();
     for creature in &creatures {
@@ -696,7 +690,8 @@ mod tests {
 
     #[test]
     fn the_catalog_parses() {
-        let catalog = parse(SOURCE).unwrap_or_else(|why| panic!("{why}"));
+        let content = crate::Content::test_embedded();
+        let catalog = parse(SOURCE, &content.skills).unwrap_or_else(|why| panic!("{why}"));
         assert!(catalog.creatures_of(1, Place::Floor).count() >= 1);
         assert!(catalog.creatures_of(2, Place::Floor).count() >= 1);
         assert!(!catalog.artifacts.is_empty());
@@ -706,7 +701,7 @@ mod tests {
 
     #[test]
     fn every_creature_essence_and_part_is_named_once_and_known() {
-        let catalog = catalog();
+        let catalog = &crate::Content::test_embedded().catalog;
         for creature in &catalog.creatures {
             if let Some(essence) = &creature.essence {
                 assert!(catalog.essence(essence).is_some(), "{essence}");
@@ -745,7 +740,7 @@ mod tests {
                  graphic = 1\ngrade = 9\n{extra}"
             )
         };
-        assert!(parse(&base("")).is_ok());
+        assert!(parse(&base(""), &crate::Content::test_embedded().skills).is_ok());
         let wrong = [
             ("schema = 2", "schema"),
             (
@@ -800,7 +795,9 @@ mod tests {
             ),
         ];
         for (extra, says) in wrong {
-            let why = parse(&base(extra)).err().unwrap_or_default();
+            let why = parse(&base(extra), &crate::Content::test_embedded().skills)
+                .err()
+                .unwrap_or_default();
             assert!(why.contains(says), "{extra:?} gave {why:?}");
         }
     }

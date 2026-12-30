@@ -64,6 +64,8 @@ struct FileConfig {
     atlas: Option<PathBuf>,
     /// Days of whole op-log history to keep; older history keeps one world per day.
     history_days: Option<u16>,
+    /// Seconds between SQLite autosaves (and history compaction) when `db_path` is set.
+    autosave_interval_s: Option<u64>,
     /// Whether a login with an unknown account name creates the account (default `true`).
     auto_create_accounts: Option<bool>,
     /// `[[creatures]]` spawn rules (RFC-0019), besides those the land has of its own.
@@ -742,6 +744,11 @@ impl FileConfig {
             },
             weather: cfg.weather.unwrap_or(true),
         };
+        if let Some(secs) = cfg.autosave_interval_s
+            && secs == 0
+        {
+            return Err("autosave_interval_s must be at least 1".to_string());
+        }
         if let Some(ticks) = cfg.labyrinth_hurry
             && ticks < MIN_HURRY_TICKS
         {
@@ -819,6 +826,8 @@ struct CliOptions {
     timeline: TimelineStart,
     /// How much op-log history the shard keeps.
     history_retention: Retention,
+    /// Optional override for the SQLite autosave period.
+    autosave_interval: Option<Duration>,
     /// Whether a login with an unknown account name creates the account.
     auto_create_accounts: bool,
     /// Change an account in `db_path` and exit instead of serving.
@@ -1033,6 +1042,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
             },
             None => Retention::WEEK_THEN_DAILY,
         },
+        autosave_interval: file.autosave_interval_s.map(Duration::from_secs),
         auto_create_accounts: file.auto_create_accounts.unwrap_or(true),
         account: cli.account,
         export_maps: cli.export_maps,
@@ -1252,6 +1262,9 @@ async fn main() -> ExitCode {
     config.db_path = opts.db_path;
     config.timeline = opts.timeline;
     config.history_retention = Some(opts.history_retention);
+    if let Some(interval) = opts.autosave_interval {
+        config.autosave_interval = interval;
+    }
     config.auto_create_accounts = opts.auto_create_accounts;
     // How many creatures the shard keeps alive, so the ready line says whether there is any.
     let creatures: u32 = opts

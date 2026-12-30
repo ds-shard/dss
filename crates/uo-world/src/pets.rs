@@ -55,7 +55,7 @@ fn leader(order: PetOrder, master: Serial) -> Option<Serial> {
 
 /// The attacks guarding pets start: each guarding pet that is not fighting turns on the most
 /// dangerous mobile (RFC-0051) within [`GUARD_RANGE`] that fights its master. By ascending pet.
-pub(crate) fn guard_attacks(world: &EcsrWorld) -> Vec<(Serial, Serial)> {
+pub(crate) fn guard_attacks(content: &crate::Content, world: &EcsrWorld) -> Vec<(Serial, Serial)> {
     let mut attacks = Vec::new();
     for (pet, master) in world.pets() {
         if world.pet_order(pet) != Some(PetOrder::Guard)
@@ -77,7 +77,7 @@ pub(crate) fn guard_attacks(world: &EcsrWorld) -> Vec<(Serial, Serial)> {
                 && world.vitals_of(other).is_ok_and(|vitals| vitals.hits > 0)
         });
         // The lowest serial on a tie.
-        let foe = foes.max_by_key(|&foe| (threat_of(world, foe), std::cmp::Reverse(foe)));
+        let foe = foes.max_by_key(|&foe| (threat_of(content, world, foe), std::cmp::Reverse(foe)));
         if let Some(foe) = foe {
             attacks.push((pet, foe));
         }
@@ -566,15 +566,24 @@ mod tests {
         world
             .set_combatant(bob, Some(ann))
             .expect("Bob attacks Ann");
-        assert!(guard_attacks(&world).is_empty(), "the dog only follows");
+        assert!(
+            guard_attacks(crate::Content::test_embedded(), &world).is_empty(),
+            "the dog only follows"
+        );
         world
             .set_pet_order(dog, PetOrder::Guard)
             .expect("the dog is a pet");
-        assert_eq!(guard_attacks(&world), vec![(dog, bob)]);
+        assert_eq!(
+            guard_attacks(crate::Content::test_embedded(), &world),
+            vec![(dog, bob)]
+        );
         world
             .set_combatant(dog, Some(bob))
             .expect("the dog fights Bob");
-        assert!(guard_attacks(&world).is_empty(), "it already fights");
+        assert!(
+            guard_attacks(crate::Content::test_embedded(), &world).is_empty(),
+            "it already fights"
+        );
     }
 
     #[test]

@@ -30,15 +30,20 @@ pub(crate) const SKILL_DECAY_CHECK_INTERVAL: u64 = 60 * 20;
 /// `skills`' effective value in `skill`, in tenths (RFC-0046): its own base, or the best of
 /// what the catalog's defaults give it from the skills it defaults to, whichever is higher.
 /// An id outside the catalog is `0`.
-pub(crate) fn effective_in(skills: &uo_ecsr::Skills, skill: u16) -> u16 {
-    crate::skills_catalog::SkillCatalog::embedded().effective_skill(skill, |id| skills.base(id))
+pub(crate) fn effective_in(catalog: &SkillCatalog, skills: &uo_ecsr::Skills, skill: u16) -> u16 {
+    catalog.effective_skill(skill, |id| skills.base(id))
 }
 
 /// `mobile`'s effective value in `skill`, in tenths ([`effective_in`]).
-pub(crate) fn effective(world: &EcsrWorld, mobile: Serial, skill: u16) -> u16 {
+pub(crate) fn effective(
+    catalog: &SkillCatalog,
+    world: &EcsrWorld,
+    mobile: Serial,
+    skill: u16,
+) -> u16 {
     world
         .skills_of(mobile)
-        .map_or(0, |skills| effective_in(&skills, skill))
+        .map_or(0, |skills| effective_in(catalog, &skills, skill))
 }
 
 /// Odds are counted out of this many.
@@ -91,6 +96,7 @@ pub(crate) struct Use {
 /// gives way first. The command is left out when [`uo_ecsr::Skills::gain`] would change
 /// nothing, so a capped or locked skill never fills the op-log.
 pub(crate) fn check(
+    catalog: &SkillCatalog,
     world: &EcsrWorld,
     mobile: Serial,
     skill: u16,
@@ -98,7 +104,7 @@ pub(crate) fn check(
     tick: u64,
 ) -> Use {
     let seed = mix(u64::from(mobile.raw()) ^ mix(tick ^ GAIN_SALT ^ (u64::from(skill) << 40)));
-    let Some(spec) = SkillCatalog::embedded().get(skill) else {
+    let Some(spec) = catalog.get(skill) else {
         return Use {
             success: false,
             gain: None,
@@ -111,7 +117,7 @@ pub(crate) fn check(
         // A use succeeds by the effective value, so a default helps; the gain is to the base.
         Difficulty::Range { min, max } => {
             let value = SkillValue {
-                base: effective_in(&skills, skill),
+                base: effective_in(catalog, &skills, skill),
                 ..value
             };
             if value.base < min {
@@ -292,6 +298,7 @@ impl StatGains {
     /// that change the stats are returned.
     pub(crate) fn check(
         &mut self,
+        catalog: &SkillCatalog,
         world: &EcsrWorld,
         mobile: Serial,
         skill: u16,
@@ -307,7 +314,7 @@ impl StatGains {
             skill_ids::to_legacy(skill).and_then(|old| STAT_GAINS.get(usize::from(old)))
         {
             *classic
-        } else if let Some(spec) = SkillCatalog::embedded().get(skill) {
+        } else if let Some(spec) = catalog.get(skill) {
             spec.base_attr.stat_feeds()
         } else {
             return Vec::new();
@@ -396,7 +403,15 @@ mod tests {
                 amount,
                 lower,
                 ..
-            }) = check(world, mobile, skill, difficulty, tick).gain
+            }) = check(
+                &crate::Content::test_embedded().skills,
+                world,
+                mobile,
+                skill,
+                difficulty,
+                tick,
+            )
+            .gain
             {
                 assert!(
                     world
@@ -448,8 +463,22 @@ mod tests {
         with_base(&mut world, ann, WRESTLING, 500, SkillLock::Up);
         for tick in 0..100 {
             assert_eq!(
-                check(&world, ann, WRESTLING, EVEN, tick),
-                check(&world, ann, WRESTLING, EVEN, tick)
+                check(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    ann,
+                    WRESTLING,
+                    EVEN,
+                    tick
+                ),
+                check(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    ann,
+                    WRESTLING,
+                    EVEN,
+                    tick
+                )
             );
         }
     }
@@ -489,14 +518,28 @@ mod tests {
         let above = Difficulty::Range { min: 0, max: 200 };
         for tick in 0..50 {
             assert_eq!(
-                check(&world, ann, TACTICS, below, tick),
+                check(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    ann,
+                    TACTICS,
+                    below,
+                    tick
+                ),
                 Use {
                     success: false,
                     gain: None
                 }
             );
             assert_eq!(
-                check(&world, ann, TACTICS, above, tick),
+                check(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    ann,
+                    TACTICS,
+                    above,
+                    tick
+                ),
                 Use {
                     success: true,
                     gain: None
@@ -505,7 +548,17 @@ mod tests {
         }
         let between = Difficulty::Range { min: 0, max: 400 };
         let wins = (0..1_000)
-            .filter(|&tick| check(&world, ann, TACTICS, between, tick).success)
+            .filter(|&tick| {
+                check(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    ann,
+                    TACTICS,
+                    between,
+                    tick,
+                )
+                .success
+            })
             .count();
         assert!((400..600).contains(&wins), "about half: {wins}");
     }
@@ -533,7 +586,7 @@ mod tests {
 
     #[test]
     fn gurps_difficulty_scales_gain_rate() {
-        let catalog = SkillCatalog::embedded();
+        let catalog = &crate::Content::test_embedded().skills;
         let easy_id = catalog.by_slug("adagas_laminas_curtas").expect("easy").id;
         let hard_id = catalog
             .by_slug("explosivos_detonadores")
@@ -556,7 +609,7 @@ mod tests {
     fn mastery_decay_only_softens_above_floor_and_speeds_relearning() {
         let mut world = EcsrWorld::new();
         let ann = hero(&mut world);
-        let floor = SkillCatalog::embedded().decay_floor_tenths();
+        let floor = crate::Content::test_embedded().skills.decay_floor_tenths();
         let mut skills = Skills::default();
         skills.set(
             250,
@@ -647,7 +700,13 @@ mod tests {
     ) -> Vec<(u64, Stat)> {
         let mut rose = Vec::new();
         for tick in ticks {
-            for command in gains.check(world, mobile, skill, tick) {
+            for command in gains.check(
+                &crate::Content::test_embedded().skills,
+                world,
+                mobile,
+                skill,
+                tick,
+            ) {
                 let GameCommand::GainStat { stat, atrophy, .. } = command else {
                     panic!("only stat gains: {command:?}");
                 };
@@ -709,7 +768,8 @@ mod tests {
         let ann = hero(&mut world);
         let mut gains = StatGains::default();
         assert!(train_stats(&mut world, &mut gains, ann, TACTICS, 0..2_000).is_empty());
-        let past_end = u16::try_from(SkillCatalog::embedded().skills().len()).expect("fits u16");
+        let past_end =
+            u16::try_from(crate::Content::test_embedded().skills.skills().len()).expect("fits u16");
         assert!(
             train_stats(&mut world, &mut gains, ann, past_end, 0..10).is_empty(),
             "no such skill"

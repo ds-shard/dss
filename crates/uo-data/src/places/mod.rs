@@ -32,7 +32,9 @@ pub use self::landscape::{
     Band, Feature, Fill, Front, GroundKind, Hill, Landscape, Point, Region, Shape, Site, Stand,
     WaterKind, WayKind,
 };
-pub use self::materials::{FloorArt, Materials, RoofMaterial, StairArt, WallMaterial};
+pub use self::materials::{
+    FloorArt, Materials, Openings, Passage, RoofMaterial, StairArt, WallMaterial,
+};
 pub use self::project::{
     DoorSide, ProjectedBuilding, ProjectedDoor, ProjectedRoom, ProjectedStair, ProjectedStatic,
     ProjectedWall, WallOpeningKind,

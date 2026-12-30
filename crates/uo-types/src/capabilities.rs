@@ -18,7 +18,8 @@ impl Capabilities {
     pub const NONE: Self = Self(0);
     /// Bit 0: renders the rich UI tier (RFC-0010 §2).
     pub const UI_TREE: Self = Self(1 << 0);
-    /// Bit 1: accepts `0x10` server map definitions.
+    /// Bit 1: makes its copy of the shard's maps from the land `0xBF 0x4E5D` names, and not from the
+    /// maps of its install (RFC-0017 §3).
     pub const MAP_DEFS: Self = Self(1 << 1);
     /// Bit 2: fetches content-addressed client-data patches.
     pub const PATCHES: Self = Self(1 << 2);

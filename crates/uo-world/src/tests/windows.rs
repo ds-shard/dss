@@ -301,7 +301,9 @@ async fn the_explorers_sheet_keeps_up_with_it() -> Result<(), String> {
         ]
     );
 
-    let goblin = crate::catalog::catalog().essence("Essence_Goblin_Green");
+    let goblin = crate::Content::test_embedded()
+        .catalog
+        .essence("Essence_Goblin_Green");
     run(&mut state, goblin.ok_or("a goblin's essence")?.define())?;
     let (facet, pos) = state.world.entity_placement(ann).ok_or("a place")?;
     let drop = GameCommand::SpawnEssenceDrop {
@@ -360,7 +362,7 @@ async fn the_bestiary_is_turned_a_page_at_a_time() -> Result<(), String> {
         };
         run(state, kill)
     };
-    let kinds = &crate::catalog::catalog().essences;
+    let kinds = &crate::Content::test_embedded().catalog.essences;
     let kinds: Vec<_> = kinds.iter().take(10).collect();
     for kind in &kinds {
         run(&mut state, kind.define())?;

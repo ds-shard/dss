@@ -8,7 +8,7 @@
 //!
 //! The tables are in Portuguese, like the catalogs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -22,6 +22,10 @@ const OUT_DIR: &str = "docs/design/catalogs";
 const SKILLS: &str = "data/skills.toml";
 /// The Labyrinth's catalogs (RFC-0033 §3.3), one file for some floors each.
 const LABYRINTH_DIR: &str = "data/labyrinth";
+/// The skill id constants referenced by `uo-world` (RFC-0046).
+const SKILL_IDS: &str = "crates/uo-types/src/skill_ids.rs";
+/// Production source root scanned for live skill references.
+const UO_WORLD_SRC: &str = "crates/uo-world/src";
 
 /// Writes every table.
 pub(crate) fn run(root: &Path) -> Result<(), String> {
@@ -101,7 +105,8 @@ pub(crate) fn files_ending(dir: &Path, suffix: &str) -> Result<BTreeMap<String, 
 fn render_all(root: &Path) -> Result<BTreeMap<String, String>, String> {
     let mut out = BTreeMap::new();
     let source = fs::read_to_string(root.join(SKILLS)).map_err(|e| format!("{SKILLS}: {e}"))?;
-    let skills = render_skills(&source).map_err(|e| format!("{SKILLS}: {e}"))?;
+    let usage = scan_uo_world_skill_usage(root)?;
+    let skills = render_skills(&source, &usage).map_err(|e| format!("{SKILLS}: {e}"))?;
     out.insert("skills.md".to_string(), skills);
     for (name, source) in files_ending(&root.join(LABYRINTH_DIR), ".toml")? {
         let path = format!("{LABYRINTH_DIR}/{name}");
@@ -113,7 +118,133 @@ fn render_all(root: &Path) -> Result<BTreeMap<String, String>, String> {
 
 // --- Skills --------------------------------------------------------------------------------
 
-fn render_skills(source: &str) -> Result<String, String> {
+/// Which catalog skills are backed by live `uo-world` code (`uo_types::skill_ids::NAMED`).
+#[derive(Debug, Default)]
+struct SkillUsage {
+    /// Catalog slugs whose `skill_ids` constant appears in non-test `uo-world` code.
+    used_slugs: BTreeSet<String>,
+    /// Catalog slugs declared in `skill_ids::NAMED` with no non-test `uo-world` reference:
+    /// `slug -> CONST_NAME`.
+    unused_constants: BTreeMap<String, String>,
+}
+
+/// Extracts `(CONST_NAME, slug)` pairs from `pub const NAMED` in `skill_ids.rs`.
+fn parse_named_skill_ids(source: &str) -> Vec<(String, String)> {
+    let Some(start) = source.find("pub const NAMED:") else {
+        return Vec::new();
+    };
+    let rest = &source[start..];
+    let Some(open) = rest.find("= [") else {
+        return Vec::new();
+    };
+    let body = &rest[open + 3..];
+    let Some(close) = body.find("];") else {
+        return Vec::new();
+    };
+    let mut pairs = Vec::new();
+    for line in body[..close].lines() {
+        let trimmed = line.split("//").next().unwrap_or("").trim();
+        let Some(inner) = trimmed
+            .strip_prefix('(')
+            .and_then(|s| s.strip_suffix("),").or_else(|| s.strip_suffix(')')))
+        else {
+            continue;
+        };
+        let Some((const_part, slug_part)) = inner.split_once(',') else {
+            continue;
+        };
+        let const_name = const_part.trim();
+        let slug = slug_part.trim().trim_matches('"');
+        if !const_name.is_empty() && !slug.is_empty() {
+            pairs.push((const_name.to_string(), slug.to_string()));
+        }
+    }
+    pairs
+}
+
+fn scan_uo_world_skill_usage(root: &Path) -> Result<SkillUsage, String> {
+    let skill_ids_src =
+        fs::read_to_string(root.join(SKILL_IDS)).map_err(|e| format!("{SKILL_IDS}: {e}"))?;
+    let named = parse_named_skill_ids(&skill_ids_src);
+    let mut files = Vec::new();
+    collect_rust_sources(&root.join(UO_WORLD_SRC), &mut files)?;
+    let mut corpus = String::new();
+    for path in files {
+        let text =
+            fs::read_to_string(&path).map_err(|e| format!("tables: {}: {e}", path.display()))?;
+        corpus.push_str(&prod_code_without_comments(&text));
+        corpus.push('\n');
+    }
+    Ok(classify_skill_usage(&named, &corpus))
+}
+
+fn classify_skill_usage(named: &[(String, String)], corpus: &str) -> SkillUsage {
+    let mut usage = SkillUsage::default();
+    for (const_name, slug) in named {
+        if contains_ident(corpus, const_name) {
+            usage.used_slugs.insert(slug.clone());
+        } else {
+            usage
+                .unused_constants
+                .insert(slug.clone(), const_name.clone());
+        }
+    }
+    usage
+}
+
+fn collect_rust_sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("tables: {}: {e}", dir.display());
+    for entry in fs::read_dir(dir).map_err(fail)? {
+        let path = entry.map_err(fail)?.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if path.is_dir() {
+            if name == "tests" {
+                continue;
+            }
+            collect_rust_sources(&path, out)?;
+        } else if name.ends_with(".rs") && !name.ends_with("tests.rs") && !name.ends_with("test.rs")
+        {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// Keeps only lines before the first `#[cfg(test)]` attribute, dropping `//` comments.
+fn prod_code_without_comments(source: &str) -> String {
+    let mut out = String::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed == "#[cfg(test)]" {
+            break;
+        }
+        let code = line.split("//").next().unwrap_or("");
+        out.push_str(code);
+        out.push('\n');
+    }
+    out
+}
+
+fn contains_ident(haystack: &str, needle: &str) -> bool {
+    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let bytes = haystack.as_bytes();
+    let mut from = 0;
+    while let Some(rel) = haystack[from..].find(needle) {
+        let start = from + rel;
+        let end = start + needle.len();
+        let before_ok = start == 0 || !is_ident(bytes[start - 1]);
+        let after_ok = end == bytes.len() || !is_ident(bytes[end]);
+        if before_ok && after_ok {
+            return true;
+        }
+        from = start + 1;
+    }
+    false
+}
+
+fn render_skills(source: &str, usage: &SkillUsage) -> Result<String, String> {
     let mut file = parse(source)?;
     let meta = match file.remove("meta") {
         Some(Value::Table(meta)) => meta,
@@ -146,20 +277,46 @@ fn render_skills(source: &str) -> Result<String, String> {
     };
     let is_trunk = |skill: &&&Table| text(skill, "layer") == Some("trunk");
 
+    let is_used =
+        |skill: &&Table| text(skill, "slug").is_some_and(|slug| usage.used_slugs.contains(slug));
+    let is_unused_const = |skill: &&Table| {
+        text(skill, "slug").is_some_and(|slug| usage.unused_constants.contains_key(slug))
+    };
+
     out.push_str("\n## Resumo\n\n");
-    let mut summary = Grid::new(&["Domínio", "Troncos", "Especialidades", "Total", "Motor"]);
-    let mut totals = [0; 2];
+    let mut summary = Grid::new(&[
+        "Domínio",
+        "Troncos",
+        "Especialidades",
+        "Total",
+        "Com regra",
+        "Só constante",
+        "Motor",
+    ]);
+    let mut totals = [0; 4];
+    let mut by_engine: BTreeMap<&str, [usize; 3]> = BTreeMap::new();
     for domain in &domains {
         let of = in_domain(text(domain, "slug").unwrap_or_default());
         let trunks = of.iter().filter(is_trunk).count();
+        let used = of.iter().filter(|s| is_used(s)).count();
+        let unused_const = of.iter().filter(|s| is_unused_const(s)).count();
+        let engine = text(domain, "engine").unwrap_or_default();
         totals[0] += trunks;
         totals[1] += of.len();
+        totals[2] += used;
+        totals[3] += unused_const;
+        let entry = by_engine.entry(engine).or_insert([0; 3]);
+        entry[0] += used;
+        entry[1] += unused_const;
+        entry[2] += of.len();
         summary.row([
             escaped(text(domain, "name").unwrap_or_default()),
             trunks.to_string(),
             (of.len() - trunks).to_string(),
             of.len().to_string(),
-            code(text(domain, "engine").unwrap_or_default()),
+            used.to_string(),
+            unused_const.to_string(),
+            code(engine),
         ]);
     }
     summary.row([
@@ -167,6 +324,8 @@ fn render_skills(source: &str) -> Result<String, String> {
         totals[0].to_string(),
         (totals[1] - totals[0]).to_string(),
         totals[1].to_string(),
+        totals[2].to_string(),
+        totals[3].to_string(),
         String::new(),
     ]);
     out.push_str(&summary.render());
@@ -177,6 +336,24 @@ fn render_skills(source: &str) -> Result<String, String> {
             totals[1]
         ));
     }
+
+    out.push_str("\n## Por motor\n\n");
+    let mut engines = Grid::new(&["Motor", "Com regra", "Só constante", "Total"]);
+    for (engine, [used, unused_const, total]) in &by_engine {
+        engines.row([
+            code(engine),
+            used.to_string(),
+            unused_const.to_string(),
+            total.to_string(),
+        ]);
+    }
+    engines.row([
+        "**Todos**".to_string(),
+        totals[2].to_string(),
+        totals[3].to_string(),
+        totals[1].to_string(),
+    ]);
+    out.push_str(&engines.render());
 
     for domain in &domains {
         let of = in_domain(text(domain, "slug").unwrap_or_default());
@@ -190,6 +367,7 @@ fn render_skills(source: &str) -> Result<String, String> {
             "Atributo",
             "Dificuldade",
             "Uso",
+            "Regra",
             "Aproveita",
             "Papel",
             OTHERS,
@@ -198,6 +376,11 @@ fn render_skills(source: &str) -> Result<String, String> {
             let mut row = Row::new(skill);
             let id = row.take("id");
             let name = row.take("name");
+            let slug = row
+                .raw("slug")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
             let layer = row.raw("layer").and_then(Value::as_str);
             let parent = row.raw("parent").and_then(Value::as_str);
             row.known("slug");
@@ -215,6 +398,13 @@ fn render_skills(source: &str) -> Result<String, String> {
             let attr = row.take("base_attr").to_uppercase();
             let difficulty = row.word("difficulty");
             let kind = row.word("kind");
+            let rule = if usage.used_slugs.contains(&slug) {
+                "Sim".to_string()
+            } else if let Some(const_name) = usage.unused_constants.get(&slug) {
+                format!("Só constante (`{const_name}`)")
+            } else {
+                "—".to_string()
+            };
             let defaults = row.raw("defaults").and_then(Value::as_array);
             let defaults = defaults.into_iter().flatten().map(|edge| {
                 let skill = edge.get("skill").and_then(Value::as_str);
@@ -233,6 +423,7 @@ fn render_skills(source: &str) -> Result<String, String> {
                 attr,
                 difficulty,
                 kind,
+                rule,
                 defaults,
                 role,
                 row.others(),
@@ -992,14 +1183,16 @@ provisional = true
 
     #[test]
     fn a_specialty_follows_its_trunk() {
-        let text = render_skills(SKILLS_TOML).unwrap_or_else(|e| panic!("{e}"));
+        let text =
+            render_skills(SKILLS_TOML, &SkillUsage::default()).unwrap_or_else(|e| panic!("{e}"));
         has(
             &text,
-            "| 0 | **Espadas** | DES | média | passiva |  | Corte |\n\
-             | 2 | ↳ Sabres | FOR | fácil | passiva | Espadas 12,5% | Finta |\n\
-             | 1 | **Arcos** | DES | muito difícil | ativa |  | Tiro \\| longe |\n",
+            "| 0 | **Espadas** | DES | média | passiva | — |  | Corte |\n\
+             | 2 | ↳ Sabres | FOR | fácil | passiva | — | Espadas 12,5% | Finta |\n\
+             | 1 | **Arcos** | DES | muito difícil | ativa | — |  | Tiro \\| longe |\n",
         );
-        has(&text, "| Combate | 2 | 1 | 3 | `combat` |");
+        has(&text, "| Combate | 2 | 1 | 3 | 0 | 0 | `combat` |");
+        has(&text, "| `combat` | 0 | 0 | 3 |");
         has(&text, "**Provisório:**");
     }
 
@@ -1014,14 +1207,59 @@ provisional = true
             "slug = \"sabres\"\nname = \"Sabres\"\ndomain = \"e\"",
             1,
         );
-        let text = render_skills(&away).unwrap_or_else(|e| panic!("{e}"));
+        let text = render_skills(&away, &SkillUsage::default()).unwrap_or_else(|e| panic!("{e}"));
         has(&text, "| 2 | ↳ Sabres (de Espadas) | FOR |");
     }
 
     #[test]
     fn a_skill_of_no_domain_is_not_lost() {
         let lost = SKILLS_TOML.replacen("domain = \"d\"", "domain = \"x\"", 1);
-        assert!(render_skills(&lost).is_err());
+        assert!(render_skills(&lost, &SkillUsage::default()).is_err());
+    }
+
+    #[test]
+    fn skill_usage_scans_prod_code_and_reports_unused_constants() {
+        let ids_src = r#"
+pub const NAMED: [(u16, &str); 3] = [
+    (ESPADAS, "espadas_1m"),
+    (SABRES, "sabres"),
+    (ARCOS, "arcos"),
+];
+"#;
+        let named = parse_named_skill_ids(ids_src);
+        assert_eq!(
+            named,
+            vec![
+                ("ESPADAS".to_string(), "espadas_1m".to_string()),
+                ("SABRES".to_string(), "sabres".to_string()),
+                ("ARCOS".to_string(), "arcos".to_string()),
+            ]
+        );
+        let code = prod_code_without_comments(
+            "const S: u16 = skill_ids::ESPADAS;\n// skill_ids::SABRES\n#[cfg(test)]\nmod t { const A: u16 = skill_ids::ARCOS; }\n",
+        );
+        let usage = classify_skill_usage(&named, &code);
+        assert!(usage.used_slugs.contains("espadas_1m"));
+        assert_eq!(
+            usage.unused_constants.get("sabres").map(String::as_str),
+            Some("SABRES")
+        );
+        assert_eq!(
+            usage.unused_constants.get("arcos").map(String::as_str),
+            Some("ARCOS")
+        );
+        let text = render_skills(SKILLS_TOML, &usage).unwrap_or_else(|e| panic!("{e}"));
+        has(&text, "| Combate | 2 | 1 | 3 | 1 | 2 | `combat` |");
+        has(&text, "| `combat` | 1 | 2 | 3 |");
+        has(&text, "| 0 | **Espadas** | DES | média | passiva | Sim |");
+        has(
+            &text,
+            "| 2 | ↳ Sabres | FOR | fácil | passiva | Só constante (`SABRES`) |",
+        );
+        has(
+            &text,
+            "| 1 | **Arcos** | DES | muito difícil | ativa | Só constante (`ARCOS`) |",
+        );
     }
 
     #[test]

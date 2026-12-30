@@ -11,7 +11,9 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, timeout};
 use uo_world::{DEFAULT_SPAWN_POS, LifeMetrics, MetricsLine};
 
-use crate::bot::{BotEvent, BotOutcome, BotPlan, BotStats, Phase, home_of, loopback_for, run_bot};
+use crate::bot::{
+    BotEvent, BotOutcome, BotPlan, BotStats, Phase, home_of, home_offset, loopback_for, run_bot,
+};
 use crate::procstat::{ProcReader, clock_ticks_per_second};
 use crate::report::{
     MetricSet, REPORT_SCHEMA, RunReport, put_bots, put_crossings, put_life, put_process, put_shard,
@@ -247,6 +249,8 @@ async fn run_in(options: &RunOptions, dir: &Path) -> Result<RunReport, String> {
             server: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
             local_ip: cfg!(target_os = "linux").then(|| loopback_for(index)),
             home: home_of(index, load.bots, load.spread, spawn),
+            home_offset: (scenario.server.land && scenario.hunt.is_none())
+                .then(|| home_offset(index, load.bots, load.spread)),
             load,
             portals: scenario.portals,
             hunt: scenario.hunt,
@@ -372,7 +376,13 @@ async fn run_in(options: &RunOptions, dir: &Path) -> Result<RunReport, String> {
     let asleep = scenario
         .hunt
         .and_then(|hunt| hunt.shortfall(stats.hunters, load.bots, fighting));
-    let shortfall = shortfall.or(asleep);
+    let stood = walked_shortfall(
+        load.move_interval_ms,
+        stats.moves_sent,
+        stats.moves_accepted,
+        stats.move_rejects,
+    );
+    let shortfall = shortfall.or(asleep).or(stood);
 
     // Less load can look faster: a run that measured fewer bots, or bots still travelling,
     // is kept for reading but left out of comparisons.
@@ -403,6 +413,20 @@ async fn run_in(options: &RunOptions, dir: &Path) -> Result<RunReport, String> {
         notes,
         incomplete,
         unplayed,
+    })
+}
+
+/// Why a scenario whose bots were asked to walk did not play when none took a single step.
+fn walked_shortfall(
+    move_interval_ms: u64,
+    moves_sent: u64,
+    moves_accepted: u64,
+    move_rejects: u64,
+) -> Option<String> {
+    (move_interval_ms > 0 && moves_accepted == 0).then(|| {
+        format!(
+            "no bot took a step during the measured window (sent {moves_sent}, rejected {move_rejects})"
+        )
     })
 }
 
@@ -554,6 +578,7 @@ mod tests {
                 server,
                 local_ip: None,
                 home: home_of(index, load.bots, load.spread, spawn),
+                home_offset: None,
                 load,
                 portals,
                 hunt,
@@ -746,5 +771,25 @@ mod tests {
         );
         assert_eq!(config_refusal("thread 'main' panicked at src/x.rs"), None);
         assert_eq!(config_refusal(""), None);
+    }
+
+    #[test]
+    fn standing_still_when_asked_to_walk_is_unplayed() {
+        assert_eq!(walked_shortfall(0, 0, 0, 0), None);
+        assert_eq!(walked_shortfall(200, 10, 5, 5), None);
+        let msg = walked_shortfall(200, 100, 0, 100).unwrap_or_default();
+        assert!(msg.contains("no bot took a step"), "{msg}");
+        assert!(msg.contains("sent 100, rejected 100"), "{msg}");
+    }
+
+    #[test]
+    fn floor1_nests_portal_matches_default_island() -> Result<(), String> {
+        let (_, island) = stand_in_rafdonia(24_301).map_err(|e| e.to_string())?;
+        let plaza = island.plaza();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/floor1-nests.toml");
+        let scenario = Scenario::load(&path)?;
+        let hunt = scenario.hunt.ok_or("floor1-nests has no [hunt]")?;
+        assert_eq!(hunt.portal, (plaza.x - 3, plaza.y));
+        Ok(())
     }
 }

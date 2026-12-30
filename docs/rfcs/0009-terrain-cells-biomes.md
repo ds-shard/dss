@@ -100,7 +100,7 @@ Logging every cell step would still write ~1 900 facts/s on Felucca at 16×16 an
 
 ### 8. Delivery to clients
 
-1. **UltimaLive `0x3F` (all ClassicUO-based clients):** block query, CRC compare against cached CRCs of projected blocks (invalidated by the dirty set), push mismatched blocks. `0x10` map definitions advertise facet sizes for generated facets of any size.
+1. **UltimaLive `0x3F` (all ClassicUO-based clients):** block query, CRC compare against cached CRCs of projected blocks (invalidated by the dirty set), push mismatched blocks. Its command `0x01` advertises the sizes of generated facets, and `0xBF 0x4E5D` the land they start from ([RFC-0017](0017-shard-client.md) §3, bit 1).
 2. **Client-fork field streaming (extension, RFC-0010):** instead of the projected blocks (≈ 200 B or more each, with statics), send the changed cell's fields (tens of bytes), and let the client fork run the same `project_block`, shipped as a Rust library it loads natively, so both sides compute identical tiles. The server stays authoritative for walk and LOS and still answers `0x3F` CRC checks, so any divergence self-heals.
 3. **Item fallback (any client):** vegetation and rocks as world items in AOI.
 4. **Offline:** `export_facet` writes base + authored + projection to MUL / UOP for installs and patches.

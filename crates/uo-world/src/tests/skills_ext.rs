@@ -7,7 +7,6 @@ use uo_protocol::{SkillsExtClient, SkillsExtServer, WireSkillState};
 
 use super::*;
 use crate::gains::{Difficulty, SKILL_DECAY_CHECK_INTERVAL, SKILL_DECAY_IDLE_TICKS};
-use crate::skills_catalog::SkillCatalog;
 
 fn test_state() -> (ShardState, mpsc::Receiver<NetCommand>) {
     let (world, tick) = build_world(None, None, None).unwrap_or_else(|e| panic!("{e}"));
@@ -76,7 +75,7 @@ async fn skills_ext_streams_catalog_and_caches_by_hash() -> Result<(), String> {
                 assert_ne!(hash, 0);
                 assert_eq!(
                     decay_floor_tenths,
-                    SkillCatalog::embedded().decay_floor_tenths()
+                    crate::Content::test_embedded().skills.decay_floor_tenths()
                 );
                 assert_eq!(usize::from(chunk_index), received);
                 if catalog_hash == 0 {
@@ -98,7 +97,7 @@ async fn skills_ext_streams_catalog_and_caches_by_hash() -> Result<(), String> {
     });
     assert_eq!(reader.read_packet().await?, usable);
 
-    let catalog = SkillCatalog::embedded();
+    let catalog = &crate::Content::test_embedded().skills;
     assert_eq!(domains.len(), catalog.domains().len());
     assert_eq!(skills.len(), catalog.skills().len());
     assert!(skills.iter().any(|s| s.id == 250));
@@ -296,7 +295,7 @@ async fn only_what_is_usable_does_something_when_asked() -> Result<(), String> {
         .handle_login_character(session, "Caio".to_string(), 0)
         .await;
     assert!(crate::hiding::USABLE.is_sorted());
-    for skill in SkillCatalog::embedded().skills() {
+    for skill in crate::Content::test_embedded().skills.skills() {
         let _ = drain_sent(&mut rx);
         state.tick += crate::hiding::SKILL_DELAY_TICKS;
         let id = skill.id;

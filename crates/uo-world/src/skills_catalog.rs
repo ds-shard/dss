@@ -5,13 +5,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
-use std::sync::OnceLock;
 
 use serde::Deserialize;
 use uo_types::SKILL_CAP;
 
 /// Raw TOML embedded at compile time from the repository root.
-const EMBEDDED_SKILLS_TOML: &str = include_str!("../../../data/skills.toml");
+pub(crate) const EMBEDDED_SKILLS_TOML: &str = include_str!("../../../data/skills.toml");
 
 /// Fixed-point denominator for GURPS default factors and difficulty multipliers (`100%`).
 pub const BPS_SCALE: u32 = 10_000;
@@ -185,16 +184,6 @@ pub struct SkillCatalog {
 }
 
 impl SkillCatalog {
-    /// Returns the embedded catalog compiled from `data/skills.toml`.
-    #[must_use]
-    pub fn embedded() -> &'static Self {
-        static CATALOG: OnceLock<SkillCatalog> = OnceLock::new();
-        CATALOG.get_or_init(|| match Self::parse_toml(EMBEDDED_SKILLS_TOML) {
-            Ok(catalog) => catalog,
-            Err(err) => panic!("embedded data/skills.toml failed validation: {err}"),
-        })
-    }
-
     /// Parses and validates a skills catalog from TOML text.
     ///
     /// # Errors
@@ -646,7 +635,7 @@ mod tests {
     /// The ids code names in [`uo_types::skill_ids`] are the embedded catalog's.
     #[test]
     fn the_named_ids_are_the_catalogs() {
-        let catalog = SkillCatalog::embedded();
+        let catalog = &crate::Content::test_embedded().skills;
         assert_eq!(
             catalog.skills().len(),
             usize::from(uo_types::skill_ids::CATALOG_LEN)
@@ -684,7 +673,7 @@ engine = "combat"
 
     #[test]
     fn embedded_catalog_loads_and_matches_rfc_0046() {
-        let catalog = SkillCatalog::embedded();
+        let catalog = &crate::Content::test_embedded().skills;
         assert_eq!(catalog.domains().len(), 12);
         assert_eq!(catalog.skills().len(), 262);
         assert_eq!(catalog.decay_floor_tenths(), 700);
@@ -717,7 +706,7 @@ engine = "combat"
 
     #[test]
     fn a_specialty_with_no_default_to_its_trunk_takes_the_provisional_share() {
-        let catalog = SkillCatalog::embedded();
+        let catalog = &crate::Content::test_embedded().skills;
         // `meditacao_fluxo` is a specialty of `taumatologia_torre` with no `defaults`.
         let meditation = catalog.by_slug("meditacao_fluxo").expect("meditation");
         let trunk = meditation.parent_id.expect("a specialty has a trunk");
@@ -739,7 +728,7 @@ engine = "combat"
 
     #[test]
     fn effective_skill_uses_direct_base_or_best_single_hop_default() {
-        let catalog = SkillCatalog::embedded();
+        let catalog = &crate::Content::test_embedded().skills;
         let swords_1h = catalog.by_slug("espadas_1m").expect("espadas_1m").id;
         let swords_2h = catalog.by_slug("espadas_2m").expect("espadas_2m").id;
 

@@ -96,6 +96,7 @@ async fn the_clock_expels_the_first_floor_and_ends_the_cycle() -> Result<(), Str
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");
