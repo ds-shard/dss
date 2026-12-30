@@ -11,7 +11,7 @@ use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
     CommandRejection, EcsrError, EcsrWorld, GRAPPLE_STAMINA, GameCommand, ItemRoot, LEAP_RANGE,
-    LEAP_STAMINA, PhysicalAction, TAUNT_STAMINA,
+    LEAP_STAMINA, MobileSnapshot, PhysicalAction, TAUNT_STAMINA,
 };
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
@@ -207,13 +207,26 @@ pub(crate) fn in_sight(
     if facet != me.facet {
         return Err(CommandRejection::Failed);
     }
-    if world.barred_between(facet, me.pos, pos) {
+    tile_in_sight(world, terrain, &me, pos)
+}
+
+/// As [`in_sight`], for the tile `pos` of the facet `me` is on.
+///
+/// # Errors
+/// As [`in_sight`].
+pub(crate) fn tile_in_sight(
+    world: &EcsrWorld,
+    terrain: Option<&ClientData>,
+    me: &MobileSnapshot,
+    pos: Point3D,
+) -> Result<(), CommandRejection> {
+    if world.barred_between(me.facet, me.pos, pos) {
         return Err(CommandRejection::Blocked);
     }
     let Some(terrain) = terrain else {
         return Ok(());
     };
-    match terrain.mobiles_see(facet, me.pos, pos) {
+    match terrain.mobiles_see(me.facet, me.pos, pos) {
         Ok(true) => Ok(()),
         Ok(false) => Err(CommandRejection::Blocked),
         Err(_) => Err(CommandRejection::Failed),

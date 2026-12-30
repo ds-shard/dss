@@ -193,6 +193,45 @@ fn a_fire_heats_its_own_storey_alone() -> Result<(), EcsrError> {
     Ok(())
 }
 
+/// Water thrown on a tile wets it, those beside it and what lies on a table there, and nothing on
+/// the storey above or below (#640).
+#[test]
+fn water_wets_its_own_storey_alone() -> Result<(), EcsrError> {
+    let mut w = EcsrWorld::new();
+    let page = |w: &mut EcsrWorld, dx: u16, z: i8| {
+        let at = Point3D::new(50 + dx, 50, z);
+        w.spawn_ground_item("parchment", Facet::Felucca, at, 1, None)
+    };
+    let (far, near) = (page(&mut w, 2, 20)?, page(&mut w, 1, 20)?);
+    let (under, table) = (page(&mut w, 0, 20)?, page(&mut w, 0, 26)?);
+    let others = [
+        page(&mut w, 0, 0)?,
+        page(&mut w, 1, 0)?,
+        page(&mut w, 0, 40)?,
+    ];
+    let at = Point3D::new(50, 50, 20);
+    w.apply_stimulus(
+        Facet::Felucca,
+        at,
+        1,
+        None,
+        StimulusKind::Moisture,
+        1_000,
+        1,
+    )?;
+    let wetness = |item| {
+        w.material_state(item)
+            .map(|it| it.map_or(0, |it| it.wetness))
+    };
+    assert!(wetness(under)? > wetness(near)? && wetness(near)? > 0);
+    assert_eq!(wetness(table)?, wetness(under)?);
+    assert_eq!(wetness(far)?, 0, "out of reach");
+    for other in others {
+        assert_eq!(wetness(other)?, 0);
+    }
+    Ok(())
+}
+
 /// What is made of a matter keeps the points it had lost when the matter is defined again, as
 /// facts by serial; what has a matter of its own, or was broken, stays as it was.
 #[test]

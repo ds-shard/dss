@@ -22,6 +22,7 @@ mod bodies;
 mod body_scale;
 mod boot;
 mod breaches;
+mod bucket;
 mod catalog;
 mod cavern;
 mod chemistry;

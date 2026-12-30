@@ -4,6 +4,7 @@ use super::*;
 use crate::command::{CombatCmd, GameCommand};
 use crate::components::{
     AMBIENT_HEAT_MILLI_C, AMBIENT_TEMPERATURE_C, MaterialState, PlannedCell, PlannedWall,
+    StimulusKind,
 };
 
 const LAND: Facet = Facet::Trammel;
@@ -985,5 +986,18 @@ fn a_wall_and_a_shut_door_keep_the_heat_in() -> Result<(), String> {
     step(&mut world, 2)?;
     assert_eq!(hurt(&world), [by_the_door.0]);
     assert!(warm(&world, by_the_door.1) && !warm(&world, by_the_wall.1));
+
+    // Nor does water thrown on either hearth get through the wall (#640).
+    for x in [101, 104] {
+        let hearth = Point3D::new(x, 100, 0);
+        let thrown = world.apply_stimulus(LAND, hearth, 1, None, StimulusKind::Moisture, 1_000, 3);
+        thrown.map_err(|err| err.to_string())?;
+    }
+    let wet = |page| {
+        let state = world.material_state(page).ok().flatten();
+        state.is_some_and(|it| it.wetness > 0)
+    };
+    assert!(wet(by_the_door.1) && !wet(by_the_wall.1));
+    assert!(world.marks_at(LAND, Point3D::new(104, 99, 0)).is_empty());
     Ok(())
 }

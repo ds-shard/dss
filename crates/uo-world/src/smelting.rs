@@ -251,6 +251,19 @@ impl ShardState {
             }
             None => None,
         };
+        self.craft_in_place(session, own, used, made).await
+    }
+
+    /// `own` uses up `used` and has `made` instead, by one logged `Craft`, and whoever looks into
+    /// where they lie sees it. Returns whether it was done.
+    pub(crate) async fn craft_in_place(
+        &mut self,
+        session: SessionId,
+        own: Serial,
+        used: Vec<UnitsTaken>,
+        made: Option<ItemMade>,
+    ) -> bool {
+        let into = made.as_ref().map(|it| it.into);
         let within = |taken: &UnitsTaken| {
             let inside = self.world.contained_item(taken.pile).ok()?;
             Some((taken.pile, inside.container))
@@ -261,16 +274,16 @@ impl ShardState {
             used,
             made,
         });
-        let poured = match self.apply_command(craft) {
-            Ok(poured) => poured,
+        let stack = match self.apply_command(craft) {
+            Ok(stack) => stack,
             Err(err) => {
-                warn!(%own, ?err, "a smelt failed to apply");
+                warn!(%own, ?err, "a craft failed to apply");
                 return false;
             }
         };
         self.show_units_used(&piles).await;
-        if let Some(stack) = poured {
-            self.show_in_container(pack, stack).await;
+        if let Some((into, stack)) = into.zip(stack) {
+            self.show_in_container(into, stack).await;
         }
         self.send_status(session, own, own).await;
         true
