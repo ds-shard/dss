@@ -8,7 +8,7 @@
 - **Tiledata layout from file size**: 32-bit or 64-bit flags; other sizes are errors.
 - **Walk rules (client parity, `physics.rs`)**: step height 2, mobile height 16, land Z from 4 corners `[NW, NE, SE, SW]`, bridges/stairs end at half height, impassable zero-height statics count 16. Land the client leaves black (`LandCell::is_void`) is no ground, whatever its flags. Diagonals land only when both orthogonal neighbours are open, else slide to the open side (`StepOutcome::Stepped { direction }`).
 - **Path finding (`path.rs`)**: A* over `(x, y, z)` nodes with the walk rules above, through `Walker` (as `resolve_step`). 8 directions, cost 1 per step, Chebyshev estimate, no slides, goal = same tile less than `MOBILE_HEIGHT` away in Z. Always under a node budget; ties broken by estimate then coordinates (no `HashMap`, no insertion order). Terrain only: mobiles and items are `uo-world`'s.
-- **LOS rules (`los.rs`)**: symmetric 3D Bresenham (start = smaller `y`, then `z`), endpoints never block, ≤ 20 tiles per axis, mobiles look from `z + 16`, blocked by matter that hides and by land above the ray.
+- **LOS rules (`los.rs`)**: symmetric 3D Bresenham (start = smaller `y`, then `z`), endpoints never block, ≤ `MAX_LOS_RANGE` tiles per axis, mobiles look from `z + 16`, blocked by matter that hides and by land above the ray. A line asks for each block once and keeps it no longer than itself, so the next one sees every edit.
 - **Caching**: base land/static blocks live in bounded per-facet LRU caches; cache and overlay locks are never held during I/O or generation (fetch the base block first, then lock).
 - **Real data**: `tests/real_assets.rs` runs only when `UO_DATA_DIR` is set; it MUST NEVER write there.
 
