@@ -241,7 +241,7 @@ impl Cavern {
         &self.lodes
     }
 
-    /// The one of [`lodes`] whose middle is nearest to `at`.
+    /// The one of [`Self::lodes`] whose middle is nearest to `at`.
     pub(crate) fn nearest(&self, at: Point3D) -> Option<Chamber> {
         let chambers = self.lodes.iter().copied();
         chambers.min_by_key(|chamber| {

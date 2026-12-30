@@ -77,6 +77,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`hurry.rs`](../../../crates/uo-world/src/hurry.rs) | A test aid: the Labyrinth in a hurry (`crate::ShardConfig::labyrinth_hurry`), for a load run or a tester that cannot wait two hours for a cycle to go round ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2). |
 | [`inn_temple.rs`](../../../crates/uo-world/src/inn_temple.rs) | Getting knockout charges back in Rafdonia ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §6.2): a free rest at an inn, or the temple's fee in magic stones. Both end in a logged `RecoverKnockoutCharge`; a rest being taken is world state (`uo_ecsr`'s `InnRest`), so neither a restart nor a lost connection takes away what was rested: only the explorer who walks off or falls loses it. The temple also takes an absorbed essence out, and destroys it, for a fee of its own ([RFC-0043](../../rfcs/0043-smith-temple-trades-falls-and-the-citadel-exit.md) §1, a logged `RemoveEssence`). |
 | [`interactions.rs`](../../../crates/uo-world/src/interactions.rs) | What a player's double click and a step or look ahead set off: the ordered handlers a subsystem registers with, so that `uses.rs` and `doors.rs` name none of the others. |
+| [`item_file.rs`](../../../crates/uo-world/src/item_file.rs) | The `[[item_types]]` table of a TOML file ([RFC-0021](../../rfcs/0021-items-on-the-ground.md)), as the shard's configuration (`uo-server.example.toml`) and the plaza's file (`data/rafdonia/plaza.toml`, `crate::plaza_file`) both write it, and what makes it an `ItemType`. |
 | [`items.rs`](../../../crates/uo-world/src/items.rs) | Items lying on the ground ([RFC-0021](../../rfcs/0021-items-on-the-ground.md)): item types the shard defines from its configuration, and placement rules that keep an item of a type on a tile. |
 | [`knockout.rs`](../../../crates/uo-world/src/knockout.rs) | Explorers fall instead of dying ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §6): who is enlisted, what the players see when one is knocked out or falls for good, and the five-second execution a player casts over a downed explorer. The rules themselves are the executors' (`command.rs`), so a replay applies them from the log; the casts are planner state, never saved. |
 | [`law.rs`](../../../crates/uo-world/src/law.rs) | Notoriety, crimes, murders and guards ([RFC-0027](../../rfcs/0027-notoriety-and-guards.md)). |
@@ -96,6 +97,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`mounts.rs`](../../../crates/uo-world/src/mounts.rs) | Riding a pet ([RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md) §4). |
 | [`movement.rs`](../../../crates/uo-world/src/movement.rs) | Movement: walk requests, steps checked against terrain and stamina, the sequence numbers, resyncs, and telling others who moved. |
 | [`noise.rs`](../../../crates/uo-world/src/noise.rs) | What a step sounds like, and which creatures go and see ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §2). |
+| [`npc_file.rs`](../../../crates/uo-world/src/npc_file.rs) | The `[[npcs]]` table of a TOML file ([RFC-0026](../../rfcs/0026-people-and-vendors.md)): one person at a post, as the shard's configuration (`uo-server.example.toml`) and the plaza's file (`data/rafdonia/plaza.toml`, `crate::plaza_file`) both write it, and what makes it an `NpcSpawn`. One parser, so the two read every field the same way. |
 | [`npcs.rs`](../../../crates/uo-world/src/npcs.rs) | People the shard plays ([RFC-0026](../../rfcs/0026-people-and-vendors.md)): townsfolk with a name, a title, clothes and a trade, who stand around their post and cannot be harmed. A banker opens a player's bank box, a vendor sells its wares and a healer brings ghosts back to life. |
 | [`packets_in.rs`](../../../crates/uo-world/src/packets_in.rs) | Packets in: every network event and client packet, routed to the system that handles it. A new packet adds one arm here and its handler in its system's module. |
 | [`packets_out.rs`](../../../crates/uo-world/src/packets_out.rs) | Packets out: queueing packets for sessions, and finding the sessions that see a mobile or a spot. |
@@ -105,6 +107,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`physical_verbs.rs`](../../../crates/uo-world/src/physical_verbs.rs) | Universal physical verbs: `Throw`, `Shove`, `Scrutinize`, `Leap`, `Taunt` and `Grapple` ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §3). |
 | [`plans.rs`](../../../crates/uo-world/src/plans.rs) | The plans of the Labyrinth's floors as the shard's content carries them ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 1b): the Crystal Cavern, the Bloody Citadel and the open lands, read from their documents ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §5) and checked together. A plan that makes no sense is refused with its file and the place in it, so no shard opens on it. |
 | [`plaza.rs`](../../../crates/uo-world/src/plaza.rs) | Rafdonia's Dimensional Plaza ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2, §6, §7 fronts 6 and 7): the Labyrinth's portals, the townsfolk who serve explorers, and the forge of the town. |
+| [`plaza_file.rs`](../../../crates/uo-world/src/plaza_file.rs) | What stands on Rafdonia's plaza and around the city, as `data/rafdonia/plaza.toml` writes it ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 5a): the townsfolk with their wares and their days, the town's anvil and forge, and the herds. That file owns these numbers; `crate::plaza`, `crate::fauna` and `crate::townsfolk` say what becomes of them. |
 | [`poison.rs`](../../../crates/uo-world/src/poison.rs) | Poison ([RFC-0029](../../rfcs/0029-poison-and-paralysis.md)): a poisoned mobile loses hits in pulses until the poison wears off. |
 | [`portals.rs`](../../../crates/uo-world/src/portals.rs) | The Labyrinth on the shard ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2): a new cycle opens on the plaza whenever none is running, a player who steps onto an open portal goes down to the first floor, or from there to the second (`floor2.rs`), and the players a floor's expulsion sends back are shown arriving. Every change is a logged command (`StartLabyrinthCycle`, `StandDescent`, `StandAscent`, `EnterPortal`, `ExpelFloor`); the planners keep nothing. |
 | [`rafdonia_structures.rs`](../../../crates/uo-world/src/rafdonia_structures.rs) | Migration bridge from Rafdonia's procedural `Building` (`RFC-0040 §4`) to live BIM-lite `StructurePlan` entities (`RFC-0065` Cycle 8 / Option 2). |
@@ -374,7 +377,6 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `INTO_THE_WILD` | `12` | How far past the first wild tile a herd grazes, when the ring is that wide. |
-| `HERD_RANGE` | `8` | How far a herd roams from its home. |
 | `SEARCH` | `1_200` | How far from the plaza a search for the wild ring gives up. |
 
 ### `feats.rs`
@@ -772,12 +774,11 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `TRAVEL_RANGE` | `3` | How near its master, in tiles, a pet must stand to go with it through a portal, a rift or the floor's expulsion (ModernUO `BaseCreature.TeleportPets`, range 3). |
 | `GUARD_RANGE` | `10` | How far, in tiles, a guarding pet sees who fights its master. |
 
-### `plaza.rs`
+### `plaza_file.rs`
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `STOCK` | `20` | Units of each ware after a restock, as ModernUO's shops mostly have, and of the supplies, which an explorer buys by the dozen. |
-| `SUPPLY_STOCK` | `200` |  |
+| `SCHEMA` | `1` | The one schema this code reads. |
 
 ### `poison.rs`
 
@@ -1039,6 +1040,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
+| `STOCK` | `20` | Units of each ware after a restock, as ModernUO's shops mostly have, and of the supplies, which an explorer buys by the dozen. |
+| `SUPPLY_STOCK` | `200` |  |
 | `OUTING` | `24` | How far from its door somebody goes for a walk or for the evening, in tiles: what a path is found to. |
 
 ### `trade.rs`
