@@ -33,7 +33,8 @@ use crate::speech::Breath;
 use crate::windows::{Shown, Window};
 use crate::{
     combat, crafting, essences, filling, food, gains, guards, harvest, healing, knockout, law,
-    live_map, party, pets, poison, regen, taming, targeting, threat, trade, vendors, weather,
+    live_map, party, pets, poison, regen, take_all, taming, targeting, threat, trade, vendors,
+    weather,
 };
 
 /// How long a relay `auth_id` handed out by `0xA0` may be used for the `0x91` game login.
@@ -253,6 +254,8 @@ pub(crate) struct ShardState {
     pub(crate) holds: crate::grapple::Holds,
     /// Bandages being applied (basic parity front 8): never saved.
     pub(crate) bandaging: healing::Bandaging,
+    /// Containers being emptied (`take_all.rs`): never saved.
+    pub(crate) taking_all: take_all::TakingAll,
     /// Tamings under way (RFC-0032): never saved.
     pub(crate) taming: taming::Taming,
     /// When each pet steps next (RFC-0032): never saved.
@@ -453,6 +456,7 @@ impl ShardState {
             poisons: poison::Poisons::default(),
             holds: crate::grapple::Holds::default(),
             bandaging: healing::Bandaging::default(),
+            taking_all: take_all::TakingAll::default(),
             taming: taming::Taming::default(),
             pets: pets::Pets::default(),
             harvesting: harvest::Harvesting::default(),

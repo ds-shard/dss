@@ -11,14 +11,14 @@ use uo_ecsr::PetOrder;
 use uo_protocol::{Menu, MenuEntry};
 use uo_types::Capabilities;
 
-const ANN: SessionId = SessionId(1);
-const BOB: SessionId = SessionId(2);
+pub(super) const ANN: SessionId = SessionId(1);
+pub(super) const BOB: SessionId = SessionId(2);
 
-type Shard = (ShardState, mpsc::Receiver<NetCommand>, Serial);
+pub(super) type Shard = (ShardState, mpsc::Receiver<NetCommand>, Serial);
 
 /// Ann by daylight on the plaza, with a client that draws menus in words; two tiles south of her
 /// the guild officer, and beside her a vendor and a banker.
-async fn plaza() -> Result<Shard, String> {
+pub(super) async fn plaza() -> Result<Shard, String> {
     let (mut state, mut rx) = super::law::law_shard(None, true)?;
     state.config.sky.fixed_light = Some(DAY_LIGHT);
     let gwen = state.config.npcs[0].clone();
@@ -65,12 +65,12 @@ async fn plaza() -> Result<Shard, String> {
 }
 
 /// What Ann was sent since the last look.
-fn told(rx: &mut mpsc::Receiver<NetCommand>) -> Vec<ServerPacket> {
+pub(super) fn told(rx: &mut mpsc::Receiver<NetCommand>) -> Vec<ServerPacket> {
     let packets = sent(rx).into_iter().filter(|(to, _)| *to == ANN);
     packets.map(|(_, packet)| packet).collect()
 }
 
-fn texts(packets: &[ServerPacket]) -> Vec<&str> {
+pub(super) fn texts(packets: &[ServerPacket]) -> Vec<&str> {
     let texts = packets.iter().filter_map(|packet| match packet {
         ServerPacket::UnicodeMessage { text, .. } => Some(text.as_str()),
         _ => None,
@@ -79,7 +79,7 @@ fn texts(packets: &[ServerPacket]) -> Vec<&str> {
 }
 
 /// The menu Ann gets of `serial`; empty when there is none.
-async fn menu(
+pub(super) async fn menu(
     state: &mut ShardState,
     rx: &mut mpsc::Receiver<NetCommand>,
     serial: Serial,
@@ -96,7 +96,7 @@ async fn menu(
 }
 
 /// The menu as it reads, what is grey in brackets.
-async fn reads(
+pub(super) async fn reads(
     state: &mut ShardState,
     rx: &mut mpsc::Receiver<NetCommand>,
     serial: Serial,
@@ -110,7 +110,7 @@ async fn reads(
 }
 
 /// Ann picks `label` from the menu of `serial`. What she is sent.
-async fn picks(
+pub(super) async fn picks(
     state: &mut ShardState,
     rx: &mut mpsc::Receiver<NetCommand>,
     serial: Serial,
@@ -126,14 +126,14 @@ async fn picks(
     Ok(told(rx))
 }
 
-fn named(state: &ShardState, name: &str) -> Result<Serial, String> {
+pub(super) fn named(state: &ShardState, name: &str) -> Result<Serial, String> {
     let near = state.world.mobiles_in_range(Facet::Felucca, PLAZA, 10);
     near.into_iter()
         .find(|&mobile| state.world.entity_name(mobile).as_deref() == Some(name))
         .ok_or_else(|| name.to_string())
 }
 
-fn lies(state: &mut ShardState, item_type: &str, dx: u16) -> Result<Serial, String> {
+pub(super) fn lies(state: &mut ShardState, item_type: &str, dx: u16) -> Result<Serial, String> {
     let item = GameCommand::SpawnItem {
         item_type: item_type.to_string(),
         facet: Facet::Felucca,
@@ -144,7 +144,7 @@ fn lies(state: &mut ShardState, item_type: &str, dx: u16) -> Result<Serial, Stri
     run(state, item)?.ok_or_else(|| item_type.to_string())
 }
 
-fn beast(
+pub(super) fn beast(
     state: &mut ShardState,
     key: &str,
     name: &str,
@@ -167,7 +167,7 @@ fn beast(
     run(state, spawn)?.ok_or_else(|| name.to_string())
 }
 
-fn stands(state: &mut ShardState, mobile: Serial, dx: u16) -> Result<(), String> {
+pub(super) fn stands(state: &mut ShardState, mobile: Serial, dx: u16) -> Result<(), String> {
     let at = Point3D::new(PLAZA.x + dx, PLAZA.y, PLAZA.z);
     let moved = state.world.set_mobile_position(mobile, Facet::Felucca, at);
     moved.map(|_| ()).map_err(|e| e.to_string())

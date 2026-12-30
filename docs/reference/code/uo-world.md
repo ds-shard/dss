@@ -134,6 +134,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`status.rs`](../../../crates/uo-world/src/status.rs) | Status, names and skills ([RFC-0015](../../rfcs/0015-skills.md), [RFC-0016](../../rfcs/0016-names-paperdolls-status.md)): status bars and gumps, single-click names, paperdolls, skill and stat locks. |
 | [`stones.rs`](../../../crates/uo-world/src/stones.rs) | Paying in magic stones ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.1): the temple's fee, the Crown's tax and the monument's offering all take units from the piles in the payer's backpack. `ledger.rs` picks them; whoever pays shows the payment here, so a stone that left the world never stays on a screen. |
 | [`structures.rs`](../../../crates/uo-world/src/structures.rs) | Buildings of rooms on the shard ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §7): a `data/places/` building document becomes the command that raises it, and the rooms whose walls broke find out how far they are still shut off. |
+| [`take_all.rs`](../../../crates/uo-world/src/take_all.rs) | "Pegar tudo": emptying a corpse or a container into the backpack with one choice of its menu (`context_menu.rs`). |
 | [`taming.rs`](../../../crates/uo-world/src/taming.rs) | Animal Taming ([RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md) §2, basic parity front 13). |
 | [`targeting.rs`](../../../crates/uo-world/src/targeting.rs) | The target cursor (basic parity front 8): whatever asks "on what?" sends `0x6C` and waits for the player's pick. |
 | [`taxes.rs`](../../../crates/uo-world/src/taxes.rs) | The annual residence tax ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §9): every residence year an explorer owes the Crown of Rafdonia `ANNUAL_TAX` magic stones, and pays them to the Crown's collector. |
@@ -981,6 +982,12 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `PORTAL_CLOSE_SOUND` | `0x00F1` |  |
 | `BIM_AOI_ENTER_TILES` | `36` | AOI radius (in tiles from building footprint) at which a building enters a client's stream. |
 | `BIM_AOI_LEAVE_TILES` | `BIM_AOI_ENTER_TILES + 8` | Hysteresis radius (in tiles) beyond which a streamed building is evicted (`StructureRemoved`). |
+
+### `take_all.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `BEAT` | `TICKS_PER_SECOND / 2` | Ticks between one item and the next: half a second, what ModernUO makes a hand wait between two lifts (`Mobile.ActionDelay`). |
 
 ### `taming.rs`
 
