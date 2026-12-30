@@ -1,13 +1,10 @@
-//! Buildings of rooms on the shard (RFC-0065 §4): a compiled blueprint becomes the command that
-//! raises it, and the rooms whose walls broke find out how far they are still shut off.
+//! Buildings of rooms on the shard (RFC-0067 §7): a `data/places/` building document becomes the
+//! command that raises it, and the rooms whose walls broke find out how far they are still shut
+//! off.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use dss_bim_compiler::{
-    Blueprint, Enclosure as BuiltEnclosure, Library, PortalKind, PortalState, Transmission,
-    snapshot::{self, SnapshotError},
-};
 use uo_ecsr::{
     BoundarySegment, EcsrError, EcsrWorld, Enclosure, GameCommand, Permeability, PlannedCell,
     PlannedPortal, PlannedStair, PlannedWall, SpaceCell, Structure, StructureCmd, StructurePlan,
@@ -30,79 +27,6 @@ use crate::state::ShardState;
 /// Sound effects when a BIM-lite door or shutter swings open or shut.
 const PORTAL_OPEN_SOUND: u16 = 0x00EA;
 const PORTAL_CLOSE_SOUND: u16 = 0x00F1;
-
-/// Compiles a blueprint TOML file (`blueprints/buildings/<id>.toml`) with its default parameters
-/// and `seed` into `.dssbim` bytes for [`crate::StructurePlacement`]. The library is the nearest
-/// directory above the file that has a `projection.toml`.
-///
-/// # Errors
-/// The file cannot be read, has no library above it, does not parse, or its findings refuse it.
-pub fn compile_blueprint(path: &Path, seed: u64) -> Result<Vec<u8>, String> {
-    let named = path.display();
-    let text = std::fs::read_to_string(path).map_err(|err| format!("{named}: {err}"))?;
-    let source = Blueprint::parse(&text).map_err(|err| format!("{named}: {err}"))?;
-    let directory = path
-        .canonicalize()
-        .map_err(|err| format!("{named}: {err}"))?
-        .ancestors()
-        .skip(1)
-        .find(|dir| dir.join("projection.toml").is_file())
-        .ok_or_else(|| format!("{named}: no projection.toml above it"))?
-        .to_path_buf();
-    let library = Library::open(&directory)?;
-    let compiled = library.compile(&source, &BTreeMap::new(), seed)?;
-    let building = compiled.sound().map_err(|findings| {
-        let lines: Vec<_> = findings.iter().map(ToString::to_string).collect();
-        format!("{named} is wrong:\n{}", lines.join("\n"))
-    })?;
-    Ok(snapshot::encode(&building))
-}
-
-/// The tiles a compiled `.dssbim` occupies when raised at `origin`, turned `rotation` quarters
-/// clockwise.
-///
-/// # Errors
-/// The bytes are not a snapshot, the rotation is not `0..=3`, or the turned plan reaches off the
-/// map's unsigned tiles.
-pub fn structure_footprint(
-    compiled: &[u8],
-    origin: Point3D,
-    rotation: u8,
-) -> Result<TileRect, String> {
-    if rotation > 3 {
-        return Err(format!("{rotation} is no number of quarter turns"));
-    }
-    let building = snapshot::decode(compiled).map_err(|err| err.to_string())?;
-    let corner = [i32::from(origin.x) * TILE_Q, i32::from(origin.y) * TILE_Q];
-    let turn = |[x, y]: [i32; 2]| match rotation {
-        0 => [corner[0] + x, corner[1] + y],
-        1 => [corner[0] - y, corner[1] + x],
-        2 => [corner[0] - x, corner[1] - y],
-        _ => [corner[0] + y, corner[1] - x],
-    };
-    let (mut low, mut high) = ([i32::MAX; 2], [i32::MIN; 2]);
-    for cell in &building.cells {
-        let a = turn(cell.min_q);
-        let b = turn(cell.max_q);
-        let min = [a[0].min(b[0]), a[1].min(b[1])];
-        let max = [a[0].max(b[0]), a[1].max(b[1])];
-        low = [low[0].min(min[0]), low[1].min(min[1])];
-        high = [high[0].max(max[0]), high[1].max(max[1])];
-    }
-    let ([Ok(west), Ok(north)], [Ok(east), Ok(south)]) = (
-        low.map(|it| u16::try_from(it.div_euclid(TILE_Q))),
-        high.map(|it| u16::try_from((it - 1).div_euclid(TILE_Q))),
-    ) else {
-        return Err("some of it lies off the map".to_owned());
-    };
-    Ok(TileRect::new(west, north, east, south))
-}
-
-/// The id of the blueprint compiled `.dssbim` bytes came from, when they decode.
-#[must_use]
-pub fn structure_name(compiled: &[u8]) -> Option<String> {
-    snapshot::decode(compiled).ok().map(|it| it.id)
-}
 
 /// Deterministic 64-bit part key combining a building meaning hash, part tag, and ordinal.
 const fn place_part_key(meaning: u64, tag: u8, ordinal: u32) -> u64 {
@@ -598,115 +522,6 @@ pub(crate) fn structure_atmosphere_message(structure: &Structure) -> Option<BimS
     }
 }
 
-/// The command that raises the building in the `.dssbim` bytes `compiled` on `facet`, its origin
-/// at the north-west corner of the tile `origin` and turned `rotation` quarters clockwise. The
-/// op-log carries the whole plan, so a replay needs neither the bytes nor the blueprint.
-///
-/// # Errors
-/// The bytes are no `.dssbim` of this version, or not as they were compiled.
-pub fn raise_building(
-    compiled: &[u8],
-    facet: Facet,
-    origin: Point3D,
-    rotation: u8,
-) -> Result<GameCommand, SnapshotError> {
-    let building = snapshot::decode(compiled)?;
-    let cells = building.cells.into_iter().map(|it| PlannedCell {
-        key: it.key,
-        name: it.id,
-        cell: SpaceCell {
-            level: it.level,
-            min_q: it.min_q,
-            max_q: it.max_q,
-            floor_z_mm: it.floor_z_mm,
-            clear_height_mm: it.clear_height_mm,
-            volume_dm3: it.volume_dm3,
-            enclosure: match it.enclosure {
-                BuiltEnclosure::Indoor => Enclosure::Indoor,
-                BuiltEnclosure::SemiOpen => Enclosure::SemiOpen,
-                BuiltEnclosure::Outdoor => Enclosure::Outdoor,
-            },
-            playable: it.playable,
-            cutaway_group: it.cutaway_group,
-        },
-    });
-    let walls = building.walls.into_iter().map(|it| PlannedWall {
-        key: it.key,
-        wall: BoundarySegment {
-            level: it.level,
-            p0_q: it.p0_q,
-            p1_q: it.p1_q,
-            thickness_mm: it.thickness_mm,
-            height_mm: it.height_mm,
-            assembly: it.assembly,
-            hp: it.max_hp,
-            max_hp: it.max_hp,
-            load_bearing: it.load_bearing,
-            flammability: it.flammability,
-            through: permeability(it.through),
-        },
-        cells: it.sides.into_iter().flatten().collect(),
-    });
-    let portals = building.portals.into_iter().map(|it| PlannedPortal {
-        key: it.key,
-        name: it.id,
-        wall: it.wall,
-        portal: WallPortal {
-            offset_q: it.offset_q,
-            width_q: it.width_q,
-            sill_mm: it.sill_mm,
-            head_mm: it.head_mm,
-            kind: match it.kind {
-                PortalKind::Door => WallPortalKind::Door,
-                PortalKind::Window => WallPortalKind::Window,
-                PortalKind::Archway => WallPortalKind::Archway,
-            },
-            state: match it.state {
-                PortalState::Open => WallPortalState::Open,
-                PortalState::Closed => WallPortalState::Closed,
-                PortalState::Locked => WallPortalState::Locked,
-                PortalState::Barricaded => WallPortalState::Barricaded,
-            },
-            leaf: permeability(it.leaf),
-        },
-    });
-    let stairs = building.stairs.into_iter().map(|it| PlannedStair {
-        key: it.key,
-        name: it.id,
-        from_cell: it.from_cell,
-        to_cell: it.to_cell,
-        link: VerticalLink {
-            width_q: it.width_q,
-            clear_height_mm: it.clear_height_mm,
-            through: permeability(it.through),
-        },
-    });
-    let plan = StructurePlan {
-        blueprint: building.id,
-        blueprint_hash: snapshot::hash(compiled)?,
-        cells: cells.collect(),
-        walls: walls.collect(),
-        portals: portals.collect(),
-        walls_on_map: false,
-        stairs: stairs.collect(),
-    };
-    Ok(GameCommand::Structure(StructureCmd::RaiseStructure {
-        facet,
-        origin,
-        rotation,
-        plan,
-    }))
-}
-
-const fn permeability(it: Transmission) -> Permeability {
-    Permeability {
-        sight: it.sight,
-        sound: it.sound,
-        gas: it.gas,
-        heat: it.heat,
-    }
-}
-
 /// Applies `change` to the buildings of `world`, live or on replay. Returns the building it raised
 /// or the breach it made, if any.
 pub(crate) fn execute(
@@ -814,7 +629,7 @@ pub(crate) fn wall_midpoint_tile(seg: &BoundarySegment) -> Option<(u16, u16)> {
 }
 
 impl ShardState {
-    /// Raises every compiled building in [`crate::ShardConfig::structures`] — and, when
+    /// Raises every building in [`crate::ShardConfig::structures`] — and, when
     /// [`crate::ShardConfig::rafdonia_bim_structures`] is enabled with a loaded Rafdonia terrain,
     /// every Rafdonia city building on [`Facet::Felucca`] — that is not already standing at the
     /// same facet, origin, rotation and blueprint hash. Safe to call on restart after op-log
@@ -825,56 +640,15 @@ impl ShardState {
             let placements = self.config.structures.clone();
             let existing = self.world.structures();
             for placement in placements {
-                let (name, hash, command) = match placement.source {
-                    StructureSource::Compiled(compiled) => {
-                        let name = match snapshot::decode(&compiled) {
-                            Ok(building) => building.id,
-                            Err(err) => {
-                                tracing::warn!(
-                                    %err,
-                                    facet = ?placement.facet,
-                                    x = placement.origin.x,
-                                    y = placement.origin.y,
-                                    z = placement.origin.z,
-                                    rotation = placement.rotation,
-                                    "skipping invalid configured .dssbim structure"
-                                );
-                                continue;
-                            }
-                        };
-                        let hash = match snapshot::hash(&compiled) {
-                            Ok(hash) => hash,
-                            Err(err) => {
-                                tracing::warn!(%err, %name, "skipping invalid configured .dssbim structure");
-                                continue;
-                            }
-                        };
-                        let command = match raise_building(
-                            &compiled,
-                            placement.facet,
-                            placement.origin,
-                            placement.rotation,
-                        ) {
-                            Ok(cmd) => cmd,
-                            Err(err) => {
-                                tracing::warn!(%err, blueprint = %name, "failed to decode configured structure at boot");
-                                continue;
-                            }
-                        };
-                        (name, hash, command)
-                    }
-                    StructureSource::Plan(plan) => {
-                        let name = plan.blueprint.clone();
-                        let hash = plan.blueprint_hash;
-                        let command = GameCommand::Structure(StructureCmd::RaiseStructure {
-                            facet: placement.facet,
-                            origin: placement.origin,
-                            rotation: placement.rotation,
-                            plan,
-                        });
-                        (name, hash, command)
-                    }
-                };
+                let StructureSource::Plan(plan) = placement.source;
+                let name = plan.blueprint.clone();
+                let hash = plan.blueprint_hash;
+                let command = GameCommand::Structure(StructureCmd::RaiseStructure {
+                    facet: placement.facet,
+                    origin: placement.origin,
+                    rotation: placement.rotation,
+                    plan,
+                });
                 let already_standing = existing.iter().any(|s| {
                     s.facet == placement.facet
                         && s.root.origin == placement.origin
