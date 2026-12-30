@@ -21,6 +21,9 @@ pub(super) fn decode_command(
     if let Some(kind) = LabyrinthKind::from_code(kind) {
         return labyrinth::decode(kind, payload, context);
     }
+    if let Some(kind) = LitterKind::from_code(kind) {
+        return litter::decode(kind, payload, context);
+    }
     if let Some(kind) = CreatureKind::from_code(kind) {
         return creature::decode(kind, payload, context);
     }

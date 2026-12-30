@@ -1638,6 +1638,7 @@ impl EcsrWorld {
                 let _ = self.put_in_container(child, parent);
             } else if let Some((facet, pos)) = tile {
                 let _ = self.place_item_on_ground(child, facet, pos);
+                self.spill_as_litter(serial, child);
             }
         }
 

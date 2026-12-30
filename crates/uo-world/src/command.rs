@@ -26,6 +26,8 @@ mod economy;
 
 mod labyrinth;
 
+mod litter;
+
 mod creature;
 
 /// Maximum age (in simulation ticks) of an `ObservationDigest` before a [`GameCommand::MindAct`]
@@ -121,6 +123,7 @@ pub(crate) fn execute(
     match command {
         GameCommand::Creature(change) => creature::execute(world, command, change),
         GameCommand::Labyrinth(change) => labyrinth::execute(world, rules, command, change),
+        GameCommand::Litter(change) => litter::execute(world, rules, command, change),
         GameCommand::Economy(change) => economy::execute(world, command, change),
         GameCommand::Combat(change) => combat::execute(world, rules, command, change),
         GameCommand::EnterWorld { name } => {

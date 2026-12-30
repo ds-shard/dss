@@ -754,6 +754,12 @@ impl ShardState {
             self.run_grapples().await;
         }
         self.apply_command(GameCommand::PerformAction { actor, action })?;
+        if let PhysicalAction::Throw { target, .. } = action
+            && actor_session.is_some()
+            && !target.is_mobile()
+        {
+            self.thrown_by_a_player(target, &breakable);
+        }
 
         match action {
             PhysicalAction::Throw { target, .. } => {

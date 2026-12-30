@@ -33,6 +33,7 @@ mod conditions;
 mod essences;
 mod explorers;
 mod labyrinth;
+mod litter;
 mod mirror;
 mod relations;
 mod rule_keys;
@@ -50,6 +51,7 @@ use explorers::{
 };
 pub(crate) use labyrinth::is_zero;
 use labyrinth::{CycleEntryJson, FloorRuleJson, LabyrinthCycleJson, PortalGateJson};
+use litter::LitterJson;
 use mirror::MirrorSpiritJson;
 pub(crate) use relations::{
     decode_relation_data, decode_relation_payload_text, encode_relation_data,
@@ -1373,6 +1375,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::EssenceDrop(v) => encode::<EssenceDropJson>(v),
         SnapshotComponent::MagicStone(v) => encode::<MagicStoneJson>(v),
         SnapshotComponent::FragmentStone(v) => encode::<FragmentStoneJson>(v),
+        SnapshotComponent::Litter(v) => encode::<LitterJson>(v),
         SnapshotComponent::BodyScale(v) => encode::<BodyScaleJson>(v),
         SnapshotComponent::NarrowPassage(v) => encode::<NarrowPassageJson>(v),
         SnapshotComponent::Space(v) => encode::<SpaceJson>(v),
@@ -1504,6 +1507,7 @@ pub(crate) fn decode_component(
         "FragmentStone" => {
             decode::<FragmentStoneJson>(json, context).map(SnapshotComponent::FragmentStone)
         }
+        "Litter" => decode::<LitterJson>(json, context).map(SnapshotComponent::Litter),
         "BodyScale" => decode::<BodyScaleJson>(json, context).map(SnapshotComponent::BodyScale),
         "NarrowPassage" => {
             decode::<NarrowPassageJson>(json, context).map(SnapshotComponent::NarrowPassage)

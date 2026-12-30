@@ -13,6 +13,8 @@ use uo_types::{
 
 mod floor_plan;
 pub use floor_plan::{ConnectedVia, FloorPlan, Opening, Space};
+mod litter;
+pub use litter::Litter;
 mod structures;
 pub use structures::{
     AMBIENT_HEAT_MILLI_C, ATMOSPHERE_HAZARD_INTERVAL_TICKS, AirtightDirty, BlueprintKey,

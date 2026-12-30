@@ -230,6 +230,7 @@ impl ShardState {
         self.run_trades().await;
         self.run_parties().await;
         self.run_items().await;
+        self.run_litter().await;
         self.run_doors().await;
         self.run_breaches().await;
         self.run_tester_box().await;

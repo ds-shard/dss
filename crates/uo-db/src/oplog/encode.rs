@@ -37,6 +37,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
     let json = match &record.command {
         GameCommand::Creature(command) => super::creature::encode(command, result),
         GameCommand::Labyrinth(command) => super::labyrinth::encode(command, result),
+        GameCommand::Litter(command) => super::litter::encode(command, result),
         GameCommand::Economy(command) => super::economy::encode(command, result),
         GameCommand::Combat(command) => super::combat::encode(command, result),
         GameCommand::EnterWorld { name } => serde_json::to_vec(&EnterWorldJson {

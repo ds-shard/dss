@@ -112,6 +112,7 @@ What may change the world, each logged with its outcome. In [`crates/uo-ecsr/src
 | `Structure` | A change to a building of rooms or to the air in it ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). |
 | `Creature` | Creatures and townspeople, and pets, mounts and stables ([RFC-0019](../../rfcs/0019-creatures-that-wander.md), [RFC-0026](../../rfcs/0026-people-and-vendors.md), [RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md)). |
 | `Labyrinth` | The Labyrinth's cycle, floors, gates and rifts ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1–3). |
+| `Litter` | What players leave on the ground ([RFC-0021](../../rfcs/0021-items-on-the-ground.md) §6). |
 | `Economy` | Trade, crafts, gathering, taxes and repairs ([RFC-0026](../../rfcs/0026-people-and-vendors.md), [RFC-0028](../../rfcs/0028-gathering-and-crafting.md), [RFC-0030](../../rfcs/0030-secure-trade-and-parties.md), [RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md)). |
 | `Combat` | Fighting, poison, falling and rising ([RFC-0023](../../rfcs/0023-combat-and-death.md), [RFC-0029](../../rfcs/0029-poison-and-paralysis.md), [RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §6). |
 | `Tell` | `teller` says something of somebody to `hearers`, and stands by it as `stance` (`CommandKind = 360`, [RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7). With no hearers it gives its word and has told nobody yet, as a witness does. Yields the tale. |
@@ -201,6 +202,7 @@ What an entity may be made of, in a save. In [`crates/uo-ecsr/src/snapshot.rs`](
 | `EssenceDrop` | An essence lying on the ground ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3). |
 | `MagicStone` | A magic stone ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3). |
 | `FragmentStone` | A fragment stone that reads the past ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3). |
+| `Litter` | What a player left on the ground ([RFC-0021](../../rfcs/0021-items-on-the-ground.md) §6). |
 | `BodyScale` | Per-mobile scale percentage (`50..=250`, [RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §1). |
 | `NarrowPassage` | Narrow-passage region blocking giant mobiles ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md), [RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §1). |
 | `Space` | A chamber of a floor ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1). |

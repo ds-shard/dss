@@ -381,6 +381,7 @@ impl ShardState {
                 .await;
             return;
         }
+        self.put_down_by_a_player(item, &target);
         match target {
             DropTarget::Ground { .. } => self.announce_item(item).await,
             DropTarget::Container { container, .. } => {

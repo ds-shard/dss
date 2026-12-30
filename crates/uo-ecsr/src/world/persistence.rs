@@ -4,8 +4,9 @@ use super::*;
 use crate::components::{
     AbsorbedEssence, AirtightDirty, BlueprintKey, BoundarySegment, CellAtmosphere, CycleEntry,
     Downed, Epitaph, EssenceDrop, EssenceProps, ExecuteCooldown, ExplorerProgress, FloorRule,
-    FragmentStone, InnRest, LabyrinthCycle, MagicStone, MiasmaProtection, NarrowPassage, Opening,
-    Permadead, PortalGate, Space, SpaceCell, SpeciesKills, StructureRoot, VerticalLink, WallPortal,
+    FragmentStone, InnRest, LabyrinthCycle, Litter, MagicStone, MiasmaProtection, NarrowPassage,
+    Opening, Permadead, PortalGate, Space, SpaceCell, SpeciesKills, StructureRoot, VerticalLink,
+    WallPortal,
 };
 use crate::tales::{Holding, Tale};
 
@@ -259,6 +260,7 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(EssenceDrop);
     owned!(MagicStone);
     owned!(FragmentStone);
+    owned!(Litter);
     owned!(BodyScale);
     owned!(NarrowPassage);
     owned!(Space);
@@ -464,6 +466,9 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
                 view.set(c);
             }
             SnapshotComponent::FragmentStone(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Litter(c) => {
                 view.set(c);
             }
             SnapshotComponent::BodyScale(c) => {
