@@ -1,9 +1,11 @@
 //! The windows the shard draws on a client that can (RFC-0010 §2, [`Capabilities::UI_TREE`]).
 //!
-//! What a window shows follows from the world and the page its player turned to. While one is open its page is made again
-//! once a second, and the client is sent what is no longer as it was last told ([`changes`]):
-//! nothing at all while only time went by, for the client counts down by itself. Which windows are
-//! open is the session's, like its open containers: never in the world, saved or logged.
+//! What a window shows follows from the world and the page its player turned to, but for the
+//! reading of a fragment stone, which the session keeps as it was shown. While one is open its
+//! page is made again once a second, and the client is sent what is no longer as it was last told
+//! ([`changes`]): nothing at all while only time went by, for the client counts down by itself.
+//! Which windows are open is the session's, like its open containers: never in the world, saved
+//! or logged.
 //!
 //! What a player does with one is checked against what its client was last sent, on the tick, like
 //! any other packet. A button makes a [`Request`], as a word the player could have typed does.
@@ -34,6 +36,8 @@ pub(crate) enum Window {
     Epitaphs,
     /// The tales the player was told, and on whose word (`sheets.rs`).
     Tales,
+    /// What a fragment stone last showed the player (`fragment.rs`, `sheets.rs`).
+    Replay,
 }
 
 /// What a window shows: its outermost widget, and how many pages its player can turn.
@@ -51,12 +55,13 @@ impl Window {
             Self::Bestiary => 3,
             Self::Epitaphs => 4,
             Self::Tales => 5,
+            Self::Replay => 6,
         }
     }
 
     fn numbered(number: u32) -> Option<Self> {
-        use Window::{Bestiary, Epitaphs, Labyrinth, Progress, Tales};
-        [Labyrinth, Progress, Bestiary, Epitaphs, Tales]
+        use Window::{Bestiary, Epitaphs, Labyrinth, Progress, Replay, Tales};
+        [Labyrinth, Progress, Bestiary, Epitaphs, Tales, Replay]
             .into_iter()
             .find(|window| window.number() == number)
     }
@@ -68,6 +73,7 @@ impl Window {
             Self::Bestiary => "Bestiary",
             Self::Epitaphs => "Epitaphs",
             Self::Tales => "What they say",
+            Self::Replay => "O que a pedra mostra",
         }
     }
 }
@@ -307,6 +313,7 @@ impl ShardState {
             Window::Bestiary => self.bestiary_page(mobile, nth),
             Window::Epitaphs => self.epitaphs_page(mobile, nth),
             Window::Tales => self.tales_page(mobile, nth),
+            Window::Replay => self.replay_page(session, nth),
         }
     }
 

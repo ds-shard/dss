@@ -14,6 +14,11 @@
 //! replay spends the charge again and shows nothing. One that nobody gets to see (the log
 //! cannot be read, the player left, the shard stops) gives its charge back.
 //!
+//! A client that draws windows gets it as one ([`Window::Replay`]), the newest first and a page at
+//! a time; any other is told the newest [`MAX_LINES`] acts in words. Both show the same [`Seen`],
+//! put in words as the reading comes in: nothing that happens later, to a name or to a thing, gets
+//! into a window that is still open.
+//!
 //! Where someone stood when it acted, facet included, comes from the position facts in the
 //! stretch read: the last one before the act, else the step that came first after it, else,
 //! when it never moved, where it stands now. If a portal, an expulsion or the like moved it
@@ -35,12 +40,14 @@ use tracing::warn;
 use uo_db::{CommandRecord, LogEntry};
 use uo_ecsr::{Fact, GameCommand, ItemRoot, RelationKind, SnapshotComponent};
 use uo_net::SessionId;
-use uo_types::{Facet, Point3D, Serial};
+use uo_types::{Capabilities, Facet, Point3D, Serial};
 
 use crate::containers::{self, ContainerGump};
 use crate::interactions::{UseTarget, UseTargetHandler};
 use crate::items::ItemType;
+use crate::requests;
 use crate::state::ShardState;
+use crate::windows::Window;
 use past::{Act, Home, Verb};
 pub(crate) use past::{Past, Spot};
 
@@ -54,8 +61,10 @@ pub(crate) const LOOKBACK_TICKS: u64 = 6_000;
 pub(crate) const RADIUS: u16 = 6;
 /// Readings that run at the same time at most; the others wait their turn.
 const AT_ONCE: usize = 2;
-/// Lines a reading shows at most: the newest.
+/// Lines a reading is told in at most, to a client that draws no windows: the newest.
 const MAX_LINES: usize = 8;
+/// Lines a reading keeps for its window at most, ten pages of them: the newest.
+const MAX_KEPT: usize = 80;
 /// Containers in containers looked through at most.
 const MAX_DEPTH: usize = 128;
 /// Ticks in a minute, for how long ago something happened.
@@ -186,10 +195,63 @@ const fn moved_by(fact: &Fact) -> Option<Serial> {
     }
 }
 
-/// One line of a reading, before runs are joined.
+/// Something a reading shows: one act, or the same one over and over.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Seen {
+    /// The tick it last happened in.
     tick: u64,
+    /// It in words, for a client that draws no windows.
     line: String,
+    /// It in words, for the window.
+    sentence: String,
+    /// How many times it happened with nothing else between.
+    times: usize,
+}
+
+/// The last reading a player was shown. Kept with its session and nowhere else, so that its window
+/// can be turned: the next reading takes its place, and it goes when the player does.
+#[derive(Debug, Clone)]
+pub(crate) struct Replay {
+    /// The tick it was asked in.
+    asked: u64,
+    /// What it shows, oldest first, at most [`MAX_KEPT`].
+    seen: Vec<Seen>,
+}
+
+impl Replay {
+    /// What a client that draws no windows is told: the newest [`MAX_LINES`], newest last.
+    pub(crate) fn lines(&self) -> Vec<String> {
+        let skip = self.seen.len().saturating_sub(MAX_LINES);
+        let told = self.seen.iter().skip(skip).map(|seen| {
+            let when = match self.asked.saturating_sub(seen.tick) / TICKS_PER_MINUTE {
+                0 => "moments ago".to_string(),
+                1 => "a minute ago".to_string(),
+                n => format!("{n} minutes ago"),
+            };
+            match seen.times {
+                1 => format!("[{when}] {}", seen.line),
+                times => format!("[{when}] {} ({times} times)", seen.line),
+            }
+        });
+        told.collect()
+    }
+
+    /// What the window shows at tick `now`, newest first: how long ago, and what happened, in one
+    /// text, since a client breaks a long one into lines on its own.
+    pub(crate) fn rows(&self, now: u64) -> Vec<String> {
+        let rows = self.seen.iter().rev().map(|seen| {
+            let when = match now.saturating_sub(seen.tick) / TICKS_PER_MINUTE {
+                0 => "agora há pouco".to_string(),
+                1 => "há 1 minuto".to_string(),
+                n => format!("há {n} minutos"),
+            };
+            match seen.times {
+                1 => format!("{when}: {}", seen.sentence),
+                times => format!("{when}: {} ({times} vezes)", seen.sentence),
+            }
+        });
+        rows.collect()
+    }
 }
 
 /// A fragment stone, by what it is: the living read it.
@@ -356,10 +418,10 @@ impl ShardState {
         if let Some(index) = running.iter().position(|&r| r == reading.request) {
             running.swap_remove(index);
         }
-        if !self.session_to_serial.contains_key(&session) {
+        let Some(&own) = self.session_to_serial.get(&session) else {
             self.give_back(stone);
             return;
-        }
+        };
         let past = match reading.past {
             Ok(past) => past,
             Err(err) => {
@@ -369,20 +431,48 @@ impl ShardState {
                 return;
             }
         };
-        let seen = self.seen(&past, spot);
-        if seen.is_empty() {
+        let seen = joined(self.seen(&past, spot));
+        let nothing = seen.is_empty();
+        let mut late = false;
+        if let Some(state) = self.sessions.get_mut(&session) {
+            // Two may run at once: the one asked last keeps the window, whichever ends first.
+            let newer = state.replay.as_ref().is_some_and(|it| it.asked > now);
+            late = newer && state.capabilities.contains(Capabilities::UI_TREE);
+            if !late {
+                state.replay = Some(Replay { asked: now, seen });
+            }
+        }
+        if nothing {
             self.tell(session, "The stone shows nothing of note here.")
                 .await;
+            // What an earlier reading showed goes away.
+            self.open_window(own, Window::Replay).await;
             return;
         }
+        if late {
+            return;
+        }
+        let show = requests::Request::Show(Window::Replay);
+        self.ask(own, show, None).await;
+    }
+
+    /// Tells the player of `own` the last reading it was shown, whose client draws no windows.
+    pub(crate) async fn tell_replay(&self, own: Serial) {
+        let Some(&session) = self.serial_to_session.get(&own) else {
+            return;
+        };
+        let state = self.sessions.get(&session);
+        let Some(replay) = state.and_then(|state| state.replay.as_ref()) else {
+            return;
+        };
         self.tell(session, "The stone shows what happened here:")
             .await;
-        for line in lines(&seen, now) {
+        for line in replay.lines() {
             self.tell(session, line).await;
         }
     }
 
-    /// The acts of `past` that happened in `spot`, as lines, oldest first.
+    /// The acts of `past` that happened in `spot`, in words, oldest first.
     fn seen(&self, past: &Past, spot: Spot) -> Vec<Seen> {
         let mut stands = BTreeMap::new();
         let mut stand = |serial: Serial| {
@@ -410,6 +500,8 @@ impl ShardState {
             seen.push(Seen {
                 tick: act.tick,
                 line: self.line(act, &past.names),
+                sentence: self.sentence(act, &past.names),
+                times: 1,
             });
         }
         seen
@@ -477,20 +569,7 @@ impl ShardState {
 
     /// `act` as a line; `names` has those the world no longer knows.
     pub(crate) fn line(&self, act: &Act, names: &BTreeMap<Serial, String>) -> String {
-        let name = |serial: Serial| {
-            names
-                .get(&serial)
-                .cloned()
-                .or_else(|| self.world.entity_name(serial))
-                .unwrap_or_else(|| {
-                    if serial.is_mobile() {
-                        "someone"
-                    } else {
-                        "something"
-                    }
-                    .to_string()
-                })
-        };
+        let name = |serial| self.called(serial, names, ["someone", "something"]);
         let who = name(act.who);
         let whom = act.whom.map(name);
         let did = |verb: &str| {
@@ -521,36 +600,140 @@ impl ShardState {
             Verb::PutDown => did("put down"),
         }
     }
-}
 
-/// The lines to show for `seen` at tick `now`: runs of the same line made one, newest last,
-/// at most [`MAX_LINES`].
-fn lines(seen: &[Seen], now: u64) -> Vec<String> {
-    let mut runs: Vec<(&Seen, usize)> = Vec::new();
-    for item in seen {
-        match runs.last_mut() {
-            Some((last, count)) if last.line == item.line => {
-                *last = item;
-                *count += 1;
-            }
-            _ => runs.push((item, 1)),
+    /// [`Self::line`] in Portuguese, for the window. No word says whether anybody is a man or a
+    /// woman, which the shard does not know.
+    pub(crate) fn sentence(&self, act: &Act, names: &BTreeMap<Serial, String>) -> String {
+        let name = |serial| self.called(serial, names, ["alguém", "algo"]);
+        let who = name(act.who);
+        let whom = act.whom.map(name);
+        let did = |verb: &str| {
+            let whom = whom.as_deref().unwrap_or("alguém");
+            format!("{who} {verb} {whom}.")
+        };
+        match act.verb {
+            Verb::Attacked => did("atacou"),
+            Verb::Struck => did("golpeou"),
+            Verb::Cast if whom.is_some() => did("conjurou uma essência em"),
+            Verb::Cast => format!("{who} conjurou uma essência."),
+            Verb::Shoved => did("empurrou"),
+            Verb::Threw => did("arremessou"),
+            Verb::Taunted => did("provocou"),
+            Verb::Grappled => did("agarrou"),
+            Verb::Fell if whom.is_some() => did("caiu diante de"),
+            Verb::Fell => format!("{who} caiu."),
+            Verb::Died => match whom {
+                Some(killer) => format!("{killer} matou {who}."),
+                None => format!("{who} morreu."),
+            },
+            Verb::Executed => did("executou"),
+            Verb::Revived => did("reanimou"),
+            Verb::GotUp => format!("{who} se levantou."),
+            Verb::Vanished => format!("{who} sumiu de vista."),
+            Verb::Tamed => did("domou"),
+            Verb::Absorbed => format!("{who} absorveu uma essência."),
+            Verb::TookPortal => format!("{who} atravessou um portal."),
+            Verb::PickedUp => did("pegou"),
+            Verb::PutDown => did("largou"),
         }
     }
-    let skip = runs.len().saturating_sub(MAX_LINES);
-    runs.into_iter()
-        .skip(skip)
-        .map(|(item, count)| {
-            let minutes = now.saturating_sub(item.tick) / TICKS_PER_MINUTE;
-            let when = match minutes {
-                0 => "moments ago".to_string(),
-                1 => "a minute ago".to_string(),
-                n => format!("{n} minutes ago"),
-            };
-            if count > 1 {
-                format!("[{when}] {} ({count} times)", item.line)
-            } else {
-                format!("[{when}] {}", item.line)
+
+    /// What `serial` is called: as in `names`, else as the world knows it, else, of someone and of
+    /// something, by the words in `unknown`.
+    fn called(
+        &self,
+        serial: Serial,
+        names: &BTreeMap<Serial, String>,
+        unknown: [&str; 2],
+    ) -> String {
+        let name = names.get(&serial).cloned();
+        name.or_else(|| self.world.entity_name(serial))
+            .unwrap_or_else(|| {
+                let [someone, something] = unknown;
+                if serial.is_mobile() {
+                    someone
+                } else {
+                    something
+                }
+                .to_string()
+            })
+    }
+}
+
+/// `seen` with each run of the same act made one, at most [`MAX_KEPT`] of them: the newest.
+fn joined(seen: Vec<Seen>) -> Vec<Seen> {
+    let mut runs: Vec<Seen> = Vec::new();
+    for item in seen {
+        match runs.last_mut() {
+            Some(last) if last.line == item.line => {
+                last.tick = item.tick;
+                last.times += 1;
             }
-        })
-        .collect()
+            _ => runs.push(item),
+        }
+    }
+    let old = runs.len().saturating_sub(MAX_KEPT);
+    runs.drain(..old);
+    runs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen(tick: u64, who: usize) -> Seen {
+        Seen {
+            tick,
+            line: format!("{who} fell."),
+            sentence: format!("{who} caiu."),
+            times: 1,
+        }
+    }
+
+    /// One act over and over is one line, told by its last time; the window says how long ago
+    /// that was as time goes by, and the words how long before the question.
+    #[test]
+    fn a_reading_joins_what_repeats_and_says_how_long_ago_it_was() {
+        let acts = [(10, 1), (20, 1), (30, 2), (40, 1)];
+        let seen = joined(acts.map(|(tick, who)| seen(tick, who)).to_vec());
+        let replay = Replay { asked: 50, seen };
+        let lines = [
+            "[moments ago] 1 fell. (2 times)",
+            "[moments ago] 2 fell.",
+            "[moments ago] 1 fell.",
+        ];
+        assert_eq!(replay.lines(), lines);
+        assert_eq!(
+            replay.rows(50),
+            [
+                "agora há pouco: 1 caiu.",
+                "agora há pouco: 2 caiu.",
+                "agora há pouco: 1 caiu. (2 vezes)",
+            ]
+        );
+        assert_eq!(
+            replay.rows(30 + TICKS_PER_MINUTE),
+            [
+                "agora há pouco: 1 caiu.",
+                "há 1 minuto: 2 caiu.",
+                "há 1 minuto: 1 caiu. (2 vezes)",
+            ]
+        );
+        let later = replay.rows(40 + 3 * TICKS_PER_MINUTE);
+        assert!(later.iter().all(|row| row.starts_with("há 3 minutos: ")));
+        assert_eq!(replay.lines(), lines, "the words stay as they were told");
+    }
+
+    #[test]
+    fn a_reading_keeps_the_newest() {
+        let many = (0..MAX_KEPT + 5).map(|who| seen(0, who)).collect();
+        let replay = Replay {
+            asked: 0,
+            seen: joined(many),
+        };
+        let rows = replay.rows(0);
+        assert_eq!(rows.len(), MAX_KEPT);
+        assert_eq!(rows[0], format!("agora há pouco: {} caiu.", MAX_KEPT + 4));
+        assert_eq!(replay.lines().len(), MAX_LINES);
+    }
 }

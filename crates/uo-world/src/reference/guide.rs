@@ -139,6 +139,7 @@ const fn window_shows(window: Window) -> &'static str {
         Window::Bestiary => "as criaturas que a sua conta já matou",
         Window::Epitaphs => "os exploradores da sua conta que morreram de vez",
         Window::Tales => "os boatos que você ouviu, e de quem",
+        Window::Replay => "o que a pedra-fragmento mostrou por último",
     }
 }
 

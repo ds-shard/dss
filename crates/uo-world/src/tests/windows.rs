@@ -25,18 +25,18 @@ const TOLD: u32 = Window::Tales.number();
 
 /// What a client shows, and how often it was told to change it.
 #[derive(Default)]
-struct Screen {
-    windows: BTreeMap<u32, UiNode>,
-    updates: usize,
+pub(super) struct Screen {
+    pub(super) windows: BTreeMap<u32, UiNode>,
+    pub(super) updates: usize,
     /// How many widgets were changed in open windows.
     changes: usize,
     /// The system messages, in order.
-    lines: Vec<String>,
+    pub(super) lines: Vec<String>,
 }
 
 impl Screen {
     /// Takes in what `ANN` was sent since the last look.
-    fn look(&mut self, rx: &mut mpsc::Receiver<NetCommand>) -> Result<(), String> {
+    pub(super) fn look(&mut self, rx: &mut mpsc::Receiver<NetCommand>) -> Result<(), String> {
         for (_, packet) in sent(rx).into_iter().filter(|(who, _)| *who == ANN) {
             match packet {
                 ServerPacket::UnicodeMessage { text, .. } => self.lines.push(text),
@@ -70,7 +70,7 @@ impl Screen {
 
     /// What `window` reads as, a line for each widget of its outermost column. The columns of a
     /// table are read across, cell by cell, and a bar as `value/max`.
-    fn reads(&self, window: u32) -> Vec<String> {
+    pub(super) fn reads(&self, window: u32) -> Vec<String> {
         fn cell(node: &UiNode) -> String {
             match &node.widget {
                 UiWidget::Text(text) => text.clone(),

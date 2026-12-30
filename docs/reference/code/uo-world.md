@@ -127,7 +127,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`rule_keys.rs`](../../../crates/uo-world/src/rule_keys.rs) | What the shard's rules know a creature, a townsperson or a collective by ([RFC-0053](../../rfcs/0053-a-name-is-only-text.md)): a `RuleKey`, never its name. This file reads the keys the configuration gives and hands one, once, to whoever a save from before the keys holds. |
 | [`senses.rs`](../../../crates/uo-world/src/senses.rs) | What somebody makes out, and what it sees only as a shape ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §2, `Senses`). |
 | [`session.rs`](../../../crates/uo-world/src/session.rs) | Sessions: account login, the relay to the game server, characters (create, pick, delete), entering the world, and leaving it. |
-| [`sheets.rs`](../../../crates/uo-world/src/sheets.rs) | What the windows on an explorer hold (`windows.rs`, [RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §8 phase 3): how it stands, the species its account knows and the explorers that died for good. The same as `bestiary.rs` says in text, laid out in lines and turned a page at a time. |
+| [`sheets.rs`](../../../crates/uo-world/src/sheets.rs) | What the windows on an explorer hold (`windows.rs`, [RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §8 phase 3): how it stands, the species its account knows, the explorers that died for good and what a fragment stone showed it. The same as `bestiary.rs` and `fragment.rs` say in text, laid out in lines and turned a page at a time. |
 | [`skills_catalog.rs`](../../../crates/uo-world/src/skills_catalog.rs) | Declarative 2-layer skills catalog loader and validator ([RFC-0046](../../rfcs/0046-original-skills-catalog.md)). |
 | [`skills_ext.rs`](../../../crates/uo-world/src/skills_ext.rs) | Server-side `0xBF 0x4E57` (`skills_ext`) streaming and progressive-discovery state ([RFC-0046](../../rfcs/0046-original-skills-catalog.md) Phase C). |
 | [`sky.rs`](../../../crates/uo-world/src/sky.rs) | The sky ([RFC-0024](../../rfcs/0024-a-world-to-walk.md) §2): the world's clock, day and night light, and the season. |
@@ -500,7 +500,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `LOOKBACK_TICKS` | `6_000` | How far back a reading reaches: five minutes at 20 ticks a second (provisional). |
 | `RADIUS` | `6` | Tiles around the reader a reading covers (provisional). |
 | `AT_ONCE` | `2` | Readings that run at the same time at most; the others wait their turn. |
-| `MAX_LINES` | `8` | Lines a reading shows at most: the newest. |
+| `MAX_LINES` | `8` | Lines a reading is told in at most, to a client that draws no windows: the newest. |
+| `MAX_KEPT` | `80` | Lines a reading keeps for its window at most, ten pages of them: the newest. |
 | `MAX_DEPTH` | `128` | Containers in containers looked through at most. |
 | `TICKS_PER_MINUTE` | `1_200` | Ticks in a minute, for how long ago something happened. |
 
