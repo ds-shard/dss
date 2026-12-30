@@ -18,7 +18,7 @@ use crate::components::{
 use crate::fact::ComponentKind;
 use crate::snapshot::{RelationKind, SnapshotComponent};
 use crate::spatial_query::SpatialQuery;
-use crate::world::{EcsrError, EcsrWorld, is_valid_prefab_name};
+use crate::world::{EcsrError, EcsrWorld, ItemRoot, is_valid_prefab_name};
 
 mod burns;
 
@@ -1675,6 +1675,11 @@ impl EcsrWorld {
             .resolve_tile_of(serial)
             .or_else(|| self.entity_tile(serial).ok());
 
+        let carrier = match self.item_root(serial) {
+            Ok(ItemRoot::Held { mobile } | ItemRoot::Worn { mobile, .. }) => Some(mobile),
+            Ok(ItemRoot::Ground { .. } | ItemRoot::Nowhere) | Err(_) => None,
+        };
+
         // Release direct contents to parent container or ground tile before despawning.
         let mut children = self.items_in_container(serial).unwrap_or_default();
         children.sort_unstable();
@@ -1684,6 +1689,9 @@ impl EcsrWorld {
             } else if let Some((facet, pos)) = tile {
                 let _ = self.place_item_on_ground(child, facet, pos);
                 self.spill_as_litter(serial, child);
+                if let Some(carrier) = carrier {
+                    self.note_fallen_at_feet(carrier, child);
+                }
             }
         }
 

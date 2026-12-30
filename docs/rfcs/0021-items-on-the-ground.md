@@ -45,21 +45,21 @@ A player entering the world is sent a World Item for each ground item in view, a
 
 Added for issue #578. An item that a player leaves on the ground goes after `LITTER_TICKS` (72,000 ticks, one hour, as in RunUO), with everything in it, and whoever has it in view is sent a `0x1D`. An hour is enough to go to the bank and come back for the rest. The clock is the tick, so the time the shard is down does not count.
 
-**What has a time.** The component `Litter { until_tick }`, which only `GameCommand::Litter(LitterCmd::Leave { item, until_tick })` gives (code 400). The shard issues it right after a player's own act left the item there: a drop, a throw, or a craft whose product lands at the feet because the backpack is full. It is a command of its own, not an effect of `DropItem`, so logs written before it still replay to the same facts. What the shard or its operator placed has no `Litter` and never goes, and neither does what already lay on the ground when this was added: nothing tells a player's sword from a placed one there. It gets a time once a player picks it up and drops it.
+**What has a time.** The component `Litter { until_tick }`, which only `GameCommand::Litter(LitterCmd::Leave { item, until_tick })` gives (code 400). The shard issues it right after a player's own act left the item there: a drop, a throw, or a craft whose product lands at the feet because the backpack is full. What was on a player's cursor and lands at its feet, because the place it was lifted from is gone, gets its time by the next tick, whether the drop was refused or the player logged out or died. It is a command of its own, not an effect of `DropItem`, so logs written before it still replay to the same facts. What the shard or its operator placed has no `Litter` and never goes, and neither does what already lay on the ground when this was added: nothing tells a player's sword from a placed one there. It gets a time once a player picks it up and drops it.
 
 **How the time goes on.**
 
 - Lifted and dropped again, an item starts anew. Put in a container or worn, it has no time. On a cursor it keeps the one it had, and does not go: a drop that is refused puts it back with it.
 - Adding to a pile or a container that has a time starts that time again. One the shard placed stays without one, whatever is put in it.
 - The rest of a pile has the time of the pile.
-- What falls out of a container that burns or breaks on the ground has the time the container had left, or none if it had none. What falls out of one that burns up on a cursor has no time. When a player's throw breaks it, its contents start anew, as thrown.
+- What falls out of a container that burns or breaks on the ground has the time the container had left, or none if it had none. What falls out of one that burns up on a player lands at its feet, and starts anew. When a player's throw breaks it, its contents start anew, as thrown.
 - A thing thrown or knocked about by anyone but a player keeps the time it had, or none.
 - A corpse keeps its own clock (RFC-0023), and so does an essence (RFC-0033 §3.1); if an essence has both, the first one up takes it.
 - It is the same under a roof as outside. No player owns a house here: what must last goes in the bank.
 
-**What is kept for good.** A document or its seal, a chronicle, a fragment stone, what backs a claim or is claimed, what issued a document, and what is entangled with something else (`EcsrWorld::keeps_for_good`): each is evidence (RFC-0033 §3.2), or another entity depends on it. A container that holds one stays too, with all that is in it. When its time is up, the shard gives it another `Leave` instead, and so looks at it once an hour.
+**What is kept for good.** A document or its seal, a chronicle, a fragment stone, what backs a claim or is claimed, what issued a document, and what is entangled with something else (`EcsrWorld::keeps_for_good`): each is evidence (RFC-0033 §3.2), or another entity depends on it. A container that holds one stays too, with all that is in it. When its time is up, the shard gives it another `Leave` instead, and so looks at it once an hour. One that nobody can lift any more, because its type was made fixed, cannot have another: it is passed over for as long as it is both.
 
-**When.** `EcsrWorld` keeps what has a `Litter` in the order it is due, by observers, as it keeps the spatial grid; nothing scans the items, and a tick with nothing due looks at one entry. Each tick issues `LitterCmd::Decay { item }` (code 401) for at most `MAX_DECAYS_PER_TICK` (32) items; the rest go on the next ticks, those due first before the others.
+**When.** `EcsrWorld` keeps what has a `Litter` in the order it is due, by observers, as it keeps the spatial grid; nothing scans the items, and a tick with nothing due looks at one entry. Each tick issues `LitterCmd::Decay { item }` (code 401) for at most `MAX_DECAYS_PER_TICK` (32) items, counting what is in them; the rest go on the next ticks, those due first before the others. A container that alone holds more goes by itself.
 
 ## Invariants
 

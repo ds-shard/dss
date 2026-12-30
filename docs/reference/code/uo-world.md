@@ -661,7 +661,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `LITTER_TICKS` | `72_000` | Ticks that what a player left on the ground lies there: an hour at 20 ticks a second, as in RunUO. It is enough to go to the bank and come back for the rest, and half of what the first floor stays open, whose end clears it anyway. |
-| `MAX_DECAYS_PER_TICK` | `32` | Most items that go in one tick. The rest go on the next ones, those due first before the others. |
+| `MAX_DECAYS_PER_TICK` | `32` | Most items that go in one tick, with those in them. The rest go on the next ones, those due first before the others. A container that alone holds more goes by itself. |
 
 ### `live_map.rs`
 

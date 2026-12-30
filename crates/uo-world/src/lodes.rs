@@ -101,7 +101,7 @@ impl ShardState {
         };
         let seed = mix(mix(start_tick ^ LODE_SALT) ^ since);
         let item_type = vein_type(tier);
-        let cavern = &self.config.content.plans.cavern;
+        let cavern = &self.floor_content.plans.cavern;
         let chamber = cavern.lode_chamber(start_tick, since);
         let Some(at) = chamber.and_then(|chamber| self.vein_site(floor, chamber, seed)) else {
             warn!(%item_type, start_tick, "no tile for a vein; none laid");

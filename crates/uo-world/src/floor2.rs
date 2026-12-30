@@ -70,7 +70,7 @@ impl ShardState {
     /// Stands the ways down of the cycle that started at `start_tick` on the first floor, and
     /// their lower ends wherever they lead to on the second (RFC-0045 §4).
     pub(crate) fn stand_descents(&mut self, start_tick: u64) {
-        let content = Arc::clone(&self.config.content);
+        let content = Arc::clone(&self.floor_content);
         let wilds = &content.plans.wilds;
         for at in wilds.ways_down(start_tick) {
             // The command fails with no cycle or off the floor; neither changes anything.
@@ -85,7 +85,7 @@ impl ShardState {
     pub(crate) fn way_above(&self, end: Point3D) -> Option<Point3D> {
         let ways = self.world.portals_of(PortalKind::Descent).into_iter();
         let stand = ways.filter_map(|way| Some(self.world.ground_item(way).ok()?.pos));
-        self.config.content.plans.wilds.way_above(end, stand)
+        self.floor_content.plans.wilds.way_above(end, stand)
     }
 
     /// Expels the floors below the first whose hour has come back to the Blue portal's tile on

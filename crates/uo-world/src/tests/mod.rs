@@ -34,6 +34,7 @@ mod floor1_shape;
 mod floor2;
 mod floor2_fights;
 mod floor_anew;
+mod floor_content;
 mod footwork;
 mod fragment;
 mod gossip;

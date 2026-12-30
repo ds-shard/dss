@@ -1006,6 +1006,7 @@ No file cites it.
 - [`crates/uo-world/src/plans.rs`](../../../crates/uo-world/src/plans.rs)
 - [`crates/uo-world/src/plaza_file.rs`](../../../crates/uo-world/src/plaza_file.rs)
 - [`crates/uo-world/src/portals.rs`](../../../crates/uo-world/src/portals.rs)
+- [`crates/uo-world/src/state.rs`](../../../crates/uo-world/src/state.rs)
 - [`crates/uo-world/src/threat.rs`](../../../crates/uo-world/src/threat.rs)
 
 ## RFC-0056
