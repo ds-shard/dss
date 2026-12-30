@@ -17,7 +17,10 @@ use crate::components::{
 };
 use crate::fact::ComponentKind;
 use crate::snapshot::{RelationKind, SnapshotComponent};
+use crate::spatial_query::SpatialQuery;
 use crate::world::{EcsrError, EcsrWorld, is_valid_prefab_name};
+
+mod burns;
 
 /// Maximum Chebyshev hops an electric chain may propagate in a single discharge.
 const MAX_ELECTRIC_HOPS: usize = 16;
@@ -33,6 +36,13 @@ const MAX_CONTAINMENT_DEPTH: usize = 32;
 
 /// Multiplicative threshold above which heated flammable matter ignites.
 const IGNITION_SCORE_THRESHOLD: u32 = 90;
+
+/// How many tiles away the heat of what burns still reaches.
+const HEAT_REACH: u16 = 1;
+
+/// How far up and down it does not reach any more: half a storey, which is 20 high (RFC-0067 §3).
+/// So what burns on a table heats what lies on the floor by it, and nothing on the storey above.
+const HEAT_HEIGHT: u8 = 10;
 
 /// Minimum `MiasmaResidue` mark intensity required to spread to cardinal neighbor tiles.
 const MIASMA_SPREAD_MIN_INTENSITY: u16 = 350;
@@ -684,7 +694,13 @@ impl EcsrWorld {
         let heated = burning
             .iter()
             .filter_map(|&source| self.resolve_tile_of(source))
-            .flat_map(|(facet, pos)| self.grid.entities_in_range(facet, pos, 1))
+            .flat_map(|(facet, pos)| {
+                let near = self.grid.entities_in_range(facet, pos, HEAT_REACH);
+                near.into_iter().filter(move |&root| {
+                    let at = self.resolve_tile_of(root);
+                    at.is_some_and(|(_, at)| self.is_heated_from(facet, pos, at))
+                })
+            })
             .collect();
         serials.extend(self.matter_in(heated));
         serials.append(&mut burning);
@@ -996,15 +1012,14 @@ impl EcsrWorld {
             {
                 report.marks_created += 1;
             }
-            for neighbor_serial in self.grid.entities_in_range(facet, source_pos, 1) {
+            for neighbor_serial in self.grid.entities_in_range(facet, source_pos, HEAT_REACH) {
                 if neighbor_serial == source_serial {
                     continue;
                 }
                 let Some((efacet, epos)) = self.resolve_tile_of(neighbor_serial) else {
                     continue;
                 };
-                let dist = epos.chebyshev_distance(source_pos);
-                let local_heat = if dist == 0 { radiant } else { radiant / 2 };
+                let local_heat = self.heat_at(facet, radiant, source_pos, epos);
                 if local_heat == 0 {
                     continue;
                 }
@@ -1159,19 +1174,51 @@ impl EcsrWorld {
             else {
                 break;
             };
-            let parent_view = self.world.entity_from_id(parent.id());
-            if let Some(props) = parent_view.try_get::<&MaterialProps>(|p| *p) {
-                let intact = parent_view
-                    .try_get::<&MaterialState>(|s| s.integrity > 0)
-                    .unwrap_or(true);
-                if intact {
-                    let pass = u32::from(MATERIAL_SCALE_MAX - props.thermal_resistance.min(1000));
-                    transmission_num = (transmission_num * pass) / 1000;
-                }
-            }
+            transmission_num = transmission_num * self.passes(parent) / 1000;
             current = parent.id();
         }
         1000 - transmission_num
+    }
+
+    /// How much gets through `item` to whatever is inside it, in thousandths.
+    fn lets_through(&self, item: Serial) -> u32 {
+        self.by_serial
+            .get(&item)
+            .map_or(1000, |&id| self.passes(self.world.entity_from_id(id)))
+    }
+
+    /// [`Self::lets_through`] of what `view` is. All of it, if that is broken or made of nothing
+    /// that chemistry knows.
+    fn passes(&self, view: EntityView<'_>) -> u32 {
+        let intact = view
+            .try_get::<&MaterialState>(|s| s.integrity > 0)
+            .unwrap_or(true);
+        view.try_get::<&MaterialProps>(|p| p.thermal_resistance)
+            .filter(|_| intact)
+            .map_or(1000, |shield| {
+                u32::from(MATERIAL_SCALE_MAX - shield.min(MATERIAL_SCALE_MAX))
+            })
+    }
+
+    /// Whether the heat given off at `from` reaches `at`: within [`HEAT_REACH`] and [`HEAT_HEIGHT`],
+    /// with no wall or shut door of a building between them. Those of the map take up a tile, and
+    /// so more than the reach.
+    fn is_heated_from(&self, facet: Facet, from: Point3D, at: Point3D) -> bool {
+        from.chebyshev_distance(at) <= HEAT_REACH
+            && from.z.abs_diff(at.z) < HEAT_HEIGHT
+            && !self.blocks_sight(facet, from, at)
+    }
+
+    /// What reaches `at` of the heat given off at `from`: all of it on the same tile, half on the
+    /// next.
+    fn heat_at(&self, facet: Facet, given_off: u32, from: Point3D, at: Point3D) -> u32 {
+        if !self.is_heated_from(facet, from, at) {
+            0
+        } else if from.chebyshev_distance(at) == 0 {
+            given_off
+        } else {
+            given_off / 2
+        }
     }
 
     fn tile_mark_field(&self, facet: Facet, pos: Point3D) -> TileMarkField {

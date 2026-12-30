@@ -113,7 +113,7 @@ impl Yard {
     /// What the stablemaster answers when Ann says "stable" and picks `pet`.
     async fn stables(&mut self, pet: Serial) -> Result<String, String> {
         let asked = texts(&self.says("I would stable my horse").await);
-        assert_eq!(asked, ["Which animal wouldst thou like to stable here?"]);
+        assert_eq!(asked, [ASKS]);
         picks(&mut self.state, ANN, pet).await;
         let answer = texts(&to(ANN, &sent(&mut self.rx)));
         answer.first().cloned().ok_or_else(|| "no answer".into())
@@ -125,6 +125,8 @@ impl Yard {
     }
 }
 
+const ASKS: &str = "I keep an animal for 2 magic stones, however long. Which one wouldst thou \
+                    like to stable here?";
 const STABLED: &str =
     "Very well, thy pet is stabled. Thou mayst recover it by saying 'claim' to me.";
 
@@ -261,6 +263,50 @@ async fn a_stabled_pet_does_not_go_down_with_its_master() -> Result<(), String> 
     expel(state).await?;
     assert_eq!(state.world.entity_placement(horse), kept);
     assert!(state.world.stabled_by(horse).is_some());
+    Ok(())
+}
+
+/// By word or from the menu, the stablemaster names its fee as it asks for the animal, and
+/// whoever puts the cursor away pays nothing (#651).
+#[tokio::test]
+async fn a_stablemaster_names_its_fee_before_it_takes_it() -> Result<(), String> {
+    let mut yard = yard().await?;
+    let (facet, at) = yard.state.config.spawn;
+    let near = yard.state.world.mobiles_in_range(facet, at, 4);
+    let hugo = near
+        .into_iter()
+        .find(|&who| yard.state.world.entity_name(who).as_deref() == Some("Hugo the stablemaster"));
+    let hugo = hugo.ok_or("Hugo")?;
+    for by_word in [true, false] {
+        let heard = if by_word {
+            yard.says("stable").await
+        } else {
+            let stable = crate::context_menu::Act::Stable.index();
+            sent(&mut yard.rx);
+            yard.state.handle_menu_pick(ANN, hugo, stable).await;
+            to(ANN, &sent(&mut yard.rx))
+        };
+        assert_eq!(texts(&heard), [ASKS]);
+        assert!(
+            yard.state.targets.contains_key(&ANN),
+            "a cursor to pick with"
+        );
+        // Escape.
+        let put_away = ClientPacket::TargetResponse {
+            cursor_type: uo_protocol::TARGET_OBJECT,
+            cursor: yard.state.next_cursor,
+            flags: 0,
+            serial: Serial::ZERO,
+            x: 0xFFFF,
+            y: 0xFFFF,
+            z: 0,
+            graphic: 0,
+        };
+        sends(&mut yard.state, ANN, put_away).await;
+        assert!(!yard.state.targets.contains_key(&ANN), "put away");
+        assert_eq!(yard.stones_left()?, 10, "by word: {by_word}");
+        assert_eq!(yard.state.world.stabled_by(yard.horse), None);
+    }
     Ok(())
 }
 

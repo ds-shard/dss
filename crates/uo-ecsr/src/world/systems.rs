@@ -35,10 +35,24 @@ impl PendingCommands {
     }
 
     /// Takes every queued command, sorted by the serial it is about; commands about one
-    /// serial keep the order their systems queued them in.
+    /// serial keep the order their systems queued them in. Whoever both the air and a fire hurt
+    /// pays for the worse of them alone.
     fn take(&self) -> Vec<GameCommand> {
         let mut queued = std::mem::take(&mut *self.0.borrow_mut());
         queued.sort_by_key(|(about, _)| *about);
+        queued.dedup_by(|(_, next), (_, kept)| match (next, kept) {
+            (
+                GameCommand::Combat(CombatCmd::Hurt { mobile, damage }),
+                GameCommand::Combat(CombatCmd::Hurt {
+                    mobile: same,
+                    damage: worst,
+                }),
+            ) if mobile == same => {
+                *worst = (*worst).max(*damage);
+                true
+            }
+            _ => false,
+        });
         queued.into_iter().map(|(_, command)| command).collect()
     }
 }
@@ -50,6 +64,18 @@ pub(crate) struct Systems {
     clock: Rc<Cell<u64>>,
     /// What the systems queued.
     pending: PendingCommands,
+}
+
+impl Systems {
+    /// Queues `command`, about `about`, as a system would.
+    pub(crate) fn plan(&self, about: Serial, command: GameCommand) {
+        self.pending.push(about, command);
+    }
+}
+
+/// Whether what is around a body, smoke, heat or flames, hurts it at `tick`.
+pub(crate) const fn is_hazard_tick(tick: u64) -> bool {
+    tick % ATMOSPHERE_HAZARD_INTERVAL_TICKS == 1
 }
 
 /// Registers every planning system (RFC-0033 §4.3); `EcsrWorld::new` calls it once.
@@ -178,7 +204,7 @@ pub(super) fn register(
         .system_named::<(&SerialComponent, &CellAtmosphere)>("PlanAtmosphereHazards")
         .kind(id::<flecs::pipeline::PostUpdate>())
         .each(move |(cell, atmo)| {
-            if clock.get() % ATMOSPHERE_HAZARD_INTERVAL_TICKS != 1 {
+            if !is_hazard_tick(clock.get()) {
                 return;
             }
             let damage = EcsrWorld::atmosphere_hazard_damage(*atmo);

@@ -281,7 +281,7 @@ impl ShardState {
         {
             return;
         }
-        self.show_used(item, container, ground).await;
+        self.used_up(own, item, container, ground).await;
         if let Ok(me) = self.world.mobile_snapshot(own) {
             self.eat_motion(&me, food::DRINK_SOUND).await;
             // Re-evaluate miasma dimming right away so a player already in the grey lifts it.

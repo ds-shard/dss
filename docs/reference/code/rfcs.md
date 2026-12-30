@@ -780,8 +780,10 @@ No file cites it.
 - [`crates/uo-world/src/grapple.rs`](../../../crates/uo-world/src/grapple.rs)
 - [`crates/uo-world/src/movement.rs`](../../../crates/uo-world/src/movement.rs)
 - [`crates/uo-world/src/noise.rs`](../../../crates/uo-world/src/noise.rs)
+- [`crates/uo-world/src/pets.rs`](../../../crates/uo-world/src/pets.rs)
 - [`crates/uo-world/src/physical_verbs.rs`](../../../crates/uo-world/src/physical_verbs.rs)
 - [`crates/uo-world/src/senses.rs`](../../../crates/uo-world/src/senses.rs)
+- [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)
 - [`crates/uo-world/src/targeting.rs`](../../../crates/uo-world/src/targeting.rs)
 
 ## RFC-0042
@@ -1104,6 +1106,8 @@ No file cites it.
 - [`crates/uo-data/src/rafdonia/city/manifest.rs`](../../../crates/uo-data/src/rafdonia/city/manifest.rs)
 - [`crates/uo-data/src/rafdonia/wilds.rs`](../../../crates/uo-data/src/rafdonia/wilds.rs)
 - [`crates/uo-db/src/schema.rs`](../../../crates/uo-db/src/schema.rs)
+- [`crates/uo-ecsr/src/chemistry.rs`](../../../crates/uo-ecsr/src/chemistry.rs)
+- [`crates/uo-ecsr/src/chemistry/burns.rs`](../../../crates/uo-ecsr/src/chemistry/burns.rs)
 - [`crates/uo-ecsr/src/command/combat.rs`](../../../crates/uo-ecsr/src/command/combat.rs)
 - [`crates/uo-ecsr/src/components/structures.rs`](../../../crates/uo-ecsr/src/components/structures.rs)
 - [`crates/uo-ecsr/src/spatial_query.rs`](../../../crates/uo-ecsr/src/spatial_query.rs)

@@ -589,6 +589,33 @@ async fn smoke_knocks_an_explorer_out_and_it_can_be_rescued() -> Result<(), Stri
     Ok(())
 }
 
+/// On what burns in a room full of smoke she pays for the flames or for the air, whichever is
+/// worse, and never for both.
+#[tokio::test]
+async fn whoever_stands_in_the_flames_of_a_room_pays_once() -> Result<(), String> {
+    let mut scene = ablaze().await?;
+    let (ann, hearth) = (scene.ann, scene.hearth);
+    scene.put(ann, hearth, 100)?;
+    let mut paid = Vec::new();
+    for _ in 0..4 {
+        // What burned before is ash by now: a chest in flames when each toll is due.
+        ticks(&mut scene.state, 15).await;
+        scene.light(hearth)?;
+        sent(&mut scene.rx);
+        let air = scene.state.world.structure_atmosphere_hazards();
+        let air = air.into_iter().find(|&(who, _)| who == ann);
+        ticks(&mut scene.state, 5).await;
+        let toll = lost(&sent(&mut scene.rx), ANN, ann);
+        paid.push((air.map_or(0, |(_, hits)| hits), toll));
+    }
+    let once = |(_, toll): &(u16, Vec<u16>)| matches!(toll[..], [5..=10]);
+    assert!(paid.iter().all(once), "{paid:?}");
+    let both = paid.iter().any(|&(air, _)| air > 0);
+    assert!(both, "the air never hurt her: {paid:?}");
+    replays(&scene.state)?;
+    Ok(())
+}
+
 /// Whoever is no explorer dies of the smoke where it stands, and nobody killed it.
 #[tokio::test]
 async fn smoke_kills_whoever_is_no_explorer_and_nobody_is_to_blame() -> Result<(), String> {
