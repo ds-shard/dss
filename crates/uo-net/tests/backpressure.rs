@@ -150,21 +150,29 @@ async fn a_disconnect_does_not_wait_for_a_client_that_reads_slowly() {
     let stream = TcpStream::connect(net.local_addr).await.expect("connects");
     let session = connected(&mut net).await;
     // At most 20 MB a second, of 60 MB.
+    let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen2 = seen.clone();
     let reader = tokio::spawn(async move {
         let (mut stream, mut some, mut read) = (stream, vec![0; 60_000], 0);
         while stream.read_exact(&mut some).await.is_ok() {
             read += some.len();
+            seen2.store(read, std::sync::atomic::Ordering::Relaxed);
             tokio::time::sleep(Duration::from_millis(3)).await;
         }
         read
     });
+    let t0 = std::time::Instant::now();
     for number in 1..=SENT {
         send(&net, session, numbered(number)).await;
     }
+    let sent = t0.elapsed();
     disconnect(&net, session).await;
     let reason = ended(&mut net, session).await;
     assert_eq!(reason.as_deref(), Some("the shard said so"));
+    let cut = t0.elapsed();
+    let at_cut = seen.load(std::sync::atomic::Ordering::Relaxed);
     let read = reader.await.expect("the reader ends");
+    println!("Z sent {sent:?} ended {cut:?} read {} MB of 60; read at the end {} MB; whole {:?}", read / 1_000_000, at_cut / 1_000_000, t0.elapsed());
     assert!(
         read < usize::from(SENT) * TEXT * 2,
         "it waited for all of it"
