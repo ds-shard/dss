@@ -100,16 +100,18 @@ impl ShardState {
 
     /// The creatures and townsfolk with no key, each with the one of the rule it lives by.
     fn keyless_mobiles(&self) -> Vec<(Serial, RuleKey)> {
+        let catalog = &self.config.content.catalog;
         let mut citadel = Vec::new();
         if let Some(floor) = uo_ecsr::floor_facet(1) {
-            citadel = rift::citadel_rules(floor);
+            citadel = rift::citadel_rules(catalog, floor);
         }
+        let echo = floor1::echo_rules(catalog);
         let rules: Vec<&CreatureSpawn> = self
             .config
             .creatures
             .iter()
             .chain(&citadel)
-            .chain(floor1::echo_rules())
+            .chain(&echo)
             .collect();
         let mut found = Vec::new();
         for (serial, creature) in self.world.creatures() {

@@ -7,7 +7,6 @@
 use uo_ecsr::{Epitaph, EssenceColor, ExplorerProgress, xp_for_level};
 use uo_types::{Facet, Serial};
 
-use crate::catalog::catalog;
 use crate::state::ShardState;
 use crate::windows::Window;
 use crate::words;
@@ -160,7 +159,7 @@ impl ShardState {
     pub(crate) fn known_species(&self, explorer: Serial) -> Vec<(Page, u32)> {
         let known = self.world.species_known_to(explorer).into_iter();
         let pages = known.filter_map(|species| {
-            let page = catalog().page(&species)?;
+            let page = self.config.content.catalog.page(&species)?;
             let kills = self.world.species_kills(explorer, &species).unwrap_or(0);
             Some((page, kills))
         });

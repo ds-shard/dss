@@ -11,7 +11,7 @@
 use uo_ecsr::{DESCENT_OPENS_TICKS, FLOOR2_EXPULSION_TICKS, GameCommand, PortalKind, floor_facet};
 use uo_types::{Facet, Point3D, Serial};
 
-use crate::catalog::{CatalogCreature, Place, catalog};
+use crate::catalog::{Catalog, Place};
 use crate::creatures::CreatureSpawn;
 use crate::floor1::{risen_by, rises_on, shared};
 use crate::state::ShardState;
@@ -22,16 +22,17 @@ pub(crate) const DESCENTS_OPEN: &str = "As descidas para o segundo andar se abre
 
 /// The spawn rules of the floor's creatures, one for each nest, added when the shard runs
 /// explorers. The guardian has a nest of its own.
-pub(crate) fn creatures() -> Vec<CreatureSpawn> {
-    let rules = |species: &'static CatalogCreature| {
-        let nests = species.nest.as_deref().map(wilds::nests);
-        let homes = nests.map(|nests| shared(species.count(), nests));
-        let homes = homes.into_iter().flatten();
-        homes.map(move |(nest, count)| species.living_in(nest, count))
-    };
-    catalog()
+pub(crate) fn creatures(catalog: &Catalog) -> Vec<CreatureSpawn> {
+    catalog
         .creatures_of(2, Place::Floor)
-        .flat_map(rules)
+        .flat_map(|species| {
+            let nests = species.nest.as_deref().map(wilds::nests);
+            let homes = nests.map(|nests| shared(species.count(), nests));
+            homes
+                .into_iter()
+                .flatten()
+                .map(move |(nest, count)| species.living_in(nest, count))
+        })
         .collect()
 }
 

@@ -960,7 +960,11 @@ No file cites it.
 [Os Dados do Mundo Fora do Binário (pt-BR)](../../rfcs/0055-world-data-out-of-the-binary.md)
 
 - [`crates/uo-db/src/schema.rs`](../../../crates/uo-db/src/schema.rs)
+- [`crates/uo-world/src/command.rs`](../../../crates/uo-world/src/command.rs)
+- [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
+- [`crates/uo-world/src/content.rs`](../../../crates/uo-world/src/content.rs)
 - [`crates/uo-world/src/floor1.rs`](../../../crates/uo-world/src/floor1.rs)
+- [`crates/uo-world/src/threat.rs`](../../../crates/uo-world/src/threat.rs)
 
 ## RFC-0056
 

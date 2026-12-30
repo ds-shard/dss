@@ -17,8 +17,8 @@ use uo_ecsr::{
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, skill_ids};
 
 use crate::body_scale::melee_reach_of;
+use crate::content::Content;
 use crate::minds::thinkers;
-use crate::skills_catalog::SkillCatalog;
 
 mod combat;
 
@@ -38,6 +38,8 @@ pub(crate) struct CommandRules<'a> {
     pub spawn: (Facet, Point3D),
     /// Current simulation tick (from `ShardState::tick` live or `LoggedCommand::tick` on replay).
     pub tick: u64,
+    /// Validated world content (RFC-0055 step 1a).
+    pub content: &'a Content,
 }
 
 impl CommandRules<'_> {
@@ -202,7 +204,7 @@ pub(crate) fn execute(
             skill,
             lock,
         } => {
-            if SkillCatalog::embedded().get(*skill).is_none() {
+            if rules.content.skills.get(*skill).is_none() {
                 return Err(CommandRejection::Failed);
             }
             world
@@ -216,7 +218,7 @@ pub(crate) fn execute(
             amount,
             lower,
         } => {
-            if SkillCatalog::embedded().get(*skill).is_none() {
+            if rules.content.skills.get(*skill).is_none() {
                 return Err(CommandRejection::Failed);
             }
             world
@@ -230,7 +232,7 @@ pub(crate) fn execute(
             amount,
             floor,
         } => {
-            if SkillCatalog::embedded().get(*skill).is_none() {
+            if rules.content.skills.get(*skill).is_none() {
                 return Err(CommandRejection::Failed);
             }
             world

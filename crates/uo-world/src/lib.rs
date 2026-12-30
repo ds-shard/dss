@@ -30,6 +30,7 @@ mod combat;
 mod command;
 mod config;
 mod containers;
+mod content;
 mod context_menu;
 mod crafting;
 mod creature_casts;
@@ -151,6 +152,7 @@ pub use collapse::{
 };
 pub use command::MAX_MIND_STALENESS_TICKS;
 pub use config::{LabyrinthPlaza, Landing, ShardConfig, StructurePlacement};
+pub use content::Content;
 pub use creature_file::CreatureFile;
 pub use creatures::CreatureSpawn;
 pub use headless::HeadlessShard;
