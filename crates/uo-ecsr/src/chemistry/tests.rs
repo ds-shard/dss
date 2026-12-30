@@ -166,28 +166,31 @@ fn matter_at_rest_is_not_visited() -> Result<(), EcsrError> {
 /// what lies over them on the storey above feels neither (#679).
 #[test]
 fn a_fire_heats_its_own_storey_alone() -> Result<(), EcsrError> {
-    let mut w = EcsrWorld::new();
-    let page = |w: &mut EcsrWorld, dx: u16, z: i8| {
-        let at = Point3D::new(50 + dx, 50, z);
-        w.spawn_ground_item("parchment", Facet::Felucca, at, 1, None)
-    };
-    let below = [page(&mut w, 1, 0)?, page(&mut w, 0, 6)?];
-    let above = [page(&mut w, 0, 20)?, page(&mut w, 1, 20)?];
-    let cold = [w.material_state(above[0])?, w.material_state(above[1])?];
-    let at = Point3D::new(50, 50, 0);
-    let chest = w.spawn_ground_item("oak_chest", Facet::Felucca, at, 1, None)?;
-    let burning = MaterialState {
-        ignited: true,
-        ..w.material_state(chest)?.unwrap_or_default()
-    };
-    w.set_material_state(chest, burning)?;
-    assert!(!w.perishables().iter().any(|it| above.contains(it)));
-    for tick in 1..=200 {
-        w.step_chemistry(tick)?;
+    // On the floor, and on a table under the next one.
+    for z in [0, 6] {
+        let mut w = EcsrWorld::new();
+        let page = |w: &mut EcsrWorld, dx: u16, z: i8| {
+            let at = Point3D::new(50 + dx, 50, z);
+            w.spawn_ground_item("parchment", Facet::Felucca, at, 1, None)
+        };
+        let below = [page(&mut w, 1, 0)?, page(&mut w, 0, 6)?];
+        let above = [page(&mut w, 0, 20)?, page(&mut w, 1, 20)?];
+        let cold = [w.material_state(above[0])?, w.material_state(above[1])?];
+        let at = Point3D::new(50, 50, z);
+        let chest = w.spawn_ground_item("oak_chest", Facet::Felucca, at, 1, None)?;
+        let burning = MaterialState {
+            ignited: true,
+            ..w.material_state(chest)?.unwrap_or_default()
+        };
+        w.set_material_state(chest, burning)?;
+        assert!(!w.perishables().iter().any(|it| above.contains(it)));
+        for tick in 1..=200 {
+            w.step_chemistry(tick)?;
+        }
+        assert!(!w.contains(chest), "it burned up");
+        assert!(!below.iter().any(|&page| w.contains(page)), "with them");
+        let after = [w.material_state(above[0])?, w.material_state(above[1])?];
+        assert_eq!(after, cold, "from {z}");
     }
-    assert!(!w.contains(chest), "it burned up");
-    assert!(!below.iter().any(|&page| w.contains(page)), "with them");
-    let after = [w.material_state(above[0])?, w.material_state(above[1])?];
-    assert_eq!(after, cold);
     Ok(())
 }
