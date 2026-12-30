@@ -277,6 +277,12 @@ impl Law {
             .is_some_and(|&until| until > tick)
     }
 
+    /// Whether anybody but `mobile` itself knows at `tick` of a fresh crime by it.
+    fn is_known_criminal(&self, mobile: Serial, tick: u64) -> bool {
+        let mut crimes = self.crimes.iter();
+        crimes.any(|(&(knower, doer), &until)| doer == mobile && knower != doer && until > tick)
+    }
+
     /// `witnesses` saw `doer`'s crime at `tick`. Says whether any of them knew of none before.
     pub(crate) fn witnessed(
         &mut self,
@@ -735,8 +741,9 @@ impl ShardState {
     }
 
     /// Tells `doer` and those around what its act changed (RFC-0027): a new criminal hears so,
-    /// a crime in a guarded area lets guards be called on it for 15 seconds, and a new fight, or
-    /// a crime that is `news` to someone, redraws both sides.
+    /// a crime in a guarded area lets guards be called on it for 15 seconds, if anybody knows it for
+    /// a criminal who could call them, and a new fight, or a crime that is `news` to someone, redraws
+    /// both sides.
     async fn after_unseen_act(
         &mut self,
         doer: Serial,
@@ -750,6 +757,7 @@ impl ShardState {
         }
         if act.criminal
             && (self.in_town(doer) || other.is_some_and(|other| self.in_town(other)))
+            && self.law.is_known_criminal(doer, self.tick)
             && self.law.make_callable(doer, self.tick)
         {
             self.tell_mobile(doer, "Guards can now be called on you!")

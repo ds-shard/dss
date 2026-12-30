@@ -429,7 +429,9 @@ impl EcsrWorld {
     /// Expelling the first floor ends the running cycle and takes its portals away, both ends of
     /// its ways down too; whoever went down stays on the second floor until that floor's own expulsion,
     /// which takes the floor's rule away. Creatures and what lies on the ground stay until the
-    /// shard clears the floor ([`Self::clear_floor`]). Returns the players sent back, by serial.
+    /// shard clears the floor ([`Self::clear_floor`]). What anybody lifted there and still has on
+    /// the cursor is theirs to keep: put back, it lands at their feet and not on the floor that is
+    /// about to be cleared. Returns the players sent back, by serial.
     ///
     /// # Errors
     /// An error if `facet` is not a Labyrinth floor, its expulsion tick has not come, or `to`
@@ -471,6 +473,7 @@ impl EcsrWorld {
             self.remove_component(character, id, ComponentKind::CycleEntry);
             self.set_mobile_position(character, to_facet, to)?;
         }
+        self.forget_lifted_from(facet)?;
         for (fighter, target) in self.combatants() {
             if expelled.contains(&fighter) || expelled.contains(&target) {
                 self.set_combatant(fighter, None)?;
@@ -503,6 +506,31 @@ impl EcsrWorld {
             }
         }
         Ok(expelled)
+    }
+
+    /// Whatever is on a cursor and was lifted off the ground of `facet`, or out of something lying
+    /// there, has no place to go back to: a rollback puts it at its holder's feet.
+    fn forget_lifted_from(&mut self, facet: Facet) -> Result<(), EcsrError> {
+        let held: Vec<(Serial, Entity)> = self
+            .by_serial
+            .iter()
+            .filter(|&(_, id)| self.world.entity_from_id(*id).has(LiftOrigin::id()))
+            .map(|(&item, &id)| (item, id))
+            .collect();
+        for (item, id) in held {
+            let from = match self.lift_origin(item)? {
+                Some(LiftOrigin::Ground { .. }) => self.facet_of_entity(id),
+                Some(LiftOrigin::Container { container }) => match self.item_root(container) {
+                    Ok(ItemRoot::Ground { facet, .. }) => Some(facet),
+                    _ => None,
+                },
+                Some(LiftOrigin::Equipped { .. }) | None => None,
+            };
+            if from == Some(facet) {
+                self.remove_component(item, id, ComponentKind::LiftOrigin);
+            }
+        }
+        Ok(())
     }
 
     /// What a cycle leaves on the ground of `facet`, corpses, terrain marks and pieces of

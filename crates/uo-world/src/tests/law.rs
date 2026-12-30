@@ -170,7 +170,7 @@ pub(super) fn guard_count(state: &ShardState) -> usize {
         .count()
 }
 
-fn drain_packets(
+pub(super) fn drain_packets(
     rx: &mut mpsc::Receiver<NetCommand>,
     target_session: SessionId,
 ) -> Vec<ServerPacket> {

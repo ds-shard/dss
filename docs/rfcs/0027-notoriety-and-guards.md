@@ -70,7 +70,7 @@ When a person dies, every person whose criminal attack on the victim had not run
 
 `ShardConfig::guarded` lists rectangles of a facet (`GuardedArea`, `x2` and `y2` excluded, as ModernUO's regions). `uo-server` reads them from `[[guarded]]` tables; with none it guards nowhere.
 
-A crime committed while the doer or the victim stands in a guarded area opens the doer's guard window (`Guards can now be called on you!`, renewed by each crime) and its end says `Guards can no longer be called on you.`. A murderer who walks into a guarded area reads `Guards can now be called on you!` too.
+A crime committed while the doer or the victim stands in a guarded area opens the doer's guard window (`Guards can now be called on you!`, renewed by each crime), if anybody else knows the doer for a criminal (RFC-0038 §6: with no witness nobody could call them, so nothing is said), and its end says `Guards can no longer be called on you.`. A murderer who walks into a guarded area reads `Guards can now be called on you!` too.
 
 ### 6. "guards"
 

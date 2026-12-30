@@ -11,7 +11,7 @@ use uo_protocol::{ClientPacket, LiftRejectReason, PacketReader, ServerPacket, Sk
 use uo_types::Serial;
 
 use crate::bodies;
-use crate::combat::MELEE_REACH;
+use crate::combat::reach_toward;
 use crate::death::Cause;
 use crate::guide;
 use crate::state::ShardState;
@@ -224,9 +224,9 @@ impl ShardState {
     }
 
     /// Casts executions (RFC-0033 §6.1): a player in war mode whose combatant is a downed
-    /// explorer within reach, and not under its execution cooldown, begins one; it lands
-    /// [`EXECUTE_CAST_TICKS`] later as a logged `ExecuteDowned`. Leaving reach or war mode,
-    /// switching combatant, being struck, or the victim getting up interrupts it.
+    /// explorer within the reach its size gives it, and not under its execution cooldown, begins
+    /// one; it lands [`EXECUTE_CAST_TICKS`] later as a logged `ExecuteDowned`. Leaving reach or
+    /// war mode, switching combatant, being struck, or the victim getting up interrupts it.
     pub(crate) async fn run_executions(&mut self) {
         let mut steps = Vec::new();
         for (caster, victim) in self.world.combatants() {
@@ -345,6 +345,12 @@ impl ShardState {
                 .execute_cooldown(victim)
                 .is_none_or(|cooldown| cooldown.until_tick <= self.tick)
             && me.facet == them.facet
-            && me.pos.chebyshev_distance(them.pos) <= MELEE_REACH
+            && self.is_within_reach(caster, (victim, me.pos.chebyshev_distance(them.pos)))
+    }
+
+    /// Whether `caster` reaches `victim`, so many tiles off, as a blow of its would.
+    fn is_within_reach(&self, caster: Serial, victim: (Serial, u16)) -> bool {
+        let terrain = self.config.terrain.as_deref();
+        victim.1 <= reach_toward(&self.world, terrain, caster, victim)
     }
 }
