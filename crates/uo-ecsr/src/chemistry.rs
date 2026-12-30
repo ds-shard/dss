@@ -19,6 +19,8 @@ use crate::fact::ComponentKind;
 use crate::snapshot::{RelationKind, SnapshotComponent};
 use crate::world::{EcsrError, EcsrWorld, is_valid_prefab_name};
 
+mod burns;
+
 /// Maximum Chebyshev hops an electric chain may propagate in a single discharge.
 const MAX_ELECTRIC_HOPS: usize = 16;
 
@@ -33,6 +35,9 @@ const MAX_CONTAINMENT_DEPTH: usize = 32;
 
 /// Multiplicative threshold above which heated flammable matter ignites.
 const IGNITION_SCORE_THRESHOLD: u32 = 90;
+
+/// How many tiles away the heat of what burns still reaches.
+const HEAT_REACH: u16 = 1;
 
 /// Minimum `MiasmaResidue` mark intensity required to spread to cardinal neighbor tiles.
 const MIASMA_SPREAD_MIN_INTENSITY: u16 = 350;
@@ -684,7 +689,7 @@ impl EcsrWorld {
         let heated = burning
             .iter()
             .filter_map(|&source| self.resolve_tile_of(source))
-            .flat_map(|(facet, pos)| self.grid.entities_in_range(facet, pos, 1))
+            .flat_map(|(facet, pos)| self.grid.entities_in_range(facet, pos, HEAT_REACH))
             .collect();
         serials.extend(self.matter_in(heated));
         serials.append(&mut burning);
@@ -996,15 +1001,14 @@ impl EcsrWorld {
             {
                 report.marks_created += 1;
             }
-            for neighbor_serial in self.grid.entities_in_range(facet, source_pos, 1) {
+            for neighbor_serial in self.grid.entities_in_range(facet, source_pos, HEAT_REACH) {
                 if neighbor_serial == source_serial {
                     continue;
                 }
                 let Some((efacet, epos)) = self.resolve_tile_of(neighbor_serial) else {
                     continue;
                 };
-                let dist = epos.chebyshev_distance(source_pos);
-                let local_heat = if dist == 0 { radiant } else { radiant / 2 };
+                let local_heat = heat_at(radiant, epos.chebyshev_distance(source_pos));
                 if local_heat == 0 {
                     continue;
                 }
@@ -1159,19 +1163,30 @@ impl EcsrWorld {
             else {
                 break;
             };
-            let parent_view = self.world.entity_from_id(parent.id());
-            if let Some(props) = parent_view.try_get::<&MaterialProps>(|p| *p) {
-                let intact = parent_view
-                    .try_get::<&MaterialState>(|s| s.integrity > 0)
-                    .unwrap_or(true);
-                if intact {
-                    let pass = u32::from(MATERIAL_SCALE_MAX - props.thermal_resistance.min(1000));
-                    transmission_num = (transmission_num * pass) / 1000;
-                }
-            }
+            transmission_num = transmission_num * self.passes(parent) / 1000;
             current = parent.id();
         }
         1000 - transmission_num
+    }
+
+    /// How much gets through `item` to whatever is inside it, in thousandths.
+    fn lets_through(&self, item: Serial) -> u32 {
+        self.by_serial
+            .get(&item)
+            .map_or(1000, |&id| self.passes(self.world.entity_from_id(id)))
+    }
+
+    /// [`Self::lets_through`] of what `view` is. All of it, if that is broken or made of nothing
+    /// that chemistry knows.
+    fn passes(&self, view: EntityView<'_>) -> u32 {
+        let intact = view
+            .try_get::<&MaterialState>(|s| s.integrity > 0)
+            .unwrap_or(true);
+        view.try_get::<&MaterialProps>(|p| p.thermal_resistance)
+            .filter(|_| intact)
+            .map_or(1000, |shield| {
+                u32::from(MATERIAL_SCALE_MAX - shield.min(MATERIAL_SCALE_MAX))
+            })
     }
 
     fn tile_mark_field(&self, facet: Facet, pos: Point3D) -> TileMarkField {
@@ -1735,6 +1750,15 @@ pub const fn effective_conductivity(props: &MaterialProps, state: &MaterialState
 const fn radiant_heat(flammability: u32) -> u32 {
     let heat = 120 + flammability / 4;
     if heat > 450 { 450 } else { heat }
+}
+
+/// What reaches `distance` tiles away, within [`HEAT_REACH`], of the heat given off at a tile.
+const fn heat_at(given_off: u32, distance: u16) -> u32 {
+    if distance == 0 {
+        given_off
+    } else {
+        given_off / 2
+    }
 }
 
 const fn attenuate_by_shield(intensity: u32, shield: u32) -> u32 {

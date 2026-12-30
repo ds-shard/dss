@@ -333,6 +333,18 @@ Até aqui a fumaça, o calor e a queda de um pavimento só baixavam os pontos de
 3. **Quem cai de um pavimento chega ao chão antes do dano**, então o corpo fica embaixo, e o jogador se vê lá.
 4. **O comando é `Hurt` (273).** O `ApplyAtmosphereHazard` (388) fica para os logs antigos, que se repetem como foram.
 
+### Emenda 4 (2026-12-30) — A chama fere quem está perto
+
+Até aqui o calor do que queima só chegava às coisas: dava para ficar de pé sobre um baú em chamas, na rua, sem perder nada (issue #641).
+
+1. **Uma regra para todos os corpos,** jogador ou criatura, seja de quem for o fogo. O calor chega ao corpo como chega às coisas: inteiro no mesmo tile, metade no tile ao lado, nada a dois. Não passa de um pavimento a outro.
+2. **Cada 50 de calor tiram um ponto por segundo.** Um baú de carvalho tira 5 de quem está em cima e 2 de quem está ao lado. Vários fogos se somam até 10 por segundo, o mesmo teto do pior ar de um cômodo, para que 100 pontos durem os 10 s de fuga do ciclo 22.
+3. **Ninguém paga duas vezes.** A chama cobra no mesmo tick em que o ar do cômodo cobra, e vale só o pior dos dois.
+4. **O que se veste protege pelo material,** como um baú protege o que guarda, mas só a parte do corpo que cobre (a "regra dos nove" das queimaduras). Peça quebrada, ou sem material conhecido, não protege.
+5. **O comando é o mesmo `Hurt` (273),** e quem perde o último ponto cai como na Emenda 3.
+
+Como a cobrança é uma vez por segundo, quem atravessa um fogo pequeno correndo pode passar entre duas delas. O ar já é assim.
+
 ## Follow-ups
 
 - Tranca, barricada e placa de prédio desenhado ainda não têm letra. Entram no ciclo 23.

@@ -6,6 +6,9 @@
 //! whoever saw it there loses it. An item that only changed is not sent again: nothing of its
 //! state is drawn.
 //!
+//! What burns also hurts the bodies near it (`EcsrWorld::plan_burns`): they lose their hits with
+//! those whom smoke hurts (`run_planned`).
+//!
 //! What it leaves on the ground (ash, a scorch, a puddle, oil, salt) is shown to whoever is there
 //! when it is laid (RFC-0043 §7), and miasma residue to nobody then: it spreads tile by tile and
 //! is soon gone. Whoever comes into view of any mark is shown it as any ground item.
@@ -56,6 +59,8 @@ impl ShardState {
             if self.apply_command(step).is_ok() {
                 self.show_losses(before).await;
             }
+            // For the tick at which what is planned is applied, as in `progress`.
+            self.world.plan_burns(self.tick.saturating_add(1));
         } else if !self.houses_wait_for_heat() {
             return;
         }

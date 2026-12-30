@@ -1100,6 +1100,7 @@ No file cites it.
 - [`crates/uo-data/src/rafdonia/city/manifest.rs`](../../../crates/uo-data/src/rafdonia/city/manifest.rs)
 - [`crates/uo-data/src/rafdonia/wilds.rs`](../../../crates/uo-data/src/rafdonia/wilds.rs)
 - [`crates/uo-db/src/schema.rs`](../../../crates/uo-db/src/schema.rs)
+- [`crates/uo-ecsr/src/chemistry/burns.rs`](../../../crates/uo-ecsr/src/chemistry/burns.rs)
 - [`crates/uo-ecsr/src/command/combat.rs`](../../../crates/uo-ecsr/src/command/combat.rs)
 - [`crates/uo-ecsr/src/components/structures.rs`](../../../crates/uo-ecsr/src/components/structures.rs)
 - [`crates/uo-ecsr/src/spatial_query.rs`](../../../crates/uo-ecsr/src/spatial_query.rs)
