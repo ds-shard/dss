@@ -188,8 +188,7 @@ impl ShardState {
         }
         self.show_arrival(session, serial, from, in_view_before, items_before)
             .await;
-        self.bring_pets(serial, (snapshot.facet, snapshot.pos))
-            .await;
+        self.lead_pets(serial, (snapshot.facet, snapshot.pos)).await;
         if rift {
             self.tell_mobile(serial, "You step through the rift into the Bloody Citadel.")
                 .await;
