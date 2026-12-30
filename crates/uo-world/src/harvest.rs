@@ -4,7 +4,7 @@
 //! by its land or static graphic. Each kind of resource keeps a bank per block of tiles that a
 //! harvest takes from and that fills up again a while after the first take. The work takes
 //! [`HARVEST_DELAY_TICKS`]; then the skill is checked (and may gain) and, on success, the
-//! units go into the backpack through one logged `GameCommand::Gather`.
+//! units go into the backpack through one logged `EconomyCmd::Gather`.
 //!
 //! Like the other planners, nothing here touches the world: the banks and the work under way
 //! are the shard's, never saved or logged (ModernUO does not save its harvest banks either). A
@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 
 use tracing::debug;
-use uo_ecsr::{GameCommand, ItemRoot, MobileSnapshot};
+use uo_ecsr::{EconomyCmd, GameCommand, ItemRoot, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
 use uo_types::{Facet, Layer, Point3D, SKILL_CAP, Serial};
@@ -841,14 +841,14 @@ impl ShardState {
         {
             return Finished::Gone;
         }
-        let gathered = self.apply_command(GameCommand::Gather {
+        let gathered = self.apply_command(GameCommand::Economy(EconomyCmd::Gather {
             mobile: own,
             item_type: item_type.to_string(),
             amount: def.per_harvest,
             into: pack,
             joins,
             at,
-        });
+        }));
         let Ok(Some(stack)) = gathered else {
             return Finished::Gone;
         };

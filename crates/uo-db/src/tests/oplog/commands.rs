@@ -30,7 +30,7 @@ use std::collections::BTreeSet;
 use uo_ecsr::{CommandRejection, GameCommand};
 
 use crate::CommandRecord;
-use crate::oplog::{CombatKind, CommandKind, StructureKind};
+use crate::oplog::{CombatKind, CommandKind, EconomyKind, StructureKind};
 
 /// A command record, its op code and its pinned payload.
 pub(super) struct Case {
@@ -89,6 +89,7 @@ fn every_command_code_has_a_case() {
     let readers = |code| {
         usize::from(CommandKind::from_code(code).is_some())
             + usize::from(StructureKind::from_code(code).is_some())
+            + usize::from(EconomyKind::from_code(code).is_some())
             + usize::from(CombatKind::from_code(code).is_some())
     };
     let shared: Vec<i64> = (0..1_000).filter(|&code| readers(code) > 1).collect();

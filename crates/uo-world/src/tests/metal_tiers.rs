@@ -189,14 +189,14 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
     assert!(state.ensure_builtin_type(lyth_ore_type));
     for _ in 0..2 {
         let ore = state
-            .apply_command(GameCommand::Gather {
+            .apply_command(GameCommand::Economy(EconomyCmd::Gather {
                 mobile: smith,
                 item_type: lyth_ore_type.to_string(),
                 amount: 15,
                 into: pack,
                 joins: None,
                 at: Point3D::new(50, 70, 0),
-            })
+            }))
             .map_err(|e| format!("{e:?}"))?
             .ok_or("lythinium ore")?;
         state.handle_double_click(session, ore, false).await;

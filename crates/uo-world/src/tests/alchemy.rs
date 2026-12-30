@@ -67,14 +67,14 @@ impl Lab {
     fn give(&mut self, item_type: &str, amount: u16) -> Result<Serial, String> {
         assert!(self.state.ensure_builtin_type(item_type));
         self.state
-            .apply_command(GameCommand::Gather {
+            .apply_command(GameCommand::Economy(EconomyCmd::Gather {
                 mobile: self.ann,
                 item_type: item_type.to_string(),
                 amount,
                 into: self.pack,
                 joins: None,
                 at: Point3D::new(60, 80, 0),
-            })
+            }))
             .map_err(|e| format!("{e:?}"))?
             .ok_or_else(|| format!("no {item_type}"))
     }
@@ -188,7 +188,7 @@ async fn an_alchemist_brews_magic_water_from_two_magic_stones() -> Result<(), St
     let brewed: Vec<bool> = logged
         .into_iter()
         .filter_map(|logged| match logged.record.command {
-            GameCommand::Craft { used, made, .. } => {
+            GameCommand::Economy(EconomyCmd::Craft { used, made, .. }) => {
                 assert!(used.len() == 1 && used[0].pile == stones && used[0].amount == 2);
                 Some(made.is_some_and(|m| m.item_type == "MagicWater" && m.into == lab.pack))
             }

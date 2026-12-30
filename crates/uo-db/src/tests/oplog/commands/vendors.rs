@@ -1,6 +1,6 @@
 //! Op-log cases: People and vendors.
 
-use uo_ecsr::{GameCommand, NewStack, UnitsTaken, WornLook};
+use uo_ecsr::{EconomyCmd, GameCommand, NewStack, UnitsTaken, WornLook};
 use uo_types::{Facet, Layer, Point3D, Serial};
 
 use super::{Case, record};
@@ -36,7 +36,7 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::Buy {
+                GameCommand::Economy(EconomyCmd::Buy {
                     buyer: mobile,
                     vendor: Serial::new(0x0000_0002),
                     paid: vec![UnitsTaken {
@@ -49,7 +49,7 @@ pub(super) fn cases() -> Vec<Case> {
                         amount: 2,
                         at: Point3D::new(60, 80, 0),
                     }],
-                },
+                }),
                 Ok(()),
             ),
             kind: 191,
@@ -61,7 +61,7 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::Sell {
+                GameCommand::Economy(EconomyCmd::Sell {
                     seller: mobile,
                     vendor: Serial::new(0x0000_0002),
                     sold: vec![UnitsTaken {
@@ -74,7 +74,7 @@ pub(super) fn cases() -> Vec<Case> {
                         amount: 12,
                         at: Point3D::new(44, 90, 0),
                     }],
-                },
+                }),
                 Ok(()),
             ),
             kind: 192,

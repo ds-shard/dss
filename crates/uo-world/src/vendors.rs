@@ -3,7 +3,7 @@
 //!
 //! A player says "buy" near a vendor and gets the classic buy gump: the vendor's wares, with
 //! the units it has left and their prices. The gump's order (`0x3B`) becomes one logged
-//! [`GameCommand::Buy`]: the gold leaves the player's piles and the wares go into its backpack,
+//! [`EconomyCmd::Buy`]: the gold leaves the player's piles and the wares go into its backpack,
 //! all or nothing.
 //!
 //! What a vendor sells comes from the shard's config, and how much it has left is the shard's,
@@ -14,10 +14,10 @@
 //!
 //! A player says "sell" and gets the sell gump (`0x9E`): the items in its backpack the vendor
 //! buys, with their prices. The gump's order (`0x9F`) becomes one logged
-//! [`GameCommand::Sell`]: the items leave the backpack and the gold comes in.
+//! [`EconomyCmd::Sell`]: the items leave the backpack and the gold comes in.
 
 use tracing::{debug, warn};
-use uo_ecsr::{GameCommand, MAX_STACK, NewStack, SnapshotComponent, UnitsTaken};
+use uo_ecsr::{EconomyCmd, GameCommand, MAX_STACK, NewStack, SnapshotComponent, UnitsTaken};
 use uo_net::SessionId;
 use uo_protocol::{ContainedItem, PacketReader, ServerPacket, VendorSellOffer, VendorWare};
 use uo_types::{Layer, Serial};
@@ -273,7 +273,7 @@ impl ShardState {
 
     /// `0x3B`: the buy gump's order. The units asked of each ware are cut to what the vendor
     /// has; the gold comes from the backpack, or else whole from the bank box; and the wares go
-    /// into the backpack if it can hold them. One logged [`GameCommand::Buy`] does it all.
+    /// into the backpack if it can hold them. One logged [`EconomyCmd::Buy`] does it all.
     pub(crate) async fn handle_buy_order(&mut self, session: SessionId, raw: &[u8]) {
         let Some(&buyer) = self.session_to_serial.get(&session) else {
             return;
@@ -436,13 +436,13 @@ impl ShardState {
             })
             .collect();
         let before: Vec<Serial> = self.world.items_in_container(pack).unwrap_or_default();
-        let bought = match self.apply_command(GameCommand::Buy {
+        let bought = match self.apply_command(GameCommand::Economy(EconomyCmd::Buy {
             buyer,
             vendor,
             paid,
             into: pack,
             wares,
-        }) {
+        })) {
             Ok(_) => self
                 .world
                 .items_in_container(pack)
@@ -549,7 +549,7 @@ impl ShardState {
 
     /// `0x9F`: the sell gump's order. Each item the vendor still offers to buy, cut to the
     /// units in it, leaves the backpack; the gold comes in as stacks of at most
-    /// [`MAX_STACK`]. One logged [`GameCommand::Sell`] does it all.
+    /// [`MAX_STACK`]. One logged [`EconomyCmd::Sell`] does it all.
     pub(crate) async fn handle_sell_order(&mut self, session: SessionId, raw: &[u8]) {
         let Some(&seller) = self.session_to_serial.get(&session) else {
             return;
@@ -620,13 +620,13 @@ impl ShardState {
             })
             .collect();
         let before: Vec<Serial> = self.world.items_in_container(pack).unwrap_or_default();
-        if let Err(err) = self.apply_command(GameCommand::Sell {
+        if let Err(err) = self.apply_command(GameCommand::Economy(EconomyCmd::Sell {
             seller,
             vendor,
             sold,
             into: pack,
             paid,
-        }) {
+        })) {
             warn!(%seller, %vendor, ?err, "a sale failed");
             return;
         }
