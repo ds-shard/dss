@@ -51,6 +51,7 @@ mod miasma;
 mod minds;
 mod movement;
 mod noise;
+mod openings;
 mod packs;
 mod persistence;
 mod pets;
