@@ -42,6 +42,9 @@ pub(super) fn execute(
             source,
         } => poison_damage(world, *mobile, *damage, *source, rules.tick)
             .map_err(|err| failed(command, &err)),
+        CombatCmd::Hurt { mobile, damage } => {
+            hurt(world, *mobile, *damage, rules.tick).map_err(|err| failed(command, &err))
+        }
         CombatCmd::CurePoison { actor, mobile } => {
             // Poison that wears off is logged as `mobile` curing itself, which it does lying
             // down too.
@@ -106,19 +109,7 @@ fn strike(
     if to.notoriety == Notoriety::Invulnerable {
         return Err(uo_ecsr::EcsrError::Invulnerable(defender));
     }
-    let hits = world.vitals_of(defender)?.hits;
-    if hits == 0 {
-        return Err(uo_ecsr::EcsrError::NoHitsLeft(defender));
-    }
-    let left = hits.saturating_sub(damage);
-    world.set_hits(defender, left)?;
-    if left > 0 {
-        return Ok(None);
-    }
-    if world.is_explorer(defender) {
-        return fall(world, defender, Some(attacker), tick);
-    }
-    world.kill(defender).map(Some)
+    lose_hits(world, defender, damage, Some(attacker), tick)
 }
 
 /// `attacker` executes the downed `victim` (RFC-0033 §6.1): one charge drained and the
@@ -168,24 +159,50 @@ fn poison_damage(
     if world.poison_of(mobile).is_none() {
         return Err("not poisoned".to_string());
     }
-    let hits = world.vitals_of(mobile).map_err(|err| err.to_string())?.hits;
+    lose_hits(world, mobile, damage, source, tick).map_err(|err| err.to_string())
+}
+
+/// What is around `mobile` takes `damage` hits from it (RFC-0067 §7): smoke, heat, a fall. As a
+/// blow does, it spares whoever is invulnerable.
+fn hurt(
+    world: &mut EcsrWorld,
+    mobile: Serial,
+    damage: u16,
+    tick: u64,
+) -> Result<Option<Serial>, uo_ecsr::EcsrError> {
+    standing(world, mobile)?;
+    if world.mobile_snapshot(mobile)?.notoriety == Notoriety::Invulnerable {
+        return Err(uo_ecsr::EcsrError::Invulnerable(mobile));
+    }
+    lose_hits(world, mobile, damage, None, tick)
+}
+
+/// `mobile`, on its feet, loses `damage` hits. When none are left it dies and its corpse is
+/// returned; an explorer falls instead, `cause` being who did it, if somebody did.
+fn lose_hits(
+    world: &mut EcsrWorld,
+    mobile: Serial,
+    damage: u16,
+    cause: Option<Serial>,
+    tick: u64,
+) -> Result<Option<Serial>, uo_ecsr::EcsrError> {
+    let hits = world.vitals_of(mobile)?.hits;
     if hits == 0 {
-        return Err("no hits left".to_string());
+        return Err(uo_ecsr::EcsrError::NoHitsLeft(mobile));
     }
     let left = hits.saturating_sub(damage);
-    world
-        .set_hits(mobile, left)
-        .map_err(|err| err.to_string())?;
+    world.set_hits(mobile, left)?;
     if left > 0 {
         return Ok(None);
     }
     if world.is_explorer(mobile) {
-        return fall(world, mobile, source, tick).map_err(|err| err.to_string());
+        return fall(world, mobile, cause, tick);
     }
-    world.kill(mobile).map(Some).map_err(|err| err.to_string())
+    world.kill(mobile).map(Some)
 }
 
-/// An explorer left with no hits, by a blow or by poison (RFC-0033 §6.1, §6.3, RFC-0043 §3):
+/// An explorer left with no hits, by a blow, by poison or by what is around it (RFC-0033 §6.1,
+/// §6.3, RFC-0043 §3):
 /// with a knockout charge left it lies `Downed` for [`uo_ecsr::DOWNED_TICKS`] and no corpse
 /// falls; with none it dies for good, `cause` being who did it, if known, and its corpse and
 /// gear stay where it fell (`kill` makes them; the ghost never rises again).

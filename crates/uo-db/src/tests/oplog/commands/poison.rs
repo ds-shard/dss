@@ -1,4 +1,4 @@
-//! Op-log cases: Poison.
+//! Op-log cases: poison, and what hurts with nobody behind it.
 
 use uo_ecsr::{CombatCmd, CommandRejection, GameCommand};
 use uo_types::Serial;
@@ -54,6 +54,14 @@ pub(super) fn cases() -> Vec<Case> {
             ),
             kind: 272,
             payload: r#"{"actor":"0x00000001","mobile":"0x00000001","result":"failed"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::Combat(CombatCmd::Hurt { mobile, damage: 6 }),
+                Ok(()),
+            ),
+            kind: 273,
+            payload: r#"{"mobile":"0x00000001","damage":6,"result":"ok"}"#,
         },
     ]
 }

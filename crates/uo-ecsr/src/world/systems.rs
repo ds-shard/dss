@@ -167,7 +167,7 @@ pub(super) fn register(
             }
         });
 
-    // Hazardous smoke/heat rooms plan ApplyAtmosphereHazard for their O(1) tracked occupants
+    // Hazardous smoke/heat rooms plan Hurt for their O(1) tracked occupants
     // once per ATMOSPHERE_HAZARD_INTERVAL_TICKS so occupants have time to flee (RFC-0067 Cycle 22).
     let (clock, pending, index) = (
         Rc::clone(&systems.clock),
@@ -188,7 +188,7 @@ pub(super) fn register(
             for mobile in index.mobiles_in_cell(cell.0) {
                 pending.push(
                     mobile,
-                    GameCommand::Structure(StructureCmd::ApplyAtmosphereHazard { mobile, damage }),
+                    GameCommand::Combat(CombatCmd::Hurt { mobile, damage }),
                 );
             }
         });

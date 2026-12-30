@@ -4,7 +4,7 @@
 use tracing::warn;
 use uo_ecsr::{CombatCmd, Creature, GameCommand, MobileSnapshot, Temper};
 use uo_protocol::ServerPacket;
-use uo_types::{Layer, Serial};
+use uo_types::{Layer, Notoriety, Serial};
 
 use crate::npcs::NpcRole;
 use crate::state::ShardState;
@@ -17,6 +17,8 @@ pub(crate) enum Cause {
     Blow(Serial),
     /// A bite of poison, and who gave it, if known. Nobody sees in a bite who that was.
     Poison(Option<Serial>),
+    /// Smoke, heat or a fall: nobody's doing.
+    Surroundings,
 }
 
 impl Cause {
@@ -25,11 +27,90 @@ impl Cause {
         match self {
             Self::Blow(killer) => Some(killer),
             Self::Poison(giver) => giver,
+            Self::Surroundings => None,
         }
     }
 }
 
+/// Someone about to lose hits, as it was before that: once it is dead the world has forgotten.
+pub(crate) struct Victim {
+    pub(crate) before: MobileSnapshot,
+    creature: Option<Creature>,
+    /// The mount item it wore and the mount it rode.
+    ridden: Option<(Serial, Serial)>,
+}
+
 impl ShardState {
+    /// `mobile` as a [`Victim`].
+    pub(crate) fn victim(&self, mobile: Serial) -> Option<Victim> {
+        Some(Victim {
+            before: self.world.mobile_snapshot(mobile).ok()?,
+            creature: self.world.creature(mobile),
+            ridden: self.mount_item_of(mobile).zip(self.world.mount_of(mobile)),
+        })
+    }
+
+    /// What is around `mobile` takes `damage` hits from it (RFC-0067 §7), shown as any other
+    /// loss. Nothing more happens to whoever has none left or cannot be hurt.
+    pub(crate) async fn hurt(&mut self, mobile: Serial, damage: u16) {
+        let Some(victim) = self.victim(mobile) else {
+            return;
+        };
+        if victim.before.notoriety == Notoriety::Invulnerable
+            || self.world.vitals_of(mobile).is_ok_and(|it| it.hits == 0)
+        {
+            return;
+        }
+        let hurt = GameCommand::Combat(CombatCmd::Hurt { mobile, damage });
+        if let Ok(corpse) = self.apply_command(hurt) {
+            self.show_lost_hits(victim, corpse, damage, Cause::Surroundings)
+                .await;
+        }
+    }
+
+    /// What everyone sees when a command took `damage` hits from `victim` with no blow: `0x0B` to
+    /// it and to whoever is behind `cause`, `0xA1` around, and the bandage on it slipping. It is
+    /// told of its death if it left a `corpse`, or of its fall if it lies knocked out. Returns
+    /// whether it is still on its feet.
+    pub(crate) async fn show_lost_hits(
+        &mut self,
+        victim: Victim,
+        corpse: Option<Serial>,
+        damage: u16,
+        cause: Cause,
+    ) -> bool {
+        let Victim {
+            before,
+            creature,
+            ridden,
+        } = victim;
+        let mobile = before.serial;
+        for side in std::iter::once(mobile).chain(cause.killer()) {
+            if let Some(&session) = self.serial_to_session.get(&side) {
+                let packet = ServerPacket::Damage {
+                    serial: mobile,
+                    amount: damage,
+                };
+                self.send_packet(session, packet).await;
+            }
+        }
+        if let Some(corpse) = corpse {
+            self.fall(&before, creature, corpse, ridden, cause).await;
+            self.tell_if_dead_for_good(mobile).await;
+            return false;
+        }
+        if self.world.downed(mobile).is_some() {
+            self.knocked_out(&before).await;
+            return false;
+        }
+        self.announce_hits(&before).await;
+        self.slip_bandage(mobile).await;
+        if damage > 0 {
+            self.flinch(mobile).await;
+        }
+        true
+    }
+
     /// `fallen` died and left `corpse` (RFC-0023 §6): a creature's corpse gets its loot (a
     /// guard's decays at once, RFC-0027), the law weighs the death, everyone around sees it,
     /// and a poison bar it carried is cleared. `fallen` is the mobile as it stood before the

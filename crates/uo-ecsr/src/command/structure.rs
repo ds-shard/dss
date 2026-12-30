@@ -71,8 +71,9 @@ pub enum StructureCmd {
     /// Advances smoke diffusion, thermal conduction, cooling and flammable wall ignition across
     /// every building with an active [`CellAtmosphere`](crate::CellAtmosphere) (`CommandKind = 387`, RFC-0065 §4).
     StepStructureAtmosphere,
-    /// Applies deterministic environmental smoke/heat damage to `mobile`'s [`Vitals`](crate::Vitals)
-    /// (`CommandKind = 388`, RFC-0065 §4).
+    /// Lowers the hits of `mobile` and does nothing else, even when none are left
+    /// (`CommandKind = 388`, RFC-0065 §4). The shard gives [`CombatCmd::Hurt`](crate::CombatCmd::Hurt)
+    /// instead since #637: this one is for the logs from before it, which replay as they were.
     ApplyAtmosphereHazard {
         /// Affected mobile serial.
         mobile: Serial,
