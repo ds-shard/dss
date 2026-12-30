@@ -1,7 +1,10 @@
 //! Tests for buildings of rooms, walls, portals, atmosphere and multi-storey stairs.
 
 use super::*;
-use crate::components::{AMBIENT_HEAT_MILLI_C, PlannedCell, PlannedWall};
+use crate::command::{CombatCmd, GameCommand};
+use crate::components::{
+    AMBIENT_HEAT_MILLI_C, AMBIENT_TEMPERATURE_C, MaterialState, PlannedCell, PlannedWall,
+};
 
 const LAND: Facet = Facet::Trammel;
 const LEAF: Permeability = Permeability {
@@ -911,5 +914,68 @@ fn houses_of_a_row_go_up_beside_each_other() -> Result<(), String> {
         let beside = Point3D::new(at.x + 1, at.y, 0);
         assert_eq!(world.raise_structure(LAND, beside, 0, second).is_ok(), both);
     }
+    Ok(())
+}
+
+/// The wall of a building keeps a fire's heat to its side, and so does a door while it is shut,
+/// for whoever stands there as for what lies there (#679).
+#[test]
+fn a_wall_and_a_shut_door_keep_the_heat_in() -> Result<(), String> {
+    let mut world = EcsrWorld::new();
+    let plan = StructurePlan {
+        portals: vec![door("front", 6, 0, 4)],
+        ..house()
+    };
+    let raised = world.raise_structure(LAND, Point3D::new(100, 100, 0), 0, &plan);
+    let house = raised.map_err(|err| err.to_string())?;
+    // Behind the door and three tiles on behind the wall, each with somebody and a page outside.
+    let mut outside = Vec::new();
+    for x in [101, 104] {
+        let (hearth, street) = (Point3D::new(x, 100, 0), Point3D::new(x, 99, 0));
+        let mut lay = |what, at| {
+            let item = world.spawn_ground_item(what, LAND, at, 1, None);
+            item.map_err(|err| err.to_string())
+        };
+        let (chest, page) = (lay("oak_chest", hearth)?, lay("parchment", street)?);
+        let burning = MaterialState {
+            ignited: true,
+            integrity: 180,
+            ..MaterialState::default()
+        };
+        let lit = world.set_material_state(chest, burning);
+        lit.map_err(|err| err.to_string())?;
+        let who = world.spawn_mobile("somebody", None, LAND, street, None);
+        outside.push((who.map_err(|err| err.to_string())?, page));
+    }
+    let [by_the_door, by_the_wall] = outside[..] else {
+        return Err("two of them".to_string());
+    };
+    let hurt = |world: &EcsrWorld| {
+        world.plan_burns(1);
+        let planned = world.drain_pending_commands().into_iter();
+        let hurt = planned.filter_map(|command| match command {
+            GameCommand::Combat(CombatCmd::Hurt { mobile, .. }) => Some(mobile),
+            _ => None,
+        });
+        hurt.collect::<Vec<_>>()
+    };
+    let step = |world: &mut EcsrWorld, tick| {
+        let step = world.step_chemistry(tick);
+        step.map(|_| ()).map_err(|err| err.to_string())
+    };
+    let warm = |world: &EcsrWorld, page| {
+        let state = world.material_state(page).ok().flatten();
+        state.is_none_or(|it| it.temperature > AMBIENT_TEMPERATURE_C)
+    };
+    step(&mut world, 1)?;
+    assert!(hurt(&world).is_empty(), "all is shut");
+    assert!(!warm(&world, by_the_door.1) && !warm(&world, by_the_wall.1));
+
+    let front = read(&world, house).portal("front").ok_or("a door")?.serial;
+    let open = world.set_wall_portal(front, WallPortalState::Open);
+    open.map_err(|err| err.to_string())?;
+    step(&mut world, 2)?;
+    assert_eq!(hurt(&world), [by_the_door.0]);
+    assert!(warm(&world, by_the_door.1) && !warm(&world, by_the_wall.1));
     Ok(())
 }
