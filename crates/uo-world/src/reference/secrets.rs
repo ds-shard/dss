@@ -223,8 +223,7 @@ fn power_said(done: &EssenceCastOutcome, stamina: u16) -> String {
 }
 
 /// Who leaves `essence`.
-fn left_by(essence: &EssenceKind) -> Option<&'static CatalogCreature> {
-    let content = crate::Content::default_embedded();
+fn left_by<'a>(content: &'a crate::Content, essence: &EssenceKind) -> Option<&'a CatalogCreature> {
     let mut creatures = content.catalog.creatures.iter();
     creatures.find(|creature| creature.essence.as_deref() == Some(essence.id.as_str()))
 }
@@ -269,7 +268,7 @@ fn essences(names: &Names) -> Result<String, String> {
     let content = crate::Content::default_embedded();
     for kind in &content.catalog.essences {
         let trial = try_out(kind).map_err(|why| format!("{}: {why}", kind.id))?;
-        let creature = left_by(kind).map_or(kind.id.as_str(), CatalogCreature::key);
+        let creature = left_by(&content, kind).map_or(kind.id.as_str(), CatalogCreature::key);
         let whose = names.of(creature).to_string();
         let [untamed, tamed] = trial.gives;
         given.row([

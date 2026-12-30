@@ -403,7 +403,15 @@ mod tests {
                 amount,
                 lower,
                 ..
-            }) = check(world, mobile, skill, difficulty, tick).gain
+            }) = check(
+                &crate::Content::test_embedded().skills,
+                world,
+                mobile,
+                skill,
+                difficulty,
+                tick,
+            )
+            .gain
             {
                 assert!(
                     world
@@ -455,8 +463,22 @@ mod tests {
         with_base(&mut world, ann, WRESTLING, 500, SkillLock::Up);
         for tick in 0..100 {
             assert_eq!(
-                check(&world, ann, WRESTLING, EVEN, tick),
-                check(&world, ann, WRESTLING, EVEN, tick)
+                check(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    ann,
+                    WRESTLING,
+                    EVEN,
+                    tick
+                ),
+                check(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    ann,
+                    WRESTLING,
+                    EVEN,
+                    tick
+                )
             );
         }
     }
@@ -496,14 +518,28 @@ mod tests {
         let above = Difficulty::Range { min: 0, max: 200 };
         for tick in 0..50 {
             assert_eq!(
-                check(&world, ann, TACTICS, below, tick),
+                check(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    ann,
+                    TACTICS,
+                    below,
+                    tick
+                ),
                 Use {
                     success: false,
                     gain: None
                 }
             );
             assert_eq!(
-                check(&world, ann, TACTICS, above, tick),
+                check(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    ann,
+                    TACTICS,
+                    above,
+                    tick
+                ),
                 Use {
                     success: true,
                     gain: None
@@ -512,7 +548,17 @@ mod tests {
         }
         let between = Difficulty::Range { min: 0, max: 400 };
         let wins = (0..1_000)
-            .filter(|&tick| check(&world, ann, TACTICS, between, tick).success)
+            .filter(|&tick| {
+                check(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    ann,
+                    TACTICS,
+                    between,
+                    tick,
+                )
+                .success
+            })
             .count();
         assert!((400..600).contains(&wins), "about half: {wins}");
     }
@@ -654,7 +700,13 @@ mod tests {
     ) -> Vec<(u64, Stat)> {
         let mut rose = Vec::new();
         for tick in ticks {
-            for command in gains.check(world, mobile, skill, tick) {
+            for command in gains.check(
+                &crate::Content::test_embedded().skills,
+                world,
+                mobile,
+                skill,
+                tick,
+            ) {
                 let GameCommand::GainStat { stat, atrophy, .. } = command else {
                     panic!("only stat gains: {command:?}");
                 };

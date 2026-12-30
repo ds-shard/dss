@@ -740,7 +740,7 @@ mod tests {
                  graphic = 1\ngrade = 9\n{extra}"
             )
         };
-        assert!(parse(&base("")).is_ok());
+        assert!(parse(&base(""), &crate::Content::test_embedded().skills).is_ok());
         let wrong = [
             ("schema = 2", "schema"),
             (
@@ -795,7 +795,9 @@ mod tests {
             ),
         ];
         for (extra, says) in wrong {
-            let why = parse(&base(extra)).err().unwrap_or_default();
+            let why = parse(&base(extra), &crate::Content::test_embedded().skills)
+                .err()
+                .unwrap_or_default();
             assert!(why.contains(says), "{extra:?} gave {why:?}");
         }
     }

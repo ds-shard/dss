@@ -111,7 +111,7 @@ impl ShardState {
             {
                 continue;
             }
-            let Some(power) = innate(&self.world, creature) else {
+            let Some(power) = innate(&self.config.content.catalog, &self.world, creature) else {
                 continue;
             };
             let serves = match power.when {

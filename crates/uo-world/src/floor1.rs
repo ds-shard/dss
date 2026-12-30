@@ -23,7 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use tracing::warn;
 use uo_data::dungeon::{
@@ -448,11 +448,13 @@ fn echo(catalog: &Catalog, world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpaw
 /// The spawn rules of the floor-1 creatures, one for each nest, added when the shard runs
 /// explorers. They rise with each cycle ([`rises_on`]).
 pub(crate) fn creatures(catalog: &Catalog) -> Vec<CreatureSpawn> {
-    let rules = |species: &CatalogCreature| {
-        let homes = homes(species).into_iter();
-        homes.map(move |(nest, count)| species.living_in(nest, count))
-    };
-    species(catalog).flat_map(rules).collect()
+    species(catalog)
+        .flat_map(|species| {
+            homes(species)
+                .into_iter()
+                .map(move |(nest, count)| species.living_in(nest, count))
+        })
+        .collect()
 }
 
 /// Whether the creatures of `rule` rise on the floor `floor_number` with a cycle and only then
@@ -606,11 +608,12 @@ impl ShardState {
         let Some(kind) = essence.and_then(|essence| catalog.essence(essence)) else {
             return;
         };
-        if self.world.prefab_definition(&kind.id).is_none() {
-            let _ = self.apply_command(kind.define());
+        let (kind_id, kind_grade, define_cmd) = (kind.id.clone(), kind.props.grade, kind.define());
+        if self.world.prefab_definition(&kind_id).is_none() {
+            let _ = self.apply_command(define_cmd);
         }
         let Some(kills) = self
-            .count_kills(learners, &fallen.name, &kind.id, kind.props.grade)
+            .count_kills(learners, &fallen.name, &kind_id, kind_grade)
             .await
         else {
             return;
@@ -619,7 +622,7 @@ impl ShardState {
         let roll = mix(u64::from(corpse.raw()) ^ self.tick.rotate_left(17)) % 10_000;
         if roll < u64::from(drop_chance(kills))
             && let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {
-                prefab: kind.id.clone(),
+                prefab: kind_id,
                 facet: fallen.facet,
                 pos: fallen.pos,
                 expires_tick: self.tick.saturating_add(ESSENCE_FADE_TICKS),

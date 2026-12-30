@@ -7,7 +7,6 @@ use uo_net::SessionId;
 use uo_protocol::{ServerPacket, SkillEntry, StatusDetails, StatusRequest};
 use uo_types::{SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock, Stat, skill_ids};
 
-use crate::skills_catalog::SkillCatalog;
 use crate::state::ShardState;
 use crate::view::notoriety_hue;
 use crate::{armor, combat, gains, weight};

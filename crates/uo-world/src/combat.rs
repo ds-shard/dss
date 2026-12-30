@@ -219,7 +219,7 @@ impl Combat {
                 // One with nowhere to run turns and fights.
                 if self
                     .footwork
-                    .runs(world, attacker, defender, me.nearly_down, tick)
+                    .runs(content, world, attacker, defender, me.nearly_down, tick)
                 {
                     continue;
                 }
@@ -1135,7 +1135,7 @@ mod tests {
         world.revive_downed(fallen, player, 20).expect("up");
         assert!(
             combat
-                .due(&world, None, 20, |_| false)
+                .due(crate::Content::test_embedded(), &world, None, 20, |_| false)
                 .iter()
                 .any(|action| matches!(
                     action,

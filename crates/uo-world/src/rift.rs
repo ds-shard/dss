@@ -255,11 +255,17 @@ impl ShardState {
         if !of_the_citadel(creature) || !guardian {
             return;
         }
-        if let Some(kind) = self.config.content.catalog.essence(GUARDIAN_ESSENCE) {
+        let guardian_essence = self
+            .config
+            .content
+            .catalog
+            .essence(GUARDIAN_ESSENCE)
+            .map(|kind| (kind.define(), kind.props.grade));
+        if let Some((define_cmd, grade)) = guardian_essence {
             if self.world.prefab_definition(GUARDIAN_ESSENCE).is_none() {
-                let _ = self.apply_command(kind.define());
+                let _ = self.apply_command(define_cmd);
             }
-            self.count_kills(learners, &fallen.name, GUARDIAN_ESSENCE, kind.props.grade)
+            self.count_kills(learners, &fallen.name, GUARDIAN_ESSENCE, grade)
                 .await;
         }
         if let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {

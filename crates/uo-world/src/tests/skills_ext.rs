@@ -7,7 +7,6 @@ use uo_protocol::{SkillsExtClient, SkillsExtServer, WireSkillState};
 
 use super::*;
 use crate::gains::{Difficulty, SKILL_DECAY_CHECK_INTERVAL, SKILL_DECAY_IDLE_TICKS};
-use crate::skills_catalog::SkillCatalog;
 
 fn test_state() -> (ShardState, mpsc::Receiver<NetCommand>) {
     let (world, tick) = build_world(None, None, None).unwrap_or_else(|e| panic!("{e}"));

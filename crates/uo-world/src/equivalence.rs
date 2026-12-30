@@ -12,7 +12,6 @@
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr};
 
-use crate::skills_catalog::SkillCatalog;
 use tokio::sync::mpsc;
 use uo_db::WorldDb;
 use uo_ecsr::{
