@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use uo_data::places::Places;
-use uo_ecsr::{EcsrWorld, MaterialProps, StimulusKind};
+use uo_ecsr::{EcsrWorld, MaterialProps, MaterialState};
 
 use super::portals::run;
 use super::*;
@@ -15,6 +15,8 @@ use crate::skills_catalog::EMBEDDED_SKILLS_TOML;
 use crate::{Content, ItemType, catalog};
 
 const SWORD: &str = "MithrilBroadsword";
+/// Wood, which is no weapon ([`crate::rubble`]).
+const WRECK: &str = "Wreck";
 
 /// A database of its own under the temporary directory, gone with it.
 struct Saved(PathBuf);
@@ -168,76 +170,85 @@ async fn a_saved_magic_stone_takes_the_name_the_catalog_gives_it_now() -> Result
 }
 
 /// The metals are still tables of the code, so it is the saved world that has another mithril: a
-/// shard of the day it was softer forged the sword.
+/// shard of the day it was softer, or tougher, forged the swords. Each keeps the points it had
+/// lost, whatever its metal can lose now, and so does other matter, wet or dry.
 #[tokio::test]
 async fn a_forged_sword_follows_its_metal_and_keeps_its_wear() -> Result<(), String> {
-    let saved = Saved::new("sword");
-    let mut state = shard_on(&saved.0, config())?;
-    let (ann, pack) = ann(&mut state)?;
     let now = spec_for(MetalTier::Mithril);
-    let was = MaterialProps {
-        brittleness: 200,
-        max_integrity: 600,
-        ..now.props
-    };
-    let old = GameCommand::DefineMaterialPrefab {
-        name: SWORD.to_string(),
-        display_name: "moonsilver broadsword".to_string(),
-        graphic: 0x0F5E,
-        hue: 0x0099,
-        weight: 60,
-        props: was,
-    };
-    run(&mut state, old)?;
-    let sword = put_in(&mut state, pack, SWORD, 1)?;
-    run(&mut state, GameCommand::LogIn { mobile: ann })?;
-    let lift = GameCommand::LiftItem {
-        mobile: ann,
-        item: sword,
-        amount: None,
-    };
-    run(&mut state, lift)?;
-    let wear = GameCommand::EquipItem {
-        mobile: ann,
-        item: sword,
-        wearer: ann,
-        layer: Layer::OneHanded,
-    };
-    run(&mut state, wear)?;
-    let (facet, at) = state.world.entity_placement(ann).ok_or("Ann's place")?;
-    let blow = GameCommand::ApplyStimulus {
-        facet,
-        at,
-        radius: 0,
-        target: Some(sword),
-        kind: StimulusKind::Kinetic,
-        intensity: 1_000,
-        tick: 1,
-    };
-    run(&mut state, blow)?;
-    let worn = state.world.material_state(sword).ok().flatten();
-    let left = worn.ok_or("its wear")?.integrity;
-    assert!((1..600).contains(&left), "{left} of 600");
-    run(&mut state, GameCommand::LogOut { mobile: ann })?;
-    stop(state).await;
+    let (wreck, wood) = crate::rubble::builtin_type(WRECK).ok_or("a wreck")?;
+    // The most a piece could lose, then what each had lost and what it has lost now.
+    let cases: [(u16, &[(u16, u16)]); 2] = [
+        (600, &[(0, 0), (137, 137), (599, 599)]),
+        // One that had lost more than mithril can lose now is a point from breaking.
+        (
+            3_000,
+            &[(0, 0), (137, 137), (949, 949), (950, 949), (2_999, 949)],
+        ),
+    ];
+    for (most, swords) in cases {
+        let saved = Saved::new(&format!("sword-{most}"));
+        let mut state = shard_on(&saved.0, config())?;
+        let (_, pack) = ann(&mut state)?;
+        let old = |name: &str, props: MaterialProps| GameCommand::DefineMaterialPrefab {
+            name: name.to_string(),
+            display_name: format!("old {name}"),
+            graphic: 0x0F5E,
+            hue: 0x0099,
+            weight: 60,
+            props: MaterialProps {
+                max_integrity: most,
+                ..props
+            },
+        };
+        run(&mut state, old(SWORD, now.props))?;
+        run(&mut state, old(WRECK, wood))?;
+        let mut pieces = Vec::new();
+        let forged = swords.iter().map(|&(had, has)| (SWORD, had, has, 0));
+        for (item_type, had, has, wetness) in forged.chain([(WRECK, 40, 40, 700)]) {
+            let piece = put_in(&mut state, pack, item_type, 1)?;
+            let whole = state.world.material_state(piece).ok().flatten();
+            let whole = whole.ok_or("its state")?;
+            let worn = MaterialState {
+                integrity: whole.integrity - had,
+                wetness,
+                ..whole
+            };
+            let set = state.world.set_material_state(piece, worn);
+            set.map_err(|e| e.to_string())?;
+            pieces.push((piece, has));
+        }
+        stop(state).await;
 
-    let defined = saved.opens(&config()).await?;
-    assert!(
-        matches!(&defined[..], [GameCommand::DefineMaterialPrefab { name, .. }] if name == SWORD),
-        "{defined:?}"
-    );
-    let world = saved.world()?;
-    let props = world.material_props(sword).map_err(|e| e.to_string())?;
-    assert_eq!(props, Some(now.props));
-    assert_eq!(
-        world.entity_name(sword).as_deref(),
-        Some("mithril broadsword")
-    );
-    let look = world.item_stack(sword).map_err(|e| e.to_string())?;
-    assert_eq!(look.hue, now.hue);
-    assert_ne!(look.weight, 60);
-    let still = world.material_state(sword).map_err(|e| e.to_string())?;
-    assert_eq!(still, worn, "its wear is its own");
+        let defined = saved.opens(&config()).await?;
+        let names = defined.iter().map(|command| match command {
+            GameCommand::DefineMaterialPrefab { name, .. } => name.as_str(),
+            _ => "another",
+        });
+        assert_eq!(names.collect::<Vec<_>>(), [SWORD, WRECK], "of {most}");
+        let world = saved.world()?;
+        for &(piece, has) in &pieces {
+            let props = world.material_props(piece).map_err(|e| e.to_string())?;
+            let props = props.ok_or("its matter")?;
+            let state = world.material_state(piece).map_err(|e| e.to_string())?;
+            let left = state.ok_or("its state")?.integrity;
+            assert_eq!(left, props.max_integrity - has, "{piece} of {most}");
+        }
+        let (whole, _) = pieces[0];
+        assert_eq!(world.metal_wear(whole), Some(0), "nothing for a smith");
+        assert_eq!(world.material_props(whole), Ok(Some(now.props)));
+        let name = world.entity_name(whole);
+        assert_eq!(name.as_deref(), Some("mithril broadsword"));
+        let look = world.item_stack(whole).map_err(|e| e.to_string())?;
+        assert_eq!(look.hue, now.hue);
+        assert_ne!(look.weight, 60);
+        let (wet, _) = pieces[pieces.len() - 1];
+        assert_eq!(world.entity_name(wet), Some(wreck.name.clone()));
+        assert_eq!(saved.opens(&config()).await?, [], "a second boot");
+        let again = saved.world()?;
+        for &(piece, _) in &pieces {
+            assert_eq!(again.material_state(piece), world.material_state(piece));
+        }
+    }
     Ok(())
 }
 
@@ -422,6 +433,23 @@ async fn what_changed_is_defined_by_name_and_replays() -> Result<(), String> {
     for old in old {
         run(&mut state, old.define())?;
     }
+    let (_, pack) = ann(&mut state)?;
+    let softer = GameCommand::DefineMaterialPrefab {
+        name: SWORD.to_string(),
+        display_name: "old sword".to_string(),
+        graphic: 1,
+        hue: 0,
+        weight: 1,
+        props: MaterialProps {
+            max_integrity: 600,
+            ..spec_for(MetalTier::Mithril).props
+        },
+    };
+    run(&mut state, softer)?;
+    let swords = [
+        put_in(&mut state, pack, SWORD, 1)?,
+        put_in(&mut state, pack, SWORD, 1)?,
+    ];
     stop(state).await;
 
     let mut state = shard_on(&saved.0, config())?;
@@ -433,12 +461,14 @@ async fn what_changed_is_defined_by_name_and_replays() -> Result<(), String> {
     let (report, world) = crate::replay::replay(&source.ok_or("a checkpoint")?, rules)?;
     assert_eq!(report.divergence, None, "{report}");
     assert_eq!(world.snapshot(), state.world.snapshot());
+    assert!(swords.iter().all(|&it| world.metal_wear(it) == Some(0)));
     drop(state);
-    let defined = saved.defined()?.split_off(3);
+    let defined = saved.defined()?.split_off(4);
     let types = defined.iter().map(|command| match command {
         GameCommand::DefineItemType { item_type, .. } => item_type.as_str(),
+        GameCommand::DefineMaterialPrefab { name, .. } => name.as_str(),
         _ => "another",
     });
-    assert_eq!(types.collect::<Vec<_>>(), ["GoldCoin", "Log", "Saw"]);
+    assert_eq!(types.collect::<Vec<_>>(), ["GoldCoin", "Log", SWORD, "Saw"]);
     Ok(())
 }

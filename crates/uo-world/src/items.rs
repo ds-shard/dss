@@ -112,7 +112,7 @@ fn redefine_commands(
     // What each command defines is read back from a world where nothing else happened, so what is
     // compared is always what the command would leave.
     let mut fresh = EcsrWorld::new();
-    let saved = world.snapshot().prefabs.into_iter();
+    let saved = world.prefab_definitions().into_iter();
     let ours = saved.filter(|it| !configured.iter().any(|t| t.item_type == it.name));
     let differing = ours.filter_map(|it| {
         let essence = catalog.essence(&it.name).map(EssenceKind::define);
@@ -191,7 +191,7 @@ pub(crate) fn place_commands(
 impl ShardState {
     /// As the shard boots, the types and essences of a saved world become what the shard defines
     /// now, by logged commands: whatever has a type shares the new numbers, and what is a piece's
-    /// own, like its wear, stays. A world that already matches logs nothing.
+    /// own, like the points of integrity it lost, stays. A world that already matches logs nothing.
     pub(crate) fn follow_the_content(&mut self) {
         let rules = tick::rules(&self.config, self.tick);
         let commands = redefine_commands(&self.world, rules, &self.config.item_types);

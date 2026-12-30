@@ -702,6 +702,7 @@ pub enum GameCommand {
         decay_ticks: u64,
     },
     /// Defines or redefines a material prefab with inheritable `MaterialProps` (`CommandKind` 143).
+    /// What is made of it keeps the points of integrity it had lost, whatever the most is now.
     DefineMaterialPrefab {
         /// Prefab name (letters, digits, underscores).
         name: String,
