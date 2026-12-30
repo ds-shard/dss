@@ -1,6 +1,6 @@
 //! What stands on Rafdonia's plaza and around the city, as `data/rafdonia/plaza.toml` writes it
 //! (RFC-0055 step 5a): the townsfolk with their wares and their days, the town's anvil and forge,
-//! and the herds. That file owns these numbers; [`crate::plaza`], [`crate::fauna`] and
+//! the wares of the city's shops, and the herds. That file owns these numbers; [`crate::plaza`], [`crate::fauna`] and
 //! [`crate::townsfolk`] say what becomes of them.
 //!
 //! Its tables are those of `uo-server.toml` and read by the same readers ([`NpcFile`],
@@ -16,11 +16,11 @@ use crate::creature_file::CreatureFile;
 use crate::creatures::CreatureSpawn;
 use crate::item_file::ItemTypeFile;
 use crate::items::ItemType;
-use crate::npc_file::{NpcFile, WareFile};
+use crate::npc_file::{self, NpcFile, WareFile};
 use crate::npcs::NpcSpawn;
 use crate::routines::Activity;
 use crate::skills_catalog::SkillCatalog;
-use crate::vendors::Ware;
+use crate::vendors::{MAX_WARES, Ware};
 use crate::{blacksmithy, fauna, harvest, smelting, townsfolk, words};
 
 /// The file as written.
@@ -43,6 +43,8 @@ pub(crate) struct Plaza {
     /// The type of each thing that stands there, and where.
     pub(crate) items: Vec<(String, Offset)>,
     pub(crate) herds: Vec<Herd>,
+    /// What the city's shops of [`townsfolk::CITY_SHOPS`] sell, by the key of who keeps them.
+    shops: BTreeMap<String, Vec<Ware>>,
 }
 
 /// Someone who keeps a post on the plaza.
@@ -96,6 +98,11 @@ impl Plaza {
         whose.map_or(&[], |it| &it.npc.sells)
     }
 
+    /// What whoever keeps a shop of the city with the key `key` sells.
+    pub(crate) fn shop(&self, key: &str) -> &[Ware] {
+        self.shops.get(key).map_or(&[], Vec::as_slice)
+    }
+
     /// The herd of the species `key`.
     pub(crate) fn herd(&self, key: &str) -> Option<&Herd> {
         self.herds.iter().find(|it| it.rule.key.as_str() == key)
@@ -112,6 +119,15 @@ struct PlazaFile {
     item_types: Vec<ItemTypeFile>,
     items: Vec<ItemFile>,
     creatures: Vec<HerdFile>,
+    shops: Vec<ShopFile>,
+}
+
+/// One `[[shops]]` table: what whoever has this key sells in the city.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShopFile {
+    key: String,
+    sells: Vec<WareFile>,
 }
 
 /// One `[[npcs]]` table: the fields of [`NpcFile`] the plaza uses, and its day.
@@ -259,6 +275,24 @@ pub(crate) fn parse(
     let item_types = file.item_types.into_iter().map(ItemTypeFile::into_type);
     let item_types = item_types.collect::<Result<Vec<_>, _>>()?;
     let herds = file.creatures.into_iter().map(|it| it.into_herd(skills));
+    let mut shops = BTreeMap::new();
+    for ShopFile { key, sells } in file.shops {
+        let who = format!("shops {key:?}");
+        if !townsfolk::CITY_SHOPS.contains(&key.as_str()) {
+            let known = townsfolk::CITY_SHOPS.join(", ");
+            return Err(format!("{who}: no such shop ({known})"));
+        }
+        if sells.is_empty() {
+            return Err(format!("{who}: sells nothing"));
+        }
+        if sells.len() > MAX_WARES {
+            let many = sells.len();
+            return Err(format!("{who}: sells {many} wares, at most {MAX_WARES}"));
+        }
+        if shops.insert(key, npc_file::wares(&who, sells)?).is_some() {
+            return Err(format!("{who}: written twice"));
+        }
+    }
     let plaza = Plaza {
         people,
         item_types,
@@ -268,9 +302,31 @@ pub(crate) fn parse(
             .map(|it| (it.item_type, it.at))
             .collect(),
         herds: herds.collect::<Result<_, _>>()?,
+        shops,
     };
     plaza.check(catalog)?;
     Ok(plaza)
+}
+
+/// Refuses a ware of `who` that is no item, costs nothing or is there twice.
+fn sellable(who: &str, wares: &[Ware], catalog: &Catalog) -> Result<(), String> {
+    let mut sold = BTreeSet::new();
+    for Ware {
+        item_type, price, ..
+    } in wares
+    {
+        if harvest::any_builtin_type(catalog, item_type).is_none() {
+            let why = "is no item the shard knows";
+            return Err(format!("{who}: sells {item_type:?}, which {why}"));
+        }
+        if *price == 0 {
+            return Err(format!("{who}: sells {item_type:?} for nothing"));
+        }
+        if !sold.insert(item_type) {
+            return Err(format!("{who}: sells {item_type:?} twice"));
+        }
+    }
+    Ok(())
 }
 
 impl Plaza {
@@ -289,28 +345,19 @@ impl Plaza {
             if !taken.insert(*at) {
                 return Err(format!("npcs {name:?}: something stands at {at:?} already"));
             }
-            let mut sold = BTreeSet::new();
-            for Ware {
-                item_type, price, ..
-            } in &npc.sells
-            {
-                if harvest::any_builtin_type(catalog, item_type).is_none() {
-                    let why = "is no item the shard knows";
-                    return Err(format!("npcs {name:?}: sells {item_type:?}, which {why}"));
-                }
-                if *price == 0 {
-                    return Err(format!("npcs {name:?}: sells {item_type:?} for nothing"));
-                }
-                if !sold.insert(item_type) {
-                    return Err(format!("npcs {name:?}: sells {item_type:?} twice"));
-                }
-            }
+            sellable(&format!("npcs {name:?}"), &npc.sells, catalog)?;
         }
         for key in townsfolk::PLAZA_SHOPS {
             if self.wares_of(key).is_empty() {
                 let why = "the city's shops of the trade sell what it sells";
                 return Err(format!("npcs: no vendor has the key {key:?}, and {why}"));
             }
+        }
+        for key in townsfolk::CITY_SHOPS {
+            let Some(sells) = self.shops.get(key) else {
+                return Err(format!("shops: none has the key {key:?}"));
+            };
+            sellable(&format!("shops {key:?}"), sells, catalog)?;
         }
 
         let mut types = BTreeSet::new();

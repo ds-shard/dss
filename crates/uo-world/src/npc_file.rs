@@ -99,6 +99,27 @@ const fn two() -> u8 {
     2
 }
 
+/// The wares `who` sells, by the name an error gives it.
+///
+/// # Errors
+/// One with a name no item type has, or with nothing in stock.
+pub(crate) fn wares(who: &str, sells: Vec<WareFile>) -> Result<Vec<Ware>, String> {
+    let sells = sells.into_iter().map(|ware| {
+        if !is_valid_prefab_name(&ware.item_type) {
+            return Err(format!("{who}: bad item type {:?}", ware.item_type));
+        }
+        if ware.stock == 0 {
+            return Err(format!("{who}: {} has no stock", ware.item_type));
+        }
+        Ok(Ware {
+            item_type: ware.item_type,
+            price: ware.price,
+            stock: ware.stock,
+        })
+    });
+    sells.collect()
+}
+
 impl NpcFile {
     /// The person this table describes, or why it is nobody.
     ///
@@ -187,29 +208,7 @@ impl NpcFile {
                 })
             })
             .collect::<Result<_, _>>()?;
-        let sells = self
-            .sells
-            .into_iter()
-            .map(|ware| {
-                if !is_valid_prefab_name(&ware.item_type) {
-                    return Err(format!(
-                        "npcs {:?}: bad item type {:?}",
-                        self.name, ware.item_type
-                    ));
-                }
-                if ware.stock == 0 {
-                    return Err(format!(
-                        "npcs {:?}: {} has no stock",
-                        self.name, ware.item_type
-                    ));
-                }
-                Ok(Ware {
-                    item_type: ware.item_type,
-                    price: ware.price,
-                    stock: ware.stock,
-                })
-            })
-            .collect::<Result<_, _>>()?;
+        let sells = wares(&format!("npcs {:?}", self.name), self.sells)?;
         let title = self.title.or_else(|| role.map(|r| r.title().to_string()));
         let name = match title {
             Some(title) if !title.is_empty() => format!("{} {title}", self.name),

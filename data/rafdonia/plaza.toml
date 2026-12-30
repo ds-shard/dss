@@ -1,6 +1,6 @@
 # The Dimensional Plaza of Rafdonia (RFC-0033 §2.2, §6, §7 fronts 6 and 7): who keeps a post there,
-# what they sell and for how much, how they spend the day, the anvil and the forge of the town, and
-# the herds that graze outside the city (RFC-0055 step 5a).
+# what they sell and for how much, how they spend the day, the anvil and the forge of the town, the
+# wares of the city's shops, and the herds that graze outside the city (RFC-0055 step 5a).
 #
 # The shard reads this file as it opens (`crates/uo-world/src/plaza_file.rs`) and does not open if
 # an entry makes no sense. The tables are those of `uo-server.toml` by the same names, but for
@@ -217,6 +217,53 @@ sells = [
     { item_type = "MortarPestle", price = 8, stock = 200 },
     { item_type = "BreadLoaf", price = 6, stock = 200 },
     { item_type = "CookedBird", price = 17, stock = 200 },
+]
+
+# --- The city's shops ------------------------------------------------------------------------
+#
+# What the shops of the city sell that have no fellow on the plaza, by the `key` of who keeps them.
+# They are here and not in a file of their own so that whoever changes a price sees every shop that
+# asks it. Who keeps which building, and where, is the shard's to say (`townsfolk.rs`): all five
+# have to be here, and no other.
+
+# What one takes below besides weapons: tools of the gatherers, bandages and food.
+[[shops]]
+key = "city_provisioner"
+sells = [
+    { item_type = "Pickaxe", price = 25, stock = 200 },
+    { item_type = "Hatchet", price = 25, stock = 200 },
+    { item_type = "Bandage", price = 5, stock = 200 },
+    { item_type = "RefreshPotion", price = 15, stock = 200 },
+    { item_type = "BreadLoaf", price = 6, stock = 200 },
+    { item_type = "CookedBird", price = 17, stock = 200 },
+]
+
+[[shops]]
+key = "city_baker"
+sells = [
+    { item_type = "BreadLoaf", price = 6, stock = 200 },
+]
+
+[[shops]]
+key = "city_taverner"
+sells = [
+    { item_type = "BreadLoaf", price = 6, stock = 200 },
+    { item_type = "CookedBird", price = 17, stock = 200 },
+]
+
+[[shops]]
+key = "city_tailor"
+sells = [
+    { item_type = "Bandage", price = 5, stock = 200 },
+]
+
+[[shops]]
+key = "city_carpenter"
+sells = [
+    { item_type = "Saw", price = 15, stock = 20 },
+    { item_type = "Hatchet", price = 25, stock = 20 },
+    { item_type = "QuarterStaff", price = 19, stock = 20 },
+    { item_type = "SmithHammer", price = 21, stock = 20 },
 ]
 
 # --- The workshop ---------------------------------------------------------------------------
