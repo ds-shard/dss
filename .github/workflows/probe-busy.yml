@@ -1,0 +1,38 @@
+name: Probe busy tests (temporary)
+on:
+  push:
+    branches: [fix/uo-net-slow-client-probe-2]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [net, hunt1, hunt2, hunt3, hunt4, hunt5, world]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: workspace
+          save-if: false
+      - name: Measure
+        shell: bash
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends clang mold >/dev/null
+          nproc
+          many() { crate=$1; what=$2; times=$3; name=$4
+            bin=$(cargo test -p $crate $what --no-run 2>&1 | sed -nE 's/.*Executable .*\((.*)\)/\1/p' | head -1); bin=$PWD/$bin
+            for i in 1 2 3 4; do bash -c 'while :; do :; done' & done
+            ok=0; bad=0; longest=0
+            for i in $(seq $times); do t=$SECONDS; if (cd crates/$crate && timeout 300 $bin --exact $name) > out.txt 2>&1; then ok=$((ok+1)); else bad=$((bad+1)); grep -A4 panicked out.txt; fi; d=$((SECONDS-t)); [ $d -gt $longest ] && longest=$d; done
+            kill $(jobs -p); wait 2>/dev/null || true
+            echo "RESULT $name: $ok passed, $bad failed, longest $longest s"; }
+          case ${{ matrix.part }} in
+            net) for n in a_client_that_is_slow_to_start_reading_is_not_cut a_disconnect_does_not_wait_for_a_client_that_reads_slowly a_disconnect_does_not_wait_for_what_was_sent_before_it_to_be_written a_client_that_reads_gets_everything_sent_before_its_disconnect a_client_whose_queue_is_full_is_cut_and_misses_nothing_before_that a_client_that_stopped_reading_is_cut_though_little_is_sent a_shutdown_ends_a_session_that_is_stuck_writing; do many uo-net "--test backpressure" 50 $n; done;;
+            world) many uo-world --lib 50 tests::filling::a_client_that_arrives_among_thousands_of_items_is_not_cut;;
+            hunt*) many uo-bench --lib 10 run::tests::hunting_bots_go_down_and_fight_in_the_nests;;
+          esac
