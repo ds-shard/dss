@@ -286,15 +286,15 @@ impl ShardState {
         if !self.config.sky.weather {
             return;
         }
-        let is_due = |session| {
-            self.weather_due
-                .get(session)
-                .is_some_and(|&due| due <= self.tick)
+        // Whoever has just stepped in or out waits its second, also when a stage begins.
+        let is_due = |session| match self.weather_due.get(session) {
+            Some(&due) => due <= self.tick,
+            None => next_stage,
         };
         let players: Vec<(SessionId, Serial)> = self
             .session_to_serial
             .iter()
-            .filter(|(session, _)| next_stage || is_due(session))
+            .filter(|(session, _)| is_due(session))
             .map(|(&session, &serial)| (session, serial))
             .collect();
         // Those of players who are gone go too.

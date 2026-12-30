@@ -188,6 +188,9 @@ async fn the_rain_does_not_flicker_in_a_doorway() -> Result<(), String> {
     }
     for _ in 0..6 {
         walks(&mut scene, Direction::North, 1).await?;
+        // Also while a stage of the storm begins.
+        scene.state.next_weather_check = scene.state.tick;
+        ticks(&mut scene.state, 1).await;
         walks(&mut scene, Direction::South, 1).await?;
     }
     ticks(&mut scene.state, 20).await;
