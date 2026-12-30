@@ -237,12 +237,19 @@ impl ShardState {
             let mut dropped_mobiles: BTreeSet<Serial> = BTreeSet::new();
             let mut debris_hits: BTreeSet<Serial> = BTreeSet::new();
 
+            // Only what the walls withstand changes while they fall.
+            let Some(structure) = self.world.structure(pending.structure) else {
+                continue;
+            };
             for wall in pending.walls_top_down {
-                let Some(structure) = self.world.structure(pending.structure) else {
-                    break;
-                };
-                let Some(wall_rec) = structure.walls.iter().find(|w| w.serial == wall).cloned()
-                else {
+                let stands: BTreeMap<Serial, u32> = self
+                    .world
+                    .structure_walls(pending.structure)
+                    .into_iter()
+                    .map(|(serial, it)| (serial, it.hp))
+                    .collect();
+                let hp = |wall: Serial| stands.get(&wall).copied().unwrap_or(0);
+                let Some(wall_rec) = structure.walls.iter().find(|w| w.serial == wall) else {
                     continue;
                 };
                 let Some((wx, wy)) = wall_midpoint_tile(&wall_rec.wall) else {
@@ -251,10 +258,10 @@ impl ShardState {
                 let level = wall_rec.wall.level;
 
                 // 1. Finish breaking the unsupported wall if it still has integrity.
-                if wall_rec.wall.hp > 0 {
+                if hp(wall) > 0 {
                     let _ = self.apply_command(GameCommand::Structure(StructureCmd::StrikeWall {
                         wall,
-                        damage: wall_rec.wall.hp,
+                        damage: hp(wall),
                     }));
                 }
 
@@ -274,7 +281,7 @@ impl ShardState {
 
                 // 3. Collect intact adjacent walls (same or lower level) for debris damage.
                 for other in &structure.walls {
-                    if other.wall.hp == 0
+                    if hp(other.serial) == 0
                         || collapsed_set.contains(&other.serial)
                         || other.wall.level > level
                     {

@@ -29,8 +29,9 @@ const HEAT_IN_AIR: u64 = 24_000_000;
 const HEAT_TO_SMOKE: u32 = 4;
 
 /// How many houses go up in the world in one tick, and how many walls leave the map: when a whole
-/// street burns the rest waits for the next tick, and none runs long.
-const HOUSES_A_TICK: usize = 2;
+/// street burns the rest waits for the next tick, and none runs long (20 fires within RFC-0067's
+/// 5 ms).
+const HOUSES_A_TICK: usize = 1;
 const WALLS_A_TICK: usize = 4;
 
 /// A house that burns, or did and is not mended.

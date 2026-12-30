@@ -257,7 +257,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `HEAT_IN_AIR` | `24_000_000` | By how many thousandths of a degree a unit of heat warms a cubic decimetre of air in a tick. |
 | `HEAT_TO_SMOKE` | `4` | Units of heat that come with one of smoke. |
-| `HOUSES_A_TICK` | `2` | How many houses go up in the world in one tick, and how many walls leave the map: when a whole street burns the rest waits for the next tick, and none runs long. |
+| `HOUSES_A_TICK` | `1` | How many houses go up in the world in one tick, and how many walls leave the map: when a whole street burns the rest waits for the next tick, and none runs long (20 fires within [RFC-0067](../../rfcs/0067-one-language-for-places.md)'s 5 ms). |
 | `WALLS_A_TICK` | `4` |  |
 
 ### `collapse.rs`

@@ -313,7 +313,7 @@ Até aqui só um teste acordava um prédio. Agora o que queima no mundo (a quím
 1. **Quem lembra o estrago é o prédio.** A §7 dizia que o prédio vivo some quando o fogo acaba. Isso vale para o que saiu inteiro. O que perdeu parede, ou parte dela, fica no mundo até os pedreiros o consertarem: é ele que sabe, também depois de um restart, o que sobrou de cada parede. Com o ar calmo ele não entra em conta nenhuma do tick, e a invariante 3 continua valendo para prédio em que nada aconteceu.
 2. **Uma parede leva pelo menos 5 s para queimar inteira**, por mais quente que esteja. Sem esse piso, uma casa pequena acabava em menos de um segundo, e o ciclo 22 pede tempo de fugir.
 3. **Casas vizinhas dividem a parede do mapa**, então duas delas podem estar acordadas uma ao lado da outra. Prédio que traz as próprias paredes continua sem dividir chão com ninguém.
-4. **O trabalho tem teto por tick:** poucas casas acordam e poucas paredes saem do mapa em cada um. Numa rua inteira em chamas, o resto espera a vez, e o calor de quem espera fica guardado.
+4. **O trabalho tem teto por tick:** uma casa acorda e poucas paredes saem do mapa em cada um. Numa rua inteira em chamas, o resto espera a vez, e o calor de quem espera fica guardado. Com 20 casas de madeira ardendo e 19 em ruína, o tick na `metis` ficou em 2,0 ms no meio e 3,7 ms no p99, contra a meta de 5.
 5. **Só onde o cliente recebe o mapa do servidor** (`live_map`). Em outro lugar o jogador continuaria vendo a parede que caiu, então nada queima.
 
 O que ainda falta: nada no jogo acende o primeiro fogo, e qual coisa pode fazê-lo é decisão do dono. A folha da porta fica de pé numa parede que queimou, e o piso fica quando as paredes do pavimento caem. Um buraco aberto com ferramenta não deixa a fumaça sair.
