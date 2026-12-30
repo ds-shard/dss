@@ -350,12 +350,6 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `OPENS` | `0x00EA` | The sounds of a wooden door. |
 | `SHUTS` | `0x00F1` |  |
 
-### `equivalence.rs`
-
-| Number | Value |
-| --- | --- |
-| `SEEDS` | `[1, 7, 42, 2026, 31_337, 65_521]` |
-
 ### `essences.rs`
 
 | Number | Value | What it is |
