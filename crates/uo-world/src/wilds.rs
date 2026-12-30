@@ -65,7 +65,7 @@ impl Wilds {
     ) -> Result<Self, (&'static str, String)> {
         let way = |way: &WayDown<'_>| {
             let &WayDown { people, region, .. } = way;
-            let who = format!("creature {:?} of {}", way.key, catalog::FILE);
+            let who = format!("creature {:?} of data/{}", way.key, catalog::FILE);
             let nests: Vec<Chamber> = cavern.nests(people).collect();
             if nests.is_empty() {
                 let why = format!("spaces: no nest of `{people}`, where {who} lives");

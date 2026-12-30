@@ -37,17 +37,17 @@ pub(crate) struct Plans {
 }
 
 impl Plans {
-    /// Reads the plans, each from the text `places` has for the document of that id, with `ways`
-    /// between the floors.
+    /// Reads the plans, each from the text `text` has for its document's path under `data/`, with
+    /// `ways` between the floors.
     ///
     /// # Errors
     /// A document is missing, does not read, is of another kind of floor, or lacks a place the
     /// rules need: the file, where in it and why.
     pub(crate) fn read<'a>(
-        places: impl Fn(&str) -> Option<&'a str>,
+        text: impl Fn(&str) -> Result<&'a str, String>,
         ways: &[WayDown<'_>],
     ) -> Result<Self, String> {
-        let text = |id| places(id).ok_or_else(|| format!("{}: missing", file_of(id)));
+        let text = |id| text(&path_of(id));
         let cavern = Cavern::read(text(CAVERN)?)?;
         let citadel = rock(CITADEL, &document(CITADEL, text(CITADEL)?)?)?;
         let wilds = Wilds::of(open(WILDS, &document(WILDS, text(WILDS)?)?)?, &cavern, ways)
@@ -60,9 +60,19 @@ impl Plans {
     }
 }
 
+/// The path of the document `id` under `data/`.
+pub(crate) fn path_of(id: &str) -> String {
+    format!("places/{id}.toml")
+}
+
+/// The id of the document at `path` under `data/`, if one lies there: the other way round.
+pub(crate) fn id_at(path: &str) -> Option<&str> {
+    path.strip_prefix("places/")?.strip_suffix(".toml")
+}
+
 /// The file of the document `id`, as errors name it.
 fn file_of(id: &str) -> String {
-    format!("data/places/{id}.toml")
+    format!("data/{}", path_of(id))
 }
 
 /// The document `id`, read from `source`.
