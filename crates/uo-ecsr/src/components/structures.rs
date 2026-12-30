@@ -68,6 +68,9 @@ pub struct StructureRoot {
     pub rotation: u8,
     /// The tiles it takes up.
     pub footprint: TileRect,
+    /// Whether its walls and doors stand on the map, which then keeps out, hides and muffles in
+    /// its place (RFC-0067 §7): only its air and what its walls have suffered are here.
+    pub walls_on_map: bool,
 }
 
 /// What a part of a building is in its blueprint: the same number in every world (RFC-0065 §4).
@@ -426,6 +429,8 @@ pub struct StructurePlan {
     pub portals: Vec<PlannedPortal>,
     /// Vertical stair links between storeys.
     pub stairs: Vec<PlannedStair>,
+    /// See [`StructureRoot::walls_on_map`].
+    pub walls_on_map: bool,
 }
 
 /// A cell of a [`Structure`].

@@ -78,6 +78,7 @@ fn house() -> StructurePlan {
             wall(5, [32, 0], [32, 16], &[1]),
         ],
         portals: vec![door("front", 6, 0, 2), door("inner", 7, 1, 2)],
+        walls_on_map: false,
         stairs: Vec::new(),
     }
 }
@@ -404,6 +405,7 @@ fn semi_open_porch_vents_smoke_to_outside_by_itself() {
         cells: vec![porch],
         walls: vec![wall(2, [0, 0], [16, 0], &[0])],
         portals: vec![],
+        walls_on_map: false,
         stairs: Vec::new(),
     };
     let mut world = EcsrWorld::new();
@@ -725,6 +727,7 @@ fn a_two_storey_house_only_bars_the_storey_the_step_is_on() {
         cells: vec![ground, upper],
         walls: vec![north_lower, north_upper],
         portals: vec![front],
+        walls_on_map: false,
         stairs: vec![crate::components::PlannedStair {
             key: 20,
             name: "stair".to_owned(),
@@ -792,4 +795,116 @@ fn small_smoke_and_heat_settle_back_to_ambient_and_detach_component() {
         !world.has_active_atmosphere(),
         "quiet rooms detach CellAtmosphere so idle ticks do zero writes"
     );
+}
+
+/// RFC-0067 §7: the map keeps out, hides and muffles for a building whose walls stand on it, and
+/// here are only its air and what its walls suffer.
+#[test]
+fn a_building_with_its_walls_on_the_map_has_air_and_bars_nothing() -> Result<(), String> {
+    let at = Point3D::new(100, 100, 0);
+    for walls_on_map in [false, true] {
+        let mut world = EcsrWorld::new();
+        // Doors a whole tile wide, so that a step goes through them.
+        let plan = StructurePlan {
+            walls_on_map,
+            portals: vec![door("front", 6, 0, 4), door("inner", 7, 1, 4)],
+            ..house()
+        };
+        let house = world
+            .raise_structure(LAND, at, 0, &plan)
+            .map_err(|err| err.to_string())?;
+        assert_eq!(world.walls_on_map(house), walls_on_map);
+        let it = world.structure(house).ok_or("no house")?;
+        let feet = it.root.footprint;
+        let tiles = (feet.min_x - 1..=feet.max_x + 1)
+            .flat_map(|x| (feet.min_y - 1..=feet.max_y + 1).map(move |y| Point3D::new(x, y, 0)));
+        let steps: Vec<_> = tiles
+            .flat_map(|from| {
+                let east = Point3D::new(from.x + 1, from.y, 0);
+                let south = Point3D::new(from.x, from.y + 1, 0);
+                [(from, east), (from, south)]
+            })
+            .collect();
+        type Says = fn(&EcsrWorld, Point3D, Point3D) -> bool;
+        let asked: [(&str, Says); 6] = [
+            ("step", |it, a, b| {
+                it.structure_blocks_step(LAND, a, b, false)
+            }),
+            ("sight", |it, a, b| {
+                it.structure_sight_between(LAND, a, b) < 1_000
+            }),
+            ("sound", |it, a, b| {
+                it.structure_sound_between(LAND, a, b).is_some()
+            }),
+            ("portal", |it, a, b| {
+                it.structure_portal_between(LAND, a, b).is_some()
+            }),
+            ("wall", |it, a, b| {
+                it.structure_wall_between(LAND, a, b).is_some()
+            }),
+            ("room", |it, a, _| it.structure_cell_at(LAND, a).is_some()),
+        ];
+        for (what, says) in asked {
+            let any = steps.iter().any(|&(a, b)| says(&world, a, b));
+            assert_eq!(any, !walls_on_map, "{what}");
+        }
+
+        // Its air is its own either way.
+        let room = it.cells.first().ok_or("no room")?.serial;
+        world
+            .inject_cell_atmosphere(room, 500, 40_000)
+            .map_err(|err| err.to_string())?;
+        world
+            .step_structure_atmosphere()
+            .map_err(|err| err.to_string())?;
+        assert_eq!(world.structures_with_active_atmosphere(), [house]);
+    }
+    Ok(())
+}
+
+/// The leaves of the city hang in the doorways of its houses: only a building with doors of its
+/// own keeps clear of them.
+#[test]
+fn a_leaf_of_the_city_is_in_the_way_of_other_doors_only() -> Result<(), String> {
+    let at = Point3D::new(100, 100, 0);
+    let mut world = EcsrWorld::new();
+    let leaf = Door {
+        at,
+        graphic: 0x06B9,
+        aside: (0, -1),
+    };
+    world
+        .hang_doors("stone_pillar", LAND, &[leaf])
+        .map_err(|err| err.to_string())?;
+    assert!(world.raise_structure(LAND, at, 0, &house()).is_err());
+    let plan = StructurePlan {
+        walls_on_map: true,
+        ..house()
+    };
+    assert!(world.raise_structure(LAND, at, 0, &plan).is_ok());
+    Ok(())
+}
+
+/// Houses of a row share the tiles of the wall between them, which stands on the map: both can
+/// burn at once. A building with walls of its own shares its ground with none.
+#[test]
+fn houses_of_a_row_go_up_beside_each_other() -> Result<(), String> {
+    let at = Point3D::new(100, 100, 0);
+    let on_map = StructurePlan {
+        walls_on_map: true,
+        ..house()
+    };
+    for (first, second, both) in [
+        (&on_map, &on_map, true),
+        (&on_map, &house(), false),
+        (&house(), &on_map, false),
+    ] {
+        let mut world = EcsrWorld::new();
+        world
+            .raise_structure(LAND, at, 0, first)
+            .map_err(|err| err.to_string())?;
+        let beside = Point3D::new(at.x + 1, at.y, 0);
+        assert_eq!(world.raise_structure(LAND, beside, 0, second).is_ok(), both);
+    }
+    Ok(())
 }

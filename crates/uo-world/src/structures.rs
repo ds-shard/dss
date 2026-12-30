@@ -285,6 +285,7 @@ pub fn place_to_structure_plan(
         cells,
         walls,
         portals,
+        walls_on_map: false,
         stairs,
     })
 }

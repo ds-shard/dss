@@ -449,6 +449,7 @@ pub fn convert_rafdonia_building(index: usize, building: &Building) -> Option<Ra
             cells,
             walls,
             portals,
+            walls_on_map: false,
             stairs,
         },
     })
