@@ -5,21 +5,13 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use uo_data::places::Places;
-
 use super::plaza::PLAZA;
-use crate::plaza_file::{Plaza, SOURCE};
-use crate::skills_catalog::EMBEDDED_SKILLS_TOML;
-use crate::{Content, ShardConfig, catalog, play_rafdonia_plaza, spawn_shard};
+use crate::plaza_file::{FILE, Plaza, SOURCE};
+use crate::{Content, ShardConfig, play_rafdonia_plaza, spawn_shard};
 
 /// Opens a shard that plays the plaza `source` writes, and closes it again.
 async fn open_with(source: &str) -> Result<(), String> {
-    let content = Content::from_sources(
-        catalog::SOURCE,
-        Places::raw_source,
-        source,
-        EMBEDDED_SKILLS_TOML,
-    )?;
+    let content = Content::embedded_but(FILE, Some(source))?;
     let mut config = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
     config.content = Arc::new(content);
     play_rafdonia_plaza(&mut config, PLAZA);

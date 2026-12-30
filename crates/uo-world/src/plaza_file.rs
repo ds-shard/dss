@@ -25,6 +25,9 @@ use crate::{blacksmithy, fauna, harvest, smelting, townsfolk, words};
 
 /// The file as written.
 pub(crate) const SOURCE: &str = include_str!("../../../data/rafdonia/plaza.toml");
+
+/// The file, by its path under `data/`.
+pub(crate) const FILE: &str = "rafdonia/plaza.toml";
 /// The one schema this code reads.
 const SCHEMA: u32 = 1;
 
