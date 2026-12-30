@@ -21,7 +21,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
 
 jobs:
@@ -44,15 +44,16 @@ jobs:
         id: cache
         if: github.event_name != 'pull_request'
         with:
+          prefix-key: v0-rust-${{ hashFiles('Cargo.toml') }}
           lookup-only: ${{ github.event_name == 'push' }}
-          save-if: ${{ github.event_name != 'merge_group' }}
-      - name: Install mold linker
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         if: github.event_name != 'pull_request' && (github.event_name != 'push' || steps.cache.outputs.cache-hit != 'true')
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang mold
+        with:
+          tool: mold
       - name: Warm the cache of main
         if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
-        run: |
-          cargo build -p xtask
-          cargo build -p uo-smoke
-      - run: cargo xtask smoke
+        run: cargo build -p uo-smoke
+      - name: Run uo-smoke directly (avoids rebuilding xtask and uo-data twice)
         if: github.event_name != 'pull_request' && github.event_name != 'push'
+        run: cargo run -p uo-smoke -- --self-hosted

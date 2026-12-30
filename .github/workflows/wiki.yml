@@ -1,9 +1,8 @@
 name: Wiki
 
 # The pages of docs/ as a site with a menu and a search box (RFC-0056): `cargo xtask wiki`.
-# A pull request that touches them only builds it. On main it is also published, but only once the
-# owner has turned GitHub Pages on (Settings > Pages > Source: GitHub Actions). Until then nothing
-# leaves the repository and the run is green.
+# Pull requests check wiki links in `cargo xtask guards` and only run this build when the wiki
+# generator itself changes. On main it builds and publishes to GitHub Pages.
 
 on:
   push:
@@ -15,9 +14,7 @@ on:
       - ".github/workflows/wiki.yml"
   pull_request:
     paths:
-      - "docs/**"
       - "xtask/src/wiki*"
-      - "xtask/src/roadmap*"
       - ".github/workflows/wiki.yml"
   workflow_dispatch:
 
@@ -25,7 +22,7 @@ permissions:
   contents: read
 
 env:
-  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
 
 concurrency:
@@ -45,11 +42,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          prefix-key: v0-rust-${{ hashFiles('Cargo.toml') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
-          tool: mdbook@0.5.4
-      - name: Install mold linker
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang mold
+          tool: mdbook@0.5.4, mold
       - run: cargo xtask wiki
       - name: Ask whether Pages is on
         id: pages
