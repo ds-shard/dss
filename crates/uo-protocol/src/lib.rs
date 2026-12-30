@@ -26,7 +26,7 @@ pub use context_menu::{ClassicMenu, Hint, Menu, MenuEntry, TextMenu};
 pub use effects::{EffectKind, VisualEffect};
 pub use live_map::{
     LIVE_HASHES, LIVE_LAND_BYTES, LIVE_SHARD_NAME_MAX, LIVE_STATIC_BYTES, LiveMap, LiveMapSize,
-    MapHashes,
+    MapBase, MapHashes,
 };
 pub use packets::{
     CharacterCreation, CharacterSlot, CityEntry, ClientPacket, ContainedItem,

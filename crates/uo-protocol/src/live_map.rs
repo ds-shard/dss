@@ -6,7 +6,8 @@
 //!
 //! 1. [`LiveMap::Shard`], then [`LiveMap::Maps`] with every map the player can be on: it makes a
 //!    copy of those maps' files for the shard and works on that from then on. A map left out has
-//!    no land at all.
+//!    no land at all. A client with [`uo_types::Capabilities::MAP_DEFS`] is sent a [`MapBase`]
+//!    of each map between the two, and fills its copy with that land instead of its install's.
 //! 2. [`LiveMap::AskHashes`] with the player on a map, before the first block of it is sent. Only
 //!    that makes the client's table of the map's hashes, and a block of a map without one throws
 //!    there. A question about a map the player is not on is dropped, and so are blocks of one;
@@ -19,6 +20,7 @@
 //! block sent with no statics keeps the old ones on screen (ds-shard/dss-client#42).
 
 use uo_types::Facet;
+use uo_types::packet_table::{MAP_BASE_ENTRY_LENGTH, MAP_BASE_SUBCOMMAND};
 
 use crate::codec::{PacketReader, PacketWriter, ProtocolError};
 
@@ -50,6 +52,18 @@ pub struct LiveMapSize {
     /// Width of the part, from the west, that wraps around at its edge. The client would number
     /// a map's blocks wrongly if the height of that part were not the map's, so it always is.
     pub wrap_width: u16,
+}
+
+/// What a map is, all over, before the server sends any of its land (`0xBF 0x4E5D`,
+/// [`MapBase`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapBase {
+    /// Which map.
+    pub facet: Facet,
+    /// The tile of its land.
+    pub land: u16,
+    /// How high that lies.
+    pub z: i8,
 }
 
 /// What a server tells the client about its map files.
@@ -198,6 +212,33 @@ pub(crate) fn encode_live_map(live: &LiveMap) -> Result<Vec<u8>, ProtocolError> 
             w.finish()
         }
     }
+}
+
+/// Encodes the base of each map (`0xBF 0x4E5D`).
+pub(crate) fn encode_map_bases(bases: &[MapBase]) -> Result<Vec<u8>, ProtocolError> {
+    let mut w = PacketWriter::dynamic(0xBF, 5 + bases.len() * MAP_BASE_ENTRY_LENGTH);
+    w.write_u16_be(MAP_BASE_SUBCOMMAND);
+    for base in bases {
+        w.write_u8(base.facet.id());
+        w.write_u16_be(base.land);
+        w.write_i8(base.z);
+    }
+    w.finish()
+}
+
+/// Reads the base of each map, after the `0xBF 0x4E5D` subcommand: as many as the packet holds,
+/// and nothing left over.
+pub(crate) fn read_map_bases(r: &mut PacketReader<'_>) -> Result<Vec<MapBase>, ProtocolError> {
+    let mut bases = Vec::new();
+    while r.remaining() >= MAP_BASE_ENTRY_LENGTH {
+        bases.push(MapBase {
+            facet: read_facet(r)?,
+            land: r.read_u16_be()?,
+            z: r.read_i8()?,
+        });
+    }
+    nothing_left(r)?;
+    Ok(bases)
 }
 
 /// Decodes a `0x3F` from the server, after its id.
