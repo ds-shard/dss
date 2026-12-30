@@ -3,11 +3,15 @@
 # optionally, wait for the outcome without hammering the GitHub API.
 #
 #   scripts/agent/land <pr>                         # add `land` (only when truly ready)
+#   scripts/agent/land --stack <pr>                 # land it with every PR it is stacked on, as one
 #   scripts/agent/land --watch <pr> [--deadline s]  # run with run_in_background
 #   scripts/agent/land --status <pr>                # one-shot verdict
 #
 # --watch exit codes: 0 merged, 3 needs you (failed check, conflict, draft,
 # blocking label, no `land`), 4 closed unmerged, 124 deadline.
+# --stack sends the last PR of a stack to main in place of them all: it holds their commits, so
+# there is one gate and one trip through the queue. stack-retarget.yml closes the others once it
+# merges. Exit 3, with nothing changed, when the stack is not fit to land.
 # Polls every 90 s: one GraphQL call per poll, ~40 calls an hour per PR.
 
 set -euo pipefail
@@ -17,10 +21,72 @@ mode=add
 case "${1:-}" in
   --watch) mode=watch; shift ;;
   --status) mode=status; shift ;;
+  --stack) mode=stack; shift ;;
 esac
-pr=${1:?usage: scripts/agent/land [--watch|--status] <pr> [--deadline seconds]}
+pr=${1:?usage: scripts/agent/land [--stack|--watch|--status] <pr> [--deadline seconds]}
 deadline=3600
 [ "${2:-}" = "--deadline" ] && deadline=${3:?}
+
+if [ "$mode" = stack ]; then
+  # `below` lists the PRs under it, nearest first, as "<number> <its last commit> <that of the top>";
+  # the new description goes to a file, since it holds whatever the author wrote.
+  body=$(mktemp)
+  trap 'rm -f "$body"' EXIT
+  open=$(gh pr list --state open --limit 200 \
+    --json number,title,body,isDraft,labels,headRefName,headRefOid,baseRefName,isCrossRepository)
+  below=$(BODY=$body python3 -c '
+import json, os, re, sys
+MOST = 4
+START, END = "<!-- stack -->", "<!-- /stack -->"
+top = int(sys.argv[1])
+prs = [p for p in json.load(sys.stdin) if not p["isCrossRepository"]]
+by_head = {p["headRefName"]: p for p in prs}
+def stop(why): print("land --stack: " + why, file=sys.stderr); sys.exit(3)
+at = next((p for p in prs if p["number"] == top), None)
+if at is None: stop(f"#{top} is not an open PR of this repository")
+stack = []
+while at is not None:
+    if at in stack: stop("the PRs are stacked in a circle")
+    stack.append(at)
+    if at["baseRefName"] == "main": break
+    if at["baseRefName"] not in by_head:
+        stop("#%d is on %s, which has no open PR" % (at["number"], at["baseRefName"]))
+    at = by_head[at["baseRefName"]]
+for p in stack:
+    if p["isDraft"]: stop("#%d is a draft" % p["number"])
+    held = {l["name"] for l in p["labels"]} & {"incomplete", "hold"}
+    if held: stop("#%d is blocked by label: %s" % (p["number"], ", ".join(sorted(held))))
+if len(stack) > MOST:
+    stop("%d PRs in one commit are too many to revert or bisect; land the first %d with --stack %d, then the rest"
+         % (len(stack), MOST, stack[-MOST]["number"]))
+own, below = stack[0], stack[1:]
+text = re.sub(re.escape(START) + ".*?" + re.escape(END), "", own["body"] or "", flags=re.S).rstrip()
+if below:
+    # A keyword closes nothing in a PR that never reaches main, so this one says it for them.
+    closes = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)"
+    issues = sorted({int(n) for p in below for n in re.findall(closes, p["body"] or "", re.I)})
+    lines = [START, "## Lands this stack", ""]
+    lines += ["- #%d %s" % (p["number"], p["title"]) for p in reversed(below)]
+    if issues: lines += ["", ", ".join("closes #%d" % n for n in issues).capitalize() + "."]
+    text += "\n\n" + "\n".join(lines + [END])
+open(os.environ["BODY"], "w").write(text + "\n")
+for p in below: print(p["number"], p["headRefOid"], own["headRefOid"])
+' "$pr" <<<"$open") || exit 3
+  while read -r number head top; do
+    [ -n "$number" ] || continue
+    missing=$(gh api "repos/{owner}/{repo}/compare/$head...$top" --jq .behind_by) || exit 3
+    if [ "$missing" != 0 ]; then
+      echo "land --stack: #$pr lacks $missing commit(s) of #$number: merge its branch, run the gate and push first" >&2
+      exit 3
+    fi
+  done <<<"$below"
+  if [ -n "$below" ]; then
+    gh pr edit "$pr" --base main --body-file "$body" >/dev/null
+    echo "#$pr now targets main and stands for: $(cut -d' ' -f1 <<<"$below" | sed 's/^/#/' | paste -sd' ')"
+    echo "Its title becomes the commit's: make it speak for them all (gh pr edit $pr --title ...)."
+  fi
+  mode=add
+fi
 
 if [ "$mode" = add ]; then
   gh pr edit "$pr" --add-label land >/dev/null
