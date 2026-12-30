@@ -29,6 +29,7 @@ const HELD_BY: &[(&str, &str)] = &[
     ("data/", "uo-data"),
     ("docs/reference/guide/", "uo-world"),
     ("docs/reference/secrets/", "uo-world"),
+    ("fuzz/Cargo.toml", "xtask"),
     ("uo-server.example.toml", "uo-server"),
 ];
 
@@ -277,6 +278,7 @@ mod tests {
             assert!(members.by_dir.values().any(|it| it == name), "{name}");
         }
         assert!(members.affected(&["data/places/x.toml"]).has("uo-world"));
+        assert_eq!(names(&members.affected(&["fuzz/Cargo.toml"])), ["xtask"]);
         let scope = members.affected(&["uo-server.example.toml"]);
         assert_eq!(names(&scope), ["uo-server"]);
         Ok(())

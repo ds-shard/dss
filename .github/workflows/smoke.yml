@@ -2,14 +2,13 @@ name: Smoke (ClassicUO Wire Protocol)
 
 # On `pull_request`, reports SUCCESS immediately because the E2E smoke test is deferred to the
 # batched `merge_group` run in GitHub Merge Queue (keeping the canonical required check green).
-# Runs in full on `merge_group` and `workflow_dispatch`. `push` to `main` only keeps the build cache
-# of `main` warm, as in ci.yml.
+# Runs on `merge_group` (skipped when `xtask scope` reports no affected crate) and on
+# `workflow_dispatch`. Shares `ci.yml`'s `workspace` cache (warmed only by `ci.yml` on `push` to
+# `main` to avoid racing cache writes).
 on:
   pull_request:
   merge_group:
     types: [checks_requested]
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -21,6 +20,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  RUSTDOCFLAGS: "-D warnings"
+  CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
 
@@ -38,22 +39,27 @@ jobs:
           echo "Deferred to \`merge_group\` (batched Merge Queue gate)." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: github.event_name != 'pull_request'
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         if: github.event_name != 'pull_request'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        id: cache
         if: github.event_name != 'pull_request'
         with:
           prefix-key: v0-rust-${{ hashFiles('Cargo.toml') }}
-          lookup-only: ${{ github.event_name == 'push' }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: workspace
+          save-if: false
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
-        if: github.event_name != 'pull_request' && (github.event_name != 'push' || steps.cache.outputs.cache-hit != 'true')
+        if: github.event_name != 'pull_request'
         with:
           tool: mold
-      - name: Warm the cache of main
-        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
-        run: cargo build -p uo-smoke
+      - name: Compute merge_group scope
+        id: scope
+        if: github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: cargo run -p xtask --no-default-features -- scope --base "$BASE_SHA" --head "$HEAD_SHA"
       - name: Run uo-smoke directly (avoids rebuilding xtask and uo-data twice)
-        if: github.event_name != 'pull_request' && github.event_name != 'push'
+        if: (github.event_name == 'workflow_dispatch') || (github.event_name == 'merge_group' && steps.scope.outputs.run_rust == 'true')
         run: cargo run -p uo-smoke -- --self-hosted

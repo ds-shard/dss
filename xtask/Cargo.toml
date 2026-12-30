@@ -8,6 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["data"]
+data = ["dep:uo-data"]
+
 [dependencies]
 toml.workspace = true
-uo-data.workspace = true
+uo-data = { workspace = true, optional = true }
