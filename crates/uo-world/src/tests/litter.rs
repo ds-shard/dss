@@ -328,9 +328,10 @@ async fn what_is_thrown_or_falls_out_has_a_time() -> Result<(), String> {
 }
 
 /// A chest that a player left there is lifted while it is alight, and burns up on the cursor after
-/// its time: what it held lands at the holder's feet and does not go with a time that is over.
+/// its time: what it held lands at the holder's feet and has a time of its own, not one that is
+/// over.
 #[tokio::test]
-async fn what_falls_out_on_a_cursor_does_not_have_the_time_of_the_chest() -> Result<(), String> {
+async fn what_falls_out_on_a_cursor_starts_anew() -> Result<(), String> {
     let (mut state, _rx, ann, _) = plaza().await?;
     let chest = spawn(&mut state, "oak_chest", 1, 1)?;
     let gem = put_in(&mut state, chest, "Gem", 0x0F26, 1)?;
@@ -348,9 +349,107 @@ async fn what_falls_out_on_a_cursor_does_not_have_the_time_of_the_chest() -> Res
     runs_tick(&mut state, due + 10).await;
     assert!(!state.world.contains(chest), "it burned up");
     assert!(state.world.ground_item(gem).is_ok());
-    assert_eq!(state.world.litter_until(gem), None);
     state.run_tick(0.05).await;
-    assert!(state.world.contains(gem));
+    assert_eq!(
+        state.world.litter_until(gem),
+        Some(state.tick + LITTER_TICKS)
+    );
+    Ok(())
+}
+
+/// What was on a cursor lands at its holder's feet when the place it was lifted from is gone. It
+/// was left there as if dropped, however it came off the cursor. What goes back to the ground it
+/// was lifted from, where the shard had laid it, is still the shard's.
+#[tokio::test]
+async fn what_lands_at_its_holders_feet_has_a_time() -> Result<(), String> {
+    for way in ["refused", "logged out", "dead"] {
+        let (mut state, _rx, ann, _) = plaza().await?;
+        let bag = lay(&mut state, "Sack", 0x0E75, 1, 1)?;
+        let relic = put_in(&mut state, bag, "Relic", 0x0F5E, 1)?;
+        let placed = spawn(&mut state, "Relic", 1, 1)?;
+        let (_, far) = east(&state, 40);
+        for item in [placed, relic] {
+            lifts(&mut state, item, 1).await;
+            assert_eq!(state.world.held_item(ann), Some(item), "{way}");
+            if item == relic {
+                state.world.despawn(bag).map_err(|e| e.to_string())?;
+            }
+            match way {
+                "dead" if item == relic => {
+                    state.world.kill(ann).map_err(|e| e.to_string())?;
+                }
+                "logged out" if item == relic => state.handle_disconnect(ANN).await,
+                _ => lets_go(&mut state, item, far, None).await,
+            }
+            assert!(state.world.ground_item(item).is_ok(), "{way}");
+        }
+        state.run_tick(0.05).await;
+        let until = Some(state.tick + LITTER_TICKS);
+        assert_eq!(state.world.litter_until(relic), until, "{way}");
+        assert_eq!(state.world.litter_until(placed), None, "{way}");
+    }
+    Ok(())
+}
+
+/// The most that goes in a tick counts what is in the bags. One bag with more than that goes by
+/// itself.
+#[tokio::test]
+async fn full_bags_do_not_go_in_one_tick() -> Result<(), String> {
+    let (mut state, _rx, _, _) = plaza().await?;
+    let mut bags = Vec::new();
+    for held in [20, 11, 0, 40, 31, 0] {
+        let bag = lay(&mut state, "Sack", 0x0E75, 1, 1)?;
+        for _ in 0..held {
+            put_in(&mut state, bag, "Relic", 0x0F5E, 1)?;
+        }
+        state.start_litter(bag);
+        bags.push(bag);
+    }
+    state.tick = state.world.litter_until(bags[0]).ok_or("a time")? - 1;
+    // 21, then 12 and 1, then the 41 alone, then 32 alone, then 1.
+    for left in [5, 3, 2, 1, 0] {
+        state.run_tick(0.05).await;
+        let lying = bags.iter().filter(|&&bag| state.world.contains(bag));
+        assert_eq!(lying.count(), left);
+    }
+    Ok(())
+}
+
+/// Things that are kept, and that nobody can lift any more since their type was made heavy, do not
+/// take the places of others.
+#[tokio::test]
+async fn what_is_kept_and_fixed_holds_nothing_up() -> Result<(), String> {
+    let (mut state, _rx, _, _) = plaza().await?;
+    let mut anvils = Vec::new();
+    for _ in 0..MAX_DECAYS_PER_TICK {
+        let anvil = lay(&mut state, "Anvil", 0x0FAF, 1, 1)?;
+        if let Some(&other) = anvils.last() {
+            let bound = state.world.entangle_entities(other, anvil);
+            bound.map_err(|e| e.to_string())?;
+        }
+        state.start_litter(anvil);
+        anvils.push(anvil);
+    }
+    let relic = lay(&mut state, "Relic", 0x0F5E, 1, 1)?;
+    state.start_litter(relic);
+    let heavy = GameCommand::DefineItemType {
+        item_type: "Anvil".to_string(),
+        name: "anvil".to_string(),
+        graphic: 0x0FAF,
+        hue: 0,
+        weight: u8::MAX.into(),
+    };
+    run(&mut state, heavy)?;
+    assert!(
+        anvils
+            .iter()
+            .all(|&anvil| { state.world.stays_put(anvil) && state.world.keeps_for_good(anvil) })
+    );
+
+    let due = state.world.litter_until(relic).ok_or("a time")?;
+    runs_tick(&mut state, due).await;
+    assert!(!state.world.contains(relic));
+    assert!(anvils.iter().all(|&anvil| state.world.contains(anvil)));
     Ok(())
 }
 
