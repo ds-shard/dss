@@ -29,7 +29,6 @@ use tracing::warn;
 use uo_data::dungeon::{
     CycleEchoSummary, DungeonFacet, DungeonManifest, SpaceSpec, SynthesizedDungeon, synthesize,
 };
-use uo_data::places::{self, Body, Places};
 use uo_data::{BlockPos, ClientData};
 use uo_db::WorldDb;
 use uo_ecsr::{
@@ -39,10 +38,12 @@ use uo_ecsr::{
 use uo_types::{Facet, Notoriety, Point3D, Serial, TileRect};
 
 use crate::catalog::{Catalog, CatalogCreature, Place};
-use crate::cavern::{self, Chamber};
+use crate::cavern::{self, Cavern, Chamber};
 use crate::config::ShardConfig;
+use crate::content::Content;
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK, mix};
 use crate::metal_tiers::MetalTier;
+use crate::plans::Plans;
 use crate::rubble::{self, Heap};
 use crate::state::ShardState;
 
@@ -61,17 +62,6 @@ pub(crate) const FLOOR1_HOME: Point3D = Point3D::new(1024, 1024, 0);
 /// The block of the facet the citadel's north-west corner lies on: east of the cavern, further
 /// than anyone sees.
 const CITADEL_BLOCK: BlockPos = BlockPos::new(288, 124);
-
-fn citadel_plan() -> Result<DungeonManifest, String> {
-    let places = Places::embedded().map_err(|err| err.to_string())?;
-    let Some(Body::Floor(floor)) = places.get("bloody_citadel").map(places::Place::body) else {
-        return Err("bloody_citadel missing from data/places".to_owned());
-    };
-    let places::FloorPlan::Rock(manifest) = &floor.plan else {
-        return Err("bloody_citadel is not a rock floor".to_owned());
-    };
-    Ok(manifest.clone())
-}
 
 /// The facet the floor lies on ([`uo_ecsr::floor_facet`] of 1).
 const FLOOR1: Facet = Facet::Trammel;
@@ -132,7 +122,7 @@ fn plan_of(dungeon: &SynthesizedDungeon, (west, north): (u16, u16)) -> FloorPlan
     }
 }
 
-/// Digs the first floor from `seed`.
+/// Digs the first floor of `plans` from `seed`.
 ///
 /// The chambers stand where they do for every `seed`; which tunnels join them, and which of
 /// those fell in, is the seed's (RFC-0040 §2-3).
@@ -140,30 +130,21 @@ fn plan_of(dungeon: &SynthesizedDungeon, (west, north): (u16, u16)) -> FloorPlan
 /// # Errors
 /// The seed's cavern has a chamber nobody can reach, reported as
 /// [`io::ErrorKind::InvalidData`].
-fn dig(seed: u64) -> io::Result<Floor> {
-    dig_with_plan(seed, None)
+fn dig(plans: &Plans, seed: u64) -> io::Result<Floor> {
+    dig_with(plans.cavern.plan(), &plans.citadel, seed)
 }
 
-fn dig_with_plan(seed: u64, cavern_override: Option<&DungeonManifest>) -> io::Result<Floor> {
+/// [`dig`], with the cavern and the citadel each by a plan of its own.
+fn dig_with(cavern: &DungeonManifest, citadel: &DungeonManifest, seed: u64) -> io::Result<Floor> {
     let invalid = |err: &dyn std::fmt::Display| {
         io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}"))
-    };
-    let build = |plan: Result<DungeonManifest, String>| {
-        let plan = plan.map_err(|err| invalid(&err))?;
-        synthesize(&plan, seed, &CycleEchoSummary::default()).map_err(|err| invalid(&err))
-    };
-    let cavern_manifest = match cavern_override {
-        Some(plan) => Ok(plan.clone()),
-        None => cavern::plan(),
     };
     let (width, height) = FLOOR1.dimensions();
     let mut land = DungeonFacet::new(width, height);
     let mut built = Built::default();
-    for (at, plan) in [
-        (BlockPos::new(0, 0), cavern_manifest),
-        (CITADEL_BLOCK, citadel_plan()),
-    ] {
-        let dungeon = build(plan)?;
+    for (at, plan) in [(BlockPos::new(0, 0), cavern), (CITADEL_BLOCK, citadel)] {
+        let dungeon = synthesize(plan, seed, &CycleEchoSummary::default());
+        let dungeon = dungeon.map_err(|err| invalid(&err))?;
         let (west, north) = at.origin();
         let passages = dungeon.narrow_passage_rects().into_iter();
         built.narrow.extend(passages.map(|(x0, y0, x1, y1)| {
@@ -178,20 +159,20 @@ fn dig_with_plan(seed: u64, cavern_override: Option<&DungeonManifest>) -> io::Re
     Ok(Floor { land, built })
 }
 
-/// The land of facet 1, dug from `seed`.
+/// The land of facet 1 as `plans` have it, dug from `seed`.
 ///
 /// # Errors
 /// As [`dig`].
-pub(crate) fn map(seed: u64) -> io::Result<DungeonFacet> {
-    dig(seed).map(|floor| floor.land)
+pub(crate) fn map(plans: &Plans, seed: u64) -> io::Result<DungeonFacet> {
+    dig(plans, seed).map(|floor| floor.land)
 }
 
 /// `terrain` with the first floor dug from `seed`, and what the map does not tell of the floor.
 ///
 /// # Errors
 /// As [`dig`].
-fn dug(terrain: &ClientData, seed: u64) -> io::Result<(Arc<ClientData>, Built)> {
-    let Floor { land, built } = dig(seed)?;
+fn dug(terrain: &ClientData, plans: &Plans, seed: u64) -> io::Result<(Arc<ClientData>, Built)> {
+    let Floor { land, built } = dig(plans, seed)?;
     let land = terrain.with_land(FLOOR1, Arc::new(land));
     land.map(|land| (Arc::new(land), built))
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}")))
@@ -224,11 +205,12 @@ fn last_seed(world: &EcsrWorld) -> u64 {
 /// As [`map`]: only on a build that digs otherwise than the one that started the cycle.
 pub(crate) fn land_of(
     world: &EcsrWorld,
+    plans: &Plans,
     opened: Option<&ClientData>,
 ) -> io::Result<Option<Arc<ClientData>>> {
     match (last_seed(world), opened) {
         (0, _) | (_, None) => Ok(None),
-        (seed, Some(opened)) => dug(opened, seed).map(|(land, _)| Some(land)),
+        (seed, Some(opened)) => dug(opened, plans, seed).map(|(land, _)| Some(land)),
     }
 }
 
@@ -237,6 +219,7 @@ pub(crate) fn land_of(
 /// (RFC-0055 step 3, RFC-0067 §8).
 pub(crate) fn land_of_with_db(
     world: &EcsrWorld,
+    plans: &Plans,
     opened: Option<&ClientData>,
     db: Option<&WorldDb>,
 ) -> io::Result<Option<Arc<ClientData>>> {
@@ -257,15 +240,17 @@ pub(crate) fn land_of_with_db(
     if let Some(db) = db
         && let Ok(Some((_, _, source))) = db.load_cycle_place(cycle.cycle_id, 1)
     {
-        let manifest = cavern::plan_from_place_source(&source)
-            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}")))?;
-        let Floor { land, .. } = dig_with_plan(cycle.floor1_seed, Some(&manifest))?;
+        let manifest = cavern::plan_from_place_source(&source).map_err(|err| {
+            let why = format!("floor 1, as saved with cycle {}: {err}", cycle.cycle_id);
+            io::Error::new(io::ErrorKind::InvalidData, why)
+        })?;
+        let Floor { land, .. } = dig_with(&manifest, &plans.citadel, cycle.floor1_seed)?;
         let land = opened
             .with_land(FLOOR1, Arc::new(land))
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}")))?;
         return Ok(Some(Arc::new(land)));
     }
-    dug(opened, cycle.floor1_seed).map(|(land, _)| Some(land))
+    dug(opened, plans, cycle.floor1_seed).map(|(land, _)| Some(land))
 }
 
 impl ShardState {
@@ -283,7 +268,7 @@ impl ShardState {
             let shard = mix(island.seed() ^ mix(cycle_id));
             for nth in 0..TRIES {
                 let seed = mix(shard ^ nth).max(1);
-                match dug(opened, seed) {
+                match dug(opened, &config.content.plans, seed) {
                     Ok((land, built)) => {
                         return NextFloor {
                             seed,
@@ -297,7 +282,7 @@ impl ShardState {
         }
         let land = self.opened_land.clone();
         let island = config.rafdonia.as_ref().filter(|_| land.is_some());
-        let opened = island.and_then(|island| dig(island.seed()).ok());
+        let opened = island.and_then(|island| dig(&config.content.plans, island.seed()).ok());
         NextFloor {
             seed: 0,
             land,
@@ -382,22 +367,24 @@ pub(crate) fn shared(
 
 /// The nests of `species`, each with how many of it live there. The guardian, which has none of
 /// its own, has one rule in every great nest, of which a cycle follows one ([`lies_elsewhere`]).
-fn homes(species: &CatalogCreature) -> Vec<(Chamber, u16)> {
+fn homes(cavern: &Cavern, species: &CatalogCreature) -> Vec<(Chamber, u16)> {
     match &species.nest {
-        Some(nest) => shared(species.count(), cavern::nests(nest)),
-        None => cavern::lairs().iter().map(|&lair| (lair, 1)).collect(),
+        Some(nest) => shared(species.count(), cavern.nests(nest)),
+        None => cavern.lairs().iter().map(|&lair| (lair, 1)).collect(),
     }
 }
 
 /// Whether `rule` is the guardian's in a great nest it does not rise in, in the cycle that
 /// started at `start_tick`.
-fn lies_elsewhere(catalog: &Catalog, rule: &CreatureSpawn, start_tick: u64) -> bool {
+fn lies_elsewhere(content: &Content, rule: &CreatureSpawn, start_tick: u64) -> bool {
     let at_home = |lair: Chamber| lair.middle == rule.home;
-    catalog
+    let cavern = &content.plans.cavern;
+    content
+        .catalog
         .on_a_floor(rule.key.as_str())
         .is_some_and(|species| species.nest.is_none())
-        && cavern::lairs().iter().copied().any(at_home)
-        && !cavern::lair(start_tick).is_some_and(at_home)
+        && cavern.lairs().iter().copied().any(at_home)
+        && !cavern.lair(start_tick).is_some_and(at_home)
 }
 
 /// The species that rises where explorers died: the floor's undead (RFC-0040 §3).
@@ -406,12 +393,13 @@ pub(crate) const ECHO_SPECIES: &str = "ghoul";
 pub(crate) const ECHO_PER_DEATH: u16 = 3;
 pub(crate) const ECHO_MOST: u16 = 12;
 
-/// The rules of whatever an echo raises, wherever it was, for their loot.
-pub(crate) fn echo_rules(catalog: &Catalog) -> Vec<CreatureSpawn> {
+/// The rules of whatever an echo raises, wherever it was, for their loot
+/// ([`Content::echo_rules`]).
+pub(crate) fn echo_rules(catalog: &Catalog, cavern: &Cavern) -> Vec<CreatureSpawn> {
     let species = catalog.on_a_floor(ECHO_SPECIES).into_iter();
     species
         .flat_map(|species| {
-            let chambers = cavern::lodes().iter();
+            let chambers = cavern.lodes().iter();
             chambers.map(|&chamber| species.living_in(chamber, ECHO_PER_DEATH))
         })
         .collect()
@@ -421,7 +409,7 @@ pub(crate) fn echo_rules(catalog: &Catalog) -> Vec<CreatureSpawn> {
 /// good in the cycle before `cycle_id` (RFC-0040 §3): ghouls, in the chamber nearest to where
 /// each fell. No one rises in the four empty corners, nor for a death in the citadel, which is no
 /// part of the cavern.
-fn echo(catalog: &Catalog, world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpawn> {
+fn echo(content: &Content, world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpawn> {
     let cycles = world.labyrinth_cycles().into_iter().map(|(_, cycle)| cycle);
     let before = cycles
         .filter(|cycle| cycle.cycle_id < cycle_id)
@@ -429,17 +417,17 @@ fn echo(catalog: &Catalog, world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpaw
     let mut deaths: BTreeMap<(u16, u16), u16> = BTreeMap::new();
     for fallen in before.map(|cycle| cycle.fallen).unwrap_or_default() {
         if fallen.x < CITADEL_BLOCK.x * 8
-            && let Some(Chamber { middle, .. }) = cavern::nearest(fallen)
+            && let Some(Chamber { middle, .. }) = content.plans.cavern.nearest(fallen)
         {
             let count = deaths.entry((middle.x, middle.y)).or_default();
             *count = count.saturating_add(1);
         }
     }
-    let rules = echo_rules(catalog).into_iter().filter_map(|rule| {
+    let rules = content.echo_rules.iter().filter_map(|rule| {
         let deaths = deaths.get(&(rule.home.x, rule.home.y))?;
         Some(CreatureSpawn {
             count: deaths.saturating_mul(ECHO_PER_DEATH).min(ECHO_MOST),
-            ..rule
+            ..rule.clone()
         })
     });
     rules.collect()
@@ -447,10 +435,10 @@ fn echo(catalog: &Catalog, world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpaw
 
 /// The spawn rules of the floor-1 creatures, one for each nest, added when the shard runs
 /// explorers. They rise with each cycle ([`rises_on`]).
-pub(crate) fn creatures(catalog: &Catalog) -> Vec<CreatureSpawn> {
-    species(catalog)
+pub(crate) fn creatures(content: &Content) -> Vec<CreatureSpawn> {
+    species(&content.catalog)
         .flat_map(|species| {
-            homes(species)
+            homes(&content.plans.cavern, species)
                 .into_iter()
                 .map(move |(nest, count)| species.living_in(nest, count))
         })
@@ -563,8 +551,8 @@ impl ShardState {
         let Some(since) = self.tick.saturating_add(1).checked_sub(start_tick) else {
             return;
         };
-        let catalog = &self.config.content.catalog;
-        let echo = echo(catalog, &self.world, cycle.cycle_id);
+        let content = &self.config.content;
+        let echo = echo(content, &self.world, cycle.cycle_id);
         let rules = &self.config.creatures;
         let risen = risen_by(
             &self.world,
@@ -572,7 +560,7 @@ impl ShardState {
             rules
                 .iter()
                 .filter(|rule| rises_on(1, &self.config, rule))
-                .filter(|rule| !lies_elsewhere(catalog, rule, start_tick))
+                .filter(|rule| !lies_elsewhere(content, rule, start_tick))
                 .chain(&echo),
             since,
             self.tick,
@@ -652,7 +640,7 @@ mod tests {
     fn every_species_lives_on_floor_1_and_its_essence_has_a_valid_grade() {
         let content = crate::Content::default_embedded();
         let catalog = &content.catalog;
-        let rules = creatures(catalog);
+        let rules = creatures(&content);
         assert_eq!(
             rules.len(),
             4 * species(catalog).count(),
@@ -662,7 +650,7 @@ mod tests {
         for start_tick in [0, 5, 900] {
             let rising = rules
                 .iter()
-                .filter(|rule| !lies_elsewhere(catalog, rule, start_tick));
+                .filter(|rule| !lies_elsewhere(&content, rule, start_tick));
             let rising: u16 = rising.map(|rule| rule.count).sum();
             assert_eq!(
                 rising,

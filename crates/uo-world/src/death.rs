@@ -8,7 +8,7 @@ use uo_types::{Layer, Notoriety, Serial};
 
 use crate::npcs::NpcRole;
 use crate::state::ShardState;
-use crate::{bodies, combat, creatures, floor1, loot, npcs};
+use crate::{bodies, combat, creatures, loot, npcs};
 
 /// What struck someone down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,10 +166,10 @@ impl ShardState {
     ) {
         let catalog = &self.config.content.catalog;
         let citadel = crate::rift::citadel_rules(catalog, fallen.facet);
-        let echo = floor1::echo_rules(catalog);
+        let echo = &self.config.content.echo_rules;
         let Some(rule) = loot::rule_of(&self.config.creatures, creature, fallen)
             .or_else(|| loot::rule_of(&citadel, creature, fallen))
-            .or_else(|| loot::rule_of(&echo, creature, fallen))
+            .or_else(|| loot::rule_of(echo, creature, fallen))
         else {
             return;
         };

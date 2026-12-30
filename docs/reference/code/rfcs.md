@@ -980,6 +980,7 @@ No file cites it.
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
 - [`crates/uo-world/src/content.rs`](../../../crates/uo-world/src/content.rs)
 - [`crates/uo-world/src/floor1.rs`](../../../crates/uo-world/src/floor1.rs)
+- [`crates/uo-world/src/plans.rs`](../../../crates/uo-world/src/plans.rs)
 - [`crates/uo-world/src/threat.rs`](../../../crates/uo-world/src/threat.rs)
 
 ## RFC-0056
@@ -1116,10 +1117,10 @@ No file cites it.
 - [`crates/uo-world/src/death.rs`](../../../crates/uo-world/src/death.rs)
 - [`crates/uo-world/src/floor1.rs`](../../../crates/uo-world/src/floor1.rs)
 - [`crates/uo-world/src/headless.rs`](../../../crates/uo-world/src/headless.rs)
+- [`crates/uo-world/src/plans.rs`](../../../crates/uo-world/src/plans.rs)
 - [`crates/uo-world/src/state.rs`](../../../crates/uo-world/src/state.rs)
 - [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)
 - [`crates/uo-world/src/wake_sleep.rs`](../../../crates/uo-world/src/wake_sleep.rs)
-- [`crates/uo-world/src/wilds.rs`](../../../crates/uo-world/src/wilds.rs)
 - [`xtask/src/bim.rs`](../../../xtask/src/bim.rs)
 
 ## RFC-0068

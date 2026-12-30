@@ -60,6 +60,7 @@ mod persistence;
 mod pets;
 mod physical_verbs;
 mod planned;
+mod plans;
 mod plaza;
 mod portals;
 mod reference;
@@ -1159,8 +1160,11 @@ fn floor_lands() -> Result<Vec<Arc<ClientData>>, String> {
     for seed in FLOOR_SEEDS.into_iter().take(2) {
         let mut land = bare.clone();
         for (facet, floor) in [
-            (Facet::Trammel, crate::floor1::map(seed)),
-            (Facet::Ilshenar, crate::wilds::map(seed)),
+            (
+                Facet::Trammel,
+                crate::floor1::map(&crate::Content::test_embedded().plans, seed),
+            ),
+            (Facet::Ilshenar, crate::wilds::embedded().map(seed)),
         ] {
             let floor = Arc::new(floor.map_err(|e| text(&e))?);
             land = land.with_land(facet, floor).map_err(|e| text(&e))?;
