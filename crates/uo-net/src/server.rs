@@ -291,6 +291,8 @@ enum SessionMsg {
 /// Why a client that takes nothing more is cut.
 const NOT_READING: &str = "the client does not read what it is sent";
 
+static DIRECT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("PROBE_DIRECT").is_some());
+
 /// What ends a session from the server's side, whatever its client does.
 struct Ends {
     cut: watch::Receiver<Option<Cut>>,
@@ -307,6 +309,9 @@ impl Ends {
             };
             match cut {
                 Some(Cut { reason, at }) => {
+                    if *DIRECT && Instant::now() >= at {
+                        return reason;
+                    }
                     tokio::time::sleep_until(at).await;
                     reason
                 }
@@ -347,7 +352,21 @@ async fn run_session(
     let handshake_deadline = tokio::time::sleep(handshake_idle_timeout);
     tokio::pin!(handshake_deadline);
 
+    let mut past: Option<(Instant, u32, Instant)> = None;
+    let mut told: Option<Instant> = None;
+    let mut longest = Duration::ZERO;
+    let mut turn = Instant::now();
     let disconnect_reason: String = loop {
+        let now = Instant::now();
+        longest = longest.max(now - turn);
+        turn = now;
+        let at = ends.cut.borrow().as_ref().map(|cut| cut.at);
+        if let Some(at) = at {
+            told.get_or_insert(now);
+            if now >= at {
+                past.get_or_insert((now, 0, at)).1 += 1;
+            }
+        }
         let awaiting_handshake = matches!(
             sm.state(),
             ProtocolState::AwaitingSeed
@@ -430,6 +449,9 @@ async fn run_session(
         }
     };
 
+    if let Some((first, turns, at)) = past {
+        eprintln!("Y ended {:?} past the deadline; seen past it {:?} after, then {turns} turns of the loop; heard of the cut {:?} before the deadline; longest turn {longest:?}", at.elapsed(), first - at, told.map(|t| at.saturating_duration_since(t)));
+    }
     debug!(?session, reason = %disconnect_reason, "session disconnected");
     let _ = events_tx
         .send(NetEvent::Disconnected {

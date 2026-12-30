@@ -8,6 +8,10 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        direct: ['', '1']
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -19,9 +23,8 @@ jobs:
           cargo test -p uo-net --test backpressure --no-run
           T=$(ls -t target/debug/deps/backpressure-* | grep -v '\.d$' | head -1)
           N=a_disconnect_does_not_wait_for_a_client_that_reads_slowly
-          loop() { end=$((SECONDS+$1)); while [ $SECONDS -lt $end ]; do $T --exact $N --nocapture 2>&1 | grep -E "Z sent|panicked at|left:|right:|waited" || true; done; }
+          loop() { end=$((SECONDS+$1)); while [ $SECONDS -lt $end ]; do $T --exact $N --nocapture 2>&1 | grep -E "Y ended|Z sent|panicked at|left:|right:|waited" || true; done; }
           others() { end=$((SECONDS+$1)); while [ $SECONDS -lt $end ]; do $T --skip $N >/dev/null 2>&1 || true; done; }
-          echo "== alone"; loop 25
-          echo "== four at once"; loop 40 & loop 40 & loop 40 & loop 40 & wait
-          echo "== beside the other tests"; others 45 & others 45 & loop 45 & loop 45 & wait
+          if [ -n "${{ matrix.direct }}" ]; then export PROBE_DIRECT=1; fi
+          echo "== four at once"; loop 60 & loop 60 & loop 60 & loop 60 & wait
           echo "== beside busy loops"; for i in 1 2 3 4; do timeout 45 bash -c 'while :; do :; done' & done; loop 44 & loop 44 & wait
