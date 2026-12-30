@@ -17,6 +17,9 @@ permissions:
 jobs:
   land:
     name: Evaluate Land Gates & Enqueue
+    # `merge_group` completions never make a PR newly eligible (`push` to `main` runs right after
+    # a merge and catches any PR that `stack-retarget.yml` moved, while `dequeued` handles drops).
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event != 'merge_group'
     runs-on: ubuntu-latest
     steps:
       - name: Check PR gates and enqueue in Merge Queue if eligible
