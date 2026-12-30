@@ -1,6 +1,6 @@
 # RFC-0051: Ameaça e Como as Criaturas Lutam (pt-BR)
 
-- **Status:** Proposed (2026-12-24)
+- **Status:** Accepted (2026-12-30; proposed 2026-12-24)
 - **Amends:** [RFC-0020](0020-reflexes.md) §5 (a criatura agressiva acordada escolhe entre quem ela vê, não o último que chegou), [RFC-0023](0023-combat-and-death.md) §4 (a criatura que luta pode trocar de alvo, e a que perde o alvo procura outro; a perseguição contorna o que estiver no caminho, e a criatura pode recuar)
 - **Amended by:** [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §4 (§1 e §2: `CombatIndex` e as marcas entram na conta da ameaça), [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §3 (§1: as marcas do bárbaro dão ameaça)
 - **Owner:** `uo-world` (`threat.rs`, `footwork.rs`, `fight_numbers.rs`, `combat.rs`)

@@ -1,10 +1,12 @@
 # RFC-0005: Lessons from POL Server for a Rhizomatic ECSR Shard
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-30)
 - **Amended by:** [RFC-0016](0016-names-paperdolls-status.md) §4 (another mobile's hits are sent out of 25, not out of 1000), [RFC-0023](0023-combat-and-death.md) §6 (a corpse's `0x89` is sent before its `0x3C`), [RFC-0035](0035-spatial-grid-cells.md) (the spatial grid's cells are 16×16 tiles, not 64×64)
 - **Owners:** `crates/uo-net`, `crates/uo-protocol`, `crates/uo-ecsr`, `crates/uo-world`
 - **Related:** [RFC-0001](0001-ecsr-not-a-tree-architecture.md), [RFC-0002](0002-uo-network-protocol-quirks.md), [RFC-0004](0004-client-gameplay-wire-couplings.md)
 - **Source Studied:** [`polserver/polserver`](https://github.com/polserver/polserver) (`pol-core/pol/`, `pol-core/plib/`)
+
+> Accepted on 2026-12-30 as the study it is: what to adopt, adapt and replace, not a list of what is built. Where a later accepted RFC decides one of its points, that one holds: which clients are served and what the wire reference is ([RFC-0036](0036-clients-served.md) §1, [RFC-0042](0042-the-only-client-is-dss-client.md)), and what a creature's rule goes by, a `RuleKey` and not a prefab of its species ([RFC-0053](0053-a-name-is-only-text.md)).
 
 ## Context
 

@@ -1,6 +1,6 @@
 # RFC-0052: Um Pedido, Uma Regra: Fala, Menu e Janela (pt-BR)
 
-- **Status:** Proposed (2026-12-25)
+- **Status:** Accepted (2026-12-30; proposed 2026-12-25)
 - **Owner:** `uo-world` (`requests.rs`)
 - **Depends on:** [RFC-0010](0010-server-driven-ui-and-client-fork.md) §2 (janelas e botões), [RFC-0026](0026-people-and-vendors.md) (gente que o shard joga), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (o desmaiado fala e ninguém o atende)
 - **Origin:** auditoria operacional do MVP, 2026-12-25, recomendação R21

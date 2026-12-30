@@ -1,7 +1,7 @@
 # RFC-0008: Op-Log Ledger — Tick-Stamped Commands, Facts and Checkpoints
 
 - **Status:** Accepted (2026-12-09)
-- **Amended by:** [RFC-0055](0055-world-data-out-of-the-binary.md) (invariant 2: command replay also needs the world content the log recorded; proposed)
+- **Amended by:** [RFC-0055](0055-world-data-out-of-the-binary.md) (invariant 2: command replay also needs the world content the log recorded)
 - **Owner:** `uo-world` (tick loop, command intake), `uo-ecsr` (fact emission), `uo-db` (storage)
 - **Origin:** Design pillar B3 (RFC-0006): lossless deep-time history on an op-log, `WorldSnapshot` as checkpoint
 - **Depends on:** RFC-0001 (ECSR), RFC-0006 (pillars A5, B3, B5, B6)

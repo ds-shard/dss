@@ -45,7 +45,7 @@ Substitui a contagem plana de [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.
   - **Isenções:** Sacerdotes, Paladinos e **Draconianos**.
   - **Descontos:** ferreiros **Anões**, exploradores de **Grau 5 ou superior**, e redução por **natalidade** (`20 anos` para Humanos, `2 anos` para Bárbaros).
   - **Empréstimos sem juros:** até `3 anos` para **Elfos/Fadas** e até `2 anos` para **Homens-Fera**.
-  - **Inadimplência:** gera mandado escalonado → **exílio para Bipron (Distrito 14)** ou **execução** em reincidência/fuga.
+  - **Inadimplência:** gera mandado escalonado → **exílio para Bipron (Distrito 14)** ou **execução** em reincidência/fuga. Decisão do dono (2026-12-30): dívida de imposto pode matar o personagem, e vale esta regra, não o "nunca" da [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §9.
 
 ### 3. Guilda dos Exploradores, Clãs e Nobreza
 
@@ -120,4 +120,3 @@ Esse eixo permanece **retido** para desenho próprio compatível com MMO em RFC 
 - Qual tabela exata de conversão em `data/economy.toml` adotar para Pedras Mágicas de **Graus 7 a 1** (o compêndio ancora apenas Grau 9 ≈ 20 e Grau 8 ≈ 100)?
 - Qual janela de cobrança fiscal em tempo real no MMO (ex.: semanal ou quinzenal) equilibra pressão econômica sem punir jogadores casuais ausentes?
 - Como estruturar o exílio em Bipron (Distrito 14) para ser jogável e recuperável (trabalho/quitação de dívida ou missão de anistia) em vez de um beco sem saída permanente?
-- **Dívida pode matar o personagem?** O §2 prevê execução para quem reincide ou foge da dívida do imposto. A [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §9 diz "Nunca há perda de cargas nem de personagem". As duas estão aceitas, e nenhuma diz qual vale: a resposta é do dono (levantada ao aceitar esta RFC, em 2026-12-30).

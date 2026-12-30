@@ -1,6 +1,6 @@
 # RFC-0054: O Controle da Auditoria: Prazos, PAINT Mensal e Quem Começa (pt-BR)
 
-- **Status:** Proposed (2026-12-26)
+- **Status:** Accepted (2026-12-30; proposed 2026-12-26)
 - **Owner:** `scripts/agent/audit`, `docs/audit/`
 - **Depends on:** [RFC-0003](0003-agent-governance-and-land.md) (guards e `land`), [RFC-0007](0007-autonomous-agent-swarm.md) (worktrees e os dois harnesses), [RFC-0039](0039-github-projects-issue-workflow.md) (issues e quadro)
 
