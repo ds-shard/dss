@@ -189,7 +189,7 @@ impl ShardState {
                 state.in_sight.insert(target);
             } else {
                 state.in_sight.remove(&target);
-                state.shapes.remove(&target);
+                self.forget_shape(session, target);
             }
         }
         match (kept, seen) {
@@ -238,6 +238,7 @@ impl ShardState {
         let hides = self.config.field_of_view;
         let state = self.sessions.get_mut(&session);
         let shown = state.is_none_or(|state| state.in_sight.remove(&mobile));
+        self.forget_shape(session, mobile);
         if shown || !hides {
             self.send_packet(session, ServerPacket::RemoveEntity { serial: mobile })
                 .await;

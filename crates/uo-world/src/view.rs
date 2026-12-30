@@ -146,7 +146,8 @@ impl ShardState {
     }
 
     /// Sends a World Item for an item lying on the ground (RFC-0021): `0xF3` in the High Seas
-    /// layout, which every client the shard serves reads (from `7.0.18.0`, RFC-0036).
+    /// layout, which every client the shard serves reads (from `7.0.18.0`, RFC-0036). The body of
+    /// somebody its player does not make out goes in black and bare (`senses.rs`).
     pub(crate) async fn send_world_item(&mut self, session: SessionId, item: Serial) {
         self.filling.shown(session, item);
         let ground = match self.world.ground_item(item) {
@@ -156,6 +157,11 @@ impl ShardState {
                 return;
             }
         };
+        let is_a_body = ground.graphic == uo_ecsr::CORPSE_GRAPHIC;
+        let shape = self.is_a_dark_corpse(session, item);
+        if is_a_body {
+            self.note_shape(session, item, shape);
+        }
         self.send_packet(
             session,
             ServerPacket::WorldItem {
@@ -165,7 +171,7 @@ impl ShardState {
                     amount: ground.amount,
                     pos: ground.pos,
                     direction: 0,
-                    hue: ground.hue,
+                    hue: if shape { SHAPE_HUE } else { ground.hue },
                     // Every item on the ground can be lifted by a player within reach.
                     flags: GroundItem::MOVABLE,
                 },
@@ -173,7 +179,7 @@ impl ShardState {
             },
         )
         .await;
-        if ground.graphic == uo_ecsr::CORPSE_GRAPHIC {
+        if is_a_body && !shape {
             self.send_corpse_clothing(session, item, ground.amount)
                 .await;
         }
@@ -248,9 +254,14 @@ impl ShardState {
         self.look_around(viewer.serial).await;
     }
 
-    /// `0x1D` for an item `wearer` no longer wears, to everyone who sees `wearer`.
+    /// `0x1D` for an item `wearer` no longer wears, to everyone who makes out `wearer`: the others
+    /// were never told that it wore it. What it rides goes by [`Self::show_dismounted`].
     pub(crate) async fn remove_from_viewers_of(&self, wearer: &MobileSnapshot, item: Serial) {
         for session in self.sessions_seeing(wearer) {
+            let viewer = self.session_to_serial.get(&session);
+            if viewer.is_some_and(|&viewer| !self.makes_out(viewer, wearer)) {
+                continue;
+            }
             self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
                 .await;
         }

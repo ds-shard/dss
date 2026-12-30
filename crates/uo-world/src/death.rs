@@ -105,7 +105,8 @@ impl ShardState {
     }
 
     /// Shows a death (RFC-0023 §6). `fallen` is the mobile as it stood before the blow. Who
-    /// sees it gets `0xAF`, then the corpse with what it wears (`0x89`, `0x3C`). A creature is
+    /// sees it gets `0xAF`, then the corpse with what it wears (`0x89`, `0x3C`), or a bare black
+    /// one when it did not make out who fell (`senses.rs`). A creature is
     /// gone (`0x1D`). A ghost's own player first loses sight of what went into the corpse
     /// (`0x1D`), then gets the corpse, `0x2C`, and is redrawn (`0x20`,
     /// the robe with `0x2E`, `0xA1`) and now sees the ghosts around it; the living who saw it
@@ -147,6 +148,7 @@ impl ShardState {
                 )
                 .await;
             }
+            self.note_whose_body(session, mobile, corpse);
             self.send_world_item(session, corpse).await;
         }
         self.combat.corpse_fell(corpse, self.tick);

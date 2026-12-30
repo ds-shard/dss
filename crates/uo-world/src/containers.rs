@@ -387,7 +387,7 @@ impl ShardState {
     }
 
     /// After `item`, which `corpse` wore, was lifted (by `lifter`) or destroyed: `0x1D` to
-    /// everyone else who sees the corpse, whose client drew it on the body.
+    /// everyone else who makes out the corpse, whose client drew it on the body.
     pub(crate) async fn undress_corpse(
         &self,
         lifter: Option<SessionId>,
@@ -408,7 +408,8 @@ impl ShardState {
                 .sessions
                 .get(&session)
                 .is_some_and(|state| state.open_containers.contains(&corpse));
-            if Some(session) != lifter && !has_it_open {
+            let told = !has_it_open && !self.is_a_dark_corpse(session, corpse);
+            if Some(session) != lifter && told {
                 self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
                     .await;
             }

@@ -873,6 +873,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `SHAPE_HUE` | `0x0001` | The colour of a shape: black, whatever it wears. |
+| `KEPT_TILES` | `2` | How many tiles past where somebody is no longer made out a client goes on showing who it already was: whoever paces along the line does not flicker. |
 
 ### `session.rs`
 
