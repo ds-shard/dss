@@ -1118,7 +1118,6 @@ No file cites it.
 - [`crates/uo-server/src/main.rs`](../../../crates/uo-server/src/main.rs)
 - [`crates/uo-world/src/blast.rs`](../../../crates/uo-world/src/blast.rs)
 - [`crates/uo-world/src/catalog.rs`](../../../crates/uo-world/src/catalog.rs)
-- [`crates/uo-world/src/cavern.rs`](../../../crates/uo-world/src/cavern.rs)
 - [`crates/uo-world/src/city_fire.rs`](../../../crates/uo-world/src/city_fire.rs)
 - [`crates/uo-world/src/collapse.rs`](../../../crates/uo-world/src/collapse.rs)
 - [`crates/uo-world/src/command/combat.rs`](../../../crates/uo-world/src/command/combat.rs)

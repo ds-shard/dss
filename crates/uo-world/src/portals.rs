@@ -65,18 +65,25 @@ impl ShardState {
         if self.unbound.as_ref().is_some_and(|it| self.tick < it.again) {
             return false;
         }
-        let (meaning_hash, source) = self.config.content.plans.cavern.place_record();
-        let saved = db.save_place_document(meaning_hash, "floor", CAVERN, source);
-        let Err(err) = saved.and_then(|()| db.bind_cycle_place(cycle_id, 1, meaning_hash)) else {
-            if self.unbound.take().is_some() {
-                info!(cycle_id, "the cycle's plan is saved at last");
+        let (key, source) = self.config.content.plans.cavern.place_record();
+        // The cycle opens on the next tick, and what counts is what a restart will read then.
+        let opens = self.tick.saturating_add(1);
+        let saved = db.save_place_document(key, "floor", CAVERN, source);
+        let saved = saved.and_then(|()| db.bind_cycle_place(cycle_id, 1, key));
+        let saved = saved.and_then(|()| db.load_cycle_place(cycle_id, opens, 1));
+        let why = match saved {
+            Ok(Some((_, _, text))) if text == source => {
+                if self.unbound.take().is_some() {
+                    info!(cycle_id, "the cycle's plan is saved at last");
+                }
+                return true;
             }
-            return true;
+            Ok(_) => "the database gives back another plan".to_string(),
+            Err(err) => err.to_string(),
         };
         self.metrics.cycles_unbound += 1;
-        let why = err.to_string();
         if self.unbound.as_ref().is_none_or(|it| it.why != why) {
-            error!(cycle_id, %err, "no cycle opens: the plan of its first floor cannot be saved");
+            error!(cycle_id, %why, "no cycle opens: the plan of its first floor cannot be saved");
         }
         let again = self.tick + SPAWN_PERIOD;
         self.unbound = Some(Unbound { why, again });

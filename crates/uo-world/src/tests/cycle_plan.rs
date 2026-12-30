@@ -4,9 +4,11 @@
 use std::path::Path;
 
 use rusqlite::Connection;
+use uo_data::places::{Place, Places};
 
 use super::floor1_shape::{boot, config};
 use super::*;
+use crate::Content;
 
 /// Runs `sql` on the database at `path` from outside the shard.
 fn outside(path: &Path, sql: &str) -> Result<(), String> {
@@ -76,6 +78,68 @@ async fn no_cycle_opens_until_its_plan_is_saved() -> Result<(), String> {
         drop(state);
         let _ = std::fs::remove_dir_all(dir);
     }
+    Ok(())
+}
+
+/// A plan whose document was written another way by an earlier build, which this one cannot read,
+/// says the same and so has the same meaning. The cycle that opens is bound to the text of the
+/// build that opens it, and the shard boots on it.
+#[tokio::test]
+async fn a_cycle_is_bound_to_a_text_its_own_build_reads() -> Result<(), String> {
+    let opened = floor_lands()?.swap_remove(0);
+    let (dir, path) = temp_db("cycle-text")?;
+    let mut state = boot(&path, &opened, true)?;
+    let source = Places::raw_source("crystal_cavern").ok_or("the cavern")?;
+    let place = Place::read("the cavern", source).map_err(|e| e.to_string())?;
+    let db = state.db.as_ref().ok_or("a database")?;
+    db.save_place_document(place.meaning(), "floor", place.id(), "an older syntax")
+        .map_err(|e| e.to_string())?;
+    state.run_tick(0.05).await;
+    let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
+    let db = state.db.as_ref().ok_or("a database")?;
+    let bound = db.load_cycle_place(1, cycle.start_tick, 1);
+    let (_, _, text) = bound.map_err(|e| e.to_string())?.ok_or("its plan")?;
+    assert_eq!(text, source);
+    drop(state);
+    let shard = spawn_shard(on(&path, &opened)?).await;
+    let shard = shard.map_err(|e| e.to_string())?;
+    shard.shutdown_and_wait().await;
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+/// A cycle opened by a build that saved no plan with it is dug from this build's: the shard opens.
+/// If that cannot be done, no table and no backup is to blame, and the error does not say so.
+#[tokio::test]
+async fn a_running_cycle_with_no_saved_plan_has_the_builds() -> Result<(), String> {
+    let opened = floor_lands()?.swap_remove(0);
+    let (dir, path) = temp_db("cycle-bare")?;
+    in_a_cycle(&path, &opened).await?;
+    outside(&path, "DELETE FROM cycle_places;")?;
+    let shard = spawn_shard(on(&path, &opened)?).await;
+    let shard = shard.map_err(|e| e.to_string())?;
+    shard.shutdown_and_wait().await;
+
+    for bound in [false, true] {
+        if bound {
+            std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            in_a_cycle(&path, &opened).await?;
+        }
+        let mut on = on(&path, &opened)?;
+        on.content = Arc::new(Content::embedded().map(|mut content| {
+            content.plans.citadel.spaces.clear();
+            content
+        })?);
+        let refused = spawn_shard(on).await.err().ok_or("it opened")?.to_string();
+        for part in ["cycle 1", "floor 1", "the build that opened the cycle"] {
+            assert!(refused.contains(part), "no {part:?} in: {refused}");
+        }
+        for part in ["backup", "cycle_places"] {
+            assert!(!refused.contains(part), "{part:?} in: {refused}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
     Ok(())
 }
 

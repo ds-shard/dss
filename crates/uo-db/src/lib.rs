@@ -263,8 +263,10 @@ impl WorldDb {
         })
     }
 
-    /// Persists a content-addressed `data/places/` TOML document keyed by its 64-bit meaning hash
-    /// (`INSERT OR IGNORE`, immutable per hash; RFC-0055 step 3, RFC-0067 §8).
+    /// Persists a content-addressed `data/places/` TOML document under a 64-bit key
+    /// (`INSERT OR IGNORE`, immutable per key; RFC-0055 step 3, RFC-0067 §8). The key is a hash of
+    /// the text. Older builds used the hash of its meaning, which gives the column its name and
+    /// which texts of different syntax can share.
     ///
     /// # Errors
     /// Returns [`DbError::Sqlite`] if the statement fails.

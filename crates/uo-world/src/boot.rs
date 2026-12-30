@@ -16,6 +16,7 @@ use uo_types::Facet;
 
 use crate::config::ShardConfig;
 use crate::content::Content;
+use crate::floor1::Undug;
 use crate::history::TimelineStart;
 use crate::metrics::ShardMetrics;
 use crate::session::advertise_ipv4_for;
@@ -211,13 +212,21 @@ pub(crate) fn land_of_the_cycle(
         .db_path
         .as_deref()
         .unwrap_or(Path::new("no database"));
+    let path = path.display();
+    let what_to_do = match err {
+        Undug::Saved(_) => format!(
+            "The plan is in the tables cycle_places and place_documents of {path}. Restore a \
+             backup of the database, or run the build that opened the cycle until the cycle ends"
+        ),
+        Undug::Dug(_) => format!(
+            "This build or its data changed, and nothing saved in {path} is at fault. Run the \
+             build that opened the cycle until the cycle ends"
+        ),
+    };
     Err(invalid_data(format!(
         "cycle {} of the Labyrinth is running and its floor cannot be dug again: {err}. The shard \
-         does not open, since those inside would stand on another floor. The plan is in the \
-         tables cycle_places and place_documents of {}. Restore a backup of the database, or run \
-         the build that opened the cycle until the cycle ends",
+         does not open, since those inside would stand on another floor. {what_to_do}",
         cycle.cycle_id,
-        path.display()
     )))
 }
 
