@@ -28,8 +28,8 @@ use crate::creatures::{CreatureSpawn, MAX_SPAWNS_PER_TICK};
 use crate::items::ItemType;
 use crate::plans::{Plans, WayDown};
 
-/// The catalog's file, as errors name it.
-pub(crate) const FILE: &str = "data/labyrinth/floors_1_2.toml";
+/// The catalog's file, by its path under `data/`.
+pub(crate) const FILE: &str = "labyrinth/floors_1_2.toml";
 /// The catalog as written.
 pub(crate) const SOURCE: &str = include_str!("../../../data/labyrinth/floors_1_2.toml");
 /// The one schema this code reads.

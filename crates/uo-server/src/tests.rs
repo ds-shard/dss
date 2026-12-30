@@ -1,7 +1,11 @@
 //! Tests of the CLI: flags, the config file and how they resolve.
 
 use super::*;
-use uo_world::{CreatureStats, DamageRange, Loot, Stats, Temper};
+use uo_types::Layer;
+use uo_world::{
+    CreatureStats, DamageRange, Loot, NpcRole, Purchase, Stats, Temper, Ware, WornLook,
+    default_outfit,
+};
 
 fn args(list: &[&str]) -> Result<CliArgs, String> {
     parse_args(list.iter().map(ToString::to_string))
@@ -16,6 +20,38 @@ fn defaults_without_config_or_flags() -> Result<(), String> {
     assert_eq!(opts.db_path, None);
     assert!(!opts.replay);
     assert_eq!(opts.at_tick, None);
+    Ok(())
+}
+
+/// What the shard makes of some matter, or has in every world, no table can define: the magic
+/// stone, essences and metals, what bars a tunnel, the walls of the city, and the prefabs a world
+/// is born with. What is only a look, like the rubble one walks over, the operator may change.
+#[test]
+fn a_table_of_a_type_the_shard_makes_of_something_is_refused() -> Result<(), String> {
+    let table = |item_type: &str| {
+        format!("[[item_types]]\ntype = \"{item_type}\"\nname = \"a\"\ngraphic = 1\n")
+    };
+    for item_type in [
+        "MagicStone",
+        "Essence_Goblin_Green",
+        "SteelIngot",
+        "FallenRock",
+        "Portcullis",
+        "StoneWall",
+        "WoodenWall",
+        "oak_chest",
+        "Human",
+    ] {
+        let read = FileConfig::parse(&table(item_type), Path::new("."));
+        let error = read.err().ok_or(format!("{item_type} was taken"))?;
+        assert!(
+            error.contains(&format!("item_types \"{item_type}\"")),
+            "{error}"
+        );
+    }
+    for item_type in ["WallRubble", "Log", "Coin"] {
+        FileConfig::parse(&table(item_type), Path::new("."))?;
+    }
     Ok(())
 }
 
@@ -157,9 +193,6 @@ fn file_values_resolve_relative_paths_against_its_directory() -> Result<(), Stri
     for bad in [
         "[[item_types]]\ntype = \"gold coin\"\nname = \"a\"\ngraphic = 1\n".to_string(),
         "[[item_types]]\ntype = \"\"\nname = \"a\"\ngraphic = 1\n".to_string(),
-        "[[item_types]]\ntype = \"MagicStone\"\nname = \"a\"\ngraphic = 1\n".to_string(),
-        "[[item_types]]\ntype = \"Essence_Goblin_Green\"\nname = \"a\"\ngraphic = 1\n".to_string(),
-        "[[item_types]]\ntype = \"SteelIngot\"\nname = \"a\"\ngraphic = 1\n".to_string(),
         format!("{coin}{coin}"),
         "[[items]]\ntype = \"Coin\"\nx = 1\ny = 1\n".to_string(),
         format!("{coin}[[items]]\ntype = \"Coin\"\nx = 1\ny = 1\nfacet = 9\n"),

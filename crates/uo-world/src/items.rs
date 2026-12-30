@@ -13,25 +13,28 @@ use uo_types::{Facet, Point3D};
 
 use crate::catalog::EssenceKind;
 use crate::command::{self, CommandRules};
-use crate::harvest::builtin_command;
+use crate::harvest::{builtin_command, builtin_matter};
 use crate::recipes::Recipes;
 use crate::state::ShardState;
 use crate::{creatures, tick};
 
 /// Whether the shard defines `item_type` itself, with what an [`ItemType`] cannot carry: the
-/// grade of a magic stone, the grade and colour of an essence, or the matter of a metal. A shard
-/// that defined it from a table first would drop stones that nobody takes, drop no essence, and
-/// forge gear that never wears.
-#[must_use]
-pub fn is_shards_own_type(item_type: &str) -> bool {
-    is_the_shards_own(&crate::Content::default_embedded().recipes, item_type)
-}
-
-/// [`is_shards_own_type`], where a smith forges what `recipes` say.
-pub(crate) fn is_the_shards_own(recipes: &Recipes, item_type: &str) -> bool {
+/// grade of a magic stone, the grade and colour of an essence, the matter of a metal, of a fallen
+/// rock or of a wall, or what a new world already has, like an oak chest. A shard that defined it
+/// from a table first would drop stones that nobody takes, drop no essence, and make gear and
+/// walls that never wear; one that already has it would refuse the table for ever. What a smith
+/// forges of each metal is in `recipes`.
+pub(crate) fn is_shards_own_type(recipes: &Recipes, item_type: &str) -> bool {
     item_type == crate::floor1::MAGIC_STONE
         || item_type.starts_with("Essence_")
-        || crate::metal_tiers::material_builtin_type(recipes, item_type).is_some()
+        || builtin_matter(recipes, item_type).is_some()
+        || is_born_with_the_world(item_type)
+}
+
+/// Whether a new world already has the prefab `name`, and it is more than an item's look.
+fn is_born_with_the_world(name: &str) -> bool {
+    let world = EcsrWorld::new();
+    world.prefab_definition(name).is_some() && !world.is_item_type(name)
 }
 
 /// An item type: what every item of the type shares until it sets its own (RFC-0021).

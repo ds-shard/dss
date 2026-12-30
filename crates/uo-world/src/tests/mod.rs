@@ -63,6 +63,7 @@ mod physical_verbs;
 mod planned;
 mod plans;
 mod plaza;
+mod plaza_file;
 mod portals;
 mod recipes;
 mod reference;

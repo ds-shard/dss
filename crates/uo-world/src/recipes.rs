@@ -9,14 +9,13 @@ use serde::Deserialize;
 use uo_ecsr::is_valid_prefab_name;
 
 use crate::catalog::Catalog;
-use crate::crafting::{self, Craft};
+use crate::crafting::Craft;
 use crate::harvest;
-use crate::items::ItemType;
-use crate::metal_tiers;
+use crate::items::{ItemType, is_shards_own_type};
 use crate::skills_catalog::SkillCatalog;
 
-/// Where the recipes are, as errors name it, and the text of it.
-pub(crate) const FILE: &str = "data/recipes.toml";
+/// Where the recipes are under `data/`, and the text of it.
+pub(crate) const FILE: &str = "recipes.toml";
 pub(crate) const SOURCE: &str = include_str!("../../../data/recipes.toml");
 /// The one schema this code reads.
 const SCHEMA: u32 = 1;
@@ -303,16 +302,13 @@ impl Recipes {
     pub(crate) fn check(&self, catalog: &Catalog) -> Result<(), String> {
         for Recipe { item, supply, .. } in self.all() {
             let (made, used) = (&item.item_type, &supply.item_type);
-            let known = *used == catalog.magic_stone.0.item_type
-                || metal_tiers::material_builtin_type(self, used).is_some()
-                || harvest::any_builtin_type(catalog, self, used).is_some();
+            let known = harvest::builtin_command(catalog, self, used).is_some();
             if !known {
                 let why = "is no item the shard knows";
                 return Err(format!("recipe {made:?}: uses up {used:?}, which {why}"));
             }
-            let taken = *made == catalog.magic_stone.0.item_type
-                || harvest::builtin_type(made).is_some()
-                || crafting::builtin_type(made).is_some();
+            let taken = is_shards_own_type(self, made)
+                || harvest::not_crafted_type(catalog, made).is_some();
             if taken {
                 let why = "the shard has an item of this type already";
                 return Err(format!("recipe {made:?}: {why}"));

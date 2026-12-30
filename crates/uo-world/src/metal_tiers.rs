@@ -239,7 +239,8 @@ const fn material_combat_bonus(props: &MaterialProps, state: Option<&MaterialSta
 }
 
 /// Built-in [`ItemType`] and [`MaterialProps`] for a metal-tier ore, ingot, or forged
-/// blacksmithy item, one of `recipes`. Ingots are weighed as a tenth of a stone each by [`crate::weight::pile_weight`].
+/// blacksmithy item, one of `recipes`. Ingots are weighed as a tenth of a stone each by
+/// [`crate::weight::pile_weight`].
 #[must_use]
 pub(crate) fn material_builtin_type(
     recipes: &Recipes,

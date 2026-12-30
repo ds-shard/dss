@@ -1,20 +1,12 @@
 //! Tests of `data/recipes.toml` in the shard's content: a wrong entry is refused and the error says
 //! which (RFC-0055 step 5c), and what saved worlds know its items by stays.
 
-use uo_data::places::Places;
-
+use crate::Content;
 use crate::crafting::Craft;
-use crate::recipes::{self, SOURCE};
-use crate::skills_catalog::EMBEDDED_SKILLS_TOML;
-use crate::{Content, catalog};
+use crate::recipes::{FILE, SOURCE};
 
 fn with(source: &str) -> Result<Content, String> {
-    Content::from_sources(
-        catalog::SOURCE,
-        Places::raw_source,
-        source,
-        EMBEDDED_SKILLS_TOML,
-    )
+    Content::embedded_but(FILE, Some(source))
 }
 
 #[test]
@@ -70,6 +62,26 @@ fn a_wrong_recipe_is_refused_and_the_error_says_which() -> Result<(), String> {
             "recipe \"Saw\": the shard has an item of this type already",
         ),
         (
+            "type = \"Stool\"",
+            "type = \"IronIngot\"",
+            "recipe \"IronIngot\": the shard has an item of this type already",
+        ),
+        (
+            "type = \"Stool\"",
+            "type = \"MithrilIngot\"",
+            "recipe \"MithrilIngot\": the shard has an item of this type already",
+        ),
+        (
+            "type = \"Stool\"",
+            "type = \"Essence_Rat\"",
+            "recipe \"Essence_Rat\": the shard has an item of this type already",
+        ),
+        (
+            "type = \"Stool\"",
+            "type = \"MagicStone\"",
+            "recipe \"MagicStone\": the shard has an item of this type already",
+        ),
+        (
             "name = \"stool\"",
             "name = \"\"",
             "recipe \"Stool\": no name",
@@ -122,7 +134,7 @@ fn a_wrong_recipe_is_refused_and_the_error_says_which() -> Result<(), String> {
 fn refused(source: &str, says: &str) -> Result<(), String> {
     let why = with(source).err();
     let why = why.ok_or_else(|| format!("it was read, and not refused as {says}"))?;
-    let says = format!("{}: {says}", recipes::FILE);
+    let says = format!("data/{FILE}: {says}");
     assert!(why.starts_with(&says), "{why:?} is not {says:?}");
     Ok(())
 }

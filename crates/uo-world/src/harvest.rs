@@ -476,9 +476,17 @@ pub(crate) fn any_builtin_type(
     recipes: &Recipes,
     item_type: &str,
 ) -> Option<ItemType> {
+    let made = recipes.builtin_type(item_type);
+    made.or_else(|| not_crafted_type(catalog, item_type))
+}
+
+/// [`any_builtin_type`] of every system but the recipes, which make none of these.
+pub(crate) fn not_crafted_type(
+    catalog: &crate::catalog::Catalog,
+    item_type: &str,
+) -> Option<ItemType> {
     builtin_type(item_type)
         .or_else(|| crafting::builtin_type(item_type))
-        .or_else(|| recipes.builtin_type(item_type))
         .or_else(|| smelting::builtin_type(item_type))
         .or_else(|| tester_box::builtin_type(item_type))
         .or_else(|| crate::fragment::builtin_type(item_type))
@@ -488,9 +496,19 @@ pub(crate) fn any_builtin_type(
         .or_else(|| catalog.builtin_type(item_type))
 }
 
-/// The command that defines the shard's own type `item_type`: the magic stone of `catalog`, a type
-/// made of something ([`crate::metal_tiers::material_builtin_type`], rubble and the walls of the
-/// city), which carries its [`uo_ecsr::MaterialProps`], or one of [`any_builtin_type`].
+/// The shard's own type `item_type` and what it is made of, if it is made of something: a metal's
+/// ore, ingot or gear, what bars a tunnel, or a wall of the city.
+pub(crate) fn builtin_matter(
+    recipes: &Recipes,
+    item_type: &str,
+) -> Option<(ItemType, uo_ecsr::MaterialProps)> {
+    crate::metal_tiers::material_builtin_type(recipes, item_type)
+        .or_else(|| crate::rubble::builtin_type(item_type))
+        .or_else(|| crate::breaches::builtin_wall(item_type))
+}
+
+/// The command that defines the shard's own type `item_type`: the magic stone of `catalog`, one of
+/// [`builtin_matter`], or one of [`any_builtin_type`].
 pub(crate) fn builtin_command(
     catalog: &crate::catalog::Catalog,
     recipes: &Recipes,
@@ -499,10 +517,7 @@ pub(crate) fn builtin_command(
     if item_type == crate::floor1::MAGIC_STONE {
         return Some(crate::floor1::magic_stone_type(catalog));
     }
-    if let Some((t, props)) = crate::metal_tiers::material_builtin_type(recipes, item_type)
-        .or_else(|| crate::rubble::builtin_type(item_type))
-        .or_else(|| crate::breaches::builtin_wall(item_type))
-    {
+    if let Some((t, props)) = builtin_matter(recipes, item_type) {
         return Some(GameCommand::DefineMaterialPrefab {
             name: t.item_type,
             display_name: t.name,
