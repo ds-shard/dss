@@ -90,6 +90,7 @@ mod threat;
 mod tooltips;
 mod townsfolk;
 mod trade;
+mod types_follow;
 mod veins;
 mod wake_sleep;
 mod whole_game;

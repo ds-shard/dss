@@ -984,6 +984,7 @@ No file cites it.
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
 - [`crates/uo-world/src/content.rs`](../../../crates/uo-world/src/content.rs)
 - [`crates/uo-world/src/floor1.rs`](../../../crates/uo-world/src/floor1.rs)
+- [`crates/uo-world/src/items.rs`](../../../crates/uo-world/src/items.rs)
 - [`crates/uo-world/src/plans.rs`](../../../crates/uo-world/src/plans.rs)
 - [`crates/uo-world/src/threat.rs`](../../../crates/uo-world/src/threat.rs)
 
