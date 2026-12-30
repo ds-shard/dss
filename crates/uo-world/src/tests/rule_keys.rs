@@ -292,7 +292,10 @@ async fn play(
         .into_iter()
         .map(|(serial, _)| serial);
     let casters = below
-        .filter(|&one| crate::creature_casts::innate(&state.world, one).is_some())
+        .filter(|&one| {
+            crate::creature_casts::innate(&state.config.content.catalog, &state.world, one)
+                .is_some()
+        })
         .collect();
     let creatures = state.world.creatures().len();
 

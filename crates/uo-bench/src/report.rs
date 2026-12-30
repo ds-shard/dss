@@ -306,6 +306,12 @@ pub fn put_bots(set: &mut MetricSet, stats: &BotStats, seconds: f64) {
         Better::Neither,
     );
     set.put(
+        "bots.moves_accepted",
+        as_f64(stats.moves_accepted),
+        "",
+        Better::Higher,
+    );
+    set.put(
         "bots.move_rejects",
         as_f64(stats.move_rejects),
         "",

@@ -9,7 +9,7 @@
 //! carpentry, none for blacksmithy, ModernUO's `GetChanceAtMin`; a half for alchemy) to sure at
 //! its highest. A
 //! success uses up the resource and puts the item in the backpack; a failure loses half of it.
-//! Either goes through one logged `GameCommand::Craft`, and the menu opens again with what
+//! Either goes through one logged `EconomyCmd::Craft`, and the menu opens again with what
 //! happened.
 //!
 //! Like the other planners, the menus and the work under way are the shard's, never saved or
@@ -23,7 +23,7 @@
 use std::collections::BTreeMap;
 
 use tracing::{debug, warn};
-use uo_ecsr::{GameCommand, ItemMade, ItemRoot, UnitsTaken};
+use uo_ecsr::{EconomyCmd, GameCommand, ItemMade, ItemRoot, UnitsTaken};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::{Point3D, Serial};
@@ -778,7 +778,7 @@ impl ShardState {
 
     /// `own`'s effective value in `skill`, in tenths (RFC-0046).
     pub(crate) fn skill_base(&self, own: Serial, skill: u16) -> u16 {
-        gains::effective(&self.world, own, skill)
+        gains::effective(&self.config.content.skills, &self.world, own, skill)
     }
 
     /// Why `own` cannot try the recipe of `craft` with `material` now, as a notice, or `None`
@@ -969,11 +969,11 @@ impl ShardState {
             let Ok(me) = self.world.mobile_snapshot(own) else {
                 return None;
             };
-            if let Err(err) = self.apply_command(GameCommand::Craft {
+            if let Err(err) = self.apply_command(GameCommand::Economy(EconomyCmd::Craft {
                 mobile: own,
                 used,
                 made: None,
-            }) {
+            })) {
                 warn!(%own, ?err, "an overflowing craft failed to consume materials");
                 return None;
             }
@@ -1016,11 +1016,11 @@ impl ShardState {
             joins,
             at,
         });
-        let crafted = match self.apply_command(GameCommand::Craft {
+        let crafted = match self.apply_command(GameCommand::Economy(EconomyCmd::Craft {
             mobile: own,
             used,
             made,
-        }) {
+        })) {
             Ok(crafted) => crafted,
             Err(err) => {
                 warn!(%own, ?err, "a craft failed to apply");

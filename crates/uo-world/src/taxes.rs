@@ -5,7 +5,7 @@
 //! real day for 30 days. A player who stays away owes nothing more. The tax is Clara's (250
 //! stones, 2026-12-21); the grace month and what happens to a debt left unpaid come later.
 
-use uo_ecsr::{GameCommand, RuleKey};
+use uo_ecsr::{EconomyCmd, GameCommand, RuleKey};
 use uo_types::Serial;
 
 use crate::requests::Want;
@@ -50,11 +50,11 @@ impl ShardState {
             return;
         };
         if self
-            .apply_command(GameCommand::AssessAnnualTax {
+            .apply_command(GameCommand::Economy(EconomyCmd::AssessAnnualTax {
                 polity: crown,
                 resident: explorer,
                 amount: ANNUAL_TAX,
-            })
+            }))
             .is_ok()
         {
             self.tell_mobile(
@@ -95,12 +95,12 @@ impl ShardState {
             return;
         }
         if self
-            .apply_command(GameCommand::PayTax {
+            .apply_command(GameCommand::Economy(EconomyCmd::PayTax {
                 resident: explorer,
                 polity: crown,
                 amount,
                 paid: stones.paid.clone(),
-            })
+            }))
             .is_ok()
         {
             self.show_stones_paid(explorer, &stones).await;

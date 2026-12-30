@@ -364,6 +364,7 @@ async fn a_day_replays_and_is_short_in_the_op_log() -> Result<(), String> {
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

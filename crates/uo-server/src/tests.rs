@@ -718,6 +718,20 @@ fn minds_are_capped_and_a_test_shard_has_none_unless_it_says_who() -> Result<(),
 }
 
 #[test]
+fn autosave_interval_s_overrides_default_and_refuses_zero() -> Result<(), String> {
+    let parse = |text: &str| -> Result<Option<Duration>, String> {
+        Ok(resolve(args(&[])?, FileConfig::parse(text, Path::new("."))?).autosave_interval)
+    };
+    assert_eq!(parse("")?, None);
+    assert_eq!(
+        parse("autosave_interval_s = 10\n")?,
+        Some(Duration::from_secs(10))
+    );
+    assert!(parse("autosave_interval_s = 0\n").is_err_and(|e| e.contains("at least 1")));
+    Ok(())
+}
+
+#[test]
 fn flags_override_file() -> Result<(), String> {
     let file = FileConfig::parse(
         "port = 2600\ndata_dir = \"/uo\"\nname = \"File\"\n",

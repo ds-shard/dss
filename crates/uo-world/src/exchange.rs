@@ -1,5 +1,5 @@
 //! Rafdonia's Exchange House NPC (RFC-0033 §3.1, §7 front 6): converts `MagicStone` stacks in
-//! a speaker's backpack into gold coins through logged [`GameCommand::Sell`] commands.
+//! a speaker's backpack into gold coins through logged [`EconomyCmd::Sell`] commands.
 //!
 //! Stone exchange rates follow RFC-0033 §3.1:
 //! - Grade 9: 20 gold per stone
@@ -12,7 +12,9 @@
 use std::collections::BTreeSet;
 
 use tracing::warn;
-use uo_ecsr::{EcsrWorld, GameCommand, MAX_STACK, NewStack, SnapshotComponent, UnitsTaken};
+use uo_ecsr::{
+    EconomyCmd, EcsrWorld, GameCommand, MAX_STACK, NewStack, SnapshotComponent, UnitsTaken,
+};
 use uo_types::{Point3D, Serial};
 
 use crate::containers;
@@ -77,7 +79,7 @@ pub(crate) const STONES: &[&str] = &[
 
 impl ShardState {
     /// `broker` converts the exchangeable `MagicStone` stacks in the backpack of `mobile` into gold
-    /// coins via a single logged [`GameCommand::Sell`]. Asked the price, it only says what it would
+    /// coins via a single logged [`EconomyCmd::Sell`]. Asked the price, it only says what it would
     /// give.
     pub(crate) async fn exchange_stones(&mut self, mobile: Serial, broker: Serial, want: Want) {
         let Some(pack) = self.worn_backpack(mobile) else {
@@ -143,13 +145,13 @@ impl ShardState {
         let at = containers::gump_of(containers::BACKPACK)
             .map_or(Point3D::new(44, 65, 0), |gump| gump.default_spot(spot));
         let paid = gold_stacks(total_gold, at);
-        if let Err(err) = self.apply_command(GameCommand::Sell {
+        if let Err(err) = self.apply_command(GameCommand::Economy(EconomyCmd::Sell {
             seller: mobile,
             vendor: broker,
             sold,
             into: pack,
             paid,
-        }) {
+        })) {
             warn!(%mobile, %broker, ?err, "magic stone exchange failed");
             return;
         }

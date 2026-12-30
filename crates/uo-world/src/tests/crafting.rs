@@ -144,21 +144,21 @@ async fn a_miner_digs_ore_and_a_lumberjack_chops_logs_into_the_backpack() -> Res
         .map_err(|e| e.to_string())?
         .into_iter()
         .map(|logged| logged.record.command)
-        .filter(|command| matches!(command, GameCommand::Gather { .. }))
+        .filter(|command| matches!(command, GameCommand::Economy(EconomyCmd::Gather { .. })))
         .collect();
     assert_eq!(
         gathered,
-        [GameCommand::Gather {
+        [GameCommand::Economy(EconomyCmd::Gather {
             mobile: digger,
             item_type: "IronOre".to_string(),
             amount: 1,
             into: pack,
             joins: None,
             at: match gathered.first() {
-                Some(GameCommand::Gather { at, .. }) => *at,
+                Some(GameCommand::Economy(EconomyCmd::Gather { at, .. })) => *at,
                 _ => Point3D::new(0, 0, 0),
             },
-        }]
+        })]
     );
 
     // The hatchet chops only from the hands, and only trees.
@@ -253,14 +253,14 @@ async fn a_carpenter_makes_a_stool_from_logs_through_the_craft_menu() -> Result<
     let saw = find(&state, 0x1034).ok_or("a carpenter starts with a saw")?;
     assert!(state.ensure_builtin_type("Log"));
     let logs = state
-        .apply_command(GameCommand::Gather {
+        .apply_command(GameCommand::Economy(EconomyCmd::Gather {
             mobile: jo,
             item_type: "Log".to_string(),
             amount: 20,
             into: pack,
             joins: None,
             at: Point3D::new(60, 80, 0),
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("a log pile")?;
     let sent = |rx: &mut mpsc::Receiver<NetCommand>| {
@@ -349,12 +349,12 @@ async fn a_carpenter_makes_a_stool_from_logs_through_the_craft_menu() -> Result<
         .map_err(|e| e.to_string())?
         .into_iter()
         .map(|logged| logged.record.command)
-        .filter(|command| matches!(command, GameCommand::Craft { .. }))
+        .filter(|command| matches!(command, GameCommand::Economy(EconomyCmd::Craft { .. })))
         .collect();
     assert_eq!(crafts.len(), 2, "two stools, two logged crafts");
     assert!(matches!(
         &crafts[0],
-        GameCommand::Craft { mobile, used, made: Some(made) }
+        GameCommand::Economy(EconomyCmd::Craft { mobile, used, made: Some(made) })
             if *mobile == jo && used.len() == 1 && used[0].amount == 9
                 && made.item_type == "Stool" && made.into == pack
     ));
@@ -409,14 +409,14 @@ async fn a_smith_makes_a_dagger_from_ingots_at_an_anvil_and_a_forge() -> Result<
         find(&state, crate::blacksmithy::HAMMER_GRAPHIC).ok_or("a smith starts with a hammer")?;
     assert!(state.ensure_builtin_type(crate::smelting::INGOT));
     let ingots = state
-        .apply_command(GameCommand::Gather {
+        .apply_command(GameCommand::Economy(EconomyCmd::Gather {
             mobile: jo,
             item_type: crate::smelting::INGOT.to_string(),
             amount: 5,
             into: pack,
             joins: None,
             at: Point3D::new(60, 80, 0),
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("ingots")?;
     let sent = |rx: &mut mpsc::Receiver<NetCommand>| {
@@ -513,11 +513,11 @@ async fn a_smith_makes_a_dagger_from_ingots_at_an_anvil_and_a_forge() -> Result<
         .map_err(|e| e.to_string())?
         .into_iter()
         .map(|logged| logged.record.command)
-        .filter(|command| matches!(command, GameCommand::Craft { .. }))
+        .filter(|command| matches!(command, GameCommand::Economy(EconomyCmd::Craft { .. })))
         .collect();
     assert!(matches!(
         crafts.as_slice(),
-        [GameCommand::Craft { mobile, used, made: Some(made) }]
+        [GameCommand::Economy(EconomyCmd::Craft { mobile, used, made: Some(made) })]
             if *mobile == jo && used.len() == 1 && used[0].amount == 3
                 && made.item_type == "Dagger"
     ));
@@ -569,14 +569,14 @@ async fn a_miner_smelts_ore_into_ingots_at_a_forge() -> Result<(), String> {
     let me = state.world.mobile_snapshot(jo).map_err(|e| e.to_string())?;
     assert!(state.ensure_builtin_type("IronOre"));
     let ore = state
-        .apply_command(GameCommand::Gather {
+        .apply_command(GameCommand::Economy(EconomyCmd::Gather {
             mobile: jo,
             item_type: "IronOre".to_string(),
             amount: 5,
             into: pack,
             joins: None,
             at: Point3D::new(60, 80, 0),
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("an ore pile")?;
     state
@@ -682,11 +682,11 @@ async fn a_miner_smelts_ore_into_ingots_at_a_forge() -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .into_iter()
         .map(|logged| logged.record.command)
-        .filter(|command| matches!(command, GameCommand::Craft { .. }))
+        .filter(|command| matches!(command, GameCommand::Economy(EconomyCmd::Craft { .. })))
         .collect();
     assert!(matches!(
         crafts.as_slice(),
-        [GameCommand::Craft { mobile, used, made: Some(made) }]
+        [GameCommand::Economy(EconomyCmd::Craft { mobile, used, made: Some(made) })]
             if *mobile == jo && used.len() == 1 && used[0].amount == 5
                 && made.item_type == crate::smelting::INGOT && made.amount == 10
     ));

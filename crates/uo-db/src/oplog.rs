@@ -51,6 +51,7 @@ mod combat;
 mod consumption;
 mod decode;
 mod documents;
+mod economy;
 mod encode;
 mod essences;
 mod explorers;
@@ -68,6 +69,7 @@ mod tales;
 
 pub(crate) use combat::CombatKind;
 use decode::decode_command;
+pub(crate) use economy::EconomyKind;
 use encode::Row;
 pub(crate) use facts::RelationJson;
 use facts::encode_fact;
@@ -782,44 +784,6 @@ struct RegenerateJson {
     result: String,
 }
 
-/// `{"buyer": "0x00000001", "vendor": "0x00000002", "paid": [{"pile": "0x40000003", "amount":
-/// 16}], "into": "0x40000001", "wares": [{"item_type": "Torch", "amount": 2, "at": {...}}],
-/// "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BuyJson {
-    buyer: String,
-    vendor: String,
-    paid: Vec<UnitsTakenJson>,
-    into: String,
-    wares: Vec<NewStackJson>,
-    result: String,
-}
-
-/// `{"seller": "0x00000001", "vendor": "0x00000002", "sold": [{"pile": "0x40000004", "amount":
-/// 3}], "into": "0x40000001", "paid": [{"item_type": "GoldCoin", "amount": 12, "at": {...}}],
-/// "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SellJson {
-    seller: String,
-    vendor: String,
-    sold: Vec<UnitsTakenJson>,
-    into: String,
-    paid: Vec<NewStackJson>,
-    result: String,
-}
-
-/// `{"first": {"mobile": "0x00000001", "pack": "0x40000001", "gives": ["0x40000005"]},
-/// "second": {...}, "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TradeJson {
-    first: TradeSideJson,
-    second: TradeSideJson,
-    result: String,
-}
-
 /// `{"mobile": "0x00000001", "pack": "0x40000001", "gives": ["0x40000005"]}`
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -845,59 +809,6 @@ impl From<&TradeSide> for TradeSideJson {
 struct UnitsTakenJson {
     pile: String,
     amount: u16,
-}
-
-/// `{"item_type": "Torch", "amount": 2, "at": {"x": 60, "y": 80, "z": 0}}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NewStackJson {
-    item_type: String,
-    amount: u16,
-    at: PointJson,
-}
-
-/// `{"mobile": "0x00000001", "item_type": "IronOre", "amount": 1, "into": "0x40000001",
-/// "joins": "0x40000005", "at": {"x": 60, "y": 80, "z": 0}, "result": "ok"}` (`joins` is
-/// omitted for a new stack)
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GatherJson {
-    mobile: String,
-    item_type: String,
-    amount: u16,
-    into: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    joins: Option<String>,
-    at: PointJson,
-    result: String,
-}
-
-/// `{"mobile": "0x00000001", "used": [{"pile": "0x40000003", "amount": 9}], "made":
-/// {"item_type": "Stool", "into": "0x40000001", "at": {"x": 60, "y": 80, "z": 0}},
-/// "result": "ok"}` (`made` is omitted for a failure)
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CraftJson {
-    mobile: String,
-    used: Vec<UnitsTakenJson>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    made: Option<ItemMadeJson>,
-    result: String,
-}
-
-/// `{"item_type": "IronIngot", "amount": 4, "into": "0x40000001", "joins": "0x40000005",
-/// "at": {"x": 60, "y": 80, "z": 0}}` (`amount` is omitted when it is one, `joins` when the
-/// units make a new stack)
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ItemMadeJson {
-    item_type: String,
-    #[serde(default = "one", skip_serializing_if = "is_one")]
-    amount: u16,
-    into: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    joins: Option<String>,
-    at: PointJson,
 }
 
 /// The default of an amount the JSON omits.

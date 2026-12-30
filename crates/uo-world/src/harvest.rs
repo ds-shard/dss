@@ -4,7 +4,7 @@
 //! by its land or static graphic. Each kind of resource keeps a bank per block of tiles that a
 //! harvest takes from and that fills up again a while after the first take. The work takes
 //! [`HARVEST_DELAY_TICKS`]; then the skill is checked (and may gain) and, on success, the
-//! units go into the backpack through one logged `GameCommand::Gather`.
+//! units go into the backpack through one logged `EconomyCmd::Gather`.
 //!
 //! Like the other planners, nothing here touches the world: the banks and the work under way
 //! are the shard's, never saved or logged (ModernUO does not save its harvest banks either). A
@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 
 use tracing::debug;
-use uo_ecsr::{GameCommand, ItemRoot, MobileSnapshot};
+use uo_ecsr::{EconomyCmd, GameCommand, ItemRoot, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
 use uo_types::{Facet, Layer, Point3D, SKILL_CAP, Serial};
@@ -470,7 +470,10 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
 /// The built-in type `item_type` of whichever system has one: gathering's, crafting's, smelting's,
 /// alchemy's, the tester's box's, the fragment stone, the rift's, the veins or the Labyrinth
 /// catalog's (monster parts).
-pub(crate) fn any_builtin_type(item_type: &str) -> Option<ItemType> {
+pub(crate) fn any_builtin_type(
+    catalog: &crate::catalog::Catalog,
+    item_type: &str,
+) -> Option<ItemType> {
     builtin_type(item_type)
         .or_else(|| crafting::builtin_type(item_type))
         .or_else(|| smelting::builtin_type(item_type))
@@ -480,7 +483,7 @@ pub(crate) fn any_builtin_type(item_type: &str) -> Option<ItemType> {
         .or_else(|| crate::rift::builtin_type(item_type))
         .or_else(|| crate::lodes::builtin_type(item_type))
         .or_else(|| crate::breaches::builtin_type(item_type))
-        .or_else(|| crate::catalog::builtin_type(item_type))
+        .or_else(|| catalog.builtin_type(item_type))
 }
 
 /// Whether `a` stands in `facet` within `range` tiles of `pos`.
@@ -498,7 +501,9 @@ impl ShardState {
         }
         if item_type == crate::floor1::MAGIC_STONE {
             return self
-                .apply_command(crate::floor1::magic_stone_type())
+                .apply_command(crate::floor1::magic_stone_type(
+                    &self.config.content.catalog,
+                ))
                 .is_ok();
         }
         if let Some((t, props)) = crate::metal_tiers::material_builtin_type(item_type)
@@ -516,7 +521,7 @@ impl ShardState {
                 })
                 .is_ok();
         }
-        let Some(t) = any_builtin_type(item_type) else {
+        let Some(t) = any_builtin_type(&self.config.content.catalog, item_type) else {
             return false;
         };
         self.apply_command(GameCommand::DefineItemType {
@@ -841,14 +846,14 @@ impl ShardState {
         {
             return Finished::Gone;
         }
-        let gathered = self.apply_command(GameCommand::Gather {
+        let gathered = self.apply_command(GameCommand::Economy(EconomyCmd::Gather {
             mobile: own,
             item_type: item_type.to_string(),
             amount: def.per_harvest,
             into: pack,
             joins,
             at,
-        });
+        }));
         let Ok(Some(stack)) = gathered else {
             return Finished::Gone;
         };

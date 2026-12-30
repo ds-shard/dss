@@ -2,7 +2,7 @@
 
 use uo_ecsr::GameCommand;
 
-use super::{CombatKind, StructureKind};
+use super::{CombatKind, EconomyKind, StructureKind};
 
 /// The stored code of each [`GameCommand`] variant in `ops.kind`, but for the domains that keep
 /// their own beside their JSON ([`StructureKind`]).
@@ -79,12 +79,7 @@ pub(crate) enum CommandKind {
     ClaimPet = 226,
     RenamePet = 227,
     SpawnNpc = 190,
-    Buy = 191,
-    Sell = 192,
     Teleport = 210,
-    Gather = 240,
-    Craft = 241,
-    Trade = 250,
     RecordFirstKill = 304,
     CountSpeciesKill = 305,
     AwardAchievement = 306,
@@ -112,9 +107,6 @@ pub(crate) enum CommandKind {
     CastInnateActive = 328,
     InspectFragmentStone = 330,
     ChargeFragmentStone = 331,
-    AssessAnnualTax = 332,
-    PayTax = 333,
-    RepairGear = 334,
     SetBodyScale = 350,
     PerformAction = 351,
     SetNarrowPassages = 352,
@@ -131,6 +123,7 @@ impl CommandKind {
     /// The stored code of `command`.
     pub(super) const fn code_of(command: &GameCommand) -> i64 {
         let kind = match command {
+            GameCommand::Economy(command) => return EconomyKind::of(command) as i64,
             GameCommand::Combat(command) => return CombatKind::of(command) as i64,
             GameCommand::Structure(command) => return StructureKind::of(command) as i64,
             GameCommand::EnterWorld { .. } => Self::EnterWorld,
@@ -175,9 +168,6 @@ impl CommandKind {
             GameCommand::CastInnateActive { .. } => Self::CastInnateActive,
             GameCommand::InspectFragmentStone { .. } => Self::InspectFragmentStone,
             GameCommand::ChargeFragmentStone { .. } => Self::ChargeFragmentStone,
-            GameCommand::AssessAnnualTax { .. } => Self::AssessAnnualTax,
-            GameCommand::PayTax { .. } => Self::PayTax,
-            GameCommand::RepairGear { .. } => Self::RepairGear,
             GameCommand::Tire { .. } => Self::Tire,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
@@ -198,11 +188,6 @@ impl CommandKind {
             GameCommand::Teleport { .. } => Self::Teleport,
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::SpawnNpc { .. } => Self::SpawnNpc,
-            GameCommand::Buy { .. } => Self::Buy,
-            GameCommand::Gather { .. } => Self::Gather,
-            GameCommand::Sell { .. } => Self::Sell,
-            GameCommand::Craft { .. } => Self::Craft,
-            GameCommand::Trade { .. } => Self::Trade,
             GameCommand::DefineItemType { .. } => Self::DefineItemType,
             GameCommand::SpawnItem { .. } => Self::SpawnItem,
             GameCommand::GiveWornItem { .. } => Self::GiveWornItem,
@@ -319,12 +304,7 @@ impl CommandKind {
             226 => Self::ClaimPet,
             227 => Self::RenamePet,
             190 => Self::SpawnNpc,
-            191 => Self::Buy,
-            192 => Self::Sell,
             210 => Self::Teleport,
-            240 => Self::Gather,
-            241 => Self::Craft,
-            250 => Self::Trade,
             304 => Self::RecordFirstKill,
             305 => Self::CountSpeciesKill,
             306 => Self::AwardAchievement,
@@ -352,9 +332,6 @@ impl CommandKind {
             328 => Self::CastInnateActive,
             330 => Self::InspectFragmentStone,
             331 => Self::ChargeFragmentStone,
-            332 => Self::AssessAnnualTax,
-            333 => Self::PayTax,
-            334 => Self::RepairGear,
             350 => Self::SetBodyScale,
             351 => Self::PerformAction,
             352 => Self::SetNarrowPassages,

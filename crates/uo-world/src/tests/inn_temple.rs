@@ -346,6 +346,7 @@ async fn the_priest_takes_an_essence_out_and_destroys_it() -> Result<(), String>
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

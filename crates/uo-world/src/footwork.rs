@@ -238,6 +238,7 @@ impl Footwork {
     /// once every [`NERVE`]. `hurt` is whether it is nearly down.
     pub(crate) fn runs(
         &mut self,
+        content: &crate::Content,
         world: &EcsrWorld,
         creature: Serial,
         foe: Serial,
@@ -263,7 +264,10 @@ impl Footwork {
             .mobile_snapshot(creature)
             .is_ok_and(|snapshot| FEARLESS.contains(&snapshot.body));
         let roll = mix(u64::from(creature.raw()) ^ mix(tick ^ FOOTWORK_SALT)) % 100;
-        if fearless || roll >= ROUT_ODDS || threat_of(world, foe) <= threat_of(world, creature) {
+        if fearless
+            || roll >= ROUT_ODDS
+            || threat_of(content, world, foe) <= threat_of(content, world, creature)
+        {
             return false;
         }
         feet.runs_until = Some(tick + ROUT_TICKS);

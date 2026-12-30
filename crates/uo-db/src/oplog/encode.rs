@@ -35,6 +35,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         Err(rejection) => rejection.as_str().to_string(),
     };
     let json = match &record.command {
+        GameCommand::Economy(command) => super::economy::encode(command, result),
         GameCommand::Combat(command) => super::combat::encode(command, result),
         GameCommand::EnterWorld { name } => serde_json::to_vec(&EnterWorldJson {
             name: name.clone(),
@@ -121,99 +122,6 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             hits: *hits,
             stam: *stam,
             mana: *mana,
-            result,
-        }),
-        GameCommand::Buy {
-            buyer,
-            vendor,
-            paid,
-            into,
-            wares,
-        } => serde_json::to_vec(&BuyJson {
-            buyer: buyer.to_string(),
-            vendor: vendor.to_string(),
-            paid: paid
-                .iter()
-                .map(|taken| UnitsTakenJson {
-                    pile: taken.pile.to_string(),
-                    amount: taken.amount,
-                })
-                .collect(),
-            into: into.to_string(),
-            wares: wares
-                .iter()
-                .map(|ware| NewStackJson {
-                    item_type: ware.item_type.clone(),
-                    amount: ware.amount,
-                    at: ware.at.into(),
-                })
-                .collect(),
-            result,
-        }),
-        GameCommand::Gather {
-            mobile,
-            item_type,
-            amount,
-            into,
-            joins,
-            at,
-        } => serde_json::to_vec(&GatherJson {
-            mobile: mobile.to_string(),
-            item_type: item_type.clone(),
-            amount: *amount,
-            into: into.to_string(),
-            joins: joins.map(|stack| stack.to_string()),
-            at: (*at).into(),
-            result,
-        }),
-        GameCommand::Sell {
-            seller,
-            vendor,
-            sold,
-            into,
-            paid,
-        } => serde_json::to_vec(&SellJson {
-            seller: seller.to_string(),
-            vendor: vendor.to_string(),
-            sold: sold
-                .iter()
-                .map(|taken| UnitsTakenJson {
-                    pile: taken.pile.to_string(),
-                    amount: taken.amount,
-                })
-                .collect(),
-            into: into.to_string(),
-            paid: paid
-                .iter()
-                .map(|stack| NewStackJson {
-                    item_type: stack.item_type.clone(),
-                    amount: stack.amount,
-                    at: stack.at.into(),
-                })
-                .collect(),
-            result,
-        }),
-        GameCommand::Trade { first, second } => serde_json::to_vec(&TradeJson {
-            first: first.into(),
-            second: second.into(),
-            result,
-        }),
-        GameCommand::Craft { mobile, used, made } => serde_json::to_vec(&CraftJson {
-            mobile: mobile.to_string(),
-            used: used
-                .iter()
-                .map(|taken| UnitsTakenJson {
-                    pile: taken.pile.to_string(),
-                    amount: taken.amount,
-                })
-                .collect(),
-            made: made.as_ref().map(|made| ItemMadeJson {
-                item_type: made.item_type.clone(),
-                amount: made.amount,
-                into: made.into.to_string(),
-                joins: made.joins.map(|stack| stack.to_string()),
-                at: made.at.into(),
-            }),
             result,
         }),
         GameCommand::Tire { mobile, stam } => serde_json::to_vec(&TireJson {
@@ -737,10 +645,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::CastEssenceActive { .. }
         | GameCommand::CastInnateActive { .. }
         | GameCommand::ChargeFragmentStone { .. }
-        | GameCommand::InspectFragmentStone { .. }
-        | GameCommand::AssessAnnualTax { .. }
-        | GameCommand::PayTax { .. }
-        | GameCommand::RepairGear { .. }) => essences::encode(command, result),
+        | GameCommand::InspectFragmentStone { .. }) => essences::encode(command, result),
         command @ (GameCommand::SetBodyScale { .. }
         | GameCommand::SetNarrowPassages { .. }
         | GameCommand::RaiseBarrier { .. }
