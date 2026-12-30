@@ -20,7 +20,6 @@ use uo_types::{Notoriety, Serial};
 
 use crate::alchemy::AlchemyKind;
 use crate::bestiary::color_name;
-use crate::catalog::catalog;
 use crate::crafting::Craft;
 use crate::food::{Potion, TICKS_PER_SECOND};
 use crate::harvest::Resource;
@@ -116,7 +115,7 @@ const fn told_order(order: PetOrder) -> &'static str {
 }
 
 /// What any item that looks like `look` says: its name, what it is good for, how worn it is.
-fn look_lines(look: &Look) -> Vec<String> {
+fn look_lines(skills: &SkillCatalog, look: &Look) -> Vec<String> {
     let graphic = look.stack.graphic;
     // The amount of a corpse is the body it was.
     let mut lines = vec![if look.stack.amount > 1 && graphic != CORPSE_GRAPHIC {
@@ -133,7 +132,7 @@ fn look_lines(look: &Look) -> Vec<String> {
             "Damage {} to {}, speed {}",
             weapon.min_damage, weapon.max_damage, weapon.speed
         ));
-        if let Some(skill) = SkillCatalog::embedded().get(weapon.skill) {
+        if let Some(skill) = skills.get(weapon.skill) {
             lines.push(skill.name.clone());
         }
     }
@@ -270,7 +269,7 @@ impl ShardState {
     pub(crate) fn tooltip(&self, session: SessionId, serial: Serial) -> Option<Vec<String>> {
         if let Some(item_type) = self.ware_shown(serial) {
             let look = self.look_of_type(item_type)?;
-            let mut lines = look_lines(&look);
+            let mut lines = look_lines(&self.config.content.skills, &look);
             lines.extend(weight_line(&look));
             return Some(lines);
         }
@@ -325,7 +324,7 @@ impl ShardState {
             props: self.world.material_props(item).ok().flatten(),
             state: self.world.material_state(item).ok().flatten(),
         };
-        let mut lines = look_lines(&look);
+        let mut lines = look_lines(&self.config.content.skills, &look);
         let whole = look.props.as_ref().map_or(0, |props| props.max_integrity);
         let worn = self.world.metal_wear(item).unwrap_or(0);
         lines.extend(wear_word(worn, whole).map(str::to_string));
@@ -383,7 +382,7 @@ impl ShardState {
         };
         let mut lines = vec![format!("A {} essence", color_name(props.color))];
         let known = self.world.species_known_to(own).contains(&kind);
-        if let Some(page) = catalog().page(&kind).filter(|_| known) {
+        if let Some(page) = self.config.content.catalog.page(&kind).filter(|_| known) {
             lines.push(format!("Left by {}", page.name));
             lines.push(format!("Grade {}", props.grade));
             lines.push(format!("Takes {} soul power to hold", props.soul_cost));
@@ -447,7 +446,12 @@ impl ShardState {
                         say("Attacks on sight");
                     }
                     if let Some(min) = taming::min_skill(seen.body) {
-                        let skill = gains::effective(&self.world, own, taming::ANIMAL_TAMING);
+                        let skill = gains::effective(
+                            &self.config.content.skills,
+                            &self.world,
+                            own,
+                            taming::ANIMAL_TAMING,
+                        );
                         say(if taming::no_chance(skill, min) {
                             "Too wild for you to tame"
                         } else {
@@ -469,14 +473,14 @@ impl ShardState {
         let Some(kind) = seen
             .rule_key
             .as_ref()
-            .and_then(|key| catalog().essence_of(seen.facet.id(), key))
+            .and_then(|key| self.config.content.catalog.essence_of(seen.facet.id(), key))
         else {
             return Vec::new();
         };
         if !self.world.species_known_to(own).contains(&kind.id) {
             return vec!["Not in your bestiary".to_string()];
         }
-        let Some(page) = catalog().page(&kind.id) else {
+        let Some(page) = self.config.content.catalog.page(&kind.id) else {
             return Vec::new();
         };
         let [least, most] = page.damage;

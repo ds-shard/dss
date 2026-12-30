@@ -147,6 +147,7 @@ mod tests {
             terrain: None,
             spawn: (Facet::Felucca, Point3D::new(1, 1, 0)),
             tick: 0,
+            content: crate::Content::test_embedded(),
         };
         commands
             .iter()

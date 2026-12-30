@@ -179,6 +179,7 @@ async fn a_murder_is_remembered_by_those_who_saw_it_and_by_the_victim() -> Resul
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

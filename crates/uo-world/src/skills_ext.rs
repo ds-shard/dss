@@ -7,7 +7,6 @@
 //! hash (`0` reserved for "uncached").
 
 use std::collections::BTreeSet;
-use std::sync::OnceLock;
 
 use tracing::{debug, warn};
 use uo_ecsr::{GameCommand, Skills};
@@ -26,9 +25,9 @@ use crate::skills_catalog::{
 };
 use crate::state::ShardState;
 
-/// Cached wire chunks and deterministic hash of the embedded catalog.
+/// Cached wire chunks and deterministic hash of a skills catalog.
 #[derive(Debug)]
-struct CachedWireCatalog {
+pub(crate) struct CachedWireCatalog {
     catalog_hash: u32,
     chunks: Vec<SkillsExtServer>,
 }
@@ -98,7 +97,7 @@ fn encoded_chunk_len(
         .map_err(|err| err.to_string())
 }
 
-fn build_wire_catalog(catalog: &SkillCatalog) -> Result<CachedWireCatalog, String> {
+pub(crate) fn build_wire_catalog(catalog: &SkillCatalog) -> Result<CachedWireCatalog, String> {
     let domains: Vec<WireSkillDomain> = catalog
         .domains()
         .iter()
@@ -223,14 +222,6 @@ fn wire_defaults(skill: &SkillDef) -> Vec<WireSkillDefault> {
     defaults
 }
 
-fn cached_wire_catalog() -> &'static CachedWireCatalog {
-    static CACHE: OnceLock<CachedWireCatalog> = OnceLock::new();
-    CACHE.get_or_init(|| match build_wire_catalog(SkillCatalog::embedded()) {
-        Ok(cache) => cache,
-        Err(err) => panic!("embedded skills_ext wire catalog build failed: {err}"),
-    })
-}
-
 /// Builds one [`WireSkillState`] record including single-hop effective skill value.
 pub(crate) fn build_skill_state_entry(
     catalog: &SkillCatalog,
@@ -290,7 +281,7 @@ impl ShardState {
         let Ok(skills) = self.world.skills_of(mobile) else {
             return;
         };
-        let msg = build_state_snapshot(SkillCatalog::embedded(), &skills);
+        let msg = build_state_snapshot(&self.config.content.skills, &skills);
         self.send_packet(session, ServerPacket::SkillsExt(msg))
             .await;
     }
@@ -302,7 +293,7 @@ impl ShardState {
         before: &Skills,
         after: &Skills,
     ) {
-        if let Some(msg) = build_state_delta(SkillCatalog::embedded(), before, after) {
+        if let Some(msg) = build_state_delta(&self.config.content.skills, before, after) {
             self.send_packet(session, ServerPacket::SkillsExt(msg))
                 .await;
         }
@@ -313,7 +304,7 @@ impl ShardState {
         let Ok(skills) = self.world.skills_of(mobile) else {
             return;
         };
-        let entry = build_skill_state_entry(SkillCatalog::embedded(), &skills, id);
+        let entry = build_skill_state_entry(&self.config.content.skills, &skills, id);
         self.send_packet(
             session,
             ServerPacket::SkillsExt(SkillsExtServer::StateDelta {
@@ -336,7 +327,7 @@ impl ShardState {
         }
         match req {
             SkillsExtClient::RequestCatalog { known_hash } => {
-                let cached = cached_wire_catalog();
+                let cached = &self.config.content.skills_wire;
                 if known_hash != 0 && known_hash == cached.catalog_hash {
                     self.send_packet(
                         session,
@@ -367,7 +358,7 @@ impl ShardState {
                 let Some(&mobile) = self.session_to_serial.get(&session) else {
                     return;
                 };
-                if SkillCatalog::embedded().get(skill).is_none() {
+                if self.config.content.skills.get(skill).is_none() {
                     warn!(
                         ?session,
                         skill, "0xBF 0x4E57 lock change for unknown skill ignored"
@@ -403,12 +394,12 @@ mod tests {
 
     #[test]
     fn embedded_wire_catalog_chunks_fit_budget_and_round_trip() {
-        let cached = cached_wire_catalog();
+        let cached = &crate::Content::test_embedded().skills_wire;
         assert_ne!(cached.catalog_hash, 0);
         assert!(!cached.chunks.is_empty());
 
-        let expected_count = SkillCatalog::embedded().skills().len();
-        let expected_domains = SkillCatalog::embedded().domains().len();
+        let expected_count = crate::Content::test_embedded().skills.skills().len();
+        let expected_domains = crate::Content::test_embedded().skills.domains().len();
         let mut seen_domains = Vec::new();
         let mut seen_skills = Vec::new();
 
@@ -435,7 +426,7 @@ mod tests {
                 assert_eq!(*catalog_hash, cached.catalog_hash);
                 assert_eq!(
                     *decay_floor_tenths,
-                    SkillCatalog::embedded().decay_floor_tenths()
+                    crate::Content::test_embedded().skills.decay_floor_tenths()
                 );
                 assert_eq!(usize::from(*chunk_index), idx);
                 assert_eq!(usize::from(*chunk_count), cached.chunks.len());
@@ -448,7 +439,8 @@ mod tests {
 
         // A specialty that names no default to its trunk carries the trunk's provisional share,
         // so the client counts what the server counts.
-        let meditation = SkillCatalog::embedded()
+        let meditation = crate::Content::test_embedded()
+            .skills
             .by_slug("meditacao_fluxo")
             .expect("meditation");
         let trunk = meditation.parent_id.expect("a specialty has a trunk");

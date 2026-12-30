@@ -170,16 +170,19 @@ stage = "pt3"
 title = "RuleKey separando regras de nomes exibíveis"
 state = "in_progress"
 rfcs = [53]
+issues = [615]
 evidence = [
   "crates/uo-world/src/rule_keys.rs",
   "crates/uo-db/src/mapping/rule_keys.rs",
 ]
+notes = "Auditar e migrar ramos de regra restantes em uo-ecsr/uo-world para RuleKey"
 
 [[subsystems.slices]]
 stage = "beta3"
 title = "Hardening de limites de fila, timeout de sessão e recuperação de queda para 100+ players"
 state = "idea"
 rfcs = [2]
+issues = [594]
 notes = "Dimensionar backpressure e timeouts sob carga sintética"
 
 [[subsystems]]
@@ -222,6 +225,7 @@ stage = "beta3"
 title = "Core headless em Rust (anima-client) e renderer UODynamapper"
 state = "specced"
 rfcs = [47]
+issues = [597]
 notes = "Avaliação sem descarte do dss-client"
 
 # ─── 2. Mundo, Espaço & Edificações ───────────────────────────────────────────
@@ -248,10 +252,12 @@ stage = "pt3"
 title = "Tirar dados do mundo do binário (arquivos TOML/data/places)"
 state = "in_progress"
 rfcs = [55, 67]
+issues = [556, 557, 558, 559, 560, 561, 562, 563, 564, 565, 566, 567, 570]
 evidence = [
   "crates/uo-data/src/places/mod.rs",
   "data/places/rafdonia_island.toml",
 ]
+notes = "Base de data/places/ entregue; faltam passos 1a–7 da RFC-0055 (#556–#567) e retirada de chart.toml/city.toml (#570)"
 
 [[subsystems.slices]]
 stage = "alpha3"
@@ -324,7 +330,8 @@ stage = "alpha2"
 title = "Colapso estrutural top-down, dano de explosão e edificações de cidade via data/places"
 state = "in_progress"
 rfcs = [67]
-notes = "PRs #532, #533, #534 e #535 em revisão"
+issues = [568, 569, 570, 571]
+notes = "Ciclos 16–23 consolidados em #540/#542/#543; faltam acordar prédio por fogo em shard vivo (#568), bomba arremessável (#569), retirar chart/city.toml (#570) e benchmark de 20 fogos em metis (#571)"
 
 [[subsystems]]
 id = "movement-pathfinding"
@@ -380,9 +387,11 @@ stage = "pt2"
 title = "Campo de visão direcional (só se vê para onde se olha)"
 state = "in_progress"
 rfcs = [66]
+issues = [572, 573, 574, 575, 621]
 evidence = [
   "crates/uo-world/src/field_of_view.rs",
 ]
+notes = "Servidor e cliente entregues; faltam medição entre paredes (#572) e perfil p99 em cidade (#621), visão de criaturas/mentes (#573), memória explorada (#575) e modificadores (#574)"
 
 # ─── 3. Corpo, Combate & Sobrevivência ────────────────────────────────────────
 
@@ -442,6 +451,7 @@ stage = "alpha1"
 title = "Contagem regressiva (Countdown) e Lucidez Terminal na 4ª queda"
 state = "paper"
 rfcs = [57, 58]
+issues = [598, 599]
 
 [[subsystems]]
 id = "status-effects"
@@ -473,6 +483,7 @@ stage = "alpha2"
 title = "Paralisia e condições mágicas (aguardando sistema de magia)"
 state = "specced"
 rfcs = [29, 61]
+issues = [616, 602]
 
 # ─── 4. Personagem & Progressão ───────────────────────────────────────────────
 
@@ -497,6 +508,7 @@ stage = "alpha1"
 title = "Três pilares (Physical/Mental/Supernatural), subatributos com coeficientes e valores negativos"
 state = "paper"
 rfcs = [57, 58]
+issues = [598, 599]
 
 [[subsystems]]
 id = "races-growth"
@@ -519,6 +531,7 @@ stage = "alpha1"
 title = "6 raças de Rafdonia com sistemas próprios (Aura, Marcas, Feras, Floração, Bênção, Dragão)"
 state = "paper"
 rfcs = [57, 60]
+issues = [598, 601]
 
 [[subsystems]]
 id = "essences-grades"
@@ -542,6 +555,7 @@ stage = "alpha2"
 title = "Sistema pleno de essências (graus 9–0, cores, guardiões, senhores, síntese e grau de explorador)"
 state = "paper"
 rfcs = [57, 59]
+issues = [598, 600]
 
 [[subsystems]]
 id = "skills-catalog"
@@ -588,6 +602,7 @@ stage = "alpha2"
 title = "Feitiços como perícias, tradições mágicas e magia de distorção"
 state = "paper"
 rfcs = [57, 61]
+issues = [598, 602]
 
 # ─── 5. Itens, Crafting & Economia ────────────────────────────────────────────
 
@@ -622,6 +637,7 @@ stage = "alpha1"
 title = "Itens Numerados, talismãs, bolsas espaciais e ressonância de conjuntos"
 state = "paper"
 rfcs = [57, 62]
+issues = [598, 603]
 
 [[subsystems]]
 id = "materials-chemistry"
@@ -646,6 +662,7 @@ stage = "alpha1"
 title = "6 patamares materiais completos (cânone D&S) e ItemLevel"
 state = "paper"
 rfcs = [57, 62]
+issues = [598, 603]
 
 [[subsystems]]
 id = "gathering"
@@ -670,6 +687,7 @@ stage = "pt3"
 title = "Catálogos declarativos de coleta e regeneração de recursos por andar"
 state = "idea"
 rfcs = [44, 55]
+issues = [617]
 
 [[subsystems]]
 id = "crafting-professions"
@@ -701,6 +719,7 @@ stage = "alpha2"
 title = "Profissões de criação e especialização econômica"
 state = "paper"
 rfcs = [57, 61]
+issues = [598, 602]
 
 [[subsystems]]
 id = "economy-trade"
@@ -733,6 +752,7 @@ stage = "beta1"
 title = "Economia de pedras graduadas nos 14 distritos de Rafdonia"
 state = "paper"
 rfcs = [57, 64]
+issues = [598, 605]
 
 [[subsystems]]
 id = "mounts-taming"
@@ -757,6 +777,7 @@ stage = "alpha1"
 title = "Contrato de Fera Espiritual separado da doma comum (Homens-Fera)"
 state = "paper"
 rfcs = [60]
+issues = [601]
 
 # ─── 6. Labirinto, Mentes & Mundo Social ──────────────────────────────────────
 
@@ -783,6 +804,7 @@ stage = "alpha3"
 title = "Categorias canônicas de monstros (boss, riftBoss, elite, layerLord, deity)"
 state = "paper"
 rfcs = [57, 63]
+issues = [598, 604]
 
 [[subsystems]]
 id = "labyrinth-floors"
@@ -808,6 +830,7 @@ stage = "alpha3"
 title = "Labirinto em 10 andares (+ B1) e efeitos de campo"
 state = "paper"
 rfcs = [57, 63]
+issues = [598, 604]
 
 [[subsystems]]
 id = "cracks-secrets"
@@ -830,6 +853,7 @@ stage = "alpha3"
 title = "25 fendas, 31 peças ocultas/gatilhos e 63 conquistas permanentes"
 state = "paper"
 rfcs = [57, 63]
+issues = [598, 604]
 
 [[subsystems]]
 id = "minds-ai"

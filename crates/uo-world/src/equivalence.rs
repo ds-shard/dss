@@ -12,7 +12,6 @@
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr};
 
-use crate::skills_catalog::SkillCatalog;
 use tokio::sync::mpsc;
 use uo_db::WorldDb;
 use uo_ecsr::{
@@ -79,6 +78,7 @@ fn rules(config: &ShardConfig) -> CommandRules<'_> {
         terrain: config.terrain.as_deref(),
         spawn: config.spawn,
         tick: 0,
+        content: &config.content,
     }
 }
 
@@ -200,7 +200,8 @@ async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
         },
         8 if rng.below(3) == 0 => match rng.pick(&cast.characters) {
             Some(mobile) => {
-                let count = u64::try_from(SkillCatalog::embedded().skills().len()).unwrap_or(262);
+                let skills = &crate::Content::default_embedded().skills;
+                let count = u64::try_from(skills.skills().len()).unwrap_or(262);
                 GameCommand::GainSkill {
                     mobile,
                     skill: u16::try_from(rng.below(count + 1)).unwrap_or(0),
@@ -212,19 +213,21 @@ async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
         },
         8 if rng.coin() => match rng.pick(&cast.characters) {
             Some(mobile) => {
-                let count = u64::try_from(SkillCatalog::embedded().skills().len()).unwrap_or(262);
+                let skills = &crate::Content::default_embedded().skills;
+                let count = u64::try_from(skills.skills().len()).unwrap_or(262);
                 GameCommand::DecaySkill {
                     mobile,
                     skill: u16::try_from(rng.below(count + 1)).unwrap_or(0),
                     amount: rng.pick(&[1_u16, 5]).unwrap_or(1),
-                    floor: SkillCatalog::embedded().decay_floor_tenths(),
+                    floor: skills.decay_floor_tenths(),
                 }
             }
             None => return,
         },
         8 => match rng.pick(&cast.characters) {
             Some(mobile) => {
-                let count = u64::try_from(SkillCatalog::embedded().skills().len()).unwrap_or(262);
+                let skills = &crate::Content::default_embedded().skills;
+                let count = u64::try_from(skills.skills().len()).unwrap_or(262);
                 GameCommand::SetSkillLock {
                     mobile,
                     skill: u16::try_from(rng.below(count + 1)).unwrap_or(0),

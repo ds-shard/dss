@@ -136,9 +136,13 @@ pub(crate) fn run(root: &Path) -> Result<(), String> {
 }
 
 /// Ratchet (RFC-0056): validates `docs/roadmap.toml` and ensures `docs/reference/roadmap/`
-/// matches what `cargo xtask docs` generates.
+/// matches what `cargo xtask docs` generates. Also reports (without failing) any `in_progress`,
+/// `specced` or `paper` slice that lists no issue.
 pub(crate) fn guard_roadmap(root: &Path) -> Result<(), String> {
-    let wanted = render_all(root)?;
+    let (roadmap, wanted) = load_and_render(root)?;
+    for line in slices_without_issues(&roadmap) {
+        eprintln!("[xtask] roadmap: open slice without issue: {line}");
+    }
     let problems = tables::check(&wanted, &written(root)?);
     if problems.is_empty() {
         return Ok(());
@@ -150,6 +154,23 @@ pub(crate) fn guard_roadmap(root: &Path) -> Result<(), String> {
     ))
 }
 
+fn slices_without_issues(roadmap: &Roadmap) -> Vec<String> {
+    let mut missing = Vec::new();
+    for sub in &roadmap.subsystems {
+        for slice in &sub.slices {
+            if matches!(slice.state.as_str(), "in_progress" | "specced" | "paper")
+                && slice.issues.is_empty()
+            {
+                missing.push(format!(
+                    "{} [{}/{}] {}",
+                    sub.id, slice.stage, slice.state, slice.title
+                ));
+            }
+        }
+    }
+    missing
+}
+
 fn written(root: &Path) -> Result<BTreeMap<String, String>, String> {
     let dir = root.join(OUT_DIR);
     if !dir.is_dir() {
@@ -159,6 +180,10 @@ fn written(root: &Path) -> Result<BTreeMap<String, String>, String> {
 }
 
 fn render_all(root: &Path) -> Result<BTreeMap<String, String>, String> {
+    Ok(load_and_render(root)?.1)
+}
+
+fn load_and_render(root: &Path) -> Result<(Roadmap, BTreeMap<String, String>), String> {
     let toml_text =
         fs::read_to_string(root.join(MANIFEST)).map_err(|e| format!("roadmap: {MANIFEST}: {e}"))?;
     let rfc_text = fs::read_to_string(root.join(RFC_INDEX))
@@ -172,7 +197,8 @@ fn render_all(root: &Path) -> Result<BTreeMap<String, String>, String> {
             problems.join("\n  ")
         ));
     }
-    Ok(render_pages(&roadmap, &rfcs))
+    let pages = render_pages(&roadmap, &rfcs);
+    Ok((roadmap, pages))
 }
 
 // --- Parsing -------------------------------------------------------------------------------
@@ -830,6 +856,67 @@ rfcs = [2]
         let core = &pages["core.md"];
         assert!(core.contains("[0001](../../rfcs/0001-core.md) (Accepted)"));
         assert!(core.contains("[`crates/uo-net/src/lib.rs`](../../../crates/uo-net/src/lib.rs)"));
+        Ok(())
+    }
+
+    #[test]
+    fn reports_open_slices_without_issues() -> Result<(), String> {
+        let raw = r#"
+[[stages]]
+id = "pt1"
+short = "PT1"
+name = "Playtest 1"
+goal = "Base"
+
+[[groups]]
+id = "core"
+name = "Core"
+
+[[subsystems]]
+id = "net"
+group = "core"
+name = "Rede"
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Pronto"
+state = "done"
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Ideia sem issue"
+state = "idea"
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Com issue"
+state = "in_progress"
+issues = [12]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Em andamento sem issue"
+state = "in_progress"
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Especificada sem issue"
+state = "specced"
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "No papel sem issue"
+state = "paper"
+"#;
+        let roadmap = parse_roadmap(raw)?;
+        assert_eq!(
+            slices_without_issues(&roadmap),
+            vec![
+                "net [pt1/in_progress] Em andamento sem issue",
+                "net [pt1/specced] Especificada sem issue",
+                "net [pt1/paper] No papel sem issue",
+            ]
+        );
         Ok(())
     }
 }

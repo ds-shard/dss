@@ -101,6 +101,7 @@ async fn planned_wakes_and_portal_ticks_are_logged_and_replay() -> Result<(), St
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

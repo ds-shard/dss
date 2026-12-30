@@ -562,6 +562,7 @@ async fn authentic_evidence_in_rafdonia_triggers_lawful_enforcement_and_replays(
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

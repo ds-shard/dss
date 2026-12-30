@@ -54,7 +54,7 @@ Each raised limit is a capability bit. Without the bit, the server clamps to the
 | Skills | 58 (`SKILL_COUNT`) | Up to 255 | Skill names, groups and icons come from a shard patch (RFC-0010 §5), not `skills.mul`. `0x3A` already carries a `u16` id. Server: `SKILL_COUNT` becomes a per-session cap |
 | Skill and stat values | 100.0 skill, 225 stat cap | Data-driven | Already `u16` on the wire and in the database, and vanilla clients show values above 100.0 (power scrolls) and the cap the server sends in `0x11`. No capability bit |
 | View range | 18, `0xC8` clamped by the client (24 in ClassicUO, to verify in the fork) | 24 to 32 | Client clamp and draw distance; server `DEFAULT_AOI_RANGE` becomes per session, and a pair of mobiles uses the smaller of their two ranges (below). Cost is bandwidth and server AOI work, measured before raising |
-| Facets and map sizes | 6 facets with built-in sizes | Server-declared facets and sizes | Upstream `0x10` map definitions (RFC-0010 §6 item 1); facets made in CentrED# or UOMapWeaver |
+| Facets and map sizes | 6 facets with built-in sizes | Server-declared facets, sizes and land | UltimaLive's `0x3F` command `0x01` for number and sizes, and `map_defs` (§3) for the land they start from |
 | Character slots | 5 (`CHARACTER_SLOTS`); vanilla clients show up to 7 | Server-declared | Up to 7 needs no bit: `0xA9` already carries the count. More than 7 needs the selection screen relaid, behind `slots_ext` |
 | Names and labels | 30-byte name fields, Latin-1 in `0x11` and `0x88` | Unicode names | New packets inside the capability family; old packets keep the 30-byte form |
 | Graphic, body and hue ids | `u16` on the wire | Unchanged for now | Raising them touches every item and mobile packet; deferred until art needs it (open question) |
@@ -69,7 +69,7 @@ RFC-0010 §2 introduced a capability bitset sent after `0x91`. This RFC names th
 | Bit | Name | Meaning |
 | :--- | :--- | :--- |
 | 0 | `ui_tree` | Renders the windows the shard sends in `0xBF` `0x4E58` and answers in `0x4E59` (RFC-0010 §2) |
-| 1 | `map_defs` | Accepts `0x10` server map definitions |
+| 1 | `map_defs` | Makes its copy of the shard's maps from the land the shard names in `0xBF` `0x4E5D`, not from the maps of its install (below) |
 | 2 | `patches` | Fetches content-addressed client-data patches |
 | 3 | `skills_ext` | Accepts the extended 2-layer skills catalog and progressive-discovery state/deltas via `0xBF 0x4E57` ([RFC-0046](0046-original-skills-catalog.md) Phase C) |
 | 4 | `view_ext` | Accepts a view range above 18 |
@@ -83,6 +83,8 @@ RFC-0010 §2 introduced a capability bitset sent after `0x91`. This RFC names th
 | 12 | `field_of_view` | Darkens what its player does not see, by the `0xBF` `0x4E5C` the shard sends (RFC-0066 §6) |
 
 The server records the announced bits on the session, clamps every limit for missing bits, and logs the set once per login. It answers with the announced bits it uses, so a shard that has not built a feature yet leaves that bit off and the client keeps the vanilla behaviour for it.
+
+**The shard's own maps (bit 1).** UltimaLive's `0x3F` already declares the maps: command `0x01` carries how many there are, which, and their sizes, and `dss-client` takes up to 127 of them, none larger than its own map 0. What it lacks is the land they start from. The client copied the maps of its install, so a new player's copy was Britannia until the shard had sent the land around them, and the world map showed Britannia wherever they had not been. With the bit, the shard sends `0xBF` subcommand `0x4E5D` between commands `0x02` and `0x01` of `0x3F`: 5 bytes and then 4 for each map, `[map, land tile (2, BE), z (1, signed)]`. The client fills each of those maps with that one tile, with no statics, and reads no map of its install. It keeps the copy between sessions, and makes it anew when the tile, the height or the size it is told of is not the one it was made with. The tile is that of the north-western corner of the map: the sea round the island, the rock round a floor. A client without the bit is sent nothing new and works as before.
 
 **The miasma's grey (bit 9).** `0xBF` subcommand `0x4E56` ("NV"), server to client, is 6 bytes: `[0xBF, 0x00, 0x06, 0x4E, 0x56, grey]`. `grey` is `1` while the player stands in the grey of RFC-0033 §1 and `0` out of it; any other value or length is malformed. A session starts out of the grey and is told of each change: a step, a teleport, a shove or a throw, a change of facet, an antidote that starts or runs out. So a player who logs in inside the grey gets a `1`, always after the capability answer, and one who logs in outside gets nothing. What the client was told holds for the whole connection: entering the world again sends only a difference, and the client forgets it only when it announces its bits on a new connection. The end of an antidote is told at the next light check, up to 5 seconds late. The dimming (`0x4F`, `0x4E`) is the same for every client, with or without the bit.
 
@@ -122,7 +124,7 @@ Sharing `uo-protocol` means a packet layout is written once and tested once for 
 
 This replaces RFC-0010 §6.
 
-1. Merge upstream `0x10` map definitions.
+1. Map definitions: `0x3F` command `0x01` and `map_defs` (§3). ClassicUO upstream has no `0x10` map definition packet, as this list said before.
 2. Capability packet with bits 0 to 7, then the UI tree renderer (layout, bindings, patches, events).
 3. Agent surface: open UIs in `/tmp/cuostate.json` and a `ui <instance> <node> <event>` command.
 4. Client-data patch fetching, then the skills patch (bit 3).
