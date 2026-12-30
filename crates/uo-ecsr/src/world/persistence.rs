@@ -17,15 +17,7 @@ impl EcsrWorld {
     /// it copied when it spawned is its own and is written with it (RFC-0021).
     #[must_use]
     pub fn snapshot(&self) -> WorldSnapshot {
-        let mut prefab_names: Vec<(&String, &Entity)> = self.prefabs.iter().collect();
-        prefab_names.sort();
-        let prefabs = prefab_names
-            .into_iter()
-            .map(|(name, &id)| PrefabSnapshot {
-                name: name.clone(),
-                components: owned_components(self.world.entity_from_id(id)),
-            })
-            .collect();
+        let prefabs = self.prefab_definitions();
 
         let mut factions: Vec<String> = self.factions.keys().cloned().collect();
         factions.sort();

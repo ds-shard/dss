@@ -81,6 +81,21 @@ impl EcsrWorld {
             .map(|&id| owned_components(self.world.entity_from_id(id)))
     }
 
+    /// Every prefab with the components it owns, by name.
+    #[must_use]
+    pub fn prefab_definitions(&self) -> Vec<PrefabSnapshot> {
+        let mut prefabs: Vec<PrefabSnapshot> = self
+            .prefabs
+            .iter()
+            .map(|(name, &id)| PrefabSnapshot {
+                name: name.clone(),
+                components: owned_components(self.world.entity_from_id(id)),
+            })
+            .collect();
+        prefabs.sort_by(|a, b| a.name.cmp(&b.name));
+        prefabs
+    }
+
     /// Creates or redefines a prefab with exactly `components` (already checked, or read from a
     /// snapshot), recording nothing.
     pub(super) fn define_prefab_unrecorded(
