@@ -35,6 +35,8 @@ mod containers;
 mod content;
 mod context_menu;
 mod crafting;
+#[cfg(test)]
+mod crash_simulation;
 mod creature_casts;
 mod creature_file;
 mod creatures;

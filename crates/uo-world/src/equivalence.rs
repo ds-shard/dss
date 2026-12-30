@@ -22,14 +22,19 @@ use uo_net::SessionId;
 use uo_types::{Direction, Facet, Point3D, Serial, SkillLock, Stat};
 
 use crate::command::CommandRules;
+use crate::session::CHARACTER_SLOTS;
 use crate::{
     boot::build_world, config::ShardConfig, history, replay, state::Persistence, state::ShardState,
 };
 
 /// A small deterministic generator (xorshift64*), so a failing seed replays exactly.
-struct Rng(u64);
+pub(crate) struct Rng(u64);
 
 impl Rng {
+    pub(crate) const fn seeded(seed: u64) -> Self {
+        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
     fn next(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
@@ -37,7 +42,7 @@ impl Rng {
         self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
-    fn below(&mut self, n: u64) -> u64 {
+    pub(crate) fn below(&mut self, n: u64) -> u64 {
         self.next() % n
     }
 
@@ -58,7 +63,7 @@ impl Rng {
 
 const ITEM_TYPES: [&str; 3] = ["Gold", "Gem", "Torch"];
 
-fn shard(db: WorldDb, world: EcsrWorld, tick: u64) -> ShardState {
+pub(crate) fn shard(db: WorldDb, world: EcsrWorld, tick: u64) -> ShardState {
     let (tx, _rx) = mpsc::channel(256);
     ShardState::new(
         ShardConfig::default(),
@@ -73,7 +78,7 @@ fn shard(db: WorldDb, world: EcsrWorld, tick: u64) -> ShardState {
     )
 }
 
-fn rules(config: &ShardConfig) -> CommandRules<'_> {
+pub(crate) fn rules(config: &ShardConfig) -> CommandRules<'_> {
     CommandRules {
         terrain: config.terrain.as_deref(),
         spawn: config.spawn,
@@ -83,7 +88,7 @@ fn rules(config: &ShardConfig) -> CommandRules<'_> {
 }
 
 /// The world as the shard would save it now: without the guests online.
-fn saved_view(state: &ShardState) -> WorldSnapshot {
+pub(crate) fn saved_view(state: &ShardState) -> WorldSnapshot {
     let online = state.serial_to_session.keys().copied().collect();
     crate::state::without_session_mobiles(state.world.snapshot(), &online)
 }
@@ -116,11 +121,11 @@ fn near(rng: &mut Rng) -> Point3D {
 
 /// What the walk has made so far. Serials that are gone stay listed: commands about them
 /// must fail the same way in the replay.
-#[derive(Default)]
-struct Cast {
+#[derive(Clone, Default)]
+pub(crate) struct Cast {
     characters: Vec<Serial>,
     creatures: Vec<Serial>,
-    guests: BTreeMap<SessionId, u8>,
+    pub(crate) guests: BTreeMap<SessionId, u8>,
     next_session: u64,
     names: u32,
 }
@@ -128,8 +133,8 @@ struct Cast {
 impl Cast {
     fn name(&mut self, rng: &mut Rng) -> String {
         self.names += 1;
-        // Some names clash on purpose: a second character with a taken name or slot is
-        // rejected, and the replay must reject it too.
+        // Some names clash on purpose: only the session refuses a taken name, so the world
+        // makes the second one, and the replay must make it too.
         if rng.below(8) == 0 {
             "Twin".to_string()
         } else {
@@ -147,13 +152,20 @@ impl Cast {
 }
 
 /// One random action through the shard's entry points.
-async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
+pub(crate) async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
     let command = match rng.below(15) {
         0 | 1 => {
             let name = cast.name(rng);
+            let account = rng.below(3) + 1;
+            // The session gives a new character a free slot, and the world trusts it.
+            let used = state.world.characters_of(account);
+            let free = |slot: &u8| used.iter().all(|(taken, _)| taken != slot);
+            let Some(slot) = (0..CHARACTER_SLOTS).find(free) else {
+                return;
+            };
             GameCommand::CreateCharacter {
-                account: rng.below(3) + 1,
-                slot: u8::try_from(rng.below(3)).unwrap_or(0),
+                account,
+                slot,
                 name,
                 look: None,
             }
@@ -383,7 +395,7 @@ async fn play(seed: u64, ticks: u64) -> Result<(ShardState, BTreeMap<u64, Saved>
     let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
     let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
     let mut state = shard(db, world, tick);
-    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut rng = Rng::seeded(seed);
     let mut cast = Cast::default();
     let mut timeline = BTreeMap::from([(state.tick, saved(&state))]);
     for _ in 0..ticks {
@@ -405,14 +417,18 @@ async fn play(seed: u64, ticks: u64) -> Result<(ShardState, BTreeMap<u64, Saved>
             _ => {}
         }
     }
-    // Everyone leaves, so the replay (which keeps guests it saw enter) ends with the same cast.
-    let sessions: Vec<SessionId> = cast.guests.keys().copied().collect();
-    for session in sessions {
+    everyone_leaves(&mut state, &mut cast).await;
+    timeline.insert(state.tick, saved(&state));
+    Ok((state, timeline))
+}
+
+/// Every guest leaves and a last tick runs, so a replay (which keeps guests it saw enter) ends
+/// with the same cast.
+pub(crate) async fn everyone_leaves(state: &mut ShardState, cast: &mut Cast) {
+    for session in std::mem::take(&mut cast.guests).into_keys() {
         state.handle_disconnect(session).await;
     }
     state.run_tick(0.05).await;
-    timeline.insert(state.tick, saved(&state));
-    Ok((state, timeline))
 }
 
 const SEEDS: [u64; 6] = [1, 7, 42, 2026, 31_337, 65_521];
