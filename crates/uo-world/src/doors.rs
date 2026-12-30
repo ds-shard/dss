@@ -261,16 +261,28 @@ impl ShardState {
 pub(crate) fn way_round(
     world: &EcsrWorld,
     terrain: &ClientData,
+    walker: (Facet, Option<Serial>),
+    way: (Point3D, Point3D),
+    nodes: usize,
+) -> Option<Vec<Direction>> {
+    way_round_but(world, terrain, walker, way, nodes, |_| false)
+}
+
+/// [`way_round`] by no place that `shuns` names.
+pub(crate) fn way_round_but(
+    world: &EcsrWorld,
+    terrain: &ClientData,
     (facet, walker): (Facet, Option<Serial>),
     (from, to): (Point3D, Point3D),
     nodes: usize,
+    shuns: impl Fn(Point3D) -> bool,
 ) -> Option<Vec<Direction>> {
     let opens = walker.is_some_and(|walker| opens_doors(world, walker));
     let ghost = walker.is_some_and(|walker| world.dead(walker).is_some());
     let way = world.grid().with_bars(facet, |bars| {
         let barred = |step_from, step_to| {
             let bar = bars.at(step_to);
-            if bar.is_some_and(|bar| !opens || world.door(bar).is_none()) {
+            if bar.is_some_and(|bar| !opens || world.door(bar).is_none()) || shuns(step_to) {
                 return true;
             }
             world.blocks_step(facet, step_from, step_to, ghost)

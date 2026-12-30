@@ -50,6 +50,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`drag_drop.rs`](../../../crates/uo-world/src/drag_drop.rs) | Dragging and dropping ([RFC-0021](../../rfcs/0021-items-on-the-ground.md)): lifting items, dropping them on the ground, in containers or on stacks, and wearing them. |
 | [`equivalence.rs`](../../../crates/uo-world/src/equivalence.rs) | [RFC-0008](../../rfcs/0008-op-log-ledger.md) end to end: a long random game, played through the shard's own entry points, ends in the same world whichever way the world is rebuilt. |
 | [`essences.rs`](../../../crates/uo-world/src/essences.rs) | Essence combat loop ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3, §7 front 9): a drop fading on the ground or absorbed with a double click, speech/macro activation, brief wind-up interruptible by `Shove`/damage, cooldowns, wire visual effects (`0x70`/`0xC0`), and `0x11` status sync after `SoulPower` expenditure. |
+| [`evacuation.rs`](../../../crates/uo-world/src/evacuation.rs) | The people of the city leave a building that burns, and call out ([RFC-0067](../../rfcs/0067-one-language-for-places.md), Emenda 6). |
 | [`events.rs`](../../../crates/uo-world/src/events.rs) | What one subsystem does that others answer to: the queue of domain events, and the ordered list of the subsystems that hear them. |
 | [`exchange.rs`](../../../crates/uo-world/src/exchange.rs) | Rafdonia's Exchange House NPC ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.1, §7 front 6): converts `MagicStone` stacks in a speaker's backpack into gold coins through logged `EconomyCmd::Sell` commands. |
 | [`fauna.rs`](../../../crates/uo-world/src/fauna.rs) | The tamable fauna of Rafdonia's wild ring ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1, Phase 2): herds of horses, llamas and forest ostards to tame and ride ([RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md)), and pack horses and pack llamas, beasts of burden for the stones and the loot an explorer brings back. |
@@ -362,6 +363,17 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `FIZZLE_SOUND` | `0x005C` |  |
 | `RECOIL` | `(0x374A, 15)` | The recoil of an untamed essence: 15 frames. |
 | `MENDING_DURATION` | `32` | How long a mending essence's graphic (`0x376A`) plays: 16 frames of twice the time. |
+
+### `evacuation.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `LOOK_TICKS` | `20` | How often the burning buildings are looked at, and who is by them: a second. |
+| `TOO_NEAR` | `3` | How near a burning building is too near, in tiles from its walls. |
+| `WAITS_AT` | `TOO_NEAR + 2` | How far from its walls whoever fled waits. |
+| `FLAME_HEIGHT` | `10` | How far up and down what burns bars a way: what lies on the next storey does not. |
+| `PLACES` | `4` | The places tried for one who runs, at most. |
+| `CALLS_EVERY` | `60` | Ticks between two calls about one fire: three seconds. |
 
 ### `exchange.rs`
 

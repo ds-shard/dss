@@ -20,6 +20,7 @@ use crate::bearings::Intrusions;
 use crate::breaches::Breaches;
 use crate::config::ShardConfig;
 use crate::creatures::{Wander, is_awake, places_of};
+use crate::evacuation::Evacuation;
 use crate::fragment::{Reading, Readings};
 use crate::login_guard::LoginGuard;
 use crate::metrics::{LifeMetrics, ShardMetrics};
@@ -350,6 +351,8 @@ pub(crate) struct ShardState {
     pub(crate) mind_provider: ActiveMindProvider,
     /// The townsfolk who think, and what they are thinking about: never saved.
     pub(crate) thinkers: Thinkers,
+    /// The buildings that burn and who ran from them (`evacuation.rs`).
+    pub(crate) evacuation: Evacuation,
     /// What the townsfolk are at, by the hour (`routines.rs`).
     pub(crate) routines: Routines,
     /// Maximum coalesced mind dispatches served per tick.
@@ -513,6 +516,7 @@ impl ShardState {
                 MindBudgetConfig::default(),
             )),
             thinkers: Thinkers::default(),
+            evacuation: Evacuation::default(),
             routines: Routines::default(),
             mind_dispatch_per_tick: 16,
         }

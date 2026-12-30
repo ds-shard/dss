@@ -345,6 +345,18 @@ Até aqui o calor do que queima só chegava às coisas: dava para ficar de pé s
 
 Como a cobrança é uma vez por segundo, quem atravessa um fogo pequeno correndo pode passar entre duas delas. O ar já é assim.
 
+### Emenda 6 (2026-12-30) — Quem mora na cidade foge do fogo e avisa
+
+Até aqui um morador cuja casa queimava seguia a rotina da hora, e dormia na fumaça (issue #642).
+
+1. **Uma regra simples, sem modelo.** Um cômodo com ar ruim, pelo mesmo limite do aviso "Saia do prédio!", alarma o prédio. Quem está nele ou a até 3 tiles sai correndo, mesmo que nenhum jogador veja. Só vale para gente que o shard conduz, que não luta nem segue ordens de alguém. A conta parte dos prédios que queimam, nunca dos moradores.
+2. **Sai pelo caminho livre mais perto,** com os passos e as portas da rotina. Primeiro procura um caminho longe do calor do que queima, depois um que só não pise no fogo, e atravessa o fogo só se não houver outro.
+3. **Espera na rua até o ar acalmar e nada mais estar para cair.** Depois volta ao que a hora pede, mesmo que a casa tenha perdido paredes: o piso e o telhado ficam.
+4. **Avisa em voz alta,** no alcance da fala: cada um grita no máximo uma vez ao fugir e outra já na rua, onde diz para que lado é o fogo, e sobre cada prédio há no máximo um aviso a cada 3 s.
+5. **Quem fugiu não se salva.** Os passos vão para o op-log como os da rotina; depois de um reinício, quem ainda está lá dentro foge de novo.
+
+Fogo na rua, sem prédio com ar ruim, ainda não assusta ninguém. Os moradores continuam invulneráveis ([RFC-0026](0026-people-and-vendors.md)): a fumaça não os fere, e eles fogem assim mesmo.
+
 ## Follow-ups
 
 - Tranca, barricada e placa de prédio desenhado ainda não têm letra. Entram no ciclo 23.

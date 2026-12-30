@@ -16,7 +16,7 @@ fn island() -> Result<Arc<RafdoniaTerrain>, String> {
     Ok(Arc::new(island))
 }
 
-fn played(island: Option<Arc<RafdoniaTerrain>>) -> ShardConfig {
+pub(super) fn played(island: Option<Arc<RafdoniaTerrain>>) -> ShardConfig {
     let plaza = island.as_ref().map_or(super::plaza::PLAZA, |it| it.plaza());
     let mut config = ShardConfig {
         rafdonia: island,
