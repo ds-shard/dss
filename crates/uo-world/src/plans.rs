@@ -16,6 +16,15 @@ const CITADEL: &str = "bloody_citadel";
 /// The document of the second floor.
 pub(crate) const WILDS: &str = "open_lands";
 
+/// A way down from the first floor to the second, as the catalog tells it (`leads_to`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct WayDown<'a> {
+    /// The tag of the nests it may stand in.
+    pub(crate) people: &'a str,
+    /// The region of the second floor it leads to.
+    pub(crate) region: &'a str,
+}
+
 /// The floors' plans, read and checked.
 #[derive(Debug)]
 pub(crate) struct Plans {
@@ -25,16 +34,20 @@ pub(crate) struct Plans {
 }
 
 impl Plans {
-    /// Reads the plans, each from the text `places` has for the document of that id.
+    /// Reads the plans, each from the text `places` has for the document of that id, with `ways`
+    /// between the floors.
     ///
     /// # Errors
     /// A document is missing, does not read, is of another kind of floor, or lacks a place the
     /// rules need: the file, where in it and why.
-    pub(crate) fn read<'a>(places: impl Fn(&str) -> Option<&'a str>) -> Result<Self, String> {
+    pub(crate) fn read<'a>(
+        places: impl Fn(&str) -> Option<&'a str>,
+        ways: &[WayDown<'_>],
+    ) -> Result<Self, String> {
         let text = |id| places(id).ok_or_else(|| format!("{}: missing", file_of(id)));
         let cavern = Cavern::read(text(CAVERN)?)?;
         let citadel = rock(CITADEL, &document(CITADEL, text(CITADEL)?)?)?;
-        let wilds = Wilds::of(open(WILDS, &document(WILDS, text(WILDS)?)?)?, &cavern)
+        let wilds = Wilds::of(open(WILDS, &document(WILDS, text(WILDS)?)?)?, &cavern, ways)
             .map_err(|(id, why)| format!("{}: {why}", file_of(id)))?;
         Ok(Self {
             cavern,

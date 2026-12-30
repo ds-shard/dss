@@ -1,7 +1,8 @@
 //! The first rift, the Bloody Citadel (RFC-0033 §1, Phase 2): an explorer in the running cycle
 //! says "offer" by the monument at the heart of the first floor and gives it [`OFFERING`] magic
 //! stones. A rift opens beside the monument (`OpenRift`), and the citadel's six blood knights
-//! and its guardian, the Bloody Castellan, rise in a corner of the same floor. The floor's
+//! and its guardian, the Bloody Castellan, rise in a corner of the same floor. The rules know the
+//! guardian by its role in the catalog ([`Role::RiftGuardian`]), whatever its key. The floor's
 //! expulsion closes the rift.
 //!
 //! When the Castellan dies its Guardian Essence lies where it fell, the rift closes
@@ -21,13 +22,15 @@
 //! ([`crate::catalog`]), which marks what is still a placeholder. The citadel's hall is
 //! `data/places/bloody_citadel.toml`, laid by `floor1::map`.
 
+use std::sync::Arc;
+
 use uo_ecsr::{
     Creature, CreatureCmd, FIXED_WEIGHT, GameCommand, LabyrinthCmd, MobileSnapshot, PortalKind,
     RuleKey,
 };
 use uo_types::{Facet, Point3D, Serial};
 
-use crate::catalog::{Catalog, Place};
+use crate::catalog::{Catalog, Place, Role};
 use crate::creatures::{self, CreatureSpawn};
 use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
 use crate::items::ItemType;
@@ -71,14 +74,6 @@ pub(crate) const MONUMENT_RANGE: u16 = 3;
 /// Item type and art of the monument.
 pub(crate) const MONUMENT: &str = "RiftMonument";
 const MONUMENT_GRAPHIC: u16 = 0x1184;
-/// The citadel's creatures, by the keys the catalog gives them: the knights and the guardian,
-/// whose death closes the rift. Every one of them rises on the tick its rift opens (the catalog
-/// refuses a citadel larger than a tick raises).
-pub(crate) const KNIGHT: &str = "blood_knight";
-pub(crate) const GUARDIAN: &str = "bloody_castellan";
-/// The guardian's essence, defined in the catalog. Its corpse holds the only mithril of
-/// Rafdonia, which no vein holds ([`crate::veins`]).
-pub(crate) const GUARDIAN_ESSENCE: &str = "Essence_Castellan_Red";
 
 /// The built-in type of the monument.
 pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
@@ -91,7 +86,10 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
     })
 }
 
-/// The citadel's creatures on `facet`, as the catalog has them: the knights and the guardian.
+/// The citadel's creatures on `facet`, as the catalog has them: the knights and the guardian,
+/// whose corpse holds the only mithril of Rafdonia, which no vein holds ([`crate::veins`]). Every
+/// one of them rises on the tick its rift opens (the catalog refuses a citadel larger than a tick
+/// raises).
 pub(crate) fn citadel_rules(catalog: &Catalog, facet: Facet) -> Vec<CreatureSpawn> {
     catalog
         .creatures_of(1, Place::Citadel)
@@ -248,7 +246,7 @@ impl ShardState {
         }
     }
 
-    /// `creature` died as `fallen` stood, whatever killed it: if it was the Castellan, its
+    /// `creature` died as `fallen` stood, whatever killed it: if it was the citadel's guardian, its
     /// Guardian Essence lies where it fell, the rift closes and the way out opens. A namesake is
     /// none. The kill counts for `learners`.
     pub(crate) async fn guardian_fell(
@@ -257,30 +255,28 @@ impl ShardState {
         fallen: &MobileSnapshot,
         learners: &[Serial],
     ) {
-        let guardian = fallen.rule_key.as_ref().map(RuleKey::as_str) == Some(GUARDIAN);
-        if !of_the_citadel(creature) || !guardian {
+        let content = Arc::clone(&self.config.content);
+        let guardian = content.catalog.of_role(Role::RiftGuardian);
+        let guardian =
+            guardian.filter(|it| fallen.rule_key.as_ref().map(RuleKey::as_str) == Some(it.key()));
+        let Some(guardian) = guardian.filter(|_| of_the_citadel(creature)) else {
             return;
-        }
-        let guardian_essence = self
-            .config
-            .content
-            .catalog
-            .essence(GUARDIAN_ESSENCE)
-            .map(|kind| (kind.define(), kind.props.grade));
-        if let Some((define_cmd, grade)) = guardian_essence {
-            if self.world.prefab_definition(GUARDIAN_ESSENCE).is_none() {
-                let _ = self.apply_command(define_cmd);
+        };
+        let essence = guardian.essence.as_deref();
+        if let Some(kind) = essence.and_then(|id| content.catalog.essence(id)) {
+            if self.world.prefab_definition(&kind.id).is_none() {
+                let _ = self.apply_command(kind.define());
             }
-            self.count_kills(learners, &fallen.name, GUARDIAN_ESSENCE, grade)
+            self.count_kills(learners, &fallen.name, &kind.id, kind.props.grade)
                 .await;
-        }
-        if let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {
-            prefab: GUARDIAN_ESSENCE.to_string(),
-            facet: fallen.facet,
-            pos: fallen.pos,
-            expires_tick: self.tick.saturating_add(ESSENCE_FADE_TICKS),
-        }) {
-            self.announce_item(essence).await;
+            if let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {
+                prefab: kind.id.clone(),
+                facet: fallen.facet,
+                pos: fallen.pos,
+                expires_tick: self.tick.saturating_add(ESSENCE_FADE_TICKS),
+            }) {
+                self.announce_item(essence).await;
+            }
         }
         let stood = self.portals_standing();
         for portal in self.world.portals_of(PortalKind::Rift) {
