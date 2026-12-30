@@ -25,6 +25,7 @@ Entity-Component-System-Relationship ("Not-a-Tree") RPG world backed by Flecs v4
 | [`lib.rs`](../../../crates/uo-ecsr/src/lib.rs) | Entity-Component-System-Relationship ("Not-a-Tree") RPG world backed by Flecs v4 (`flecs_ecs`). |
 | [`snapshot.rs`](../../../crates/uo-ecsr/src/snapshot.rs) | Lossless, wire-free, serde-free snapshot of an `EcsrWorld`. |
 | [`spatial.rs`](../../../crates/uo-ecsr/src/spatial.rs) | 16x16-tile spatial grid: the index behind range and area-of-interest queries. |
+| [`spatial_query.rs`](../../../crates/uo-ecsr/src/spatial_query.rs) | Domain port for read-only spatial queries over standing structures. |
 | [`tales.rs`](../../../crates/uo-ecsr/src/tales.rs) | Tales ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7): what people say, kept apart from what happened. A tale is an entity that names no deed, so nothing can check it; what a listener makes of one follows from whose word it goes back to. |
 | [`visibility.rs`](../../../crates/uo-ecsr/src/visibility.rs) | Per-session known-set differ used to drive area-of-interest updates. |
 | [`world/atmosphere.rs`](../../../crates/uo-ecsr/src/world/atmosphere.rs) | Smoke, heat and fire in the rooms of a building ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4): injecting them, spreading them through portals and walls, settling back to ambient air, and flammable walls catching fire. |

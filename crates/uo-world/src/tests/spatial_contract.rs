@@ -6,11 +6,12 @@ use std::path::Path;
 
 use uo_ecsr::{
     BoundarySegment, EcsrWorld, Enclosure, Permeability, PlannedCell, PlannedPortal, PlannedStair,
-    PlannedWall, SpaceCell, StructurePlan, VerticalLink, WallPortal, WallPortalState,
+    PlannedWall, SpaceCell, SpatialPortal, StructurePlan, VerticalLink, WallPortal,
+    WallPortalState,
 };
-use uo_types::{Facet, Point3D};
+use uo_types::{Direction, Facet, Point3D, Serial};
 
-use crate::spatial::{SpatialPortal, SpatialQuery};
+use crate::spatial::SpatialQuery;
 use crate::weather;
 
 const LEAF: Permeability = Permeability {
@@ -89,6 +90,42 @@ fn assert_room_spatial_contract<S: SpatialQuery>(
 
     if let (Some(from), Some(to)) = (f.stair_from, f.stair_to) {
         assert_eq!(spatial.vertical_transition_at(f.facet, from), Some(to));
+    }
+    Ok(())
+}
+
+/// What a world says of steps and of sight is what its port says of the rooms, where no barrier
+/// stands: whoever swaps the port swaps both. `walker` stands anywhere on `f.facet`.
+fn assert_steps_and_sight_follow_the_port(
+    world: &mut EcsrWorld,
+    walker: Serial,
+    f: &RoomContractFixture,
+) -> Result<(), String> {
+    for (outside, inside) in [
+        (f.outside_door, f.inside_door),
+        (f.outside_wall, f.inside_wall),
+    ] {
+        for (from, to) in [(outside, inside), (inside, outside)] {
+            world
+                .set_mobile_position(walker, f.facet, from)
+                .map_err(|err| err.to_string())?;
+            let (width, height) = f.facet.dimensions();
+            let way = Direction::ALL
+                .into_iter()
+                .find(|&way| from.stepped(way, width, height) == to)
+                .ok_or("a way across")?;
+            let ghost = world.dead(walker).is_some();
+            assert_eq!(
+                world.step_target(walker, way).is_err(),
+                world.blocks_step(f.facet, from, to, ghost),
+                "{from:?} to {to:?}, a ghost: {ghost}"
+            );
+            assert_eq!(
+                world.barred_between(f.facet, from, to),
+                world.sight_between(f.facet, from, to) < 1_000,
+                "{from:?} to {to:?}"
+            );
+        }
     }
     Ok(())
 }
@@ -203,6 +240,11 @@ fn ecsr_world_satisfies_room_spatial_contract() -> Result<(), String> {
     };
     assert_room_spatial_contract(&world, &fixture)?;
 
+    let ann = world
+        .spawn_mobile("Ann", Some("Human"), facet, fixture.outside_door, None)
+        .map_err(|err| err.to_string())?;
+    assert_steps_and_sight_follow_the_port(&mut world, ann, &fixture)?;
+
     // Opening the door updates step, closed-door query, and sight consistently.
     let door = world
         .structure(structure_serial)
@@ -219,6 +261,14 @@ fn ecsr_world_satisfies_room_spatial_contract() -> Result<(), String> {
         None
     );
     assert!(world.sight_between(facet, fixture.outside_door, fixture.inside_door) > 0);
+    assert_steps_and_sight_follow_the_port(&mut world, ann, &fixture)?;
+
+    // Shut again, before a ghost.
+    world
+        .set_wall_portal(door, WallPortalState::Closed)
+        .map_err(|err| format!("{err:?}"))?;
+    world.kill(ann).map_err(|err| err.to_string())?;
+    assert_steps_and_sight_follow_the_port(&mut world, ann, &fixture)?;
     Ok(())
 }
 

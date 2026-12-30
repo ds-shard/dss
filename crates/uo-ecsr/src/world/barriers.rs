@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
+use crate::spatial_query::SpatialQuery;
 
 impl EcsrWorld {
     /// Lays pieces of the item type `item_type` on `tiles`, each with the graphic it shows, and
@@ -82,7 +83,20 @@ impl EcsrWorld {
     /// `from` and `to`, neither of them included.
     #[must_use]
     pub fn barred_between(&self, facet: Facet, from: Point3D, to: Point3D) -> bool {
-        if self.structure_sight_between(facet, from, to) < 1_000 {
+        self.barred_between_among(self, facet, from, to)
+    }
+
+    /// [`Self::barred_between`], with the buildings of rooms that `rooms` tells of in place of
+    /// those standing in this world.
+    #[must_use]
+    pub fn barred_between_among(
+        &self,
+        rooms: &impl SpatialQuery,
+        facet: Facet,
+        from: Point3D,
+        to: Point3D,
+    ) -> bool {
+        if rooms.sight_between(facet, from, to) < 1_000 {
             return true;
         }
         self.barrier_between(facet, from, to)

@@ -1,6 +1,7 @@
 //! Mobiles: bodies, stats, position and movement, view queries, war mode, hiding and hunger.
 
 use super::*;
+use crate::spatial_query::SpatialQuery;
 
 impl EcsrWorld {
     /// Spawns a Mobile inheriting from an optional `IsA` prefab (e.g., `"Human"`).
@@ -322,6 +323,17 @@ impl EcsrWorld {
     /// goes through doors), or it
     /// is a giant before a narrow passage. The terrain is not asked: `uo-ecsr` does not know it.
     pub fn step_target(&self, serial: Serial, direction: Direction) -> Result<Point3D, EcsrError> {
+        self.step_target_among(self, serial, direction)
+    }
+
+    /// [`Self::step_target`], with the buildings of rooms that `rooms` tells of in place of those
+    /// standing in this world.
+    pub fn step_target_among(
+        &self,
+        rooms: &impl SpatialQuery,
+        serial: Serial,
+        direction: Direction,
+    ) -> Result<Point3D, EcsrError> {
         let id = self.require_mobile(serial)?;
         if self.downed(serial).is_some() {
             return Err(DungeonRefusal::Downed(serial).into());
@@ -345,7 +357,7 @@ impl EcsrWorld {
         if bar.is_some_and(|bar| !passes(bar)) {
             return Err(EcsrError::Barred(serial));
         }
-        if self.structure_blocks_step(facet, from, tile, ghost) {
+        if rooms.blocks_step(facet, from, tile, ghost) {
             return Err(EcsrError::Barred(serial));
         }
         if self.grappled_by(serial).is_some() {
