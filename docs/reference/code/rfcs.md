@@ -780,6 +780,7 @@ No file cites it.
 - [`crates/uo-world/src/noise.rs`](../../../crates/uo-world/src/noise.rs)
 - [`crates/uo-world/src/physical_verbs.rs`](../../../crates/uo-world/src/physical_verbs.rs)
 - [`crates/uo-world/src/senses.rs`](../../../crates/uo-world/src/senses.rs)
+- [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)
 - [`crates/uo-world/src/targeting.rs`](../../../crates/uo-world/src/targeting.rs)
 
 ## RFC-0042
