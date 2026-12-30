@@ -1089,6 +1089,9 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `STAGES` | `30` | Stages in a storm's cycle (ModernUO `m_Stage %= 30`). |
 | `NO_WEATHER` | `0xFE` | The kind `0x65` sends for a storm with no drops yet: the client draws nothing. |
 | `STOP_WEATHER` | `0xFF` | The kind that tells the client to stop its weather. |
+| `WETS_EVERY` | `10` | Ticks between two times that rain or snow wets what is hot: half a second. |
+| `WATER_PER_DROP` | `2` | How much water a drop of `Weather::density` is. The thickest storm stays below what leaves a puddle on the ground. |
+| `OVERHEAD` | `10` | From how high over a thing what stands on its tile keeps the rain off it: half a storey, so that the floor above and the roof do, and what it lies on or beside does not. |
 | `STORMS` | `15` | How many storms drift (ModernUO's fifteen `AddDynamicWeather`). |
 | `STORM_SIZE` | `400` | A storm's side, in tiles. |
 | `STORM_SPEED` | `8` | Tiles a storm drifts each stage. |

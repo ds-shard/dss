@@ -1,7 +1,7 @@
 # RFC-0067: Uma Linguagem para Prédios, Andares e Paisagem (pt-BR)
 
 - **Status:** Proposed (2026-12-28)
-- **Amends:** [RFC-0065](0065-parametric-bim-lite-buildings.md) §1, §2, §3, §8, "A decisão que fica para o dono" e a Emenda 1 (o prédio intacto é mapa; o vivo só sobe quando algo acontece; o blueprint paramétrico sai), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 e §4 (a forma dos arquivos de andar, de cidade e de paisagem)
+- **Amends:** [RFC-0065](0065-parametric-bim-lite-buildings.md) §1, §2, §3, §8, "A decisão que fica para o dono" e a Emenda 1 (o prédio intacto é mapa; o vivo só sobe quando algo acontece; o blueprint paramétrico sai), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 e §4 (a forma dos arquivos de andar, de cidade e de paisagem), [RFC-0024](0024-a-world-to-walk.md) §3 (a Emenda 5: a chuva apaga fogo ao ar livre)
 - **Amended by:** [RFC-0068](0068-the-carta-map-format.md) §7 e §8 (onde a planta dorme; o que o op-log guarda)
 - **Owner:** `uo-data` (a linguagem, o leitor, a planta e os geradores), `uo-world` (quebra, desabamento, prédio que acorda), `data/places/` (os documentos)
 - **Depends on:** [RFC-0008](0008-op-log-ledger.md) (op-log e replay), [RFC-0009](0009-terrain-cells-biomes.md) (o tile é projeção), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) (síntese determinística), [RFC-0055](0055-world-data-out-of-the-binary.md) (conteúdo com hash no op-log, a partir do ciclo 19)
@@ -344,6 +344,14 @@ Até aqui o calor do que queima só chegava às coisas: dava para ficar de pé s
 5. **O comando é o mesmo `Hurt` (273),** e quem perde o último ponto cai como na Emenda 3.
 
 Como a cobrança é uma vez por segundo, quem atravessa um fogo pequeno correndo pode passar entre duas delas. O ar já é assim.
+
+### Emenda 5 (2026-12-30) — A chuva apaga o fogo ao ar livre
+
+Até aqui a chuva só era desenhada (issue #640).
+
+1. **A chuva e a neve molham o que queima ou está quente,** e mais nada no mundo, salvo o que está no mesmo baú ou mochila: a água cai no recipiente, e o que o material dele deixa passar molha tudo lá dentro. Quanto mais forte, mais molham: a tempestade cheia apaga em menos de 2 s um baú de carvalho que queimaria por 4,5 s, e um chuvisco quase nada faz.
+2. **Só a céu aberto.** Quem está sob um piso ou telhado do mapa não se molha, com o prédio dormindo ou acordado. Uma casa queimada ou desabada ainda abriga: só as paredes saem do mapa, e o telhado fica.
+3. **O comando é o `ApplyStimulus` de umidade,** duas vezes por segundo para cada coisa, dentro do log. O clima continua a ser função do tick e não se salva ([RFC-0024](0024-a-world-to-walk.md) §3). A chuva não deixa poça.
 
 ## Follow-ups
 

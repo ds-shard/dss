@@ -18,7 +18,7 @@ use crate::components::{
 use crate::fact::ComponentKind;
 use crate::snapshot::{RelationKind, SnapshotComponent};
 use crate::spatial_query::SpatialQuery;
-use crate::world::{EcsrError, EcsrWorld, is_valid_prefab_name};
+use crate::world::{EcsrError, EcsrWorld, ItemRoot, is_valid_prefab_name};
 
 mod burns;
 
@@ -580,6 +580,29 @@ impl EcsrWorld {
         restless.sort_unstable();
         restless.dedup();
         restless
+    }
+
+    /// What burns or is hotter than the air, by serial, and where: for what is in a container, the
+    /// outermost one, which shields it.
+    #[must_use]
+    pub fn hot_matter(&self) -> Vec<(Serial, Facet, Point3D)> {
+        let mut hot = BTreeSet::new();
+        self.queries.active_chemistry.each(|(serial, state)| {
+            if state.ignited || state.temperature > AMBIENT_TEMPERATURE_C {
+                hot.insert(serial.0);
+            }
+        });
+        let outermost = |serial| match self.item_root(serial) {
+            Ok(ItemRoot::Ground { item, .. } | ItemRoot::Worn { item, .. }) => item,
+            _ => serial,
+        };
+        let hot: BTreeSet<Serial> = hot.into_iter().map(outermost).collect();
+        hot.into_iter()
+            .filter_map(|serial| {
+                let (facet, pos) = self.resolve_tile_of(serial)?;
+                Some((serial, facet, pos))
+            })
+            .collect()
     }
 
     /// Where matter burns, by the serial of what does, and how much heat it gives off there: what
