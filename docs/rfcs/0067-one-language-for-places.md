@@ -118,6 +118,7 @@ plan = """
 - quanto a parede aguenta e quanto queima;
 - se ela **segura** o que está em cima, e quantos tiles o telhado ou o piso vence sem apoio;
 - quanto som e calor deixa passar;
+- quanto de visão, som, fumaça e calor passa por porta, barricada, janela, arco e escada (`[openings]`);
 - que peças do cliente a desenham.
 
 Saem de cena a lista de paredes de `art.rs`, os números de `breaches.rs`, os de `rafdonia_structures.rs`, as `[assemblies]` repetidas em cada blueprint, `blueprints/profiles/` e `projection.toml`. Onde eles discordam, **vale o número de `breaches.rs`**, que é o que o jogador já encontra na cidade.

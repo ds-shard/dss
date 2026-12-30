@@ -4,7 +4,7 @@
 //! a forge within [`FORGE_REACH`] tiles, a forge item or a forge static, checks Mining from
 //! 25 to 75 (ModernUO's iron difficulty of 50, give or take 25). A success turns the whole pile
 //! into ingots in the backpack, two for each large ore; a failure burns half the pile away.
-//! Either is one logged `GameCommand::Craft`: the ore leaves its pile and the ingots, on a
+//! Either is one logged `EconomyCmd::Craft`: the ore leaves its pile and the ingots, on a
 //! success, join a stack of ingots in the backpack or make a new one. Smelting takes no time,
 //! as in ModernUO.
 //!
@@ -12,7 +12,7 @@
 //! no ore gives, is made of iron ingots in [`crate::alloys`].
 
 use tracing::warn;
-use uo_ecsr::{GameCommand, ItemMade, ItemRoot, UnitsTaken};
+use uo_ecsr::{EconomyCmd, GameCommand, ItemMade, ItemRoot, UnitsTaken};
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
 use uo_types::{Facet, Point3D, Serial};
@@ -256,11 +256,11 @@ impl ShardState {
             Some((taken.pile, inside.container))
         };
         let piles: Vec<_> = used.iter().filter_map(within).collect();
-        let craft = GameCommand::Craft {
+        let craft = GameCommand::Economy(EconomyCmd::Craft {
             mobile: own,
             used,
             made,
-        };
+        });
         let poured = match self.apply_command(craft) {
             Ok(poured) => poured,
             Err(err) => {

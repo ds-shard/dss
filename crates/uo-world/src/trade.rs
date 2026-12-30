@@ -4,7 +4,7 @@
 //! What a player offers stays in its own backpack in the world; the offer itself, the window
 //! and the two accept boxes are the shard's, kept here and never saved or logged, as an open
 //! bank box is the session's. Only the exchange both players accepted changes the world, as one
-//! [`GameCommand::Trade`] that moves every offered item into the other player's backpack. An
+//! [`EconomyCmd::Trade`] that moves every offered item into the other player's backpack. An
 //! offered item is hidden from its owner's backpack gump while the window shows it, and the two
 //! trade boxes reach the clients as containers with serials from [`FIRST_SERIAL`] up, a range
 //! the world's own item serials only reach after hundreds of millions of items.
@@ -26,7 +26,7 @@
 use std::collections::BTreeMap;
 
 use tracing::debug;
-use uo_ecsr::{ContainedItemSnapshot, DropTarget, EcsrWorld, GameCommand, TradeSide};
+use uo_ecsr::{ContainedItemSnapshot, DropTarget, EconomyCmd, EcsrWorld, GameCommand, TradeSide};
 use uo_net::SessionId;
 use uo_protocol::{ContainedItem, LiftRejectReason, ServerPacket, TradeAction};
 use uo_types::Serial;
@@ -575,7 +575,7 @@ impl ShardState {
     }
 
     /// Both players accepted trade `id`: each gets the other's offers in its backpack if they
-    /// fit, as one [`GameCommand::Trade`]. A backpack that would weigh too much keeps the trade
+    /// fit, as one [`EconomyCmd::Trade`]. A backpack that would weigh too much keeps the trade
     /// open with its accept boxes cleared.
     async fn complete_trade(&mut self, id: u32) {
         self.check_trade(id).await;
@@ -619,10 +619,10 @@ impl ShardState {
         }
         let [first, second] = sides;
         let done = self
-            .apply_command(GameCommand::Trade {
+            .apply_command(GameCommand::Economy(EconomyCmd::Trade {
                 first: first.clone(),
                 second: second.clone(),
-            })
+            }))
             .is_ok();
         if !done {
             self.cancel_trade(id).await;

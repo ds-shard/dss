@@ -149,11 +149,11 @@ async fn a_tax_half_paid_outlives_a_restart() -> Result<(), String> {
     }
     assert_eq!(posted(&state).len(), 1, "the collector is at its post");
     let polity = state.crown().ok_or("the Crown")?;
-    let assess = GameCommand::AssessAnnualTax {
+    let assess = GameCommand::Economy(EconomyCmd::AssessAnnualTax {
         polity,
         resident: ann,
         amount: ANNUAL_TAX,
-    };
+    });
     run(&mut state, assess)?;
     assert!(state.ensure_builtin_type(crate::floor1::MAGIC_STONE));
     let (pack, _) = state.backpack_of(ann).ok_or("a pack")?;
