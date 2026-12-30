@@ -69,6 +69,7 @@ fn hut() -> StructurePlan {
                 },
             },
         }],
+        walls_on_map: false,
         stairs: Vec::new(),
     }
 }
@@ -87,6 +88,22 @@ pub(super) fn cases() -> Vec<Case> {
             ),
             kind: 380,
             payload: r#"{"facet":1,"origin":[10,20,-5],"rotation":3,"blueprint":"hut","blueprint_hash":"5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c","cells":[{"key":"0000000000000001","name":"hall","cell":{"level":0,"min_q":[0,0],"max_q":[16,16],"floor_z_mm":0,"clear_height_mm":2500,"volume_dm3":40000,"enclosure":"indoor","playable":true,"cutaway_group":1}}],"walls":[{"key":"0000000000000002","wall":{"level":0,"p0_q":[0,0],"p1_q":[16,0],"thickness_mm":200,"height_mm":2500,"assembly":1,"hp":600,"max_hp":600,"load_bearing":true,"flammability":700,"through":[0,125,0,100]},"cells":[0]}],"portals":[{"key":"0000000000000003","name":"front","wall":0,"portal":{"offset_q":6,"width_q":4,"sill_mm":0,"head_mm":2100,"kind":"door","state":"closed","leaf":[0,200,50,300]}}],"result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::Structure(StructureCmd::RaiseStructure {
+                    facet: Facet::Trammel,
+                    origin: Point3D::new(10, 20, -5),
+                    rotation: 3,
+                    plan: StructurePlan {
+                        walls_on_map: true,
+                        ..hut()
+                    },
+                }),
+                Ok(()),
+            ),
+            kind: 380,
+            payload: r#"{"facet":1,"origin":[10,20,-5],"rotation":3,"blueprint":"hut","blueprint_hash":"5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c","cells":[{"key":"0000000000000001","name":"hall","cell":{"level":0,"min_q":[0,0],"max_q":[16,16],"floor_z_mm":0,"clear_height_mm":2500,"volume_dm3":40000,"enclosure":"indoor","playable":true,"cutaway_group":1}}],"walls":[{"key":"0000000000000002","wall":{"level":0,"p0_q":[0,0],"p1_q":[16,0],"thickness_mm":200,"height_mm":2500,"assembly":1,"hp":600,"max_hp":600,"load_bearing":true,"flammability":700,"through":[0,125,0,100]},"cells":[0]}],"portals":[{"key":"0000000000000003","name":"front","wall":0,"portal":{"offset_q":6,"width_q":4,"sill_mm":0,"head_mm":2100,"kind":"door","state":"closed","leaf":[0,200,50,300]}}],"walls_on_map":true,"result":"ok"}"#,
         },
         Case {
             record: record(

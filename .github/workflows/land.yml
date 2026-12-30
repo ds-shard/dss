@@ -3,7 +3,8 @@ name: Land (Autonomous Merge)
 on:
   pull_request:
     # `edited` fires when stack-retarget.yml changes a child PR's base branch to `main`.
-    types: [labeled, unlabeled, synchronize, ready_for_review, edited]
+    # `dequeued` fires when the queue drops a PR.
+    types: [labeled, unlabeled, synchronize, ready_for_review, edited, dequeued]
   workflow_run:
     workflows: ["CI", "Smoke (ClassicUO Wire Protocol)"]
     types: [completed]
@@ -42,7 +43,7 @@ jobs:
 
             for (const pr of prs) {
               const labels = new Set((pr.labels || []).map(l => l.name));
-              if (!labels.has('land')) continue;
+              if (!labels.has('land') || pr.state !== 'open') continue;
               if (pr.draft) {
                 core.info(`PR #${pr.number} is draft; skipping.`);
                 continue;
@@ -91,14 +92,44 @@ jobs:
                     repository(owner: $owner, name: $repo) {
                       pullRequest(number: $number) {
                         mergeQueueEntry { id position state }
+                        timelineItems(last: 100, itemTypes: [LABELED_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+                          nodes {
+                            ... on LabeledEvent { createdAt label { name } }
+                            ... on RemovedFromMergeQueueEvent { createdAt reason }
+                          }
+                        }
                       }
                     }
                   }`,
                   { owner, repo, number: pr.number },
                 );
-                const entry = existing.repository.pullRequest.mergeQueueEntry;
+                const { mergeQueueEntry: entry, timelineItems } = existing.repository.pullRequest;
                 if (entry) {
                   core.info(`PR #${pr.number} is already in the merge queue (position ${entry.position}, state ${entry.state}).`);
+                  continue;
+                }
+
+                // The tests run in the queue alone, so a PR that fails them has green checks of its
+                // own. Queued again it would fail again, for ever, and make every batch behind it
+                // start over. It waits for whoever fixes it to put `land` back.
+                const last = (found) => timelineItems.nodes.filter(found).map((it) => it.createdAt).sort().pop() || '';
+                const harmless = ['merged', 'manual', 'merge_conflict'];
+                const dropped = timelineItems.nodes
+                  .filter((it) => it.reason && !harmless.includes(it.reason.toLowerCase()))
+                  .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+                  .pop();
+                if (dropped && dropped.createdAt > last((it) => it.label?.name === 'land')) {
+                  core.info(`PR #${pr.number} was dropped by the queue (${dropped.reason}); taking \`land\` off.`);
+                  // Two runs may get here at once: only the one that takes the label off comments.
+                  await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name: 'land' });
+                  await github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number: pr.number,
+                    body: `The Merge Queue dropped this PR (\`${dropped.reason}\`), so I took \`land\` off. `
+                      + `[Runs of the queue that failed](${context.payload.repository.html_url}/actions?query=event%3Amerge_group+is%3Afailure). `
+                      + 'Fix it, then put `land` back.',
+                  });
                   continue;
                 }
 

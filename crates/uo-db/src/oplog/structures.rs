@@ -112,6 +112,9 @@ struct RaiseStructureJson {
     portals: Vec<PortalJson>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     stairs: Vec<StairJson>,
+    /// Written only when it is so: other records stay as they always were.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    walls_on_map: bool,
     result: String,
 }
 
@@ -221,6 +224,7 @@ pub(super) fn encode(command: &StructureCmd, result: String) -> Result<Vec<u8>, 
                 walls: walls.collect(),
                 portals: portals.collect(),
                 stairs: stairs.collect(),
+                walls_on_map: plan.walls_on_map,
                 result,
             })
         }
@@ -402,5 +406,6 @@ fn plan(json: &mut RaiseStructureJson, place: &str) -> Result<StructurePlan, DbE
         walls: walls.collect::<Result<_, DbError>>()?,
         portals: portals.collect::<Result<_, DbError>>()?,
         stairs: stairs.collect::<Result<_, DbError>>()?,
+        walls_on_map: json.walls_on_map,
     })
 }

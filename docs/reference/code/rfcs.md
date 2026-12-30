@@ -26,7 +26,8 @@ No file cites it.
 
 [Hybrid Ardia + outl.app Agent Governance & Autonomous `land`](../../rfcs/0003-agent-governance-and-land.md)
 
-No file cites it.
+- [`xtask/src/main.rs`](../../../xtask/src/main.rs)
+- [`xtask/src/scope.rs`](../../../xtask/src/scope.rs)
 
 ## RFC-0004
 
