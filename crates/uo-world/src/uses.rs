@@ -390,7 +390,7 @@ impl ShardState {
         {
             return;
         }
-        self.show_used(item, container, ground).await;
+        self.used_up(own, item, container, ground).await;
         let now = self.world.hunger_of(own).unwrap_or(uo_ecsr::HUNGER_MAX);
         self.tell(session, food::after_eating(now)).await;
         if stam > 0 {
@@ -508,14 +508,30 @@ impl ShardState {
         {
             return false;
         }
-        self.show_used(item, container, ground).await;
+        self.used_up(mobile, item, container, ground).await;
         true
+    }
+
+    /// `mobile` used up a unit of `item`, which lay in `container` or on the `ground`: whoever
+    /// sees it is shown so, and the law weighs it as a lift, since the container may be a corpse.
+    /// Every use that takes a unit ends here.
+    pub(crate) async fn used_up(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        container: Option<Serial>,
+        ground: Option<uo_ecsr::GroundItemSnapshot>,
+    ) {
+        self.show_used(item, container, ground).await;
+        if let Some(container) = container {
+            self.took_from(mobile, container).await;
+        }
     }
 
     /// Shows the players who see it that a unit of `item` was used up: the stack's new amount
     /// where it lay (in `container` or on the `ground`), or its removal once the last unit is
     /// gone.
-    pub(crate) async fn show_used(
+    async fn show_used(
         &mut self,
         item: Serial,
         container: Option<Serial>,

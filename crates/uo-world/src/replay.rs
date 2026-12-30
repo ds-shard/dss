@@ -339,7 +339,7 @@ struct Replay<'a> {
 impl Replay<'_> {
     /// The first floor of the last cycle, and the walls that are down.
     fn dig(&mut self) -> io::Result<()> {
-        self.floor = floor1::land_of(&self.world, self.rules.terrain)?;
+        self.floor = floor1::land_of(&self.world, &self.rules.content.plans, self.rules.terrain)?;
         self.open_walls()
     }
 

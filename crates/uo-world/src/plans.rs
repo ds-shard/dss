@@ -1,0 +1,85 @@
+//! The plans of the Labyrinth's floors as the shard's content carries them (RFC-0055 step 1b):
+//! the Crystal Cavern, the Bloody Citadel and the open lands, read from their documents
+//! (RFC-0067 §5) and checked together. A plan that makes no sense is refused with its file and
+//! the place in it, so no shard opens on it.
+
+use uo_data::dungeon::{DungeonManifest, OpenManifest};
+use uo_data::places::{Body, FloorPlan, Place};
+
+use crate::cavern::Cavern;
+use crate::wilds::Wilds;
+
+/// The document of the first floor's cavern.
+pub(crate) const CAVERN: &str = "crystal_cavern";
+/// The document of the citadel beside it.
+const CITADEL: &str = "bloody_citadel";
+/// The document of the second floor.
+pub(crate) const WILDS: &str = "open_lands";
+
+/// The floors' plans, read and checked.
+#[derive(Debug)]
+pub(crate) struct Plans {
+    pub(crate) cavern: Cavern,
+    pub(crate) citadel: DungeonManifest,
+    pub(crate) wilds: Wilds,
+}
+
+impl Plans {
+    /// Reads the plans, each from the text `places` has for the document of that id.
+    ///
+    /// # Errors
+    /// A document is missing, does not read, is of another kind of floor, or lacks a place the
+    /// rules need: the file, where in it and why.
+    pub(crate) fn read<'a>(places: impl Fn(&str) -> Option<&'a str>) -> Result<Self, String> {
+        let text = |id| places(id).ok_or_else(|| format!("{}: missing", file_of(id)));
+        let cavern = Cavern::read(text(CAVERN)?)?;
+        let citadel = rock(CITADEL, &document(CITADEL, text(CITADEL)?)?)?;
+        let wilds = Wilds::of(open(WILDS, &document(WILDS, text(WILDS)?)?)?, &cavern)
+            .map_err(|(id, why)| format!("{}: {why}", file_of(id)))?;
+        Ok(Self {
+            cavern,
+            citadel,
+            wilds,
+        })
+    }
+}
+
+/// The file of the document `id`, as errors name it.
+fn file_of(id: &str) -> String {
+    format!("data/places/{id}.toml")
+}
+
+/// The document `id`, read from `source`.
+///
+/// # Errors
+/// It does not read, or it calls itself something else.
+pub(crate) fn document(id: &str, source: &str) -> Result<Place, String> {
+    let file = file_of(id);
+    let place = Place::read(&file, source).map_err(|err| err.to_string())?;
+    if place.id() != id {
+        return Err(format!(
+            "{file}: document: it is `{}`, not `{id}`",
+            place.id()
+        ));
+    }
+    Ok(place)
+}
+
+/// The plan of a floor dug in rock.
+///
+/// # Errors
+/// `place`, the document `id`, is anything else.
+pub(crate) fn rock(id: &str, place: &Place) -> Result<DungeonManifest, String> {
+    match place.body() {
+        Body::Floor(floor) if let FloorPlan::Rock(plan) = &floor.plan => Ok(plan.clone()),
+        _ => Err(format!("{}: floor: not one dug in rock", file_of(id))),
+    }
+}
+
+/// The plan of a floor of open ground.
+fn open(id: &str, place: &Place) -> Result<OpenManifest, String> {
+    match place.body() {
+        Body::Floor(floor) if let FloorPlan::Open(plan) = &floor.plan => Ok(plan.clone()),
+        _ => Err(format!("{}: floor: not one of open ground", file_of(id))),
+    }
+}

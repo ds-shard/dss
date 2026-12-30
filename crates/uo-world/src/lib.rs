@@ -92,6 +92,7 @@ mod packs;
 mod party;
 mod pets;
 mod physical_verbs;
+mod plans;
 mod plaza;
 mod poison;
 mod portals;

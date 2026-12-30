@@ -465,7 +465,7 @@ async fn nobody_arrives_on_a_barrier() -> Result<(), String> {
 async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
     use crate::portals::ARRIVAL_SPREAD;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    let plan = cavern::plan().map_err(|e| e.to_string())?;
+    let plan = cavern::embedded().plan();
     let (mut state, _rx, ann, bob) = plaza().await?;
     for (terrain, seed) in floor_lands()?.into_iter().zip(FLOOR_SEEDS) {
         state.config.terrain = Some(Arc::clone(&terrain));
@@ -498,7 +498,7 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
                     assert!(!barriers.contains(&(at.x, at.y)), "on a rock at {at:?}");
                     assert!(at.chebyshev_distance(landing) <= ARRIVAL_SPREAD);
                     assert!(
-                        !cavern::by_a_nest(at.x, at.y, cavern::CLEAR_OF_NESTS),
+                        !cavern::embedded().by_a_nest(at.x, at.y, cavern::CLEAR_OF_NESTS),
                         "{at:?}"
                     );
                 }
