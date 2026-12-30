@@ -184,6 +184,11 @@ async fn no_shard_opens_on_a_cycle_whose_plan_it_cannot_use() -> Result<(), Stri
             "UPDATE place_documents SET toml_source = 'nonsense';",
             "crystal_cavern",
         ),
+        (
+            "citadel",
+            "UPDATE place_documents SET toml_source = 'nonsense' WHERE id = 'bloody_citadel';",
+            "bloody_citadel",
+        ),
         ("lost", "DROP TABLE cycle_places;", "cycle_places"),
     ] {
         let (dir, path) = temp_db(&format!("cycle-{name}"))?;

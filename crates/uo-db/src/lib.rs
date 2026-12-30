@@ -341,8 +341,9 @@ impl WorldDb {
         let opened_on = branch::branch_of(&self.branches()?, self.active_branch()?, start_tick);
         let cycle = branch::cycle_key(opened_on, cycle_id)?;
         // Before the key told branches apart, it was the bare number on every branch: such a row
-        // stands for a cycle that has none under its own key.
-        let bare = branch::cycle_key(0, cycle_id)?;
+        // stands for a cycle that has none under its own key. Those builds saved floor 1 alone.
+        let bare = if floor_number == 1 { 0 } else { opened_on };
+        let bare = branch::cycle_key(bare, cycle_id)?;
         let mut stmt = self.conn.prepare(
             "SELECT p.meaning_hash, p.id, p.toml_source \
              FROM cycle_places c \
