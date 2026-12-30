@@ -14,6 +14,8 @@ use uo_types::{Facet, Point3D};
 
 use crate::creatures::CreatureSpawn;
 
+/// The species of a new character's first horse.
+pub(crate) const STARTER: &str = "horse";
 /// How far past the first wild tile a herd grazes, when the ring is that wide.
 const INTO_THE_WILD: u16 = 12;
 /// How far a herd roams from its home.
@@ -236,5 +238,50 @@ mod tests {
             .ok_or("horses")?;
         assert!(east.home.x > plaza.x && east.home.y == plaza.y);
         Ok(())
+    }
+
+    /// `data/rafdonia/plaza.toml` says what [`HERDS`] says, entry by entry (RFC-0055 step 5a). It
+    /// goes with the table.
+    #[test]
+    fn the_file_says_what_the_table_says() {
+        use crate::plaza_file::Side;
+        let herds = &crate::Content::test_embedded().plaza.herds;
+        assert_eq!(herds.len(), HERDS.len());
+        for (herd, old) in herds.iter().zip(&HERDS) {
+            let [str_val, dex_val, int_val] = old.stats;
+            let [min, max] = old.damage;
+            let expected = CreatureSpawn {
+                name: old.name.to_string(),
+                key: RuleKey::of(old.key),
+                body: old.body,
+                hue: 0,
+                temper: Temper::Calm,
+                facet: Facet::Felucca,
+                home: Point3D::new(0, 0, 0),
+                range: HERD_RANGE,
+                count: old.count,
+                loot: Vec::new(),
+                stats: Some(CreatureStats {
+                    hits: old.hits,
+                    stats: Stats {
+                        str_val,
+                        dex_val,
+                        int_val,
+                    },
+                    damage: DamageRange { min, max },
+                    skills: Vec::new(),
+                }),
+                poison: None,
+            };
+            assert_eq!(herd.rule, expected);
+            let side = match old.side {
+                (0, -1) => Side::North,
+                (1, 0) => Side::East,
+                (0, 1) => Side::South,
+                _ => Side::West,
+            };
+            assert_eq!(herd.side, side, "{}", old.key);
+        }
+        assert_eq!(HERDS[0].key, STARTER);
     }
 }

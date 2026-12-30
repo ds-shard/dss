@@ -24,6 +24,13 @@ use crate::plaza::{ARMOR, STOCK, SUPPLIES, SUPPLY_STOCK, WEAPONS, wares};
 use crate::routines::{Activity, Routine, Shift};
 use crate::vendors::Ware;
 
+/// The keys of the plaza's vendors ([`crate::plaza_file`]) whose wares the city's shops of the
+/// trade sell too.
+pub(crate) const PLAZA_SHOPS: [&str; 3] = ["armorer", "weaponsmith", "apothecary"];
+/// The plaza's own types a smith works at, which stand in the city's smithies too.
+pub(crate) const ANVIL: &str = "TownAnvil";
+pub(crate) const FORGE: &str = "TownForge";
+
 /// Item types and prices.
 type Wares = &'static [(&'static str, u32)];
 
@@ -159,8 +166,8 @@ pub(crate) fn open_the_city(config: &mut ShardConfig, island: &RafdoniaTerrain) 
         for &(fixture, tile) in &building.fixtures {
             // The plaza's own types ([`crate::plaza`]): what a smith works at is the same.
             let item_type = match fixture {
-                Fixture::Anvil => "TownAnvil",
-                Fixture::Forge => "TownForge",
+                Fixture::Anvil => ANVIL,
+                Fixture::Forge => FORGE,
             };
             place(config, item_type, tile);
         }

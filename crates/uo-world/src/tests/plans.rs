@@ -7,7 +7,7 @@ use std::sync::Arc;
 use uo_data::places::Places;
 
 use crate::skills_catalog::EMBEDDED_SKILLS_TOML;
-use crate::{Content, ShardConfig, catalog, spawn_shard};
+use crate::{Content, ShardConfig, catalog, plaza_file, spawn_shard};
 
 /// Opens a shard that runs the Labyrinth on the embedded content, but for the text of the place
 /// document `id`, which is `source`, and closes it again.
@@ -19,7 +19,12 @@ async fn open_with(id: &str, source: Option<&str>) -> Result<(), String> {
             Places::raw_source(asked)
         }
     };
-    let content = Content::from_sources(catalog::SOURCE, places, EMBEDDED_SKILLS_TOML)?;
+    let content = Content::from_sources(
+        catalog::SOURCE,
+        places,
+        plaza_file::SOURCE,
+        EMBEDDED_SKILLS_TOML,
+    )?;
     let mut config = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
     config.explorers = true;
     config.content = Arc::new(content);

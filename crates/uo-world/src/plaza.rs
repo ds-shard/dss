@@ -370,3 +370,74 @@ pub fn play_rafdonia_plaza(config: &mut ShardConfig, plaza: Point3D) {
         townsfolk::open_the_city(config, &island);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plaza_file::{Offset, Plaza};
+
+    /// `data/rafdonia/plaza.toml` says what the tables of this file say, entry by entry
+    /// (RFC-0055 step 5a). It goes with them.
+    #[test]
+    fn the_file_says_what_the_tables_say() -> Result<(), String> {
+        let Plaza {
+            people,
+            item_types,
+            items,
+            ..
+        } = &crate::Content::test_embedded().plaza;
+
+        assert_eq!(people.len(), RESIDENTS.len());
+        for (person, (key, name, role, at, sold, stock)) in people.iter().zip(RESIDENTS) {
+            let expected = NpcSpawn {
+                name: name.to_string(),
+                key: RuleKey::of(key),
+                role: Some(role),
+                body: 0x0190,
+                hue: 0x83EA,
+                facet: Facet::Felucca,
+                home: Point3D::new(0, 0, 0),
+                range: 0,
+                outfit: default_outfit(0x0190),
+                sells: wares(sold, stock),
+                buys: Vec::new(),
+            };
+            assert_eq!(person.npc, expected);
+            assert_eq!(person.at, at, "{key}");
+            assert_eq!(person.thinks, THINKERS.contains(&key), "{key}");
+        }
+
+        let middle = Point3D::new(1200, 1200, 0);
+        let at = |offset: Offset| crate::plaza_file::place(middle, offset);
+        let days = routines(at);
+        assert_eq!(days.len(), people.len());
+        for day in days {
+            let person = people.iter().find(|it| it.npc.key.as_str() == day.who);
+            let person = person.ok_or_else(|| format!("no {}", day.who))?;
+            assert_eq!(person.called, day.called, "{}", day.who);
+            let shifts: Vec<Shift> = (person.day.iter())
+                .map(|it| Shift {
+                    activity: it.activity,
+                    from: it.from * 60,
+                    until: it.until * 60,
+                    at: at(it.at),
+                })
+                .collect();
+            assert_eq!(shifts, day.shifts, "{}", day.who);
+        }
+
+        assert_eq!((item_types.len(), items.len()), (2, 2));
+        for (nth, (item_type, name, graphic, at)) in WORKSHOP.into_iter().enumerate() {
+            let expected = ItemType {
+                item_type: item_type.to_string(),
+                name: name.to_string(),
+                graphic,
+                hue: 0,
+                weight: FIXED_WEIGHT,
+            };
+            assert_eq!(item_types[nth], expected);
+            assert_eq!(items[nth], (item_type.to_string(), at));
+        }
+        Ok(())
+    }
+}
