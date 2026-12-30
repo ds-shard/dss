@@ -20,6 +20,7 @@ use crate::accounts::{
 };
 use crate::chemistry::Place;
 use crate::login_guard::Refusal;
+use crate::sky::personal_light;
 use crate::state::{AUTH_ID_TTL, PendingAuth, ShardState};
 use crate::tick::rules;
 use crate::{accounts, appearance, healing};
@@ -981,13 +982,14 @@ impl ShardState {
             )
             .await;
         }
-        // Nothing a player carries lights it yet; Night Sight will (RFC-0024 §2).
-        self.send_packet(session, ServerPacket::PersonalLight { serial, level: 0 })
-            .await;
+        // What it carries lights it on the Labyrinth's floors only (RFC-0033 §7).
+        let personal = personal_light(snapshot.facet);
+        self.send_personal_light(session, serial, personal).await;
         // A client entering the world (again) has no light or weather yet. `grey` stays:
         // it is what the client was last told of the miasma (RFC-0033 §1).
         if let Some(state) = self.sessions.get_mut(&session) {
             state.light = None;
+            state.personal_light = personal;
             state.weather = None;
         }
         self.send_light(session, &snapshot).await;

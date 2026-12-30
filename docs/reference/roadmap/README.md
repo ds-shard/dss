@@ -9,7 +9,7 @@
 | Estágio | Objetivo | ● Pronto | ◐ Em voo | ○ Spec | ◌ Papel | · Ideia | Total | % Pronto |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Playtest 1** (PT1) | Vertical slice jogável em Rafdonia + andares 1 e 2 do Labirinto | 30 | 0 | 0 | 0 | 0 | 30 | 100% |
-| **Playtest 2** (PT2) | Polimento jogável: UX, inventário, BIM na cidade, combate e visão | 0 | 5 | 12 | 0 | 0 | 17 | 0% |
+| **Playtest 2** (PT2) | Polimento jogável: UX, inventário, BIM na cidade, combate e visão | 1 | 5 | 11 | 0 | 0 | 17 | 5% |
 | **Playtest 3** (PT3) | Dados fora do binário (RFC-0055), mundo declarativo e 1ª onda de skills | 0 | 3 | 1 | 0 | 1 | 5 | 0% |
 | **Alpha 1** (A1) | Cânone D&S base: 3 pilares, 6 raças, 6 patamares materiais e 4ª queda | 0 | 0 | 0 | 6 | 0 | 6 | 0% |
 | **Alpha 2** (A2) | Cânone D&S progressão: essências graus 9–0, magia/tradições e profissões | 0 | 1 | 1 | 3 | 0 | 5 | 0% |
@@ -28,7 +28,7 @@
 | [Cliente (dss-client) & UI do Servidor](core.md#client-ui) | ● | ◐ ○ | — | — | — | — | — | — | ○ |
 | [**Mundo, Espaço & Edificações**](world.md) | | | | | | | | | |
 | [Dados Declarativos do Mundo](world.md#world-data) | ● | — | ◐ | — | — | ○ | — | — | — |
-| [Terreno, Biomas, Luz & Clima](world.md#terrain-climate) | ● | ○ | — | — | — | ○ | — | — | — |
+| [Terreno, Biomas, Luz & Clima](world.md#terrain-climate) | ● | ● | — | — | — | ○ | — | — | — |
 | [Edificações BIM-Lite & Lugares](world.md#buildings-bim) | ● | ◐ | — | — | ◐ | — | — | — | — |
 | [Movimento, Física & Pathfinding](world.md#movement-pathfinding) | ● | — | — | — | — | — | — | — | ◌ |
 | [Sentidos, Silhuetas & Campo de Visão](world.md#senses-fov) | ● | ◐2 | — | — | — | — | — | — | — |

@@ -917,7 +917,11 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `DAY_LIGHT` | `0` | Light level of full day (ModernUO `LightCycle.DayLevel`). |
 | `NIGHT_LIGHT` | `12` | Light level of deep night (ModernUO `LightCycle.NightLevel`). |
 | `MAX_LIGHT` | `0x1F` | Darkest level the client draws. |
-| `TICKS_PER_UO_MINUTE` | `100` | Ticks in one UO minute: five seconds at 20 ticks a second (ModernUO `Clock.SecondsPerUOMinute`). |
+| `FULL_BRIGHTNESS` | `32` | What the client takes a global light from to weigh it against a personal one: it draws `max(personal, 32 - global)` thirty-seconds of full day. |
+| `FLOOR_LIGHT_REACH` | `10` | How far, in tiles, the light one carries on the Labyrinth's floors reaches ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §7, front 10). |
+| `FLOOR_PERSONAL_LIGHT` | `(FULL_BRIGHTNESS as u16 + FLOOR_LIGHT_REACH - DEFAULT_AOI_RANGE) as u8` | The personal light (`0x4E`) that reaches `FLOOR_LIGHT_REACH` tiles: in it one makes others out that far (`crate::senses::sharp_range`). |
+| `FLOOR_TICKS_PER_UO_MINUTE` | `15` | Ticks in one UO minute on the Labyrinth's floors: 21,600 a day, which is eighteen minutes at 20 ticks a second ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.1). |
+| `TICKS_PER_UO_MINUTE` | `100` | Ticks in one UO minute everywhere else: five seconds at 20 ticks a second (ModernUO `Clock.SecondsPerUOMinute`). |
 | `LIGHT_CHECK_TICKS` | `100` | Ticks between two looks at the light of every player: five seconds, as ModernUO's `LightCycleTimer`. |
 | `START_MINUTE` | `8 * 60` | The UO minute of tick 0 at `x = 0`: 8 AM, so a new world starts in daylight. |
 | `MINUTES_PER_DAY` | `24 * 60` | UO minutes in a day. |

@@ -4,9 +4,14 @@
 //! UO minute is [`TICKS_PER_UO_MINUTE`] ticks, five seconds at 20 ticks a second, so a UO day
 //! lasts two hours (ModernUO `Clock`). Light is read from the clock and the place a mobile
 //! stands in; it is never world state, so nothing here is saved or logged.
+//!
+//! The Labyrinth's floors have a sky of their own (RFC-0033 §2.1 and §7): a day of eighteen
+//! minutes, a night with no light in it, and a light everybody carries that reaches
+//! [`FLOOR_LIGHT_REACH`] tiles.
 
 use uo_types::{Facet, Point3D};
 
+use crate::DEFAULT_AOI_RANGE;
 use crate::miasma;
 use uo_ecsr::MobileSnapshot;
 use uo_net::SessionId;
@@ -21,7 +26,20 @@ pub(crate) const DAY_LIGHT: u8 = 0;
 pub(crate) const NIGHT_LIGHT: u8 = 12;
 /// Darkest level the client draws.
 pub(crate) const MAX_LIGHT: u8 = 0x1F;
-/// Ticks in one UO minute: five seconds at 20 ticks a second (ModernUO
+/// What the client takes a global light from to weigh it against a personal one: it draws
+/// `max(personal, 32 - global)` thirty-seconds of full day.
+const FULL_BRIGHTNESS: u8 = 32;
+/// How far, in tiles, the light one carries on the Labyrinth's floors reaches (RFC-0033 §7,
+/// front 10).
+pub(crate) const FLOOR_LIGHT_REACH: u16 = 10;
+/// The personal light (`0x4E`) that reaches [`FLOOR_LIGHT_REACH`] tiles: in it one makes others
+/// out that far ([`crate::senses::sharp_range`]).
+pub(crate) const FLOOR_PERSONAL_LIGHT: u8 =
+    (FULL_BRIGHTNESS as u16 + FLOOR_LIGHT_REACH - DEFAULT_AOI_RANGE) as u8;
+/// Ticks in one UO minute on the Labyrinth's floors: 21,600 a day, which is eighteen minutes at
+/// 20 ticks a second (RFC-0033 §2.1).
+const FLOOR_TICKS_PER_UO_MINUTE: u64 = 15;
+/// Ticks in one UO minute everywhere else: five seconds at 20 ticks a second (ModernUO
 /// `Clock.SecondsPerUOMinute`).
 pub(crate) const TICKS_PER_UO_MINUTE: u64 = 100;
 /// Ticks between two looks at the light of every player: five seconds, as ModernUO's
@@ -100,21 +118,42 @@ impl Default for SkyConfig {
     }
 }
 
+/// Whether `facet` is a floor of the Labyrinth (RFC-0033 §1).
+fn is_floor(facet: Facet) -> bool {
+    uo_ecsr::floor_facet(facet.id()) == Some(facet)
+}
+
+/// Ticks in one UO minute of `facet`.
+pub(crate) fn ticks_per_uo_minute(facet: Facet) -> u64 {
+    if is_floor(facet) {
+        FLOOR_TICKS_PER_UO_MINUTE
+    } else {
+        TICKS_PER_UO_MINUTE
+    }
+}
+
+/// How many whole days of `facet` have gone by at `tick`.
+pub(crate) fn days_gone(tick: u64, facet: Facet) -> u64 {
+    tick / (MINUTES_PER_DAY * ticks_per_uo_minute(facet))
+}
+
 /// The UO time, `(hours, minutes)`, at `tick` on tile column `x` of `facet`: the clock runs
-/// [`TICKS_PER_UO_MINUTE`] ticks a minute, each facet is 320 minutes ahead of the one before
+/// [`ticks_per_uo_minute`] ticks a minute, each facet is 320 minutes ahead of the one before
 /// it, and every 16 columns east are a minute later (ModernUO `Clock.GetTime`).
 pub(crate) fn time_at(tick: u64, facet: Facet, x: u16) -> (u8, u8) {
-    let total =
-        START_MINUTE + tick / TICKS_PER_UO_MINUTE + u64::from(facet.id()) * 320 + u64::from(x / 16);
+    let total = START_MINUTE
+        + tick / ticks_per_uo_minute(facet)
+        + u64::from(facet.id()) * 320
+        + u64::from(x / 16);
     let of_day = total % MINUTES_PER_DAY;
     // Both fit: hours below 24, minutes below 60.
     ((of_day / 60) as u8, (of_day % 60) as u8)
 }
 
 /// The light level of the hour (ModernUO `LightCycle.ComputeLevelFor`): night until 4 AM,
-/// brightening to full day by 6 AM, day until 10 PM, then darkening to night by midnight.
-pub(crate) fn light_of_hour(hours: u8, minutes: u8) -> u8 {
-    let (day, night) = (i32::from(DAY_LIGHT), i32::from(NIGHT_LIGHT));
+/// brightening to full day by 6 AM, day until 10 PM, then darkening to `night` by midnight.
+pub(crate) fn light_of_hour(hours: u8, minutes: u8, night: u8) -> u8 {
+    let (day, night) = (i32::from(DAY_LIGHT), i32::from(night));
     let (hours, minutes) = (i32::from(hours), i32::from(minutes));
     let level = match hours {
         0..4 => night,
@@ -123,17 +162,41 @@ pub(crate) fn light_of_hour(hours: u8, minutes: u8) -> u8 {
         22..24 => day + ((hours - 22) * 60 + minutes) * (night - day) / 120,
         _ => night,
     };
-    u8::try_from(level).unwrap_or(NIGHT_LIGHT)
+    u8::try_from(level).unwrap_or(DAY_LIGHT)
 }
 
 /// The global light a player standing on `pos` of `facet` sees at `tick`: the fixed level when
-/// the shard keeps one, the hour's light otherwise.
+/// the shard keeps one, the hour's light otherwise. The night of a floor of the Labyrinth has no
+/// light of its own ([`MAX_LIGHT`]): what one sees by there is what one carries
+/// ([`personal_light`]).
 pub(crate) fn global_light(sky: SkyConfig, tick: u64, facet: Facet, pos: Point3D) -> u8 {
     if let Some(level) = sky.fixed_light {
         return level.min(MAX_LIGHT);
     }
     let (hours, minutes) = time_at(tick, facet, pos.x);
-    light_of_hour(hours, minutes)
+    let night = if is_floor(facet) {
+        MAX_LIGHT
+    } else {
+        NIGHT_LIGHT
+    };
+    light_of_hour(hours, minutes, night)
+}
+
+/// The personal light (`0x4E`) of whoever stands on `facet`: what it carries on the Labyrinth's
+/// floors, and none elsewhere.
+pub(crate) fn personal_light(facet: Facet) -> u8 {
+    if is_floor(facet) {
+        FLOOR_PERSONAL_LIGHT
+    } else {
+        0
+    }
+}
+
+/// How dark it is, as a global light, for one whose client was sent the light levels `global` and
+/// `personal`: the brighter of the two is what the client draws, and what one sees by.
+pub(crate) const fn darkness(global: u8, personal: u8) -> u8 {
+    let carried = FULL_BRIGHTNESS.saturating_sub(personal);
+    if global < carried { global } else { carried }
 }
 
 impl ShardState {
@@ -162,7 +225,8 @@ impl ShardState {
     }
 
     /// Sends `session` the global light `0x4F` of where `snapshot` stands, dimmed in the
-    /// miasma's grey (RFC-0033 §1), unless it was the last level that client got.
+    /// miasma's grey (RFC-0033 §1), and the personal light `0x4E` it carries there, each unless it
+    /// was the last level that client got.
     /// Then draws again whom its player makes out otherwise in it.
     pub(crate) async fn send_light(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
         if self.tell_light(session, snapshot).await {
@@ -182,23 +246,36 @@ impl ShardState {
         let (facet, pos) = (snapshot.facet, snapshot.pos);
         let light = global_light(self.config.sky, self.tick, facet, pos);
         let level = miasma::dim(light, grey);
+        let personal = personal_light(facet);
         let Some(state) = self.sessions.get_mut(&session) else {
             return false;
         };
-        if state.light == Some(level) {
-            return false;
-        }
+        let carries_other = std::mem::replace(&mut state.personal_light, personal) != personal;
         // One with no light yet is entering the world.
-        let in_the_world = state.light.replace(level).is_some();
-        self.send_packet(session, ServerPacket::GlobalLight { level })
+        let before = state.light.replace(level);
+        if carries_other {
+            self.send_personal_light(session, snapshot.serial, personal)
+                .await;
+        }
+        if before != Some(level) {
+            self.send_packet(session, ServerPacket::GlobalLight { level })
+                .await;
+        }
+        before.is_some_and(|before| before != level || carries_other)
+    }
+
+    /// Tells the client of `session` that `serial`, its player, carries a light of `level`
+    /// (`0x4E`).
+    pub(crate) async fn send_personal_light(&self, session: SessionId, serial: Serial, level: u8) {
+        self.send_packet(session, ServerPacket::PersonalLight { serial, level })
             .await;
-        in_the_world
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::senses::sharp_range;
 
     const BIRTH: Point3D = Point3D::new(1500, 1622, 0);
 
@@ -226,13 +303,63 @@ mod tests {
 
     #[test]
     fn light_follows_the_hour() {
-        assert_eq!(light_of_hour(2, 0), NIGHT_LIGHT);
-        assert_eq!(light_of_hour(4, 0), NIGHT_LIGHT);
-        assert_eq!(light_of_hour(5, 0), 6, "halfway to day");
-        assert_eq!(light_of_hour(6, 0), DAY_LIGHT);
-        assert_eq!(light_of_hour(21, 59), DAY_LIGHT);
-        assert_eq!(light_of_hour(23, 0), 6, "halfway to night");
-        assert_eq!(light_of_hour(23, 59), 11);
+        let light = |hours, minutes| light_of_hour(hours, minutes, NIGHT_LIGHT);
+        assert_eq!(light(2, 0), NIGHT_LIGHT);
+        assert_eq!(light(4, 0), NIGHT_LIGHT);
+        assert_eq!(light(5, 0), 6, "halfway to day");
+        assert_eq!(light(6, 0), DAY_LIGHT);
+        assert_eq!(light(21, 59), DAY_LIGHT);
+        assert_eq!(light(23, 0), 6, "halfway to night");
+        assert_eq!(light(23, 59), 11);
+    }
+
+    /// RFC-0033 §2.1: on a floor 21,600 ticks are a day, which is eighteen minutes; the island
+    /// keeps its two hours.
+    #[test]
+    fn a_day_on_a_floor_lasts_eighteen_minutes() {
+        const FLOOR_DAY: u64 = 21_600;
+        assert_eq!(FLOOR_DAY, 18 * 60 * crate::food::TICKS_PER_SECOND);
+        for floor in [Facet::Trammel, Facet::Ilshenar] {
+            let dawn = time_at(0, floor, 0);
+            assert_eq!(time_at(FLOOR_DAY, floor, 0), dawn);
+            assert_ne!(time_at(FLOOR_DAY / 2, floor, 0), dawn);
+            let ends = [FLOOR_DAY - 1, FLOOR_DAY].map(|tick| days_gone(tick, floor));
+            assert_eq!(ends, [0, 1]);
+        }
+        assert_eq!(time_at(FLOOR_DAY, Facet::Felucca, 0), (11, 36));
+        assert_eq!(days_gone(FLOOR_DAY, Facet::Felucca), 0);
+    }
+
+    /// RFC-0033 §7, front 10: at night on a floor one sees by the light one carries, ten tiles
+    /// and no less at any hour, and by day as far as anywhere.
+    #[test]
+    fn the_light_carried_on_a_floor_reaches_ten_tiles() {
+        let sky = SkyConfig::default();
+        let reach = |facet, tick| {
+            let global = global_light(sky, tick, facet, BIRTH);
+            sharp_range(darkness(global, personal_light(facet)))
+        };
+        let day = || (0..21_600).step_by(15);
+        let floor = |tick| reach(Facet::Trammel, tick);
+        assert_eq!(day().map(floor).min(), Some(FLOOR_LIGHT_REACH));
+        assert_eq!(day().map(floor).max(), Some(DEFAULT_AOI_RANGE));
+        let night = |&tick: &u64| time_at(tick, Facet::Trammel, BIRTH.x).0 < 4;
+        assert!(
+            day()
+                .filter(night)
+                .all(|tick| floor(tick) == FLOOR_LIGHT_REACH)
+        );
+        let island = (0..144_000).step_by(100);
+        let island = island.map(|tick| reach(Facet::Felucca, tick)).min();
+        assert_eq!(island, Some(sharp_range(NIGHT_LIGHT)));
+    }
+
+    #[test]
+    fn one_sees_by_the_brighter_light() {
+        assert_eq!(darkness(NIGHT_LIGHT, 0), NIGHT_LIGHT);
+        assert_eq!(darkness(MAX_LIGHT, 0), MAX_LIGHT);
+        assert_eq!(darkness(DAY_LIGHT, FLOOR_PERSONAL_LIGHT), DAY_LIGHT);
+        assert_eq!(darkness(MAX_LIGHT, FLOOR_PERSONAL_LIGHT), 26);
     }
 
     #[test]
