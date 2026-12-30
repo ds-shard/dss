@@ -96,6 +96,7 @@ pub(crate) enum CommandKind {
     ClearAway = 357,
     Tell = 360,
     SetRuleKey = 370,
+    SwapWorn = 390,
 }
 
 impl CommandKind {
@@ -163,6 +164,7 @@ impl CommandKind {
             GameCommand::ReturnHeldItem { .. } => Self::ReturnHeldItem,
             GameCommand::DropItem { .. } => Self::DropItem,
             GameCommand::EquipItem { .. } => Self::EquipItem,
+            GameCommand::SwapWorn { .. } => Self::SwapWorn,
             GameCommand::IssueDocument { .. } => Self::IssueDocument,
             GameCommand::SealDocument { .. } => Self::SealDocument,
             GameCommand::ForgeDocument { .. } => Self::ForgeDocument,
@@ -281,6 +283,7 @@ impl CommandKind {
             357 => Self::ClearAway,
             360 => Self::Tell,
             370 => Self::SetRuleKey,
+            390 => Self::SwapWorn,
             _ => return None,
         })
     }

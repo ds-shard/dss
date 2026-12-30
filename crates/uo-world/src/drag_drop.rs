@@ -10,10 +10,19 @@ use uo_types::{Layer, Point3D, Serial};
 
 use crate::chemistry::Place;
 use crate::state::ShardState;
-use crate::{DEFAULT_AOI_RANGE, ITEM_REACH, weight};
+use crate::{DEFAULT_AOI_RANGE, ITEM_REACH, weapons, weight};
 
 /// What a player reads when a drop would put more in a backpack than it holds (cliloc 1080016).
 pub(crate) const CONTAINER_TOO_HEAVY: &str = "That container cannot hold more weight.";
+
+/// What a player reads when what it would take off, to wear something else, does not come off.
+const STAYS_ON: &str = "Você não consegue tirar o que está usando no lugar.";
+
+/// And when it has nowhere to put that.
+const NO_PACK: &str = "Você não tem mochila para guardar o que está usando no lugar.";
+
+/// And when its backpack would not bear that.
+const PACK_TOO_HEAVY: &str = "Sua mochila não aguenta o peso do que você está usando no lugar.";
 
 impl ShardState {
     /// `0x07`: lifts an item within reach (see [`Self::reach`]) onto the player's cursor, or
@@ -479,6 +488,8 @@ impl ShardState {
     }
 
     /// Puts `item`, which `session`'s player holds, on its own `layer`, as a client numbers them.
+    /// What it wears in the way ([`weapons::in_the_way`]) goes into its backpack in the same act;
+    /// if that cannot be, nothing moves, and the player reads why.
     pub(crate) async fn wear_held(
         &mut self,
         session: SessionId,
@@ -509,23 +520,65 @@ impl ShardState {
                 return;
             }
         };
-        if self
-            .apply_command(GameCommand::EquipItem {
+        let Ok(actor) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let off = weapons::in_the_way(&self.world, mobile, item, layer);
+        let pack = self.worn_backpack(mobile);
+        let refusal = self.why_it_stays_on(pack, &off);
+        let command = if off.is_empty() {
+            GameCommand::EquipItem {
                 mobile,
                 item,
                 wearer,
                 layer,
-            })
-            .is_err()
-        {
+            }
+        } else {
+            GameCommand::SwapWorn {
+                mobile,
+                item,
+                layer,
+                off: off.clone(),
+            }
+        };
+        if refusal.is_some() || self.apply_command(command).is_err() {
             self.return_held_item(session, mobile, LiftRejectReason::CannotLift)
                 .await;
+            if !off.is_empty() {
+                self.tell(session, refusal.unwrap_or(STAYS_ON)).await;
+            }
             return;
+        }
+        // Off the body on every screen before the other goes on it: a client keeps both else.
+        for &old in &off {
+            self.remove_from_viewers_of(&actor, old).await;
+            if let Some(pack) = pack {
+                self.show_in_container(pack, old).await;
+            }
         }
         self.show_worn_item(wearer, item).await;
         // What it wields and wears shows on its status bar (damage range, armor rating).
         self.send_status(session, mobile, mobile).await;
         self.send_packet(session, ServerPacket::DropAck).await;
+    }
+
+    /// Why `off`, which a player wears, cannot all go into its backpack `pack`, if it cannot.
+    fn why_it_stays_on(&self, pack: Option<Serial>, off: &[Serial]) -> Option<&'static str> {
+        if off.is_empty() {
+            return None;
+        }
+        let Some(pack) = pack else {
+            return Some(NO_PACK);
+        };
+        if off
+            .iter()
+            .any(|&old| old == pack || self.world.stays_put(old))
+        {
+            return Some(STAYS_ON);
+        }
+        let put_away: u32 = off.iter().map(|&old| weight::load(&self.world, old)).sum();
+        let inside = weight::contents_weight(&self.world, pack) + put_away;
+        (inside > weight::BACKPACK_MAX_WEIGHT).then_some(PACK_TOO_HEAVY)
     }
 
     /// The layer an item may be worn on. The client's choice is taken when it names a layer

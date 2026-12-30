@@ -120,6 +120,7 @@ What may change the world, each logged with its outcome. In [`crates/uo-ecsr/src
 | `DropItem` | A mobile drops its currently held item on the ground or into a container (`0x08`). |
 | `ReturnHeldItem` | The item on `mobile`'s cursor goes back where it was lifted from (a refused drop), or to the mobile's feet if that place is gone. |
 | `EquipItem` | A mobile equips an item onto `wearer` at `layer`. |
+| `SwapWorn` | A mobile wears the item on its cursor, and what it wears in the way goes into its backpack (`CommandKind = 390`): both, or neither. |
 | `IssueDocument` | An authority issues a physical written claim document, unsealed until `Self::SealDocument`. |
 | `SealDocument` | An authority strikes an authentic `AuthoritySeal` onto a document. |
 | `ForgeDocument` | A forger fabricates a counterfeit physical claim document with a forged seal. |

@@ -171,6 +171,50 @@ impl EcsrWorld {
         self.equip_item(item, wearer, layer)
     }
 
+    /// Equips the held `item` on `mobile`'s own `layer` and puts `off`, what it wears that is in
+    /// the way, in its backpack: all of it, or nothing when any of it is refused, and then the
+    /// item stays held. The caller says what is in the way, for only the shard knows which
+    /// weapons take both hands, and whether the backpack bears the weight.
+    ///
+    /// # Errors
+    /// [`EcsrError::NotHolding`] when `item` is not on the cursor, [`EcsrError::NoBackpack`],
+    /// [`EcsrError::NotWorn`] for something in `off` that `mobile` does not wear,
+    /// [`EcsrError::NotLiftable`] for the backpack itself or what nobody can lift, and
+    /// [`EcsrError::LayerOccupied`] when something on `layer` is not in `off`.
+    pub fn swap_worn(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        layer: Layer,
+        off: &[Serial],
+    ) -> Result<(), EcsrError> {
+        self.require_holding(mobile, item)?;
+        let worn = self.equipped_items(mobile)?;
+        let &(pack, _) = worn
+            .iter()
+            .find(|&&(_, on)| on == Layer::Backpack)
+            .ok_or(EcsrError::NoBackpack(mobile))?;
+        for &old in off {
+            if !worn.iter().any(|&(serial, _)| serial == old) {
+                return Err(EcsrError::NotWorn { mobile, item: old });
+            }
+            if old == pack || self.stays_put(old) {
+                return Err(EcsrError::NotLiftable(old));
+            }
+        }
+        if worn
+            .iter()
+            .any(|&(serial, on)| on == layer && !off.contains(&serial))
+        {
+            return Err(EcsrError::LayerOccupied { mobile, layer });
+        }
+        // Nothing past here is refused: a worn backpack is inside nothing, so there is no cycle.
+        for &old in off {
+            self.put_in_container(old, pack)?;
+        }
+        self.equip_item(item, mobile, layer)
+    }
+
     /// Drops the held `item` onto the stack `stack` (RFC-0025 §1): the stack takes its units, wear
     /// and all, and the held item is despawned. Both must be instances of the same item type with the same
     /// hue, hold at most [`MAX_STACK`] units together, and `stack` must not be on a cursor.
@@ -255,5 +299,110 @@ impl EcsrWorld {
             self.place_item_on_ground(item, facet, pos)?;
         }
         Ok(Some(item))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    /// Ann with a backpack, a sword and a shield on, and a halberd on her cursor.
+    fn armed() -> (EcsrWorld, Serial, [Serial; 4]) {
+        let mut w = EcsrWorld::new();
+        let at = Point3D::new(50, 50, 0);
+        let ann = w
+            .spawn_mobile("Ann", Some("Human"), Facet::Felucca, at, None)
+            .expect("ann");
+        let mut made = [("pack", 0x0E75), ("sword", 0x0F5E), ("shield", 0x1B7A)]
+            .map(|(name, graphic)| w.spawn_item(name, None, Some(graphic)).expect(name))
+            .into_iter();
+        let mut wear = |layer| {
+            let item = made.next().expect("one each");
+            w.equip_item(item, ann, layer).expect("worn");
+            item
+        };
+        let pack = wear(Layer::Backpack);
+        let sword = wear(Layer::OneHanded);
+        let shield = wear(Layer::TwoHanded);
+        let halberd = w
+            .spawn_item("halberd", None, Some(0x143E))
+            .expect("halberd");
+        w.put_in_container(halberd, pack).expect("carried");
+        w.lift_item(ann, halberd).expect("lifted");
+        (w, ann, [pack, sword, shield, halberd])
+    }
+
+    #[test]
+    fn what_is_in_the_way_goes_into_the_backpack() {
+        let (mut w, ann, [pack, sword, shield, halberd]) = armed();
+        w.swap_worn(ann, halberd, Layer::TwoHanded, &[sword, shield])
+            .expect("swapped");
+        assert_eq!(
+            w.equipped_items(ann),
+            Ok(vec![(pack, Layer::Backpack), (halberd, Layer::TwoHanded)])
+        );
+        assert_eq!(w.items_in_container(pack), Ok(vec![sword, shield]));
+        assert_eq!(w.held_item(ann), None);
+    }
+
+    #[test]
+    fn a_refused_swap_moves_nothing() {
+        let (mut w, ann, [pack, sword, shield, halberd]) = armed();
+        let before = w.snapshot();
+        let both = Layer::TwoHanded;
+        for (item, layer, off, why) in [
+            // What can come off comes first: it must stay on all the same.
+            (
+                halberd,
+                both,
+                vec![shield, halberd],
+                EcsrError::NotWorn {
+                    mobile: ann,
+                    item: halberd,
+                },
+            ),
+            (
+                halberd,
+                both,
+                vec![shield, pack],
+                EcsrError::NotLiftable(pack),
+            ),
+            (
+                halberd,
+                both,
+                vec![sword],
+                EcsrError::LayerOccupied {
+                    mobile: ann,
+                    layer: both,
+                },
+            ),
+            (
+                sword,
+                both,
+                vec![shield],
+                EcsrError::NotHolding {
+                    mobile: ann,
+                    item: sword,
+                },
+            ),
+        ] {
+            assert_eq!(w.swap_worn(ann, item, layer, &off), Err(why));
+            assert_eq!(w.snapshot(), before);
+        }
+
+        let stuck = SnapshotComponent::Weight(Weight(FIXED_WEIGHT));
+        let id = w.lookup_id(sword).expect("the sword");
+        w.set_component(sword, id, stuck);
+        let before = w.snapshot();
+        let refused = w.swap_worn(ann, halberd, both, &[shield, sword]);
+        assert_eq!(refused, Err(EcsrError::NotLiftable(sword)));
+        assert_eq!(w.snapshot(), before);
+
+        w.despawn(pack).expect("no backpack");
+        let before = w.snapshot();
+        let refused = w.swap_worn(ann, halberd, both, &[shield]);
+        assert_eq!(refused, Err(EcsrError::NoBackpack(ann)));
+        assert_eq!(w.snapshot(), before);
     }
 }

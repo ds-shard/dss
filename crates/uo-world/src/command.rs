@@ -828,6 +828,15 @@ pub(crate) fn execute(
             .equip_item_as(*mobile, *item, *wearer, *layer)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::SwapWorn {
+            mobile,
+            item,
+            layer,
+            off,
+        } => world
+            .swap_worn(*mobile, *item, *layer, off)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::IssueDocument {
             issuer,
             prefab,
@@ -1142,6 +1151,7 @@ fn doers(command: &GameCommand) -> [Option<Serial>; 2] {
         | GameCommand::Creature(CreatureCmd::ClaimPet { master: doer, .. })
         | GameCommand::Creature(CreatureCmd::RenamePet { master: doer, .. })
         | GameCommand::Economy(EconomyCmd::Sell { seller: doer, .. })
+        | GameCommand::SwapWorn { mobile: doer, .. }
         | GameCommand::Creature(CreatureCmd::Tame { tamer: doer, .. }) => [Some(*doer), None],
         _ => [None, None],
     }

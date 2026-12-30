@@ -47,6 +47,7 @@ Relational-graph persistence (SQLite WAL) for `dss`.
 | [`oplog/sql.rs`](../../../crates/uo-db/src/oplog/sql.rs) | SQLite integer columns that hold unsigned counters. |
 | [`oplog/structures.rs`](../../../crates/uo-db/src/oplog/structures.rs) | Op-log JSON of the commands on buildings of rooms ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4; codes `380..=389`). |
 | [`oplog/tales.rs`](../../../crates/uo-db/src/oplog/tales.rs) | Op-log JSON of what people say ([RFC-0038](../../rfcs/0038-knowledge-gossip-and-names.md) §7; codes `360..=369`). |
+| [`oplog/wearing.rs`](../../../crates/uo-db/src/oplog/wearing.rs) | Op-log JSON of a mobile that wears one thing in the place of others (code 390). |
 | [`retention.rs`](../../../crates/uo-db/src/retention.rs) | History retention ([RFC-0008](../../rfcs/0008-op-log-ledger.md) phase 4c): how long the whole history is kept, and what is left of it after that. |
 | [`schema.rs`](../../../crates/uo-db/src/schema.rs) | Versioned schema migrations. |
 | [`shut_doors.rs`](../../../crates/uo-db/src/shut_doors.rs) | The doors of a kept world, packed ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1). The city has thousands, and nearly all stand shut and whole at any time: written out like any item they would be most of every copy that `crate::history` keeps, one every few minutes for a week. |

@@ -957,6 +957,18 @@ pub enum GameCommand {
         /// Target equipment layer.
         layer: Layer,
     },
+    /// A mobile wears the item on its cursor, and what it wears in the way goes into its backpack
+    /// (`CommandKind = 390`): both, or neither.
+    SwapWorn {
+        /// Mobile that dresses itself.
+        mobile: Serial,
+        /// Item on its cursor.
+        item: Serial,
+        /// Layer the item goes on.
+        layer: Layer,
+        /// What it takes off, by the shard's rules of what is in the way.
+        off: Vec<Serial>,
+    },
     /// An authority issues a physical written claim document, unsealed until [`Self::SealDocument`].
     IssueDocument {
         /// Authority entity issuing the document.
@@ -1238,6 +1250,7 @@ impl GameCommand {
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
             | Self::ReturnHeldItem { mobile }
+            | Self::SwapWorn { mobile, .. }
             | Self::EquipItem { mobile, .. } => Some(*mobile),
             Self::IssueDocument { issuer, .. } | Self::SealDocument { issuer, .. } => Some(*issuer),
             Self::ForgeDocument { forger, .. } => Some(*forger),

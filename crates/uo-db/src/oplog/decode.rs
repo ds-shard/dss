@@ -701,6 +701,7 @@ pub(super) fn decode_command(
         | CommandKind::ClearAway
         | CommandKind::SetFloorPlan => body_scale::decode(kind, payload, context)?,
         CommandKind::SetRuleKey => rule_keys::decode(kind, payload, context)?,
+        CommandKind::SwapWorn => wearing::decode(kind, payload, context)?,
         CommandKind::Tell => tales::decode(kind, payload, context)?,
         CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })

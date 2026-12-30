@@ -24,6 +24,7 @@ mod tales;
 mod trade;
 mod travel;
 mod vendors;
+mod wearing;
 
 use std::collections::BTreeSet;
 
@@ -57,6 +58,7 @@ pub(super) fn every_case() -> Vec<Case> {
         body::cases(),
         pets::cases(),
         vendors::cases(),
+        wearing::cases(),
         travel::cases(),
         crafting::cases(),
         trade::cases(),

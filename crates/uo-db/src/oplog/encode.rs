@@ -560,6 +560,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::ClearAway { .. }
         | GameCommand::SetFloorPlan { .. }) => super::body_scale::encode(command, result),
         command @ GameCommand::SetRuleKey { .. } => super::rule_keys::encode(command, result),
+        command @ GameCommand::SwapWorn { .. } => super::wearing::encode(command, result),
         GameCommand::Structure(command) => super::structures::encode(command, result),
         command @ GameCommand::Tell { .. } => super::tales::encode(command, result),
         command @ GameCommand::PerformAction { .. } => {

@@ -403,6 +403,7 @@ impl ChroniclerSidecar {
             | GameCommand::DropItem { .. }
             | GameCommand::ReturnHeldItem { .. }
             | GameCommand::EquipItem { .. }
+            | GameCommand::SwapWorn { .. }
                 if record.result.is_ok() =>
             {
                 self.audit.claim_events_seen = self.audit.claim_events_seen.saturating_add(1);

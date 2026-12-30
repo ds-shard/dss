@@ -66,6 +66,7 @@ mod rule_keys;
 mod sql;
 mod structures;
 mod tales;
+mod wearing;
 
 pub(crate) use combat::CombatKind;
 pub(crate) use creature::CreatureKind;
