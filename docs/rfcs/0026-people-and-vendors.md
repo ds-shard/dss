@@ -56,7 +56,7 @@ All of it is one logged `GameCommand::Buy { buyer, vendor, paid: [(pile, units)]
 
 A vendor with `[[npcs.buys]]` (an item type and the gold it pays a unit) buys those items back. "sell" within 3 tiles opens the sell gump of the nearest vendor that buys something; when nothing in the player's backpack is wanted, the vendor says "You have nothing I would be interested in." instead.
 
-**The gump.** `0x9E` lists the items themselves, by their world serials: every item in the backpack, at any depth, whose type the vendor buys, with its graphic, hue, amount, the price of one unit and its name (ASCII, as ClassicUO reads it). A container that holds items is never offered, so nothing is sold with what is inside it. A vendor offers to buy at most 250 items at a time.
+**The gump.** `0x9E` lists the items themselves, by their world serials: every item in the backpack, at any depth, whose type the vendor buys, with its graphic, hue, amount, the price of one unit and its name (Latin-1, as in the buy gump's `0x74`). A container that holds items is never offered, so nothing is sold with what is inside it. A vendor offers to buy at most 250 items at a time.
 
 **The sale.** The gump's `0x9F` lists `(serial, units)` pairs; ClassicUO closes the gump itself. Within 10 tiles of the vendor and alive, the player sells each item still offered once, cut to the units in it; anything else in the list is dropped. The gold, price times units, comes as gold stacks of at most 60,000 at spots in the backpack's gump. Gold is never weighed against the backpack's limit here: a coin weighs nothing a sale could matter for (RFC-0025 §2).
 
