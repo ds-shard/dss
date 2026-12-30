@@ -337,6 +337,17 @@ impl ClientData {
         Ok(lock(&self.facet(facet)?.land_cache)?.stats())
     }
 
+    /// How often the matter of a block of `facet` was asked for, edited or not.
+    #[cfg(test)]
+    pub(crate) fn matter_lookups(&self, facet: Facet) -> Result<u64, DataError> {
+        let data = self.facet(facet)?;
+        let plain = lock(&data.matter_cache)?.stats();
+        let edited = lock(&data.edited_cache)?.stats();
+        // Whatever the caches of unedited and of edited blocks were asked, they were asked for one
+        // block each time.
+        Ok(plain.hits + plain.misses + edited.hits + edited.misses)
+    }
+
     fn facet(&self, facet: Facet) -> Result<&FacetData, DataError> {
         self.facets[usize::from(facet.id())]
             .as_deref()
@@ -756,16 +767,23 @@ impl ClientData {
     }
 
     /// Whether the sight point `(x, y, z)` is blocked by land above it or by a thing there that
-    /// hides what is behind it at that height.
+    /// hides what is behind it at that height. The block it reads stays in `kept`, for the next
+    /// point of the same line on the same `facet`: nobody else keeps it, or an edit would go
+    /// unseen.
     pub(crate) fn sight_blocked_at(
         &self,
         facet: Facet,
         x: u16,
         y: u16,
         z: i32,
+        kept: &mut Option<(BlockPos, Arc<MatterBlock>)>,
     ) -> Result<bool, DataError> {
         let data = self.facet(facet)?;
-        let matter = data.matter(data.check(x, y)?, &self.tiledata)?;
+        let pos = data.check(x, y)?;
+        let (_, matter) = match kept {
+            Some(it) if it.0 == pos => it,
+            _ => kept.insert((pos, data.matter(pos, &self.tiledata)?)),
+        };
         let cell = LandBlock::cell_index(x, y);
         Ok(z < matter.ground(cell).0 || matter.hides(cell, z))
     }
