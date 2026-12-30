@@ -153,6 +153,7 @@ impl Combat {
     /// it does not. One that winds up a cast, as `casts` tells, stands and does nothing else.
     pub(crate) fn due(
         &mut self,
+        content: &crate::Content,
         world: &EcsrWorld,
         terrain: Option<&ClientData>,
         tick: u64,
@@ -210,7 +211,7 @@ impl Combat {
             if me.creature
                 && self
                     .footwork
-                    .runs(world, attacker, defender, me.nearly_down, tick)
+                    .runs(content, world, attacker, defender, me.nearly_down, tick)
             {
                 let snapshot = self.stands(world, attacker, tick);
                 let away = snapshot.and_then(|me| self.footwork.away(&mut ground, &me, target.pos));
@@ -218,7 +219,7 @@ impl Combat {
                 // One with nowhere to run turns and fights.
                 if self
                     .footwork
-                    .runs(world, attacker, defender, me.nearly_down, tick)
+                    .runs(content, world, attacker, defender, me.nearly_down, tick)
                 {
                     continue;
                 }
@@ -263,7 +264,7 @@ impl Combat {
             let damage = if me.guard {
                 Some(target.hits)
             } else {
-                roll(world, attacker, defender, &weapon, tick)
+                roll(&content.skills, world, attacker, defender, &weapon, tick)
             };
             actions.push(Action::Swing {
                 attacker,
@@ -424,9 +425,13 @@ pub(crate) const fn swing_action(body: u16, weapon: &Weapon) -> u16 {
 
 /// The damage range the status bar shows for `mobile`: its weapon's, scaled by Tactics and
 /// Strength as a blow is (ModernUO `GetStatusDamage`).
-pub(crate) fn status_damage(world: &EcsrWorld, mobile: Serial) -> (u16, u16) {
+pub(crate) fn status_damage(
+    skills: &crate::skills_catalog::SkillCatalog,
+    world: &EcsrWorld,
+    mobile: Serial,
+) -> (u16, u16) {
     let weapon = weapons::wielded(world, mobile);
-    let tactics = skill_of(world, mobile, TACTICS);
+    let tactics = skill_of(skills, world, mobile, TACTICS);
     let strength = strength_of(world, mobile);
     let bonus = world.essence_passive_bonus(mobile);
     let scale = |base: u16| clamp(scaled(u64::from(base), tactics, strength).max(1));
@@ -440,8 +445,14 @@ pub(crate) fn status_damage(world: &EcsrWorld, mobile: Serial) -> (u16, u16) {
 /// in skill points, where each side uses the skill of the weapon it wields (ModernUO's pre-AOS
 /// formula), at least 2 %. It passes [`ODDS`] when the attacker far outclasses the defender: a
 /// sure hit, which teaches nothing (RFC-0015 phase 2).
-pub(crate) fn hit_chance(world: &EcsrWorld, attacker: Serial, defender: Serial) -> u64 {
+pub(crate) fn hit_chance(
+    skills: &crate::skills_catalog::SkillCatalog,
+    world: &EcsrWorld,
+    attacker: Serial,
+    defender: Serial,
+) -> u64 {
     hit_chance_with(
+        skills,
         world,
         attacker,
         defender,
@@ -450,13 +461,19 @@ pub(crate) fn hit_chance(world: &EcsrWorld, attacker: Serial, defender: Serial) 
 }
 
 fn hit_chance_with(
+    skills: &crate::skills_catalog::SkillCatalog,
     world: &EcsrWorld,
     attacker: Serial,
     defender: Serial,
     attack_skill: u16,
 ) -> u64 {
-    let attack = skill_of(world, attacker, attack_skill);
-    let defend = skill_of(world, defender, weapons::wielded(world, defender).skill);
+    let attack = skill_of(skills, world, attacker, attack_skill);
+    let defend = skill_of(
+        skills,
+        world,
+        defender,
+        weapons::wielded(world, defender).skill,
+    );
     let bonus = world.essence_passive_bonus(attacker);
     // Skills are in tenths, so `+ 50` points is `+ 500` tenths.
     (ODDS * (attack + 500) / (2 * (defend + 500)))
@@ -477,13 +494,14 @@ fn swing_seed(attacker: Serial, tick: u64) -> u64 {
 /// (ModernUO's pre-AOS `ComputeDamage`); then the defender's armor where the blow lands takes
 /// half to all of its rating ([`WornArmor::absorb`]), leaving at least 1.
 fn roll(
+    skills: &crate::skills_catalog::SkillCatalog,
     world: &EcsrWorld,
     attacker: Serial,
     defender: Serial,
     weapon: &Weapon,
     tick: u64,
 ) -> Option<u16> {
-    let chance = hit_chance_with(world, attacker, defender, weapon.skill);
+    let chance = hit_chance_with(skills, world, attacker, defender, weapon.skill);
     let seed = swing_seed(attacker, tick);
     if seed % ODDS >= chance {
         return None;
@@ -492,7 +510,7 @@ fn roll(
     let base = u64::from(weapon.min_damage) + (seed >> 32) % spread;
     let mut damage = scaled(
         base,
-        skill_of(world, attacker, TACTICS),
+        skill_of(skills, world, attacker, TACTICS),
         strength_of(world, attacker),
     );
     let creature = |mobile| world.creature(mobile).is_some();
@@ -519,8 +537,13 @@ fn scaled(base: u64, tactics: u64, strength: u16) -> u64 {
 }
 
 /// `mobile`'s effective value in skill `id`, in tenths of a point (RFC-0046).
-fn skill_of(world: &EcsrWorld, mobile: Serial, id: u16) -> u64 {
-    u64::from(gains::effective(world, mobile, id))
+fn skill_of(
+    skills: &crate::skills_catalog::SkillCatalog,
+    world: &EcsrWorld,
+    mobile: Serial,
+    id: u16,
+) -> u64 {
+    u64::from(gains::effective(skills, world, mobile, id))
 }
 
 /// `mobile`'s strength.
@@ -593,9 +616,13 @@ impl ShardState {
         let terrain = self.config.terrain.clone();
         self.begin_creature_casts().await;
         let casts = |mobile| self.essence_casts.is_casting(mobile);
-        let actions = self
-            .combat
-            .due(&self.world, terrain.as_deref(), tick, casts);
+        let actions = self.combat.due(
+            &self.config.content,
+            &self.world,
+            terrain.as_deref(),
+            tick,
+            casts,
+        );
         for action in actions {
             match action {
                 // An earlier blow of this tick ended the fight: one of the two fell. A swing
@@ -721,7 +748,7 @@ impl ShardState {
             },
         )
         .await;
-        let chance = hit_chance(&self.world, attacker, defender);
+        let chance = hit_chance(&self.config.content.skills, &self.world, attacker, defender);
         let difficulty = gains::Difficulty::Direct {
             chance,
             success: damage.is_some(),
@@ -1013,7 +1040,16 @@ mod tests {
             )
             .expect("creature");
         let blows: Vec<u16> = (0..400)
-            .filter_map(|tick| roll(&world, a, b, &weapons::wielded(&world, a), tick))
+            .filter_map(|tick| {
+                roll(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    a,
+                    b,
+                    &weapons::wielded(&world, a),
+                    tick,
+                )
+            })
             .collect();
         assert!(!blows.is_empty(), "some blows land");
         // No Tactics halves 20 or 21, Strength 50 adds 2, and a creature's blow is halved.
@@ -1044,19 +1080,23 @@ mod tests {
         world.set_combatant(a, Some(b)).expect("attack");
         let mut combat = Combat::default();
         assert!(
-            combat.due(&world, None, 10, |_| false).is_empty(),
+            combat
+                .due(crate::Content::test_embedded(), &world, None, 10, |_| false)
+                .is_empty(),
             "peace mode never swings"
         );
 
         world.set_war_mode(a, true).expect("war");
-        let actions = combat.due(&world, None, 10, |_| false);
+        let actions = combat.due(crate::Content::test_embedded(), &world, None, 10, |_| false);
         assert!(matches!(
             actions.as_slice(),
             [Action::Swing { attacker, defender, .. }] if *attacker == a && *defender == b
         ));
         assert_eq!(combat.next_swing(a), Some(10 + swing_ticks(100, 50)));
         assert!(
-            combat.due(&world, None, 11, |_| false).is_empty(),
+            combat
+                .due(crate::Content::test_embedded(), &world, None, 11, |_| false)
+                .is_empty(),
             "the next swing waits"
         );
 
@@ -1065,7 +1105,9 @@ mod tests {
         world.set_war_mode(a, true).expect("war");
         let mut combat = Combat::default();
         assert!(
-            combat.due(&world, None, 10, |_| false).is_empty(),
+            combat
+                .due(crate::Content::test_embedded(), &world, None, 10, |_| false)
+                .is_empty(),
             "a player never chases"
         );
     }
@@ -1086,14 +1128,14 @@ mod tests {
             world.set_combatant(fighter, Some(fallen)).expect("aims");
         }
         assert_eq!(
-            combat.due(&world, None, 10, |_| false),
+            combat.due(crate::Content::test_embedded(), &world, None, 10, |_| false),
             vec![Action::GiveUp(creature)],
             "the player waits to execute"
         );
         world.revive_downed(fallen, player, 20).expect("up");
         assert!(
             combat
-                .due(&world, None, 20, |_| false)
+                .due(crate::Content::test_embedded(), &world, None, 20, |_| false)
                 .iter()
                 .any(|action| matches!(
                     action,
@@ -1108,8 +1150,22 @@ mod tests {
         let mut first = Vec::new();
         let mut second = Vec::new();
         for tick in 0..200 {
-            first.push(roll(&world, a, b, &weapons::FISTS, tick));
-            second.push(roll(&world, a, b, &weapons::FISTS, tick));
+            first.push(roll(
+                &crate::Content::test_embedded().skills,
+                &world,
+                a,
+                b,
+                &weapons::FISTS,
+                tick,
+            ));
+            second.push(roll(
+                &crate::Content::test_embedded().skills,
+                &world,
+                a,
+                b,
+                &weapons::FISTS,
+                tick,
+            ));
         }
         assert_eq!(first, second);
         assert!(first.iter().any(Option::is_some), "some blows land");
@@ -1127,7 +1183,17 @@ mod tests {
         skills.set_base(weapons::skill::WRESTLING, 1_000);
         world.set_skills(a, skills).expect("skills");
         let hits = (0..1_000)
-            .filter(|&tick| roll(&world, a, b, &weapons::FISTS, tick).is_some())
+            .filter(|&tick| {
+                roll(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    a,
+                    b,
+                    &weapons::FISTS,
+                    tick,
+                )
+                .is_some()
+            })
             .count();
         assert!(hits == 1_000, "chance is capped at a sure hit: {hits}");
     }
@@ -1140,23 +1206,38 @@ mod tests {
             .set_combatant(creature, Some(player))
             .expect("fight back");
         let mut combat = Combat::default();
-        let actions = combat.due(&world, None, 0, |_| false);
+        let actions = combat.due(crate::Content::test_embedded(), &world, None, 0, |_| false);
         assert!(matches!(
             actions.as_slice(),
             [Action::Chase(Step { mobile, direction: uo_types::Direction::West, running: true })]
                 if *mobile == creature
         ));
         assert!(
-            combat.due(&world, None, 1, |_| false).is_empty(),
+            combat
+                .due(crate::Content::test_embedded(), &world, None, 1, |_| false)
+                .is_empty(),
             "one step every CHASE_PERIOD"
         );
-        assert_eq!(combat.due(&world, None, CHASE_PERIOD, |_| false).len(), 1);
+        assert_eq!(
+            combat
+                .due(
+                    crate::Content::test_embedded(),
+                    &world,
+                    None,
+                    CHASE_PERIOD,
+                    |_| false
+                )
+                .len(),
+            1
+        );
 
         world
             .set_mobile_position(creature, Facet::Felucca, Point3D::new(120, 100, 0))
             .expect("far away");
         assert_eq!(
-            combat.due(&world, None, 100, |_| false),
+            combat.due(crate::Content::test_embedded(), &world, None, 100, |_| {
+                false
+            }),
             vec![Action::GiveUp(creature)],
             "past CHASE_RANGE"
         );
@@ -1170,7 +1251,7 @@ mod tests {
             .set_combatant(creature, Some(player))
             .expect("fight back");
         let mut combat = Combat::default();
-        let actions = combat.due(&world, None, 0, |_| false);
+        let actions = combat.due(crate::Content::test_embedded(), &world, None, 0, |_| false);
         assert!(
             matches!(
                 actions.as_slice(),
@@ -1186,7 +1267,9 @@ mod tests {
             .move_mobile(creature, uo_types::Direction::Up, false)
             .expect("turn in place");
         let next = combat.next_swing(creature).expect("fighting");
-        let actions = combat.due(&world, None, next, |_| false);
+        let actions = combat.due(crate::Content::test_embedded(), &world, None, next, |_| {
+            false
+        });
         assert!(
             matches!(actions.as_slice(), [Action::Swing { .. }]),
             "already facing: {actions:?}"
@@ -1252,7 +1335,7 @@ mod tests {
         world.set_combatant(a, Some(b)).expect("attack");
         world.set_war_mode(a, true).expect("war");
         let mut combat = Combat::default();
-        let actions = combat.due(&world, None, 10, |_| false);
+        let actions = combat.due(crate::Content::test_embedded(), &world, None, 10, |_| false);
         let [Action::Swing { action, .. }] = actions.as_slice() else {
             panic!("one swing: {actions:?}");
         };
@@ -1278,7 +1361,16 @@ mod tests {
         train(&mut world, a, weapons::skill::ESPADAS_1M, 1_000);
         train(&mut world, a, TACTICS, 1_000);
         let damage: Vec<u16> = (0..500)
-            .filter_map(|tick| roll(&world, a, b, &katana, tick))
+            .filter_map(|tick| {
+                roll(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    a,
+                    b,
+                    &katana,
+                    tick,
+                )
+            })
             .collect();
         assert_eq!(damage.len(), 500, "a sure hit against a novice");
         assert!(damage.iter().all(|&d| (4..=20).contains(&d)), "{damage:?}");
@@ -1291,7 +1383,17 @@ mod tests {
         train(&mut world, a, weapons::skill::ESPADAS_1M, 0);
         train(&mut world, a, weapons::skill::WRESTLING, 1_000);
         let hits = (0..1_000)
-            .filter(|&tick| roll(&world, a, b, &katana, tick).is_some())
+            .filter(|&tick| {
+                roll(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    a,
+                    b,
+                    &katana,
+                    tick,
+                )
+                .is_some()
+            })
             .count();
         assert!((400..600).contains(&hits), "untrained swordsman: {hits}");
     }
@@ -1301,11 +1403,31 @@ mod tests {
         let (mut world, a, b) = world_with_two(1);
         train(&mut world, b, weapons::skill::WRESTLING, 1_000);
         let against_wrestler = (0..1_000)
-            .filter(|&tick| roll(&world, a, b, &weapons::FISTS, tick).is_some())
+            .filter(|&tick| {
+                roll(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    a,
+                    b,
+                    &weapons::FISTS,
+                    tick,
+                )
+                .is_some()
+            })
             .count();
         wield(&mut world, b, Layer::OneHanded, 0x1401);
         let against_fencer = (0..1_000)
-            .filter(|&tick| roll(&world, a, b, &weapons::FISTS, tick).is_some())
+            .filter(|&tick| {
+                roll(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    a,
+                    b,
+                    &weapons::FISTS,
+                    tick,
+                )
+                .is_some()
+            })
             .count();
         assert!(
             against_fencer > against_wrestler * 3 / 2,
@@ -1323,7 +1445,16 @@ mod tests {
         // Average damage of a landed blow, in hundredths.
         let average = |world: &EcsrWorld, from: Serial, to: Serial| -> u64 {
             let hits: Vec<u64> = (0..2_000)
-                .filter_map(|tick| roll(world, from, to, &weapons::FISTS, tick))
+                .filter_map(|tick| {
+                    roll(
+                        &crate::Content::test_embedded().skills,
+                        world,
+                        from,
+                        to,
+                        &weapons::FISTS,
+                        tick,
+                    )
+                })
                 .map(u64::from)
                 .collect();
             hits.iter().sum::<u64>() * 100 / hits.len() as u64
@@ -1345,11 +1476,15 @@ mod tests {
     fn the_status_bar_shows_the_wielded_weapon_s_range() {
         let (mut world, a, _) = world_with_two(1);
         // Times `(tactics + 50) / 100`, plus 2 for 50 strength.
-        assert_eq!(status_damage(&world, a), (2, 6), "untrained fists");
+        assert_eq!(
+            status_damage(&crate::Content::test_embedded().skills, &world, a),
+            (2, 6),
+            "untrained fists"
+        );
         wield(&mut world, a, Layer::TwoHanded, 0x143E);
         train(&mut world, a, TACTICS, 1_000);
         assert_eq!(
-            status_damage(&world, a),
+            status_damage(&crate::Content::test_embedded().skills, &world, a),
             (9, 75),
             "halberd at grandmaster Tactics"
         );
@@ -1363,7 +1498,16 @@ mod tests {
         let halberd = weapons::wielded(&world, a);
         let total = |world: &EcsrWorld| -> u64 {
             (0..1_000)
-                .filter_map(|tick| roll(world, a, b, &halberd, tick))
+                .filter_map(|tick| {
+                    roll(
+                        &crate::Content::test_embedded().skills,
+                        world,
+                        a,
+                        b,
+                        &halberd,
+                        tick,
+                    )
+                })
                 .map(u64::from)
                 .sum()
         };
@@ -1382,7 +1526,14 @@ mod tests {
         assert!(plated < bare / 2, "full plate: {plated} vs {bare} bare");
         assert!(
             (0..1_000)
-                .filter_map(|tick| roll(&world, a, b, &halberd, tick))
+                .filter_map(|tick| roll(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    a,
+                    b,
+                    &halberd,
+                    tick
+                ))
                 .all(|damage| damage >= 1),
             "a blow that lands always hurts"
         );

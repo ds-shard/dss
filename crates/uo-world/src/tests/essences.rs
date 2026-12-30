@@ -116,6 +116,7 @@ async fn essences_replay_without_divergence() -> Result<(), String> {
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");
@@ -197,8 +198,9 @@ async fn floor1_essence_combat_loop_casts_effects_interrupts_and_replays() -> Re
         .map_err(|e| format!("{e:?}"))?
         .ok_or("goblin")?;
 
-    let dmg_before = crate::combat::status_damage(&state.world, ann);
-    let hit_before = crate::combat::hit_chance(&state.world, ann, gob);
+    let dmg_before = crate::combat::status_damage(&state.config.content.skills, &state.world, ann);
+    let hit_before =
+        crate::combat::hit_chance(&state.config.content.skills, &state.world, ann, gob);
 
     state
         .apply_command(GameCommand::DefineEssence {
@@ -236,8 +238,8 @@ async fn floor1_essence_combat_loop_casts_effects_interrupts_and_replays() -> Re
     );
 
     // Passive modifier boosts combat damage and hit chance immediately after absorption.
-    let dmg_after = crate::combat::status_damage(&state.world, ann);
-    let hit_after = crate::combat::hit_chance(&state.world, ann, gob);
+    let dmg_after = crate::combat::status_damage(&state.config.content.skills, &state.world, ann);
+    let hit_after = crate::combat::hit_chance(&state.config.content.skills, &state.world, ann, gob);
     assert!(
         dmg_after.0 > dmg_before.0 && dmg_after.1 > dmg_before.1,
         "expected passive damage boost: {dmg_before:?} -> {dmg_after:?}"
@@ -1132,6 +1134,7 @@ fn replays(state: &ShardState) -> Result<(), String> {
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source.ok_or("a checkpoint")?, rules)?;
     assert_eq!(report.divergence, None, "{report}");

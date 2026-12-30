@@ -26,7 +26,8 @@ No file cites it.
 
 [Hybrid Ardia + outl.app Agent Governance & Autonomous `land`](../../rfcs/0003-agent-governance-and-land.md)
 
-No file cites it.
+- [`xtask/src/main.rs`](../../../xtask/src/main.rs)
+- [`xtask/src/scope.rs`](../../../xtask/src/scope.rs)
 
 ## RFC-0004
 
@@ -213,6 +214,7 @@ No file cites it.
 
 [The Shard Client: a ClassicUO Soft Fork Now, a Rust Client Next](../../rfcs/0017-shard-client.md)
 
+- [`crates/uo-protocol/src/live_map.rs`](../../../crates/uo-protocol/src/live_map.rs)
 - [`crates/uo-protocol/src/packets.rs`](../../../crates/uo-protocol/src/packets.rs)
 - [`crates/uo-protocol/src/shard_ext.rs`](../../../crates/uo-protocol/src/shard_ext.rs)
 - [`crates/uo-types/src/capabilities.rs`](../../../crates/uo-types/src/capabilities.rs)
@@ -974,7 +976,11 @@ No file cites it.
 [Os Dados do Mundo Fora do Binário (pt-BR)](../../rfcs/0055-world-data-out-of-the-binary.md)
 
 - [`crates/uo-db/src/schema.rs`](../../../crates/uo-db/src/schema.rs)
+- [`crates/uo-world/src/command.rs`](../../../crates/uo-world/src/command.rs)
+- [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
+- [`crates/uo-world/src/content.rs`](../../../crates/uo-world/src/content.rs)
 - [`crates/uo-world/src/floor1.rs`](../../../crates/uo-world/src/floor1.rs)
+- [`crates/uo-world/src/threat.rs`](../../../crates/uo-world/src/threat.rs)
 
 ## RFC-0056
 
@@ -1112,3 +1118,13 @@ No file cites it.
 - [`crates/uo-world/src/wake_sleep.rs`](../../../crates/uo-world/src/wake_sleep.rs)
 - [`crates/uo-world/src/wilds.rs`](../../../crates/uo-world/src/wilds.rs)
 - [`xtask/src/bim.rs`](../../../xtask/src/bim.rs)
+
+## RFC-0068
+
+[A Carta: um Formato de Mapa que Guarda Relações, Não Imagens (pt-BR)](../../rfcs/0068-the-carta-map-format.md)
+
+- [`crates/uo-data/src/carta/lock.rs`](../../../crates/uo-data/src/carta/lock.rs)
+- [`crates/uo-data/src/carta/mod.rs`](../../../crates/uo-data/src/carta/mod.rs)
+- [`crates/uo-data/src/dungeon/open.rs`](../../../crates/uo-data/src/dungeon/open.rs)
+- [`xtask/src/carta.rs`](../../../xtask/src/carta.rs)
+- [`xtask/src/main.rs`](../../../xtask/src/main.rs)

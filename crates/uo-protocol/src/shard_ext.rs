@@ -6,13 +6,14 @@
 use uo_types::packet_table::{
     BIM_STRUCTURES_SUBCOMMAND, BODY_SCALE_PAYLOAD_LENGTH, BODY_SCALE_SUBCOMMAND,
     CAPABILITIES_PAYLOAD_LENGTH, CAPABILITIES_SUBCOMMAND, FIELD_OF_VIEW_MAX_CONE,
-    FIELD_OF_VIEW_PAYLOAD_LENGTH, FIELD_OF_VIEW_SUBCOMMAND, MIASMA_GREY_PAYLOAD_LENGTH,
-    MIASMA_GREY_SUBCOMMAND, SKILLS_EXT_SUBCOMMAND,
+    FIELD_OF_VIEW_PAYLOAD_LENGTH, FIELD_OF_VIEW_SUBCOMMAND, MAP_BASE_SUBCOMMAND,
+    MIASMA_GREY_PAYLOAD_LENGTH, MIASMA_GREY_SUBCOMMAND, SKILLS_EXT_SUBCOMMAND,
 };
 use uo_types::{BODY_SCALE_MAX, BODY_SCALE_MIN, Capabilities, Serial};
 
 use crate::bim_structures::read_bim_structures;
 use crate::codec::{PacketReader, PacketWriter, ProtocolError};
+use crate::live_map::read_map_bases;
 use crate::skills_ext::{read_skills_ext_client, read_skills_ext_server};
 use crate::{ClientPacket, ServerPacket};
 
@@ -57,6 +58,7 @@ pub(crate) fn decode_server_0xbf(
             let (cone, near) = read_field_of_view(len, r)?;
             Ok(Some(ServerPacket::FieldOfView { cone, near }))
         }
+        MAP_BASE_SUBCOMMAND => Ok(Some(ServerPacket::MapBases(read_map_bases(r)?))),
         BIM_STRUCTURES_SUBCOMMAND => Ok(Some(ServerPacket::BimStructures(read_bim_structures(
             len, r,
         )?))),
@@ -214,12 +216,43 @@ pub(crate) fn encode_field_of_view(cone: u16, near: u8) -> Result<Vec<u8>, Proto
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
-    use uo_types::{BODY_SCALE_MAX, BODY_SCALE_MIN, Capabilities, ClientVersion, Serial};
+    use uo_types::{BODY_SCALE_MAX, BODY_SCALE_MIN, Capabilities, ClientVersion, Facet, Serial};
 
     use crate::{
-        ClientPacket, ProtocolError, ServerPacket, decode_client_packet, decode_server_packet,
-        encode_client_packet, encode_server_packet,
+        ClientPacket, MapBase, ProtocolError, ServerPacket, decode_client_packet,
+        decode_server_packet, encode_client_packet, encode_server_packet,
     };
+
+    #[test]
+    fn map_bases_are_four_bytes_each_and_no_more() {
+        let bases = vec![
+            MapBase {
+                facet: Facet::Felucca,
+                land: 0x00A8,
+                z: -5,
+            },
+            MapBase {
+                facet: Facet::Trammel,
+                land: 0x0244,
+                z: 0,
+            },
+        ];
+        let packet = ServerPacket::MapBases(bases);
+        let wire = encode_server_packet(&packet).expect("encode");
+        assert_eq!(
+            wire,
+            [
+                0xBF, 0x00, 0x0D, 0x4E, 0x5D, 0, 0x00, 0xA8, 0xFB, 1, 0x02, 0x44, 0
+            ]
+        );
+        let version = ClientVersion::DEFAULT_CLASSIC_UO;
+        assert_eq!(decode_server_packet(&wire, version), Ok(packet));
+
+        let cut = [0xBF, 0x00, 0x08, 0x4E, 0x5D, 0, 0x00, 0xA8];
+        assert!(decode_server_packet(&cut, version).is_err());
+        let no_such_map = [0xBF, 0x00, 0x09, 0x4E, 0x5D, 200, 0x00, 0xA8, 0];
+        assert!(decode_server_packet(&no_such_map, version).is_err());
+    }
 
     #[test]
     fn capabilities_0xbf_roundtrip_both_directions() {

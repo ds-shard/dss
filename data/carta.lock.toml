@@ -1,0 +1,74 @@
+# What the shard's land is, by name (RFC-0068). Written by `cargo xtask carta lock`;
+# never edited or merged by hand: take either side and run it again.
+
+[[carta]]
+place = "rafdonia"
+seed = 24301
+recipe = "a895031b92fb02a2bc2ffa9c99fa34ccd651160abbbf12692a5d87df89a9a954"
+relief = "b5c8dda21b3f3d6efffd92c8d4ea9e514a984d18090c0382a308435e42c05c56"
+look = "eda9f8d340d42ba6c782fb516ade31f4f1df3a1ad325236a12858e37c46aab37"
+root = "83b1f1ef72cc4033f563dd54e00d1599dbb4a2afb3c1a4699de3f4e62b3b6b68"
+
+[[carta]]
+place = "rafdonia"
+seed = 42
+recipe = "4ae89f066b429b8d63cc490a4384b9d196451767f4a370e5bfe349a0700ac5fe"
+relief = "c0ed5a5c6140862dbb0e376c39630b56c8ef79b8d71e266fb487443f0927aa65"
+look = "0958953a7aeddb4b5431af46f2f4b2a0e4995fafce40f806107367164e92f8d5"
+root = "4196d6dd7b8088111fc98cc2924c36177d281dd399183d6185ff5fcdc37ca798"
+
+[[carta]]
+place = "crystal_cavern"
+seed = 24301
+recipe = "4ad4cd9bf836ef123dac36b925280ce412e5d825e67148e48d930172d494d4ca"
+relief = "a1671121036aa3f107b3d0c9591276bf71ea5fb3e7c5071f8b3c491581681a5f"
+look = "01f52accefae03d1a7e991230e2c02b5242fd9b1088539e5911aa17555533f77"
+root = "d0d6f0e141a774d703c9fbceeec7d496f4793eaf581a69c966efd7771311b4ff"
+
+[[carta]]
+place = "crystal_cavern"
+seed = 1
+recipe = "173d339e0672e313b07d8ddcc91874a9f70cd8083ada3b58c447b23f51fa9994"
+relief = "c4077b3a7591a5d4c71986c11dba0b44c33130ae1a487cd8a1a2ccf6a3588883"
+look = "19765e1762688dea959b093f641bf5c5b7534e582de5b9601e2bc7a93c5929d9"
+root = "c8961e09fc5b3c0d0c236be56942c55775c482a8d39b9cc02c8ae4a6e79eecc9"
+
+[[carta]]
+place = "crystal_cavern"
+seed = 2
+recipe = "7f636e810869b7199451ca21d2264eb81d0dd4efd86b53205fba616d0c49725f"
+relief = "bfdb60899c8ce0531f0a7d271d3efb7e4cfe2489aee5ffe650f09d9f5d4efd78"
+look = "4e8c7933c2d527015a33939ffeba98495706f43bdd4371e74a902e97ecdde90d"
+root = "e3d0165b5d9f7abad7fe2caca14c96ef32e4b17afce42b379e27becffe44e555"
+
+[[carta]]
+place = "bloody_citadel"
+seed = 24301
+recipe = "cb5389621b654fe98d0427314b7eba92272376e1b3d9a9acf1b30d6abbbb5b09"
+relief = "5e1e84285ec84e65a9658f621d1fe70f0d5fcda06546e92e04d24fe0d3b9fca7"
+look = "85effb6fcb1ff27e6bd4db3e737328fec5ee6c1a077dd1d71853d94e7b2a60dd"
+root = "c87faa6e76c8bcf6527a3d80f77ea3446139fa1f7e7fc34d61d36e027610f0b3"
+
+[[carta]]
+place = "bloody_citadel"
+seed = 1
+recipe = "73abca566e840580a3b9134ddc06d83f9516ee47d4ff967894e84fa3c710f3b5"
+relief = "5e1e84285ec84e65a9658f621d1fe70f0d5fcda06546e92e04d24fe0d3b9fca7"
+look = "f0c8ce99429177a863ef065dbfe1ec966df26af653a66e5ad11789ff109c0592"
+root = "72ac618cfc56dc07e55c9998fcaf04e9b8e91930b88de1f684755d05a7e77a5f"
+
+[[carta]]
+place = "open_lands"
+seed = 24301
+recipe = "4a3d1945754236c425c5a63a785d82a10b8d13bbb57165a7c0b896ef766a701a"
+relief = "295070145e93a1d1d90a5d1d5dbacdc2786cb037f53f4cdcb59d5fc91c516ace"
+look = "c28c4820eccce59acddfd32c5ef27cb5417cdfc6e87b8f839982247d5387e1ef"
+root = "903bd585feb0ae67e8dc673660d61de6284fe7f92a12599563bf1e5702b66fd5"
+
+[[carta]]
+place = "open_lands"
+seed = 1
+recipe = "688b9b1aaa5f3db80e2cf85306627e5f5fe29289bd96c2602d8959c014d6842b"
+relief = "56e75d3c995102cf6c2f388a5c6a20c258ff30c09baca2159d5a9763940f5b2c"
+look = "71dc4ed7864cb72fc98c61472acba956f9377de624e57ac6f08ee0bd60372b06"
+root = "5641a9174c9b12acfc9b5a74d0a98c9ea71d8d86551d4339def6731b8cfd83d7"

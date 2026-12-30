@@ -1,6 +1,6 @@
-# /check — Local Parity Gate
+# /check — Local Gate
 
-Run the exact verification suite executed by `.github/workflows/ci.yml` and `.github/workflows/smoke.yml`:
+Run guards, formatting and dependency policy, then clippy, tests, docs and smoke for the crates your change affects. The PR's own CI runs no tests; the Merge Queue runs them all, as `--workspace` does here:
 
 ```bash
 cargo xtask check

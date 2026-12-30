@@ -337,6 +337,58 @@ fn a_client_is_told_of_every_map_its_player_can_be_on() -> Result<(), String> {
     Ok(())
 }
 
+/// A client that makes the maps of its own is told what they are before their sizes, for with
+/// those it writes them.
+#[tokio::test]
+async fn a_client_that_can_starts_from_the_shards_own_land() -> Result<(), String> {
+    let mut shard = Box::new(Shard::new(true).await?);
+    shard.settle().await?;
+    for can in [false, true] {
+        let session = shard.state.sessions.entry(BOB).or_default();
+        session.capabilities = if can {
+            Capabilities::MAP_DEFS
+        } else {
+            Capabilities::NONE
+        };
+        shard.state.start_live_map(BOB).await;
+        let told = sent(&mut shard.rx).into_iter().map(|(_, packet)| packet);
+        let told: Vec<_> = told.collect();
+        let bases = crate::live_map::bases(&shard.terrain);
+        assert_eq!(bases.len(), 2, "one for each map");
+        let bases = ServerPacket::MapBases(bases);
+        match &told[..] {
+            [
+                ServerPacket::LiveMap(LiveMap::Shard(_)),
+                ServerPacket::LiveMap(LiveMap::Maps(_)),
+            ] => assert!(!can),
+            [
+                ServerPacket::LiveMap(LiveMap::Shard(_)),
+                base,
+                ServerPacket::LiveMap(LiveMap::Maps(_)),
+            ] => assert!(can && *base == bases),
+            other => return Err(format!("{other:?}")),
+        }
+    }
+    Ok(())
+}
+
+/// Round the island lies the sea, and round the chambers of the first floor what no one walks on.
+#[test]
+fn where_nobody_was_there_is_sea_and_rock() -> Result<(), String> {
+    let (land, _) = crate::stand_in_rafdonia(42).map_err(|e| e.to_string())?;
+    let bases = crate::live_map::bases(&land);
+    let told: Vec<_> = bases.iter().map(|it| (it.facet, it.land, it.z)).collect();
+
+    assert_eq!(told.len(), 3);
+    assert!((0x00A8..=0x00AB).contains(&told[0].1), "{told:?}");
+    for base in &bases[..2] {
+        let at = Point3D::new(1, 1, base.z);
+        let ground = land.rest_z(base.facet, at.x, at.y, at.z);
+        assert_eq!(ground.map_err(|e| e.to_string())?, None, "{base:?}");
+    }
+    Ok(())
+}
+
 /// The first floor is dug anew under a player who stands on it: its client is asked about all of
 /// it again, though it stood still, and ends with the new land.
 #[tokio::test]
