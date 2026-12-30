@@ -39,6 +39,10 @@ const IGNITION_SCORE_THRESHOLD: u32 = 90;
 /// How many tiles away the heat of what burns still reaches.
 const HEAT_REACH: u16 = 1;
 
+/// How far up and down it does not reach any more: half a storey, which is 20 high (RFC-0067 §3).
+/// So what burns on a table heats what lies on the floor by it, and nothing on the storey above.
+const HEAT_HEIGHT: u8 = 10;
+
 /// Minimum `MiasmaResidue` mark intensity required to spread to cardinal neighbor tiles.
 const MIASMA_SPREAD_MIN_INTENSITY: u16 = 350;
 
@@ -689,7 +693,13 @@ impl EcsrWorld {
         let heated = burning
             .iter()
             .filter_map(|&source| self.resolve_tile_of(source))
-            .flat_map(|(facet, pos)| self.grid.entities_in_range(facet, pos, HEAT_REACH))
+            .flat_map(|(facet, pos)| {
+                let near = self.grid.entities_in_range(facet, pos, HEAT_REACH);
+                near.into_iter().filter(move |&root| {
+                    let at = self.resolve_tile_of(root);
+                    at.is_some_and(|(_, at)| is_heated_from(pos, at))
+                })
+            })
             .collect();
         serials.extend(self.matter_in(heated));
         serials.append(&mut burning);
@@ -1008,7 +1018,7 @@ impl EcsrWorld {
                 let Some((efacet, epos)) = self.resolve_tile_of(neighbor_serial) else {
                     continue;
                 };
-                let local_heat = heat_at(radiant, epos.chebyshev_distance(source_pos));
+                let local_heat = heat_at(radiant, source_pos, epos);
                 if local_heat == 0 {
                     continue;
                 }
@@ -1752,9 +1762,17 @@ const fn radiant_heat(flammability: u32) -> u32 {
     if heat > 450 { 450 } else { heat }
 }
 
-/// What reaches `distance` tiles away, within [`HEAT_REACH`], of the heat given off at a tile.
-const fn heat_at(given_off: u32, distance: u16) -> u32 {
-    if distance == 0 {
+/// Whether the heat given off at `from` reaches `at`: within [`HEAT_REACH`] and
+/// [`HEAT_HEIGHT`].
+const fn is_heated_from(from: Point3D, at: Point3D) -> bool {
+    from.z.abs_diff(at.z) < HEAT_HEIGHT && from.chebyshev_distance(at) <= HEAT_REACH
+}
+
+/// What reaches `at` of the heat given off at `from`: all of it on the same tile, half on the next.
+const fn heat_at(given_off: u32, from: Point3D, at: Point3D) -> u32 {
+    if !is_heated_from(from, at) {
+        0
+    } else if from.chebyshev_distance(at) == 0 {
         given_off
     } else {
         given_off / 2

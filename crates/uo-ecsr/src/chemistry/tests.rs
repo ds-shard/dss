@@ -18,14 +18,17 @@ impl Dice {
     }
 }
 
-/// A crowded corner of a world, the same for the same `seed`: matter on the ground, nested in
-/// chests, in a bag that is made of nothing, worn, and in the pack of somebody who is logged out,
-/// some of it burning, wet, cold or broken, over marks of every kind.
+/// A crowded corner of a world, the same for the same `seed`: matter on the ground of two storeys,
+/// nested in chests, in a bag that is made of nothing, worn, and in the pack of somebody who is
+/// logged out, some of it burning, wet, cold or broken, over marks of every kind.
 fn corner(seed: u64) -> Result<EcsrWorld, EcsrError> {
     const FACET: Facet = Facet::Felucca;
     let mut dice = Dice(seed);
     let mut w = EcsrWorld::new();
-    let spot = |dice: &mut Dice| Point3D::new(50 + dice.roll(7), 50 + dice.roll(7), 0);
+    let spot = |dice: &mut Dice| {
+        let storey = if dice.roll(4) == 0 { 20 } else { 0 };
+        Point3D::new(50 + dice.roll(7), 50 + dice.roll(7), storey)
+    };
 
     let mut holders: Vec<Serial> = Vec::new();
     for n in 0..4u16 {
@@ -156,5 +159,35 @@ fn matter_at_rest_is_not_visited() -> Result<(), EcsrError> {
     assert_eq!(w.step_chemistry(2)?.entities_stepped, 12);
     let soiled = w.material_state(cloak)?.map(|state| state.contamination);
     assert!(soiled > Some(0), "{soiled:?}");
+    Ok(())
+}
+
+/// A chest burns up on the ground floor: what lies beside it or on a table over it burns too, and
+/// what lies over them on the storey above feels neither (#679).
+#[test]
+fn a_fire_heats_its_own_storey_alone() -> Result<(), EcsrError> {
+    let mut w = EcsrWorld::new();
+    let page = |w: &mut EcsrWorld, dx: u16, z: i8| {
+        let at = Point3D::new(50 + dx, 50, z);
+        w.spawn_ground_item("parchment", Facet::Felucca, at, 1, None)
+    };
+    let below = [page(&mut w, 1, 0)?, page(&mut w, 0, 6)?];
+    let above = [page(&mut w, 0, 20)?, page(&mut w, 1, 20)?];
+    let cold = [w.material_state(above[0])?, w.material_state(above[1])?];
+    let at = Point3D::new(50, 50, 0);
+    let chest = w.spawn_ground_item("oak_chest", Facet::Felucca, at, 1, None)?;
+    let burning = MaterialState {
+        ignited: true,
+        ..w.material_state(chest)?.unwrap_or_default()
+    };
+    w.set_material_state(chest, burning)?;
+    assert!(!w.perishables().iter().any(|it| above.contains(it)));
+    for tick in 1..=200 {
+        w.step_chemistry(tick)?;
+    }
+    assert!(!w.contains(chest), "it burned up");
+    assert!(!below.iter().any(|&page| w.contains(page)), "with them");
+    let after = [w.material_state(above[0])?, w.material_state(above[1])?];
+    assert_eq!(after, cold);
     Ok(())
 }

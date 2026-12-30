@@ -54,7 +54,8 @@ fn toll(w: &EcsrWorld, mobile: Serial) -> u16 {
 fn a_fire_hurts_by_how_near_it_is() -> Result<(), EcsrError> {
     let mut w = EcsrWorld::new();
     light(&mut w)?;
-    for (dx, z, hits) in [(0, 0, 5), (1, 0, 2), (2, 0, 0), (0, 20, 0)] {
+    // 14 up is the storey above a fire that burns on a table.
+    for (dx, z, hits) in [(0, 0, 5), (1, 0, 2), (2, 0, 0), (0, 14, 0), (0, 20, 0)] {
         let who = body(&mut w, Point3D::new(FIRE.x + dx, FIRE.y, z))?;
         assert_eq!(toll(&w, who), hits, "{dx} tiles away at {z}");
     }
