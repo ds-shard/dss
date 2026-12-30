@@ -194,6 +194,32 @@ impl WorldDb {
     }
 }
 
+/// Cycles a branch can number before its keys in `cycle_places` would run into the next one's.
+const CYCLES_PER_BRANCH: u64 = 1 << 40;
+
+/// The key in `cycle_places` of cycle `cycle_id`, opened on `branch`: two branches of one history
+/// number their cycles alike. On the main timeline it is the number itself.
+pub(crate) fn cycle_key(branch: u64, cycle_id: u64) -> Result<i64, DbError> {
+    let key = branch.checked_mul(CYCLES_PER_BRANCH);
+    let key = key.filter(|_| cycle_id < CYCLES_PER_BRANCH);
+    let key = key.and_then(|key| i64::try_from(key + cycle_id).ok());
+    key.ok_or_else(|| {
+        DbError::Schema(format!(
+            "cycle {cycle_id} of branch {branch} is out of range"
+        ))
+    })
+}
+
+/// The one of `branches` that ran tick `tick` of the history of `branch`: a branch holds its
+/// parent's up to the tick it was forked at.
+pub(crate) fn branch_of(branches: &[Branch], branch: u64, tick: u64) -> u64 {
+    let fork = |id| branches.iter().find(|it| it.id == id)?.fork;
+    let parents = std::iter::successors(Some(branch), |&id| {
+        fork(id).filter(|it| tick <= it.tick).map(|it| it.parent)
+    });
+    parents.last().unwrap_or(branch)
+}
+
 /// The branch reads and writes use, from the `timeline` row.
 pub(crate) fn active_branch(conn: &Connection) -> Result<i64, DbError> {
     conn.query_row("SELECT branch FROM timeline WHERE id = 1", [], |row| {

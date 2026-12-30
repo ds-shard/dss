@@ -150,7 +150,7 @@ fn cycle_place_binding_round_trips_the_embedded_cavern_plan() -> Result<(), Stri
         .map_err(|e| e.to_string())?;
     db.bind_cycle_place(1, 1, hash).map_err(|e| e.to_string())?;
     let (loaded_hash, id, loaded_source) = db
-        .load_cycle_place(1, 1)
+        .load_cycle_place(1, 0, 1)
         .map_err(|e| e.to_string())?
         .ok_or("cycle 1 floor 1 binding missing")?;
     assert_eq!(loaded_hash, hash);

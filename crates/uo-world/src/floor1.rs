@@ -214,15 +214,37 @@ pub(crate) fn land_of(
     }
 }
 
+/// Why the first floor of a cycle cannot be dug again.
+#[derive(Debug)]
+pub(crate) enum Undug {
+    /// The database cannot give the plan saved with the cycle, or it does not read.
+    Saved(String),
+    /// The plan reads, and this build digs no floor from it.
+    Dug(io::Error),
+}
+
+impl std::fmt::Display for Undug {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Saved(why) => write!(f, "floor 1, as saved with it: {why}"),
+            Self::Dug(err) => err.fmt(f),
+        }
+    }
+}
+
 /// Like [`land_of`], but prefers the `crystal_cavern` place document bound to the latest cycle
 /// in `db` (`cycle_places` / `place_documents`) so an open cycle keeps the layout it started with
-/// (RFC-0055 step 3, RFC-0067 §8).
+/// (RFC-0055 step 3, RFC-0067 §8). A cycle opened by a build that saved no plan with it has this
+/// build's.
+///
+/// # Errors
+/// The plan cannot be had or cannot be dug: the document or the table, and why.
 pub(crate) fn land_of_with_db(
     world: &EcsrWorld,
     plans: &Plans,
     opened: Option<&ClientData>,
     db: Option<&WorldDb>,
-) -> io::Result<Option<Arc<ClientData>>> {
+) -> Result<Option<Arc<ClientData>>, Undug> {
     let Some(opened) = opened else {
         return Ok(None);
     };
@@ -237,20 +259,25 @@ pub(crate) fn land_of_with_db(
     if cycle.floor1_seed == 0 {
         return Ok(None);
     }
-    if let Some(db) = db
-        && let Ok(Some((_, _, source))) = db.load_cycle_place(cycle.cycle_id, 1)
-    {
-        let manifest = cavern::plan_from_place_source(&source).map_err(|err| {
-            let why = format!("floor 1, as saved with cycle {}: {err}", cycle.cycle_id);
-            io::Error::new(io::ErrorKind::InvalidData, why)
-        })?;
-        let Floor { land, .. } = dig_with(&manifest, &plans.citadel, cycle.floor1_seed)?;
-        let land = opened
-            .with_land(FLOOR1, Arc::new(land))
-            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}")))?;
+    let saved = db.map(|db| db.load_cycle_place(cycle.cycle_id, cycle.start_tick, 1));
+    let saved = saved.transpose();
+    let saved = saved.map_err(|err| Undug::Saved(err.to_string()))?;
+    if let Some((_, _, source)) = saved.flatten() {
+        let manifest = cavern::plan_from_place_source(&source).map_err(Undug::Saved)?;
+        let floor = dig_with(&manifest, &plans.citadel, cycle.floor1_seed).map_err(Undug::Dug)?;
+        let land = opened.with_land(FLOOR1, Arc::new(floor.land));
+        let land = land.map_err(|err| Undug::Dug(io::Error::other(format!("floor 1: {err}"))))?;
         return Ok(Some(Arc::new(land)));
     }
-    dug(opened, plans, cycle.floor1_seed).map(|(land, _)| Some(land))
+    if db.is_some() {
+        let cycle = cycle.cycle_id;
+        warn!(
+            cycle,
+            "no plan was saved with the last cycle: its first floor has this build's"
+        );
+    }
+    let dug = dug(opened, plans, cycle.floor1_seed).map_err(Undug::Dug)?;
+    Ok(Some(dug.0))
 }
 
 impl ShardState {

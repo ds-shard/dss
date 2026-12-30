@@ -75,6 +75,7 @@ mod items;
 mod knockout;
 mod law;
 mod ledger;
+mod litter;
 mod live_map;
 mod lodes;
 mod login_guard;

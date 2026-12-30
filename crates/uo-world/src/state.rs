@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 use tokio::time::Instant;
-use tracing::{error, warn};
+use tracing::warn;
 use uo_data::ClientData;
 use uo_db::{LogEntry, WorldDb};
 use uo_ecsr::{CommandRejection, EcsrWorld, Fact, GameCommand, RelationTarget, WorldSnapshot};
@@ -280,6 +280,8 @@ pub(crate) struct ShardState {
     /// The land the shard opened. [`ShardConfig::terrain`] is the one it stands on, whose first
     /// floor each cycle digs anew (`floor1::land_of`).
     pub(crate) opened_land: Option<Arc<ClientData>>,
+    /// Why the next cycle does not open, while its plan cannot be saved.
+    pub(crate) unbound: Option<crate::portals::Unbound>,
     /// The target cursor each session has out (basic parity front 8): never saved.
     pub(crate) targets: BTreeMap<SessionId, targeting::Pending>,
     /// Id of the last target cursor sent.
@@ -386,7 +388,32 @@ impl MindProvider for ActiveMindProvider {
 }
 
 impl ShardState {
+    /// [`Self::on`] the land `persistence` leaves it, for tests, which report no boot.
+    #[cfg(test)]
     pub(crate) fn new(
+        config: ShardConfig,
+        local_addr: SocketAddr,
+        advertise_ip: Ipv4Addr,
+        commands_tx: mpsc::Sender<NetCommand>,
+        persistence: Persistence,
+    ) -> Self {
+        let Persistence { db, world, .. } = &persistence;
+        let land = crate::boot::land_of_the_cycle(&config, world, db.as_ref())
+            .unwrap_or_else(|err| panic!("{err}"));
+        Self::on(
+            land,
+            config,
+            local_addr,
+            advertise_ip,
+            commands_tx,
+            persistence,
+        )
+    }
+
+    /// The shard on `land`, the one of the running cycle
+    /// ([`crate::boot::land_of_the_cycle`]), or on the one in `config`.
+    pub(crate) fn on(
+        land: Option<Arc<ClientData>>,
         mut config: ShardConfig,
         local_addr: SocketAddr,
         advertise_ip: Ipv4Addr,
@@ -401,23 +428,14 @@ impl ShardState {
             world.set_fact_recording(true);
         }
         let opened_land = config.terrain.clone();
-        match crate::floor1::land_of_with_db(
-            &world,
-            &config.content.plans,
-            opened_land.as_deref(),
-            db.as_ref(),
-        ) {
-            Ok(Some(land)) => {
-                if !config.live_map {
-                    warn!(
-                        "the first floor keeps the running cycle's shape, which clients that are \
-                         sent no land have otherwise, until the next cycle"
-                    );
-                }
-                config.terrain = Some(land);
+        if let Some(land) = land {
+            if !config.live_map {
+                warn!(
+                    "the first floor keeps the running cycle's shape, which clients that are \
+                     sent no land have otherwise, until the next cycle"
+                );
             }
-            Ok(None) => {}
-            Err(err) => error!(%err, "the land of the running cycle cannot be dug again"),
+            config.terrain = Some(land);
         }
         if config.explorers {
             // The Labyrinth's floors have their creatures (RFC-0033 §7, provisional), which
@@ -477,6 +495,7 @@ impl ShardState {
             filling: filling::Filling::default(),
             live_land: live_map::LiveLand::default(),
             opened_land,
+            unbound: None,
             targets: BTreeMap::new(),
             next_cursor: 0,
             potion_ready: BTreeMap::new(),

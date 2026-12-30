@@ -115,6 +115,8 @@ pub enum ComponentKind {
     MagicStone,
     /// A fragment stone that reads the past (RFC-0033 §3).
     FragmentStone,
+    /// What a player left on the ground (RFC-0021 §6).
+    Litter,
     /// Per-mobile visual and physical scale percentage (`50..=250`, RFC-0041 §1).
     BodyScale,
     /// Narrow-passage region blocking giant mobiles (RFC-0040, RFC-0041 §1).
@@ -145,7 +147,7 @@ pub enum ComponentKind {
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 64] = [
+    pub const ALL: [Self; 65] = [
         Self::Name,
         Self::RuleKey,
         Self::Position,
@@ -197,6 +199,7 @@ impl ComponentKind {
         Self::EssenceDrop,
         Self::MagicStone,
         Self::FragmentStone,
+        Self::Litter,
         Self::BodyScale,
         Self::NarrowPassage,
         Self::Space,
@@ -267,6 +270,7 @@ impl ComponentKind {
             Self::EssenceDrop => "EssenceDrop",
             Self::MagicStone => "MagicStone",
             Self::FragmentStone => "FragmentStone",
+            Self::Litter => "Litter",
             Self::BodyScale => "BodyScale",
             Self::NarrowPassage => "NarrowPassage",
             Self::Space => "Space",
@@ -417,6 +421,7 @@ impl SnapshotComponent {
             Self::EssenceDrop(_) => ComponentKind::EssenceDrop,
             Self::MagicStone(_) => ComponentKind::MagicStone,
             Self::FragmentStone(_) => ComponentKind::FragmentStone,
+            Self::Litter(_) => ComponentKind::Litter,
             Self::BodyScale(_) => ComponentKind::BodyScale,
             Self::NarrowPassage(_) => ComponentKind::NarrowPassage,
             Self::Space(_) => ComponentKind::Space,

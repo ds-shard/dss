@@ -6,10 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use uo_ecsr::{
-    BoundarySegment, CombatCmd, EcsrError, EcsrWorld, Enclosure, GameCommand, Permeability,
-    PlannedCell, PlannedPortal, PlannedStair, PlannedWall, SpaceCell, Structure, StructureCmd,
-    StructurePlan, StructurePortal, TILE_Q, VerticalLink, WallPortal, WallPortalKind,
-    WallPortalState,
+    BoundarySegment, EcsrError, EcsrWorld, Enclosure, GameCommand, Permeability, PlannedCell,
+    PlannedPortal, PlannedStair, PlannedWall, SpaceCell, Structure, StructureCmd, StructurePlan,
+    StructurePortal, TILE_Q, VerticalLink, WallPortal, WallPortalKind, WallPortalState,
 };
 use uo_net::SessionId;
 use uo_protocol::{
@@ -1146,7 +1145,8 @@ impl ShardState {
 
     /// Raises configured buildings if not yet done, steps active smoke/heat/fire simulation
     /// (zero writes when all rooms are quiet), and settles enclosure after any wall breach or
-    /// repair.
+    /// repair. It hurts nobody: only a tick does, once a second (`run_planned`), and it shows who
+    /// falls or dies of it.
     pub(crate) fn run_structures(&mut self) {
         if !self.structures_booted {
             self.raise_configured_structures();
@@ -1155,10 +1155,6 @@ impl ShardState {
             let _ = self.apply_command(GameCommand::Structure(
                 StructureCmd::StepStructureAtmosphere,
             ));
-            for (mobile, damage) in self.world.structure_atmosphere_hazards() {
-                let hurt = GameCommand::Combat(CombatCmd::Hurt { mobile, damage });
-                let _ = self.apply_command(hurt);
-            }
         }
         if self.world.air_is_unsettled() {
             let _ = self.apply_command(GameCommand::Structure(StructureCmd::SettleAir));

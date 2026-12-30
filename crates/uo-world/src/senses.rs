@@ -234,7 +234,7 @@ impl ShardState {
         }
         // By day nobody is a shape when no building walls stand in the world. This is asked for
         // every viewer of every step.
-        let by_day = !self.spatial().has_structures()
+        let by_day = !self.spatial().has_walls()
             && self.sessions.get(&session).is_some_and(|state| {
                 let clear = |light| sharp_range(light) >= DEFAULT_AOI_RANGE;
                 state.darkness().is_some_and(clear) && state.shapes.is_empty()
@@ -257,7 +257,7 @@ impl ShardState {
     /// [`Self::sees_all_clear`], but for whom it does not see at all (`field_of_view.rs`).
     fn makes_all_out(&self, session: SessionId, viewer: Serial) -> bool {
         let state = self.sessions.get(&session);
-        !self.spatial().has_structures()
+        !self.spatial().has_walls()
             && state.is_none_or(|state| state.shapes.is_empty())
             && self.sharp_sight(viewer) >= DEFAULT_AOI_RANGE
     }

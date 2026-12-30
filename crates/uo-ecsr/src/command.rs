@@ -20,6 +20,7 @@ mod combat;
 mod creature;
 mod economy;
 mod labyrinth;
+mod litter;
 mod physical;
 mod structure;
 
@@ -27,6 +28,7 @@ pub use combat::CombatCmd;
 pub use creature::CreatureCmd;
 pub use economy::EconomyCmd;
 pub use labyrinth::LabyrinthCmd;
+pub use litter::LitterCmd;
 pub use physical::PhysicalAction;
 pub use structure::StructureCmd;
 
@@ -895,6 +897,8 @@ pub enum GameCommand {
     Creature(CreatureCmd),
     /// The Labyrinth's cycle, floors, gates and rifts (RFC-0033 §1–3).
     Labyrinth(LabyrinthCmd),
+    /// What players leave on the ground (RFC-0021 §6).
+    Litter(LitterCmd),
     /// Trade, crafts, gathering, taxes and repairs (RFC-0026, RFC-0028, RFC-0030, RFC-0033).
     Economy(EconomyCmd),
     /// Fighting, poison, falling and rising (RFC-0023, RFC-0029, RFC-0033 §6).
@@ -1178,6 +1182,7 @@ impl GameCommand {
             | Self::SetDoor { .. }
             | Self::ClearAway { .. }
             | Self::SetFloorPlan { .. }
+            | Self::Litter(_)
             | Self::Structure(_)
             | Self::SetRuleKey { .. }
             | Self::DefineEssence { .. }

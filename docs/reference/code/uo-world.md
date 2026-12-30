@@ -37,6 +37,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`command/creature.rs`](../../../crates/uo-world/src/command/creature.rs) | What the commands on creatures do to the world: who comes and goes, and pets, mounts and stables. |
 | [`command/economy.rs`](../../../crates/uo-world/src/command/economy.rs) | What the commands of the economy do to the world: vendors, crafts, trades, taxes, repairs. |
 | [`command/labyrinth.rs`](../../../crates/uo-world/src/command/labyrinth.rs) | What the commands of the Labyrinth do to the world: cycles, floors, gates and rifts. |
+| [`command/litter.rs`](../../../crates/uo-world/src/command/litter.rs) | What the commands on what players leave on the ground do to the world. |
 | [`config.rs`](../../../crates/uo-world/src/config.rs) | The shard's configuration: every knob `uo-server` reads from its TOML. |
 | [`containers.rs`](../../../crates/uo-world/src/containers.rs) | Containers a client can open: which gump each container graphic shows, and where in that gump an item may lie. |
 | [`content.rs`](../../../crates/uo-world/src/content.rs) | Validated world content carried as a value instead of read from globals ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 1). |
@@ -83,6 +84,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`law.rs`](../../../crates/uo-world/src/law.rs) | Notoriety, crimes, murders and guards ([RFC-0027](../../rfcs/0027-notoriety-and-guards.md)). |
 | [`ledger.rs`](../../../crates/uo-world/src/ledger.rs) | Domain port for what somebody has to pay with and what it owes: the gold and the magic stones it carries or banked, and its debts. |
 | [`lib.rs`](../../../crates/uo-world/src/lib.rs) | Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo-ecsr`. |
+| [`litter.rs`](../../../crates/uo-world/src/litter.rs) | What players leave on the ground goes after a while ([RFC-0021](../../rfcs/0021-items-on-the-ground.md) §6). |
 | [`live_map.rs`](../../../crates/uo-world/src/live_map.rs) | The land clients walk on, sent while they play ([RFC-0009](../../rfcs/0009-terrain-cells-biomes.md) §8). A client moves its player and draws the world by map files of its own, so land the shard grows or changes is wrong there until it is told. With `crate::ShardConfig::live_map` it asks each client for the hashes of the blocks around its player and sends the ones that differ from its own, nearest first and at most `BLOCKS_PER_TICK` a tick. What the client needs, and in which order, is with the packets (`uo_protocol::LiveMap`). Never saved or logged. |
 | [`lodes.rs`](../../../crates/uo-world/src/lodes.rs) | The veins of tier ore a cycle lays on the Labyrinth's first floor ([RFC-0044](../../rfcs/0044-tier-ore-in-veins-and-bodies.md)). The banks of `veins.rs` are the rock of the map, which the floor's chambers have none of, so these are laid there. |
 | [`login_guard.rs`](../../../crates/uo-world/src/login_guard.rs) | Limits on password logins ([RFC-0012](../../rfcs/0012-accounts-and-characters.md)): how many Argon2 checks run at once, how many wrong passwords an account or an address may send, and how many accounts an address may create. All of it is kept in memory and starts empty at each boot. |
@@ -260,6 +262,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `HEAT_TO_SMOKE` | `4` | Units of heat that come with one of smoke. |
 | `HOUSES_A_TICK` | `1` | How many houses go up in the world in one tick, and how many walls leave the map: when a whole street burns the rest waits for the next tick, and none runs long (20 fires within [RFC-0067](../../rfcs/0067-one-language-for-places.md)'s 5 ms). |
 | `WALLS_A_TICK` | `4` |  |
+| `TRIED_AGAIN_AFTER` | `100` | How long a house that could not go up is left alone before that is tried again: 5 s. |
+| `HEAT_KEPT` | `20 * 450` | The most heat kept for a room whose house waits for its turn: what one thing gives off in a second at its hottest. |
 
 ### `collapse.rs`
 
@@ -632,6 +636,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `DEFAULT_AOI_RANGE` | `36` | Default Area-of-Interest tile radius (Chebyshev distance) for movement and removal broadcasts. Provisory 2x vision range paired with `dss-client`. |
 | `ITEM_REACH` | `2` | How many tiles away a player reaches to lift an item or drop it (ModernUO's 2; ClassicUO lets the player try from 3 and shows the server's refusal). |
 | `DEFAULT_SPEECH_RANGE` | `18` | Default speech hear radius (Chebyshev distance). |
+
+### `litter.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `LITTER_TICKS` | `72_000` | Ticks that what a player left on the ground lies there: an hour at 20 ticks a second, as in RunUO. It is enough to go to the bank and come back for the rest, and half of what the first floor stays open, whose end clears it anyway. |
+| `MAX_DECAYS_PER_TICK` | `32` | Most items that go in one tick. The rest go on the next ones, those due first before the others. |
 
 ### `live_map.rs`
 

@@ -969,7 +969,13 @@ async fn smoke_and_heat_in_burning_room_damage_mobile_vitals_and_stairs_resolve_
             heat_delta_milli_c: 150_000,
         }))
         .map_err(|err| format!("{err:?}"))?;
+    // The air alone hurts nobody: who does that is the tick, once a second (#707).
     shard.run_structures();
+    let hits = shard.world().vitals_of(mobile);
+    assert_eq!(hits.map_err(|err| format!("{err:?}"))?.hits, hits_before);
+    for _ in 0..20 {
+        shard.step_tick(0.05).await;
+    }
 
     let hits_after = shard
         .world()
