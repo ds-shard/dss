@@ -110,7 +110,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`physical_verbs.rs`](../../../crates/uo-world/src/physical_verbs.rs) | Universal physical verbs: `Throw`, `Shove`, `Scrutinize`, `Leap`, `Taunt` and `Grapple` ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §3). |
 | [`plans.rs`](../../../crates/uo-world/src/plans.rs) | The plans of the Labyrinth's floors as the shard's content carries them ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 1b): the Crystal Cavern, the Bloody Citadel and the open lands, read from their documents ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §5) and checked together. A plan that makes no sense is refused with its file and the place in it, so no shard opens on it. |
 | [`plaza.rs`](../../../crates/uo-world/src/plaza.rs) | Rafdonia's Dimensional Plaza ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2, §6, §7 fronts 6 and 7): the Labyrinth's portals, the townsfolk who serve explorers, and the forge of the town. |
-| [`plaza_file.rs`](../../../crates/uo-world/src/plaza_file.rs) | What stands on Rafdonia's plaza and around the city, as `data/rafdonia/plaza.toml` writes it ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 5a): the townsfolk with their wares and their days, the town's anvil and forge, and the herds. That file owns these numbers; `crate::plaza`, `crate::fauna` and `crate::townsfolk` say what becomes of them. |
+| [`plaza_file.rs`](../../../crates/uo-world/src/plaza_file.rs) | What stands on Rafdonia's plaza and around the city, as `data/rafdonia/plaza.toml` writes it ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 5a): the townsfolk with their wares and their days, the town's anvil and forge, the wares of the city's shops, and the herds. That file owns these numbers; `crate::plaza`, `crate::fauna` and `crate::townsfolk` say what becomes of them. |
 | [`poison.rs`](../../../crates/uo-world/src/poison.rs) | Poison ([RFC-0029](../../rfcs/0029-poison-and-paralysis.md)): a poisoned mobile loses hits in pulses until the poison wears off. |
 | [`portals.rs`](../../../crates/uo-world/src/portals.rs) | The Labyrinth on the shard ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2): a new cycle opens on the plaza whenever none is running, a player who steps onto an open portal goes down to the first floor, or from there to the second (`floor2.rs`), and the players a floor's expulsion sends back are shown arriving. Every change is a logged command (`StartLabyrinthCycle`, `StandDescent`, `StandAscent`, `EnterPortal`, `ExpelFloor`); the planners keep nothing. |
 | [`rafdonia_structures.rs`](../../../crates/uo-world/src/rafdonia_structures.rs) | Migration bridge from Rafdonia's procedural `Building` (`RFC-0040 §4`) to live BIM-lite `StructurePlan` entities (`RFC-0065` Cycle 8 / Option 2). |
@@ -658,7 +658,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `LITTER_TICKS` | `72_000` | Ticks that what a player left on the ground lies there: an hour at 20 ticks a second, as in RunUO. It is enough to go to the bank and come back for the rest, and half of what the first floor stays open, whose end clears it anyway. |
-| `MAX_DECAYS_PER_TICK` | `32` | Most items that go in one tick. The rest go on the next ones, those due first before the others. |
+| `MAX_DECAYS_PER_TICK` | `32` | Most items that go in one tick, with those in them. The rest go on the next ones, those due first before the others. A container that alone holds more goes by itself. |
 
 ### `live_map.rs`
 
@@ -1063,8 +1063,6 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `STOCK` | `20` | Units of each ware after a restock, as ModernUO's shops mostly have, and of the supplies, which an explorer buys by the dozen. |
-| `SUPPLY_STOCK` | `200` |  |
 | `OUTING` | `24` | How far from its door somebody goes for a walk or for the evening, in tiles: what a path is found to. |
 
 ### `trade.rs`

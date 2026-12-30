@@ -820,6 +820,9 @@ pub struct EcsrWorld {
     pub(crate) new_marks: Vec<Serial>,
     /// Ground marks removed since [`Self::take_gone_marks`] last took them. Not world state.
     pub(crate) gone_marks: Vec<(Serial, Facet, Point3D)>,
+    /// What landed at the feet of whoever had it, since [`Self::take_fallen_at_feet`] last took
+    /// it. Not world state.
+    pub(crate) fallen_at_feet: Vec<Serial>,
     /// The planning systems' clock and queue (RFC-0033 §4.3).
     pub(crate) systems: systems::Systems,
 }
@@ -1008,6 +1011,7 @@ impl EcsrWorld {
             facts: None,
             new_marks: Vec::new(),
             gone_marks: Vec::new(),
+            fallen_at_feet: Vec::new(),
             systems,
         }
     }

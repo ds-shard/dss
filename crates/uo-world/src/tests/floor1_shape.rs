@@ -39,13 +39,18 @@ pub(super) fn boot(
     opened: &Arc<ClientData>,
     live_map: bool,
 ) -> Result<ShardState, String> {
+    boot_as(path, config(opened, live_map)?)
+}
+
+/// A shard on the database at `path`, set as `config` says.
+pub(super) fn boot_as(path: &Path, config: ShardConfig) -> Result<ShardState, String> {
     let (mut db, recovery) =
         open_db(Some(path), TimelineStart::default()).map_err(|e| e.to_string())?;
     let (world, tick) =
         build_world(db.as_mut(), recovery.as_ref(), Some(path)).map_err(|e| e.to_string())?;
     let (tx, _rx) = mpsc::channel(65_536);
     let mut state = ShardState::new(
-        config(opened, live_map)?,
+        config,
         SocketAddr::from(([127, 0, 0, 1], 2593)),
         Ipv4Addr::LOCALHOST,
         tx,

@@ -213,6 +213,8 @@ Nunca a planta inteira. Um prédio posto é uma linha: o hash do documento, o lu
 
 O hash é do **sentido** do documento: mudar um comentário ou a ordem das linhas não o muda. Para reabrir um log antigo é preciso ter o documento antigo, e é a RFC-0055 (passo 3) que o guarda no banco. **O ciclo 19 depende disso**, e um ciclo aberto termina com a planta com que começou.
 
+Esse é o hash que o op-log cita. A tabela `place_documents` guarda cada documento sob outro, o do **texto**: dois textos de mesmo sentido podem ter sintaxes diferentes, e o ciclo precisa do que o seu build sabe ler.
+
 ### 9. O que o leitor confere
 
 Recusa o documento inteiro, com o arquivo, o lugar e a razão:

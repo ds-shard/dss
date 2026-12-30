@@ -41,13 +41,13 @@ impl HeadlessShard {
     /// from [`ShardConfig::db_path`] and [`ShardConfig::timeline`].
     pub fn open(config: ShardConfig) -> io::Result<Self> {
         let (mut db, recovery) = open_db(config.db_path.as_deref(), config.timeline)?;
-        let (land, world, tick) = open_world(&config, db.as_mut(), recovery.as_ref())?;
+        let (floor, world, tick) = open_world(&config, db.as_mut(), recovery.as_ref())?;
         if let (Some(db), Some(retention)) = (db.as_mut(), config.history_retention) {
             compact(db, &retention);
         }
         let (tx, rx) = mpsc::channel(256);
         let state = ShardState::on(
-            land,
+            floor,
             config,
             SocketAddr::from(([127, 0, 0, 1], 2593)),
             Ipv4Addr::LOCALHOST,

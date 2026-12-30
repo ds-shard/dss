@@ -19,8 +19,10 @@ use crate::accounts::{PasswordCheck, PasswordDigest};
 use crate::bearings::Intrusions;
 use crate::breaches::Breaches;
 use crate::config::ShardConfig;
+use crate::content::Content;
 use crate::creatures::{Wander, is_awake, places_of};
 use crate::evacuation::Evacuation;
+use crate::floor1::KeptFloor;
 use crate::fragment::{Reading, Readings};
 use crate::login_guard::LoginGuard;
 use crate::metrics::{LifeMetrics, ShardMetrics};
@@ -281,6 +283,10 @@ pub(crate) struct ShardState {
     /// The land the shard opened. [`ShardConfig::terrain`] is the one it stands on, whose first
     /// floor each cycle digs anew (`floor1::land_of`).
     pub(crate) opened_land: Option<Arc<ClientData>>,
+    /// The content every rule of the Labyrinth's floors reads its places from: the one the last
+    /// cycle opened with (RFC-0055, decision 4). What follows the build's instead (stats, loot,
+    /// skills) is in [`ShardConfig::content`].
+    pub(crate) floor_content: Arc<Content>,
     /// Why the next cycle does not open, while its plan cannot be saved.
     pub(crate) unbound: Option<crate::portals::Unbound>,
     /// The target cursor each session has out (basic parity front 8): never saved.
@@ -391,7 +397,7 @@ impl MindProvider for ActiveMindProvider {
 }
 
 impl ShardState {
-    /// [`Self::on`] the land `persistence` leaves it, for tests, which report no boot.
+    /// [`Self::on`] the floor `persistence` leaves it, for tests, which report no boot.
     #[cfg(test)]
     pub(crate) fn new(
         config: ShardConfig,
@@ -401,10 +407,10 @@ impl ShardState {
         persistence: Persistence,
     ) -> Self {
         let Persistence { db, world, .. } = &persistence;
-        let land = crate::boot::land_of_the_cycle(&config, world, db.as_ref())
+        let kept = crate::boot::floor_of_the_cycle(&config, world, db.as_ref())
             .unwrap_or_else(|err| panic!("{err}"));
         Self::on(
-            land,
+            kept,
             config,
             local_addr,
             advertise_ip,
@@ -413,10 +419,10 @@ impl ShardState {
         )
     }
 
-    /// The shard on `land`, the one of the running cycle
-    /// ([`crate::boot::land_of_the_cycle`]), or on the one in `config`.
+    /// The shard with the first floor `kept` from the running cycle
+    /// ([`crate::boot::floor_of_the_cycle`]), or the one in `config`.
     pub(crate) fn on(
-        land: Option<Arc<ClientData>>,
+        kept: KeptFloor,
         mut config: ShardConfig,
         local_addr: SocketAddr,
         advertise_ip: Ipv4Addr,
@@ -431,7 +437,8 @@ impl ShardState {
             world.set_fact_recording(true);
         }
         let opened_land = config.terrain.clone();
-        if let Some(land) = land {
+        let floor_content = kept.content.unwrap_or_else(|| Arc::clone(&config.content));
+        if let Some(land) = kept.land {
             if !config.live_map {
                 warn!(
                     "the first floor keeps the running cycle's shape, which clients that are \
@@ -443,12 +450,8 @@ impl ShardState {
         if config.explorers {
             // The Labyrinth's floors have their creatures (RFC-0033 §7, provisional), which
             // rise with each cycle (RFC-0043 §5).
-            config
-                .creatures
-                .extend(crate::floor1::creatures(&config.content));
-            config
-                .creatures
-                .extend(crate::floor2::creatures(&config.content));
+            let rules = crate::floor1::rules_of_the_floors(&floor_content);
+            config.creatures.extend(rules);
         }
         for area in &config.guarded {
             if law::is_labyrinth_facet(&world, area.facet) {
@@ -498,6 +501,7 @@ impl ShardState {
             filling: filling::Filling::default(),
             live_land: live_map::LiveLand::default(),
             opened_land,
+            floor_content,
             unbound: None,
             targets: BTreeMap::new(),
             next_cursor: 0,
