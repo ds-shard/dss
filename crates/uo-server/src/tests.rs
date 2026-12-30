@@ -1,7 +1,11 @@
 //! Tests of the CLI: flags, the config file and how they resolve.
 
 use super::*;
-use uo_world::{CreatureStats, DamageRange, Loot, Stats, Temper};
+use uo_types::Layer;
+use uo_world::{
+    CreatureStats, DamageRange, Loot, NpcRole, Purchase, Stats, Temper, Ware, WornLook,
+    default_outfit,
+};
 
 fn args(list: &[&str]) -> Result<CliArgs, String> {
     parse_args(list.iter().map(ToString::to_string))
@@ -21,7 +25,8 @@ fn defaults_without_config_or_flags() -> Result<(), String> {
 
 /// What the shard makes of some matter, or has in every world, no table can define: the magic
 /// stone, essences and metals, what bars a tunnel, the walls of the city, and the prefabs a world
-/// is born with. What is only a look, like the rubble one walks over, the operator may change.
+/// is born with that are more than a look. What is only a look, like the rubble one walks over,
+/// the operator may change.
 #[test]
 fn a_table_of_a_type_the_shard_makes_of_something_is_refused() -> Result<(), String> {
     let table = |item_type: &str| {
