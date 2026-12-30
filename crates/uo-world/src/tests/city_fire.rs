@@ -14,13 +14,13 @@ use crate::rafdonia_structures::{burns, convert_rafdonia_building, extent, room_
 const HERE: Facet = Facet::Felucca;
 
 /// Ann in the ground floor of a house, and Bob in the street.
-struct Scene {
-    state: ShardState,
-    rx: mpsc::Receiver<NetCommand>,
-    ann: Serial,
-    nth: usize,
+pub(super) struct Scene {
+    pub(super) state: ShardState,
+    pub(super) rx: mpsc::Receiver<NetCommand>,
+    pub(super) ann: Serial,
+    pub(super) nth: usize,
     /// A tile of the room Ann is in, a step from her.
-    hearth: Point3D,
+    pub(super) hearth: Point3D,
 }
 
 /// Whether every wall of `building` burns, or none does.
@@ -29,7 +29,7 @@ fn all_of(building: &Building, wood: bool) -> bool {
     walls.all(|wall| burns(wall.material) == wood)
 }
 
-async fn in_a_house(wood: bool, storeys: usize) -> Result<Scene, String> {
+pub(super) async fn in_a_house(wood: bool, storeys: usize) -> Result<Scene, String> {
     let (land, island) = crate::stand_in_rafdonia(42).map_err(|e| e.to_string())?;
     let (mut state, rx, ann, _) = plaza().await?;
     let homes = island.buildings().iter().enumerate();
@@ -69,7 +69,7 @@ async fn in_a_house(wood: bool, storeys: usize) -> Result<Scene, String> {
 
 impl Scene {
     /// Sets a chest alight at `at`.
-    fn light(&mut self, at: Point3D) -> Result<Serial, String> {
+    pub(super) fn light(&mut self, at: Point3D) -> Result<Serial, String> {
         let chest = GameCommand::SpawnItem {
             item_type: "oak_chest".to_string(),
             facet: HERE,

@@ -292,6 +292,8 @@ impl ShardState {
         self.tick_wake_sleep();
         self.sync_bim_sessions().await;
         self.metrics.lap("planned", &mut lap);
+        self.run_fire_sight().await;
+        self.metrics.lap("fire_sight", &mut lap);
         self.run_filling().await;
         self.metrics.lap("filling", &mut lap);
         self.run_live_map().await;

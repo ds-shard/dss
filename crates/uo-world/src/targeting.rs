@@ -206,6 +206,7 @@ impl ShardState {
             debug!(?session, cursor, "target cancelled");
             return;
         };
+        let picked = self.behind_the_flame(picked, pending.ground);
         // Someone knocked out still talks, to its party too (RFC-0043 §3).
         if pending.purpose != Purpose::PartyInvite && self.refuse_the_fallen(session).await {
             return;

@@ -347,6 +347,17 @@ Até aqui o calor do que queima só chegava às coisas: dava para ficar de pé s
 
 Como a cobrança é uma vez por segundo, quem atravessa um fogo pequeno correndo pode passar entre duas delas. O ar já é assim.
 
+### Emenda 7 (2026-12-30) — O fogo se vê
+
+Até aqui só quem estava dentro lia um aviso: da rua, a casa em chamas parecia inteira até perder pedaços de parede (issue #639).
+
+1. **Uma chama em cada tile onde algo queima, e fumaça nas portas abertas e nos buracos** de paredes de fora, nos cômodos com fumaça bastante para o aviso do ciclo 22. O que sai por janela é ralo demais para se ver. Parede que só perde pontos no calor não tem chama: não é matéria acesa.
+2. **Vê quem tem a linha livre,** pela regra da RFC-0066, até o alcance da tela, mas para qualquer lado que olhe: o clarão e o barulho avisam. Onde o shard não esconde ninguém, também não esconde fogo.
+3. **A chama só existe na tela.** É um item (`0xF3`) com serial de uma faixa própria, que o mundo não tem nem salva, e sai com `0x1D`. Não barra passo nem pode ser levantada, e mirar nela é mirar no que queima ali. A fumaça é um efeito (`0x70`) a cada 2 s.
+4. **O custo não cresce com a rua em chamas.** Os jogadores olham em turnos, a cada segundo ou assim que algo novo pega fogo, e o shard inteiro traça até 64 linhas por tick. Cada tela tem até 32 chamas, as mais próximas, e recebe até 8 baforadas por vez. Uma chama só some depois de 1 s fora da vista, para não piscar na quina de um muro.
+
+Os 5 ms com 20 incêndios continuam sem número nesta emenda: são da issue #571.
+
 ## Follow-ups
 
 - Tranca, barricada e placa de prédio desenhado ainda não têm letra. Entram no ciclo 23.

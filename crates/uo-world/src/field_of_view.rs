@@ -64,7 +64,7 @@ fn looks_at(from: Point3D, facing: Direction, to: Point3D, kept: bool) -> bool {
 /// and no wall of a building that stands in the world (RFC-0065), which hides only while it
 /// stands. What lets some sight through, such as a window, hides nobody here: `senses.rs` makes a
 /// shape of whoever is too far behind it. Smoke will be one more factor of the same kind.
-fn open_between(
+pub(crate) fn open_between(
     world: &EcsrWorld,
     terrain: Option<&ClientData>,
     facet: Facet,

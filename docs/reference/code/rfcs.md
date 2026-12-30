@@ -1141,6 +1141,7 @@ No file cites it.
 - [`crates/uo-world/src/command/combat.rs`](../../../crates/uo-world/src/command/combat.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
 - [`crates/uo-world/src/death.rs`](../../../crates/uo-world/src/death.rs)
+- [`crates/uo-world/src/fire_sight.rs`](../../../crates/uo-world/src/fire_sight.rs)
 - [`crates/uo-world/src/floor1.rs`](../../../crates/uo-world/src/floor1.rs)
 - [`crates/uo-world/src/headless.rs`](../../../crates/uo-world/src/headless.rs)
 - [`crates/uo-world/src/plans.rs`](../../../crates/uo-world/src/plans.rs)
