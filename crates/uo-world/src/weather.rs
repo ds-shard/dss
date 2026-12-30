@@ -48,6 +48,10 @@ const WATER_PER_DROP: u16 = 2;
 /// From how high over a thing what stands on its tile keeps the rain off it: half a storey, so that
 /// the floor above and the roof do, and what it lies on or beside does not.
 const OVERHEAD: i16 = 10;
+/// Ticks one stays under a roof, or out from under it, before its client is told: a second, so
+/// that a doorway does not stop and start the rain at every step. The client says each time that it
+/// begins.
+const SETTLES_IN: u64 = 20;
 
 /// How many storms drift (ModernUO's fifteen `AddDynamicWeather`).
 const STORMS: u64 = 15;
@@ -212,16 +216,13 @@ const fn splitmix64(mut x: u64) -> u64 {
 impl ShardState {
     /// Wets what burns or is hot under the open sky, as much as it rains or snows there.
     pub(crate) fn rain_on_fires(&mut self) {
-        if !self.config.sky.weather || !self.tick.is_multiple_of(WETS_EVERY) {
+        if !self.tick.is_multiple_of(WETS_EVERY) {
             return;
         }
         let tick = self.tick;
         for (item, facet, at) in self.world.hot_matter() {
-            let falls = effective_at(&self.world, tick, facet, at).filter(|it| it.density > 0);
+            let falls = self.weather_on(facet, at).filter(|it| it.density > 0);
             let Some(weather) = falls else { continue };
-            if self.is_under_a_roof(facet, at) {
-                continue;
-            }
             // Refused only if it is gone meanwhile.
             let _ = self.apply_command(GameCommand::ApplyStimulus {
                 facet,
@@ -232,6 +233,31 @@ impl ShardState {
                 intensity: u16::from(weather.density) * WATER_PER_DROP,
                 tick,
             });
+        }
+    }
+
+    /// The weather that reaches `at` now: none under a roof, or while the shard keeps its sky dry.
+    /// The map is asked only under a storm.
+    fn weather_on(&self, facet: Facet, at: Point3D) -> Option<Weather> {
+        let sky = self.config.sky;
+        let falls = sky
+            .weather
+            .then(|| effective_at(&self.world, self.tick, facet, at));
+        falls.flatten().filter(|_| !self.is_under_a_roof(facet, at))
+    }
+
+    /// Notes that the player of `session` stepped to where `snapshot` stands. If other weather
+    /// reaches it there than its client was told of, it is told in [`SETTLES_IN`] ticks, unless it
+    /// steps back before.
+    pub(crate) fn feel_weather(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
+        let kind = |it: Option<Weather>| it.map(|it| it.kind).filter(|&it| it != NO_WEATHER);
+        let now = kind(self.weather_on(snapshot.facet, snapshot.pos));
+        let told = self.sessions.get(&session).and_then(|it| it.weather);
+        if now == kind(told) {
+            self.weather_due.remove(&session);
+        } else {
+            let due = self.tick.saturating_add(SETTLES_IN);
+            self.weather_due.entry(session).or_insert(due);
         }
     }
 
@@ -248,20 +274,31 @@ impl ShardState {
 
     /// Every [`STAGE_TICKS`], sends each player the weather it stands under, as
     /// ModernUO's do each stage, and tells one that walked out from under its storm to
-    /// stop (RFC-0024 §3).
+    /// stop (RFC-0024 §3). Whoever went in or out of a house is told meanwhile
+    /// ([`Self::feel_weather`]).
     pub(crate) async fn run_weather(&mut self) {
-        if self.tick < self.next_weather_check {
+        let next_stage = self.tick >= self.next_weather_check;
+        if next_stage {
+            self.next_weather_check = self.tick.saturating_add(STAGE_TICKS);
+        } else if self.weather_due.is_empty() {
             return;
         }
-        self.next_weather_check = self.tick.saturating_add(STAGE_TICKS);
         if !self.config.sky.weather {
             return;
         }
+        // Whoever has just stepped in or out waits its second, also when a stage begins.
+        let is_due = |session| match self.weather_due.get(session) {
+            Some(&due) => due <= self.tick,
+            None => next_stage,
+        };
         let players: Vec<(SessionId, Serial)> = self
             .session_to_serial
             .iter()
+            .filter(|(session, _)| is_due(session))
             .map(|(&session, &serial)| (session, serial))
             .collect();
+        // Those of players who are gone go too.
+        self.weather_due.retain(|_, &mut due| due > self.tick);
         for (session, serial) in players {
             if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
                 self.send_weather(session, &snapshot).await;
@@ -272,11 +309,8 @@ impl ShardState {
     /// Sends `session` the `0x65` weather `snapshot` stands under, or a stop when it stands
     /// under none and its client last got some.
     pub(crate) async fn send_weather(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
-        let now = if self.config.sky.weather {
-            effective_at(&self.world, self.tick, snapshot.facet, snapshot.pos)
-        } else {
-            None
-        };
+        self.weather_due.remove(&session);
+        let now = self.weather_on(snapshot.facet, snapshot.pos);
         let Some(state) = self.sessions.get_mut(&session) else {
             return;
         };
