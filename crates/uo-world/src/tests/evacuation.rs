@@ -305,3 +305,60 @@ async fn nobody_walks_through_fire_while_another_way_is_free() -> Result<(), Str
     assert!(round > 0, "no way round anything of {walked:?}");
     Ok(())
 }
+
+impl Night {
+    /// The shard starts again: whatever its planners knew is gone.
+    fn forget_plans(&mut self) {
+        self.state.evacuation = crate::evacuation::Evacuation::default();
+        self.state.routines = crate::routines::Routines::default();
+        self.state.wander = crate::creatures::Wander::default();
+    }
+
+    fn smoke(&self) -> u32 {
+        let cells = self.state.world.structures_on_map().into_iter();
+        let cells = cells.filter_map(|it| self.state.world.structure(it));
+        let smoke = cells.flat_map(|it| it.cells).map(|it| it.atmosphere.smoke);
+        smoke.max().unwrap_or_default()
+    }
+}
+
+/// Whoever waits in the street when the shard starts again goes on waiting there until the air is
+/// calm, early in the fire and late, and whether or not somebody looks on.
+#[tokio::test]
+async fn a_restart_sends_nobody_back_into_the_fire() -> Result<(), String> {
+    for (late, seen) in [(false, false), (false, true), (true, false), (true, true)] {
+        let what = format!("late {late}, seen {seen}");
+        let mut night = a_night(true).await?;
+        let owner = night.owner;
+        night.light(2)?;
+        ticks(&mut night.state, 100).await;
+        assert!(!night.is_in(owner)?, "{what}: out");
+        while late && night.smoke() >= uo_ecsr::SMOKE_WARNING_THRESHOLD / 2 {
+            ticks(&mut night.state, 1).await;
+        }
+        while night.state.tick % 20 != 7 {
+            ticks(&mut night.state, 1).await;
+        }
+        assert!(
+            night.state.world.has_active_atmosphere(),
+            "{what}: it burns"
+        );
+        if seen {
+            let go = GameCommand::Teleport {
+                mobile: night.ann,
+                facet: HERE,
+                to: night.at(owner)?,
+            };
+            run(&mut night.state, go)?;
+        }
+        night.forget_plans();
+        let mut waited = 0;
+        while night.state.world.has_active_atmosphere() {
+            assert!(!night.is_in(owner)?, "{what}: in after {waited}");
+            ticks(&mut night.state, 1).await;
+            waited += 1;
+        }
+        assert!(waited > 20, "{what}: only {waited} ticks");
+    }
+    Ok(())
+}
