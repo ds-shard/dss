@@ -23,7 +23,7 @@ Crates donas: `uo-data`, `uo-ecsr`, `uo-world`
 | Estágio | Estado | Entrega | RFCs | Evidência / Issues |
 | :--- | :--- | :--- | :--- | :--- |
 | **PT1** | ● Pronto | Células espaciais, biomas, marcas no terreno, céu e clima | [0009](../../rfcs/0009-terrain-cells-biomes.md) (Accepted), [0024](../../rfcs/0024-a-world-to-walk.md) (Accepted), [0035](../../rfcs/0035-spatial-grid-cells.md) (Accepted) | [`crates/uo-ecsr/src/spatial.rs`](../../../crates/uo-ecsr/src/spatial.rs)<br>[`crates/uo-world/src/sky.rs`](../../../crates/uo-world/src/sky.rs)<br>[`crates/uo-world/src/weather.rs`](../../../crates/uo-world/src/weather.rs) |
-| **PT2** | ○ Spec | Relógio e luz próprios do Labirinto | [0024](../../rfcs/0024-a-world-to-walk.md) (Accepted), [0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) (Accepted) | [#437](https://github.com/ds-shard/dss/issues/437) |
+| **PT2** | ● Pronto | Relógio e luz próprios do Labirinto | [0024](../../rfcs/0024-a-world-to-walk.md) (Accepted), [0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) (Accepted) | [`crates/uo-world/src/sky.rs`](../../../crates/uo-world/src/sky.rs)<br>[`crates/uo-world/src/senses.rs`](../../../crates/uo-world/src/senses.rs) |
 | **A3** | ○ Spec | Regeneração orgânica contínua em Rafdonia e andares 6+ (WitchMiasma, clareiras, ecologia) | [0009](../../rfcs/0009-terrain-cells-biomes.md) (Accepted), [0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) (Accepted) | [#205](https://github.com/ds-shard/dss/issues/205) |
 
 <a id="buildings-bim"></a>

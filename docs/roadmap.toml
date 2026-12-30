@@ -286,9 +286,12 @@ evidence = [
 [[subsystems.slices]]
 stage = "pt2"
 title = "Relógio e luz próprios do Labirinto"
-state = "specced"
+state = "done"
 rfcs = [24, 33]
-issues = [437]
+evidence = [
+  "crates/uo-world/src/sky.rs",
+  "crates/uo-world/src/senses.rs",
+]
 
 [[subsystems.slices]]
 stage = "alpha3"

@@ -380,7 +380,6 @@ No file cites it.
 - [`crates/uo-smoke/src/main.rs`](../../../crates/uo-smoke/src/main.rs)
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
 - [`crates/uo-world/src/miasma.rs`](../../../crates/uo-world/src/miasma.rs)
-- [`crates/uo-world/src/session.rs`](../../../crates/uo-world/src/session.rs)
 - [`crates/uo-world/src/sky.rs`](../../../crates/uo-world/src/sky.rs)
 - [`crates/uo-world/src/state.rs`](../../../crates/uo-world/src/state.rs)
 - [`crates/uo-world/src/weather.rs`](../../../crates/uo-world/src/weather.rs)
