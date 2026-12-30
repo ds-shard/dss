@@ -404,10 +404,10 @@ async fn a_held_pet_stays_when_its_master_enters_a_portal() -> Result<(), String
     Ok(())
 }
 
-/// The floor that closes breaks every hold: a pet held on it is cast out beside its master, who
-/// hears of nobody left behind (#650).
-#[tokio::test]
-async fn a_closing_floor_takes_a_held_pet_too() -> Result<(), String> {
+/// Bob on the first floor with the wolf he tamed beside him, and Ann holding it. Returns the wolf
+/// after them.
+async fn a_wolf_held_below()
+-> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial, Serial), String> {
     let (mut state, mut rx, ann, bob) = side_by_side().await?;
     both_below(&mut state, ann, bob)?;
     let (floor, at) = state.world.entity_placement(bob).ok_or("Bob's place")?;
@@ -426,11 +426,43 @@ async fn a_closing_floor_takes_a_held_pet_too() -> Result<(), String> {
     let hold = state.world.grapple(ann, wolf);
     hold.map_err(|e| e.to_string())?;
     drain_sent(&mut rx);
+    Ok((state, rx, bob, wolf))
+}
+
+/// What Bob hears when he walks off and the wolf is held.
+const LEFT_BEHIND: &str = "Alguém segura a wolf, que fica para trás.";
+
+/// The floor that closes breaks every hold: a pet held on it is cast out beside its master, who
+/// hears of nobody left behind (#650).
+#[tokio::test]
+async fn a_closing_floor_takes_a_held_pet_too() -> Result<(), String> {
+    let (mut state, mut rx, bob, wolf) = a_wolf_held_below().await?;
+    let place = |state: &ShardState, mobile| state.world.entity_placement(mobile);
+    let floor = place(&state, bob).map(|(facet, _)| facet);
     expel(&mut state).await?;
-    let place = |mobile| state.world.entity_placement(mobile);
-    assert_ne!(place(bob).map(|(facet, _)| facet), Some(floor));
-    assert_eq!(place(wolf), place(bob));
-    let line = "Alguém segura a wolf, que fica para trás.";
-    assert!(!heard(&drain_sent(&mut rx), BOB, line));
+    assert_ne!(place(&state, bob).map(|(facet, _)| facet), floor);
+    assert_eq!(place(&state, wolf), place(&state, bob));
+    assert!(!heard(&drain_sent(&mut rx), BOB, LEFT_BEHIND));
+    Ok(())
+}
+
+/// Whoever is put somewhere else takes a held pet along, out of a hold that still stood: the
+/// holder stays where she is, so nothing but the pet's going ends it (#650).
+#[tokio::test]
+async fn a_master_put_elsewhere_takes_a_held_pet_from_its_holder() -> Result<(), String> {
+    let (mut state, mut rx, bob, wolf) = a_wolf_held_below().await?;
+    let from = state.world.entity_placement(bob).ok_or("Bob's place")?;
+    let (facet, to) = state.config.spawn;
+    let put = GameCommand::Teleport {
+        mobile: bob,
+        facet,
+        to,
+    };
+    run(&mut state, put)?;
+    assert!(state.world.grappled_by(wolf).is_some(), "held yet");
+    state.bring_pets(bob, from).await;
+    assert_eq!(state.world.entity_placement(wolf), Some((facet, to)));
+    assert_eq!(state.world.grappled_by(wolf), None);
+    assert!(!heard(&drain_sent(&mut rx), BOB, LEFT_BEHIND));
     Ok(())
 }
