@@ -20,7 +20,7 @@ use crate::bearings::Intrusions;
 use crate::breaches::Breaches;
 use crate::config::ShardConfig;
 use crate::creatures::{Wander, is_awake, places_of};
-use crate::fragment::{Reading, Readings};
+use crate::fragment::{Reading, Readings, Replay};
 use crate::login_guard::LoginGuard;
 use crate::metrics::{LifeMetrics, ShardMetrics};
 use crate::minds::thinkers::Thinkers;
@@ -130,6 +130,8 @@ pub(crate) struct SessionState {
     /// Whether this client's player was told it is too big for the narrow passage before it, and
     /// has not stepped or turned since.
     pub(crate) told_too_big: bool,
+    /// What a fragment stone last showed this client's player (`fragment.rs`).
+    pub(crate) replay: Option<Replay>,
     /// The windows of the shard's this client has open, as it was last told (RFC-0010 §2).
     pub(crate) windows: BTreeMap<Window, Shown>,
     /// The things whose tooltip this client asked for last, the newest at the end, each with the
@@ -163,6 +165,7 @@ impl Default for SessionState {
             grey: false,
             weather: None,
             told_too_big: false,
+            replay: None,
             windows: BTreeMap::new(),
             tooltips: Vec::new(),
             known_bim_structures: BTreeSet::new(),

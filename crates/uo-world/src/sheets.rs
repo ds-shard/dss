@@ -1,8 +1,10 @@
 //! What the windows on an explorer hold (`windows.rs`, RFC-0033 §8 phase 3): how it stands, the
-//! species its account knows and the explorers that died for good. The same as `bestiary.rs`
-//! says in text, laid out in lines and turned a page at a time.
+//! species its account knows, the explorers that died for good and what a fragment stone showed it.
+//! The same as `bestiary.rs` and `fragment.rs` say in text, laid out in lines and turned a page at
+//! a time.
 
 use uo_ecsr::{ESSENCE_TAMING_MAX, ExplorerProgress, xp_for_level};
+use uo_net::SessionId;
 use uo_protocol::{UiNode, UiWidget};
 use uo_types::Serial;
 
@@ -224,5 +226,18 @@ impl ShardState {
         });
         let heads = ["O que dizem", "Quem diz", "Quem nega"];
         only_table(heads, &lines.collect::<Vec<_>>(), nth)
+    }
+
+    /// What a fragment stone last showed the player of `session`, a line each, newest first.
+    /// `None` before it was shown any.
+    pub(crate) fn replay_page(&self, session: SessionId, nth: u16) -> Option<Page> {
+        let replay = self.sessions.get(&session)?.replay.as_ref()?;
+        let rows = replay.rows(self.tick).into_iter();
+        let lines = rows.map(|row| row.map(UiWidget::Text));
+        only_table(
+            ["Quando", "O que aconteceu"],
+            &lines.collect::<Vec<_>>(),
+            nth,
+        )
     }
 }

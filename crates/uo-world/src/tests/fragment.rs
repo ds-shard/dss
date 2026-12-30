@@ -3,9 +3,14 @@
 use uo_db::{LoggedCommand, LoggedOp};
 use uo_ecsr::DropTarget;
 
+use super::portals::ANN;
+use super::windows::Screen;
 use super::*;
 use crate::fragment::{Past, Spot};
+use crate::sheets::{BACK, ON};
 use crate::state::ShardEvent;
+use crate::windows::Window;
+use uo_protocol::UiEvent;
 
 /// A shard on a database of its own, where the explorer Ann carries a fragment stone. The
 /// directory goes away with it.
@@ -47,7 +52,7 @@ impl Reader {
                 tick,
             },
         );
-        let session = SessionId(9);
+        let session = ANN;
         state.sessions.entry(session).or_default().account = Some(7);
         state
             .handle_create_character(session, creation("Ann"))
@@ -407,6 +412,22 @@ async fn a_fragment_stone_tells_of_falls_deaths_and_waking() -> Result<(), Strin
             "Eve was killed by Ann.",
         ]
     );
+    // The same, as the window has it.
+    let ann = r.state.sessions.get(&r.session).ok_or("a session")?;
+    let shown = ann.replay.as_ref().ok_or("a reading")?;
+    let rows = shown.rows(r.state.tick).into_iter().rev();
+    let sentences: Vec<String> = rows.map(|[_, what]| what).collect();
+    assert_eq!(
+        sentences,
+        [
+            "Ann golpeou a rat.",
+            "Ann matou a rat.",
+            "Ann golpeou Bob.",
+            "Bob caiu diante de Ann.",
+            "Bob se levantou.",
+            "Ann matou Eve.",
+        ]
+    );
     Ok(())
 }
 
@@ -517,15 +538,24 @@ async fn a_fragment_stone_tells_of_casts_shoves_and_throws() -> Result<(), Strin
         centre: at,
         radius: 6,
     };
-    for (command, line) in [
-        (cast(Some(bob)), Some("Ann cast an essence at Bob.")),
-        (cast(None), Some("Ann cast an essence.")),
+    for (command, line, sentence) in [
+        (
+            cast(Some(bob)),
+            Some("Ann cast an essence at Bob."),
+            Some("Ann conjurou uma essência em Bob."),
+        ),
+        (
+            cast(None),
+            Some("Ann cast an essence."),
+            Some("Ann conjurou uma essência."),
+        ),
         (
             act(uo_ecsr::PhysicalAction::Shove {
                 target: bob,
                 direction: Direction::East,
             }),
             Some("Ann shoved Bob."),
+            Some("Ann empurrou Bob."),
         ),
         (
             act(uo_ecsr::PhysicalAction::Throw {
@@ -533,9 +563,11 @@ async fn a_fragment_stone_tells_of_casts_shoves_and_throws() -> Result<(), Strin
                 dest: at,
             }),
             Some("Ann threw Bob."),
+            Some("Ann arremessou Bob."),
         ),
         (
             act(uo_ecsr::PhysicalAction::Scrutinize { target: bob }),
+            None,
             None,
         ),
     ] {
@@ -556,6 +588,9 @@ async fn a_fragment_stone_tells_of_casts_shoves_and_throws() -> Result<(), Strin
             .map(|act| state.line(act, &past.names))
             .collect();
         assert_eq!(told.first().map(String::as_str), line, "{shown}");
+        let act = past.acts.first();
+        let said = act.map(|act| state.sentence(act, &past.names));
+        assert_eq!(said.as_deref(), sentence, "{shown}");
         assert!(past.acts.iter().all(|act| act.who == ann), "{shown}");
     }
     Ok(())
@@ -854,5 +889,151 @@ async fn a_fragment_stone_waits_its_turn() -> Result<(), String> {
     assert_eq!(charges(&r), Some(0));
     assert_eq!(r.state.give_back_readings(), 3, "the shard stops");
     assert_eq!(charges(&r), Some(3));
+    Ok(())
+}
+
+const REPLAY: u32 = Window::Replay.number();
+
+impl Reader {
+    /// Ann's client draws windows from now on.
+    fn draws_windows(&mut self) -> Result<(), String> {
+        let ann = self.state.sessions.get_mut(&self.session);
+        ann.ok_or("a session")?.capabilities = Capabilities::UI_TREE;
+        Ok(())
+    }
+
+    /// Reads the stone, and lets `screen` take in what Ann's client is sent from then on.
+    async fn read_into(&mut self, screen: &mut Screen) -> Result<(), String> {
+        let reading = self.ask().await?;
+        let _ = self.said();
+        self.state
+            .push_event(ShardEvent::Reading(Box::new(reading)));
+        self.state.run_tick(0.05).await;
+        screen.look(&mut self.rx)
+    }
+
+    async fn presses(&mut self, node: u16) {
+        let window = REPLAY;
+        let pressed = UiEvent::Pressed { window, node };
+        self.state.handle_ui_event(self.session, pressed).await;
+    }
+
+    /// As many people as `names` hide next to Ann, one after the other.
+    fn hiders(&mut self, names: &[&str]) -> Result<Vec<Serial>, String> {
+        let (facet, here) = self.here()?;
+        let mut people = Vec::new();
+        for name in names {
+            let person = self.person(name, facet, here)?;
+            self.hide(person, 0)?;
+            people.push(person);
+        }
+        Ok(people)
+    }
+}
+
+const TEN: [&str; 10] = [
+    "Bob", "Cid", "Dan", "Eve", "Fay", "Gus", "Hal", "Ida", "Jon", "Kim",
+];
+
+/// What the window reads as when it shows that `names` hid just now.
+fn hid(names: &[&str]) -> Vec<String> {
+    let line = |name: &&str| format!("agora há pouco | {name} sumiu de vista.");
+    let head = "Quando | O que aconteceu".to_string();
+    [head].into_iter().chain(names.iter().map(line)).collect()
+}
+
+/// On a client that draws windows a reading opens one: the newest first, a page at a time and
+/// around, until it is closed. Another reading opens it again at its first page.
+#[tokio::test]
+async fn a_reading_is_a_window_that_turns_its_pages() -> Result<(), String> {
+    let mut r = Reader::new("window").await?;
+    r.draws_windows()?;
+    let people = r.hiders(&TEN)?;
+    let mut screen = Screen::default();
+    r.read_into(&mut screen).await?;
+    assert_eq!(screen.lines, Vec::<String>::new(), "the window says it all");
+    let newest: Vec<&str> = TEN.into_iter().rev().collect();
+    let page = |names: &[&str], nth: u8| {
+        let mut page = hid(names);
+        page.push(format!("<Voltar> | {nth} de 2 | <Avançar>"));
+        page
+    };
+    let (first, second) = (page(&newest[..8], 1), page(&newest[8..], 2));
+    assert_eq!(screen.reads(REPLAY), first);
+    for (node, there) in [(ON, &second), (ON, &first), (BACK, &second)] {
+        r.presses(node).await;
+        screen.look(&mut r.rx)?;
+        assert_eq!(&screen.reads(REPLAY), there);
+    }
+
+    // What happens afterwards is no part of it, nor is what anybody is called by then.
+    let updates = screen.updates;
+    r.apply(GameCommand::Reveal { mobile: people[0] })?;
+    r.hide(people[0], 0)?;
+    for _ in 0..crate::food::TICKS_PER_SECOND {
+        r.state.run_tick(0.05).await;
+    }
+    screen.look(&mut r.rx)?;
+    assert_eq!((screen.reads(REPLAY), screen.updates), (second, updates));
+
+    // Closed, its buttons do nothing.
+    let closed = UiEvent::Closed { window: REPLAY };
+    r.state.handle_ui_event(r.session, closed).await;
+    screen.look(&mut r.rx)?;
+    assert_eq!(screen.windows.len(), 0);
+    let updates = screen.updates;
+    r.presses(ON).await;
+    screen.look(&mut r.rx)?;
+    assert_eq!(screen.updates, updates);
+
+    r.read_into(&mut screen).await?;
+    let newest = ["Bob", "Kim", "Jon", "Ida", "Hal", "Gus", "Fay", "Eve"];
+    assert_eq!(screen.reads(REPLAY), page(&newest, 1));
+    Ok(())
+}
+
+/// The window tells no more than the words do: nothing from another floor, another storey or out
+/// of reach, nor what one did in one's own pack. With nothing to tell it does not open.
+#[tokio::test]
+async fn the_window_of_a_reading_tells_no_more_than_the_stone_may() -> Result<(), String> {
+    let mut r = Reader::new("window-rules").await?;
+    r.draws_windows()?;
+    let (ann, _, trinket, pack) = r.bag_and_trinket()?;
+    let (facet, here) = r.here()?;
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    r.apply(lift(ann, trinket))?;
+    r.apply(drop_in(ann, trinket, pack))?;
+    for (name, facet, at) in [
+        ("Bob", floor, here),
+        ("Cid", facet, Point3D::new(here.x + 40, here.y, here.z)),
+        ("Dan", facet, Point3D::new(here.x, here.y, here.z + 20)),
+    ] {
+        let person = r.person(name, facet, at)?;
+        r.hide(person, 0)?;
+    }
+    let mut screen = Screen::default();
+    r.read_into(&mut screen).await?;
+    assert_eq!(screen.windows.len(), 0);
+    assert_eq!(screen.lines, [NOTHING]);
+
+    r.hiders(&["Eve"])?;
+    r.read_into(&mut screen).await?;
+    assert_eq!(screen.reads(REPLAY), hid(&["Eve"]), "one page: no buttons");
+    assert_eq!(screen.lines, [NOTHING]);
+    Ok(())
+}
+
+/// A client that draws no windows is sent none, and is told the newest eight acts as before.
+#[tokio::test]
+async fn a_client_without_windows_is_told_the_reading_in_words() -> Result<(), String> {
+    let mut r = Reader::new("words").await?;
+    r.hiders(&TEN)?;
+    let mut screen = Screen::default();
+    r.read_into(&mut screen).await?;
+    assert_eq!(screen.updates, 0);
+    let mut told = vec![SHOWN.to_string()];
+    let line = |name: &&str| format!("[moments ago] {name} vanished from sight.");
+    told.extend(TEN[2..].iter().map(line));
+    assert_eq!(screen.lines, told);
     Ok(())
 }

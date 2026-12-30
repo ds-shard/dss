@@ -97,6 +97,7 @@ impl ShardState {
             Window::Epitaphs => self.epitaph_lines(explorer),
             Window::Labyrinth => self.hour_lines(explorer),
             Window::Tales => self.tale_lines(explorer),
+            Window::Replay => return self.tell_replay(explorer).await,
         };
         for line in lines {
             self.tell_mobile(explorer, &line).await;
