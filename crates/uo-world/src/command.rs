@@ -11,16 +11,18 @@ use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
     Body, CharacterLook, ClaimRecord, CommandRejection, Creature, CreatureStats, DropTarget,
-    EcsrWorld, GameCommand, Hue, MindAction, Name, RuleKey, Skills, SnapshotComponent, Temper,
-    Vitals, Weight, WornLook,
+    EconomyCmd, EcsrWorld, GameCommand, Hue, MindAction, Name, RuleKey, Skills, SnapshotComponent,
+    Temper, Vitals, Weight, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, skill_ids};
 
 use crate::body_scale::melee_reach_of;
+use crate::content::Content;
 use crate::minds::thinkers;
-use crate::skills_catalog::SkillCatalog;
 
 mod combat;
+
+mod economy;
 
 /// Maximum age (in simulation ticks) of an `ObservationDigest` before a [`GameCommand::MindAct`]
 /// is rejected as [`CommandRejection::StaleMindCommand`].
@@ -36,6 +38,8 @@ pub(crate) struct CommandRules<'a> {
     pub spawn: (Facet, Point3D),
     /// Current simulation tick (from `ShardState::tick` live or `LoggedCommand::tick` on replay).
     pub tick: u64,
+    /// Validated world content (RFC-0055 step 1a).
+    pub content: &'a Content,
 }
 
 impl CommandRules<'_> {
@@ -95,8 +99,8 @@ impl CommandRules<'_> {
 /// Applies `command` to `world` and returns the mobile it created
 /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`] or
 /// [`GameCommand::SpawnCreature`]) or the item it placed ([`GameCommand::SpawnItem`],
-/// [`GameCommand::GiveWornItem`]) or the stack it filled ([`GameCommand::Gather`]), the stack it
-/// made ([`GameCommand::Craft`]), the mount item it put on ([`GameCommand::Mount`]) or the mount
+/// [`GameCommand::GiveWornItem`]) or the stack it filled ([`EconomyCmd::Gather`]), the stack it
+/// made ([`EconomyCmd::Craft`]), the mount item it put on ([`GameCommand::Mount`]) or the mount
 /// it put down ([`GameCommand::Dismount`]), the Labyrinth cycle it opened
 /// ([`GameCommand::StartLabyrinthCycle`]) or the essence it laid
 /// ([`GameCommand::SpawnEssenceDrop`]), if any.
@@ -111,6 +115,7 @@ pub(crate) fn execute(
         awake(world, doer).map_err(|err| failed(command, &err))?;
     }
     match command {
+        GameCommand::Economy(change) => economy::execute(world, command, change),
         GameCommand::Combat(change) => combat::execute(world, rules, command, change),
         GameCommand::EnterWorld { name } => {
             let (facet, pos) = rules.spawn_point();
@@ -199,7 +204,7 @@ pub(crate) fn execute(
             skill,
             lock,
         } => {
-            if SkillCatalog::embedded().get(*skill).is_none() {
+            if rules.content.skills.get(*skill).is_none() {
                 return Err(CommandRejection::Failed);
             }
             world
@@ -213,7 +218,7 @@ pub(crate) fn execute(
             amount,
             lower,
         } => {
-            if SkillCatalog::embedded().get(*skill).is_none() {
+            if rules.content.skills.get(*skill).is_none() {
                 return Err(CommandRejection::Failed);
             }
             world
@@ -227,7 +232,7 @@ pub(crate) fn execute(
             amount,
             floor,
         } => {
-            if SkillCatalog::embedded().get(*skill).is_none() {
+            if rules.content.skills.get(*skill).is_none() {
                 return Err(CommandRejection::Failed);
             }
             world
@@ -376,44 +381,6 @@ pub(crate) fn execute(
         } => world
             .spawn_item_in(item_type, *container, *at, *amount, *hue)
             .map(Some)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::Buy {
-            buyer,
-            vendor,
-            paid,
-            into,
-            wares,
-        } => world
-            .vendor_exchange(*buyer, *vendor, paid, *into, wares)
-            .map(|_| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::Gather {
-            mobile,
-            item_type,
-            amount,
-            into,
-            joins,
-            at,
-        } => world
-            .gather(*mobile, item_type, *amount, *into, *joins, *at)
-            .map(Some)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::Sell {
-            seller,
-            vendor,
-            sold,
-            into,
-            paid,
-        } => world
-            .vendor_exchange(*seller, *vendor, sold, *into, paid)
-            .map(|_| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::Trade { first, second } => world
-            .trade(first, second)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::Craft { mobile, used, made } => world
-            .craft(*mobile, used, made.as_ref())
             .map_err(|err| failed(command, &err)),
         GameCommand::SetRuleKey { entity, key } => world
             .set_rule_key(*entity, key.clone())
@@ -765,32 +732,6 @@ pub(crate) fn execute(
         GameCommand::OpenRiftExit { facet, at, far_end } => world
             .open_rift_exit(*facet, *at, *far_end, rules.tick)
             .map(Some)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::AssessAnnualTax {
-            polity,
-            resident,
-            amount,
-        } => world
-            .assess_annual_tax(*polity, *resident, *amount)
-            .map(|_| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::PayTax {
-            resident,
-            polity,
-            amount,
-            paid,
-        } => world
-            .pay_tax(*resident, *polity, *amount, paid)
-            .map(|_| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::RepairGear {
-            mobile,
-            item,
-            cost_stones,
-            paid,
-        } => world
-            .repair_gear(*mobile, *item, *cost_stones, paid)
-            .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::ChargeFragmentStone {
             item,
@@ -1369,12 +1310,14 @@ fn awake(world: &EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
 /// those is refused by the shard (`ShardState::refuse_the_fallen`).
 fn doers(command: &GameCommand) -> [Option<Serial>; 2] {
     match command {
-        GameCommand::Trade { first, second } => [Some(first.mobile), Some(second.mobile)],
-        GameCommand::Buy { buyer: doer, .. }
-        | GameCommand::Craft { mobile: doer, .. }
+        GameCommand::Economy(EconomyCmd::Trade { first, second }) => {
+            [Some(first.mobile), Some(second.mobile)]
+        }
+        GameCommand::Economy(EconomyCmd::Buy { buyer: doer, .. })
+        | GameCommand::Economy(EconomyCmd::Craft { mobile: doer, .. })
         | GameCommand::DropItem { mobile: doer, .. }
         | GameCommand::EquipItem { mobile: doer, .. }
-        | GameCommand::Gather { mobile: doer, .. }
+        | GameCommand::Economy(EconomyCmd::Gather { mobile: doer, .. })
         | GameCommand::Hide { mobile: doer, .. }
         | GameCommand::LiftItem { mobile: doer, .. }
         | GameCommand::Mount { rider: doer, .. }
@@ -1383,7 +1326,7 @@ fn doers(command: &GameCommand) -> [Option<Serial>; 2] {
         | GameCommand::StablePet { master: doer, .. }
         | GameCommand::ClaimPet { master: doer, .. }
         | GameCommand::RenamePet { master: doer, .. }
-        | GameCommand::Sell { seller: doer, .. }
+        | GameCommand::Economy(EconomyCmd::Sell { seller: doer, .. })
         | GameCommand::Tame { tamer: doer, .. } => [Some(*doer), None],
         _ => [None, None],
     }

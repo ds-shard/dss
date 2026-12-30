@@ -153,7 +153,7 @@ async fn a_floor1_vein_gives_its_metal_to_a_miner_skilled_enough() -> Result<(),
         .map_err(|e| e.to_string())?
         .into_iter()
         .filter_map(|logged| match logged.record.command {
-            GameCommand::Gather { item_type, .. } => Some(item_type),
+            GameCommand::Economy(EconomyCmd::Gather { item_type, .. }) => Some(item_type),
             _ => None,
         })
         .collect();

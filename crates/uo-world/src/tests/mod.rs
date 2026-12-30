@@ -51,6 +51,7 @@ mod miasma;
 mod minds;
 mod movement;
 mod noise;
+mod openings;
 mod packs;
 mod persistence;
 mod pets;
@@ -100,7 +101,8 @@ use tokio::time::Instant;
 use uo_data::{ClientData, TileFlags};
 use uo_db::{CommandRecord, WorldDb};
 use uo_ecsr::{
-    CombatCmd, CommandRejection, CreatureStats, DamageRange, EcsrWorld, Fact, GameCommand, Stats,
+    CombatCmd, CommandRejection, CreatureStats, DamageRange, EconomyCmd, EcsrWorld, Fact,
+    GameCommand, Stats,
 };
 use uo_net::{NetCommand, NetEvent, SessionId};
 use uo_protocol::{

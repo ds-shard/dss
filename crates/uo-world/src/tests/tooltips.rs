@@ -334,7 +334,9 @@ async fn of_a_monster_it_says_what_the_bestiary_holds() -> Result<(), String> {
     let says = |state: &ShardState| state.tooltip(ANN, goblin).ok_or("in view");
     let unknown = says(&state)?;
     assert_eq!(unknown, ["a goblin", "Not in your bestiary"]);
-    let goblins = crate::catalog::catalog().essence("Essence_Goblin_Green");
+    let goblins = crate::Content::test_embedded()
+        .catalog
+        .essence("Essence_Goblin_Green");
     run(&mut state, goblins.ok_or("in the catalog")?.define())?;
     let kill = GameCommand::CountSpeciesKill {
         explorer: ann,

@@ -146,6 +146,7 @@ async fn knockouts_executions_and_first_kills_replay_without_divergence() -> Res
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

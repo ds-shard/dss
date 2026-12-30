@@ -86,7 +86,9 @@ impl ShardState {
             return;
         }
         let spec = spec_for(MetalTier::Steel);
-        if gains::effective(&self.world, own, SMELTING) < spec.min_skill_tenths {
+        if gains::effective(&self.config.content.skills, &self.world, own, SMELTING)
+            < spec.min_skill_tenths
+        {
             self.tell(session, TOO_GREEN).await;
             return;
         }

@@ -259,7 +259,12 @@ impl ShardState {
                 .await;
             return;
         }
-        let base = gains::effective(&self.world, tamer, ANIMAL_TAMING);
+        let base = gains::effective(
+            &self.config.content.skills,
+            &self.world,
+            tamer,
+            ANIMAL_TAMING,
+        );
         if no_chance(base, min) {
             self.tell(
                 session,

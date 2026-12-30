@@ -51,6 +51,7 @@ pub(super) fn replays(state: &ShardState) -> Result<(), String> {
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source.ok_or("a checkpoint")?, rules)?;
     assert_eq!(report.divergence, None, "{report}");
@@ -155,6 +156,7 @@ async fn an_explorer_falls_three_times_and_the_execution_is_for_good() -> Result
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");
@@ -308,6 +310,7 @@ async fn explorers_count_floor_one_kills_and_the_curve_lays_essences() -> Result
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");
@@ -495,6 +498,7 @@ async fn poison_knocks_an_explorer_out_and_ends_there() -> Result<(), String> {
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");
@@ -886,34 +890,34 @@ async fn the_fallen_do_nothing_of_their_own_will() -> Result<(), String> {
             wearer: ann,
             layer: Layer::Helm,
         },
-        GameCommand::Craft {
+        GameCommand::Economy(EconomyCmd::Craft {
             mobile: ann,
             used: vec![one(bread)],
             made: None,
-        },
-        GameCommand::Gather {
+        }),
+        GameCommand::Economy(EconomyCmd::Gather {
             mobile: ann,
             item_type: "Bread".to_string(),
             amount: 1,
             into: pack,
             joins: None,
             at: spot,
-        },
-        GameCommand::Buy {
+        }),
+        GameCommand::Economy(EconomyCmd::Buy {
             buyer: ann,
             vendor: bob,
             paid: vec![one(bread)],
             into: pack,
             wares: vec![new_bread()],
-        },
-        GameCommand::Sell {
+        }),
+        GameCommand::Economy(EconomyCmd::Sell {
             seller: ann,
             vendor: bob,
             sold: vec![one(bread)],
             into: pack,
             paid: vec![new_bread()],
-        },
-        GameCommand::Trade {
+        }),
+        GameCommand::Economy(EconomyCmd::Trade {
             first: uo_ecsr::TradeSide {
                 mobile: bob,
                 pack: bobs_pack,
@@ -924,7 +928,7 @@ async fn the_fallen_do_nothing_of_their_own_will() -> Result<(), String> {
                 pack,
                 gives: vec![bread],
             },
-        },
+        }),
         GameCommand::Tame {
             tamer: ann,
             creature: horse,

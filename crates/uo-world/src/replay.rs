@@ -130,6 +130,7 @@ pub fn replay_op_log(config: &ShardConfig) -> io::Result<ReplayReport> {
         terrain: config.terrain.as_deref(),
         spawn: config.spawn,
         tick: 0,
+        content: &config.content,
     };
     replay(&source, rules)
         .map(|(report, _world)| report)
@@ -161,6 +162,7 @@ pub fn replay_op_log_from(config: &ShardConfig, tick: u64) -> io::Result<ReplayR
         terrain: config.terrain.as_deref(),
         spawn: config.spawn,
         tick: 0,
+        content: &config.content,
     };
     replay_history(&history, rules)
         .map_err(|e| invalid_data(format!("replay {}: {e}", path.display())))
@@ -524,6 +526,7 @@ mod tests {
             terrain: config.terrain.as_deref(),
             spawn: config.spawn,
             tick: 0,
+            content: &config.content,
         }
     }
 

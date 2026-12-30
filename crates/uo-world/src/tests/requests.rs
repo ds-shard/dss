@@ -151,7 +151,8 @@ async fn at_the_post(
         up.map_err(|e| e.to_string())?;
     }
     if standing != Standing::Poor {
-        run(&mut state, magic_stone_type())?;
+        let stone = magic_stone_type(&state.config.content.catalog);
+        run(&mut state, stone)?;
         let container = state.worn_backpack(ann).ok_or("a backpack")?;
         let stones = GameCommand::SpawnItemIn {
             item_type: MAGIC_STONE.to_string(),
