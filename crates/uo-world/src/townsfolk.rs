@@ -29,6 +29,14 @@ use crate::vendors::Ware;
 /// The keys of the plaza's vendors ([`crate::plaza_file`]) whose wares the city's shops of the
 /// trade sell too.
 pub(crate) const PLAZA_SHOPS: [&str; 3] = ["armorer", "weaponsmith", "apothecary"];
+/// The keys of whoever keeps the city's other shops, whose wares are in the same file.
+pub(crate) const CITY_SHOPS: [&str; 5] = [
+    "city_provisioner",
+    "city_baker",
+    "city_taverner",
+    "city_tailor",
+    "city_carpenter",
+];
 /// The plaza's own types a smith works at, which stand in the city's smithies too.
 pub(crate) const ANVIL: &str = "TownAnvil";
 pub(crate) const FORGE: &str = "TownForge";
@@ -378,4 +386,29 @@ fn place(config: &mut ShardConfig, item_type: &str, (x, y): (u16, u16)) {
         amount: 1,
         hue: None,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `data/rafdonia/plaza.toml` says what the tables of this file say, entry by entry (RFC-0055
+    /// step 5a). It goes with them.
+    #[test]
+    fn the_file_says_what_the_tables_say() {
+        let plaza = &crate::Content::test_embedded().plaza;
+        let mut compared = 0;
+        for kind in BuildingKind::ALL {
+            let Some(post) = Post::in_a(kind) else {
+                continue;
+            };
+            let of_its_own = matches!(post.sells, Sells::These(sold, _) if !sold.is_empty());
+            assert_eq!(CITY_SHOPS.contains(&post.key), of_its_own, "{}", post.key);
+            if of_its_own {
+                assert_eq!(plaza.shops.get(post.key), Some(&post.wares(plaza)));
+                compared += 1;
+            }
+        }
+        assert_eq!((compared, plaza.shops.len()), (5, 5));
+    }
 }
