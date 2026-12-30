@@ -363,7 +363,7 @@ impl EcsrWorld {
     /// awake: the dead walk out of it too.
     ///
     /// # Errors
-    /// An error if `mobile` cannot act, `portal` is not an open portal, no cycle is running,
+    /// An error if `mobile` cannot act or is held, `portal` is not an open portal, no cycle is running,
     /// `mobile` entered this cycle already (plaza portal) or never did (any other way in), or
     /// `dest` lies off the floor; nothing changes then.
     pub fn enter_portal(
@@ -381,6 +381,10 @@ impl EcsrWorld {
         } else {
             self.require_standing(mobile)?
         };
+        // Whoever is held takes no step, and this is one (RFC-0041 §3).
+        if self.grappled_by(mobile).is_some() {
+            return Err(EcsrError::Grappled(mobile));
+        }
         let gate = self
             .portal_gate(portal)
             .ok_or(DungeonRefusal::NotAPortal(portal))?;
@@ -942,6 +946,30 @@ mod tests {
             w.floor_rule(floor).map(|(_, rule)| rule.expulsion_tick),
             Some(x + 200_000 + 144_000)
         );
+    }
+
+    #[test]
+    fn whoever_is_held_enters_no_portal() {
+        let mut w = EcsrWorld::new();
+        w.start_labyrinth_cycle(start(1), 0)
+            .unwrap_or_else(|e| panic!("start: {e}"));
+        let (ann, bob) = (explorer(&mut w, "Ann"), explorer(&mut w, "Bob"));
+        let (blue, _) = gate_of(&w, PortalKind::Blue);
+        w.grapple(ann, bob).unwrap_or_else(|e| panic!("hold: {e}"));
+        let before = w.snapshot();
+        let inside = Point3D::new(100, 100, 0);
+        assert_eq!(
+            w.enter_portal(bob, blue, inside, 10),
+            Err(EcsrError::Grappled(bob))
+        );
+        assert_eq!(
+            w.snapshot(),
+            before,
+            "nothing changed, the hold least of all"
+        );
+        w.let_go(ann).unwrap_or_else(|e| panic!("let go: {e}"));
+        w.enter_portal(bob, blue, inside, 11)
+            .unwrap_or_else(|e| panic!("blue: {e}"));
     }
 
     #[test]

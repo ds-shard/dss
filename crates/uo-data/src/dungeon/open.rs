@@ -582,6 +582,10 @@ impl TerrainSource for OpenFloor {
         (self.width, self.height)
     }
 
+    fn catalogue(&self) -> Result<Option<&'static crate::matter::Catalogue>, DataError> {
+        crate::matter::Catalogue::embedded().map(Some)
+    }
+
     fn land_block(&self, pos: BlockPos) -> Result<LandBlock, DataError> {
         let mut cells = [LandCell {
             id: VOID_LAND,

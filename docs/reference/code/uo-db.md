@@ -21,6 +21,7 @@ Relational-graph persistence (SQLite WAL) for `dss`.
 | [`mapping/essences.rs`](../../../crates/uo-db/src/mapping/essences.rs) | Component JSON of essences and stones ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3). |
 | [`mapping/explorers.rs`](../../../crates/uo-db/src/mapping/explorers.rs) | Component JSON of explorers ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3, §6): progression, `Downed`, `Permadead`, the execution cooldown and a rest at an inn. |
 | [`mapping/labyrinth.rs`](../../../crates/uo-db/src/mapping/labyrinth.rs) | Component JSON of the Labyrinth ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2–3): its cycles, portals, floor rules and each explorer's entry. |
+| [`mapping/litter.rs`](../../../crates/uo-db/src/mapping/litter.rs) | Component JSON of what players leave on the ground ([RFC-0021](../../rfcs/0021-items-on-the-ground.md) §6). |
 | [`mapping/mirror.rs`](../../../crates/uo-db/src/mapping/mirror.rs) | Component JSON of a Mirror World spirit ([RFC-0006](../../rfcs/0006-design-pillars.md) B4). |
 | [`mapping/relations.rs`](../../../crates/uo-db/src/mapping/relations.rs) | Relation payloads (`relations.payload_json` and op-log relation facts): the JSON of the data a non-fragmenting pair carries. |
 | [`mapping/rule_keys.rs`](../../../crates/uo-db/src/mapping/rule_keys.rs) | Component JSON for what the shard's rules know an entity by ([RFC-0053](../../rfcs/0053-a-name-is-only-text.md)). |
@@ -40,6 +41,7 @@ Relational-graph persistence (SQLite WAL) for `dss`.
 | [`oplog/facts.rs`](../../../crates/uo-db/src/oplog/facts.rs) | Op-log JSON of world facts ([RFC-0008](../../rfcs/0008-op-log-ledger.md)): spawns, components, relations and factions. |
 | [`oplog/kind.rs`](../../../crates/uo-db/src/oplog/kind.rs) | `ops.kind` codes of commands: on-disk format, never renumbered. |
 | [`oplog/labyrinth.rs`](../../../crates/uo-db/src/oplog/labyrinth.rs) | Op-log JSON of Labyrinth and rift commands ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1–3; codes `310..=319`). |
+| [`oplog/litter.rs`](../../../crates/uo-db/src/oplog/litter.rs) | Op-log JSON of the commands on what players leave on the ground (codes `400..=409`, [RFC-0021](../../rfcs/0021-items-on-the-ground.md) §6). |
 | [`oplog/mirror.rs`](../../../crates/uo-db/src/oplog/mirror.rs) | Op-log JSON of the mirror commands: spirits of two facets and entanglement (codes `160..=164`). |
 | [`oplog/physical_verbs.rs`](../../../crates/uo-db/src/oplog/physical_verbs.rs) | Op-log JSON of universal physical verb commands ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §3; code `351`). |
 | [`oplog/read.rs`](../../../crates/uo-db/src/oplog/read.rs) | Reads rows of the `ops` table back as commands and facts, in log order. |
@@ -55,6 +57,12 @@ Relational-graph persistence (SQLite WAL) for `dss`.
 ## Numbers
 
 The constants of each file, as it writes them. To change one, change it there. A tick is a twentieth of a second.
+
+### `branch.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `CYCLES_PER_BRANCH` | `1 << 40` | Cycles a branch can number before its keys in `cycle_places` would run into the next one's. |
 
 ### `lib.rs`
 

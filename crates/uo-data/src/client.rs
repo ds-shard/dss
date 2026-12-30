@@ -12,6 +12,7 @@ use crate::cache::{CacheStats, LruCache};
 use crate::edits::MapEdits;
 use crate::error::DataError;
 use crate::map::{LAND_BLOCK_SIDE, LandBlock, LandCell, LandStore};
+use crate::matter::{Catalogue, Ground, MatterBlock};
 use crate::overlay::{TerrainOverlay, retain_on_tile};
 use crate::physics::{self, StepOutcome, WalkObject};
 use crate::statics::{StaticTile, StaticsStore};
@@ -56,12 +57,28 @@ struct FacetData {
     overlay: RwLock<TerrainOverlay>,
     land_cache: Mutex<LruCache<u32, Arc<LandBlock>>>,
     static_cache: Mutex<LruCache<u32, Arc<[StaticTile]>>>,
+    /// What the base says its art is there as.
+    catalogue: Option<&'static Catalogue>,
+    /// The matter of blocks nobody edited.
+    matter_cache: Mutex<LruCache<u32, Arc<MatterBlock>>>,
+    /// The matter of edited blocks, each with the art it was worked out from.
+    edited_cache: Mutex<LruCache<u32, EditedMatter>>,
+}
+
+/// The matter of an edited block. It holds while the block still has this land and these statics,
+/// the very same and not equal ones.
+#[derive(Debug)]
+struct EditedMatter {
+    land: Arc<LandBlock>,
+    statics: Arc<[StaticTile]>,
+    matter: Arc<MatterBlock>,
 }
 
 impl FacetData {
     fn new(facet: Facet, base: Arc<dyn TerrainSource>) -> Result<Self, DataError> {
         validate_dimensions(base.as_ref())?;
         let (width, height) = base.dimensions();
+        let catalogue = base.catalogue()?;
         Ok(Self {
             facet,
             width,
@@ -70,6 +87,9 @@ impl FacetData {
             overlay: RwLock::new(TerrainOverlay::new()),
             land_cache: Mutex::new(LruCache::with_capacity(DEFAULT_BLOCK_CACHE_SIZE)),
             static_cache: Mutex::new(LruCache::with_capacity(DEFAULT_BLOCK_CACHE_SIZE)),
+            catalogue,
+            matter_cache: Mutex::new(LruCache::with_capacity(DEFAULT_BLOCK_CACHE_SIZE)),
+            edited_cache: Mutex::new(LruCache::with_capacity(DEFAULT_BLOCK_CACHE_SIZE)),
         })
     }
 
@@ -148,6 +168,48 @@ impl FacetData {
             Some(block) => Ok(block),
             None => self.base_statics(pos),
         }
+    }
+
+    /// Matter of the block at `pos` as the game sees it. Art the base's catalogue does not know
+    /// is there as `tiledata` says.
+    fn matter(&self, pos: BlockPos, tiledata: &TileData) -> Result<Arc<MatterBlock>, DataError> {
+        let index = pos.index(self.block_height());
+        let (land, statics) = {
+            let overlay = self.overlay()?;
+            (overlay.land_arc(pos), overlay.statics_arc(pos))
+        };
+        let worked_out = |land: &LandBlock, statics: &[StaticTile]| {
+            let matter = MatterBlock::of_art(land, statics, self.catalogue, tiledata);
+            Arc::new(matter)
+        };
+        if land.is_none() && statics.is_none() {
+            let cached = lock(&self.matter_cache)?.get(&index).cloned();
+            if let Some(matter) = cached {
+                return Ok(matter);
+            }
+            let matter = match self.base.matter_block(pos)? {
+                Some(matter) => Arc::new(matter),
+                None => worked_out(&*self.base_land(pos)?, &self.base_statics(pos)?),
+            };
+            lock(&self.matter_cache)?.insert(index, Arc::clone(&matter));
+            return Ok(matter);
+        }
+        let land = land.map_or_else(|| self.base_land(pos), Ok)?;
+        let statics = statics.map_or_else(|| self.base_statics(pos), Ok)?;
+        if let Some(known) = lock(&self.edited_cache)?.get(&index)
+            && Arc::ptr_eq(&known.land, &land)
+            && Arc::ptr_eq(&known.statics, &statics)
+        {
+            return Ok(Arc::clone(&known.matter));
+        }
+        let matter = worked_out(&land, &statics);
+        let known = EditedMatter {
+            land,
+            statics,
+            matter: Arc::clone(&matter),
+        };
+        lock(&self.edited_cache)?.insert(index, known);
+        Ok(matter)
     }
 
     fn land(&self, x: u16, y: u16) -> Result<LandCell, DataError> {
@@ -273,6 +335,17 @@ impl ClientData {
     /// The facet is not loaded, or the cache lock was poisoned.
     pub fn land_cache_stats(&self, facet: Facet) -> Result<CacheStats, DataError> {
         Ok(lock(&self.facet(facet)?.land_cache)?.stats())
+    }
+
+    /// How often the matter of a block of `facet` was asked for, edited or not.
+    #[cfg(test)]
+    pub(crate) fn matter_lookups(&self, facet: Facet) -> Result<u64, DataError> {
+        let data = self.facet(facet)?;
+        let plain = lock(&data.matter_cache)?.stats();
+        let edited = lock(&data.edited_cache)?.stats();
+        // Whatever the caches of unedited and of edited blocks were asked, they were asked for one
+        // block each time.
+        Ok(plain.hits + plain.misses + edited.hits + edited.misses)
     }
 
     fn facet(&self, facet: Facet) -> Result<&FacetData, DataError> {
@@ -504,43 +577,37 @@ impl ClientData {
         Ok(self.facet(facet)?.overlay_mut()?.take_dirty())
     }
 
-    /// Movement description of one tile: its land first, then every static on it.
+    /// Movement description of one tile: its land first, then every thing on it.
     fn walk_objects(&self, data: &FacetData, x: u16, y: u16) -> Result<Vec<WalkObject>, DataError> {
-        let land = data.land(x, y)?;
+        let pos = data.check(x, y)?;
+        let matter = data.matter(pos, &self.tiledata)?;
+        let cell = LandBlock::cell_index(x, y);
+        let (z, ground) = matter.ground(cell);
         let corner = |cx: i32, cy: i32| -> Result<i32, DataError> {
-            if data.contains(cx, cy) {
-                Ok(i32::from(data.land(cx as u16, cy as u16)?.z))
-            } else {
-                Ok(i32::from(land.z))
+            if !data.contains(cx, cy) {
+                return Ok(z);
             }
+            let (cx, cy) = (cx as u16, cy as u16);
+            let (at, cell) = (BlockPos::of_tile(cx, cy), LandBlock::cell_index(cx, cy));
+            Ok(if at == pos {
+                matter.ground(cell).0
+            } else {
+                data.matter(at, &self.tiledata)?.ground(cell).0
+            })
         };
         let (xi, yi) = (i32::from(x), i32::from(y));
         let corners = [
-            i32::from(land.z),
+            z,
             corner(xi + 1, yi)?,
             corner(xi + 1, yi + 1)?,
             corner(xi, yi + 1)?,
         ];
-        let land_walkable = self.tiledata.land(land.id).is_none_or(|info| {
-            !info
-                .flags
-                .intersects(crate::TileFlags::IMPASSABLE | crate::TileFlags::WET)
-        });
-        let ground = if land.is_void() {
+        let mut objects = vec![if ground == Ground::Void {
             WalkObject::void()
         } else {
-            WalkObject::land(corners, land_walkable)
-        };
-        let mut objects = vec![ground];
-        for tile in data.statics(x, y)? {
-            let (height, flags) = self
-                .tiledata
-                .static_tile(tile.id)
-                .map_or((0, crate::TileFlags::NONE), |info| {
-                    (i32::from(info.height), info.flags)
-                });
-            objects.push(WalkObject::static_tile(i32::from(tile.z), height, flags));
-        }
+            WalkObject::land(corners, ground == Ground::Open)
+        }];
+        objects.extend(matter.walk_objects(cell));
         Ok(objects)
     }
 
@@ -699,36 +766,37 @@ impl ClientData {
         Ok(physics::walk_height(&objects, i32::from(z)).map(|z| z as i8))
     }
 
-    /// Whether the sight point `(x, y, z)` is blocked by land above it or by a sight-blocking
-    /// static whose height spans `z`.
+    /// Whether the sight point `(x, y, z)` is blocked by land above it or by a thing there that
+    /// hides what is behind it at that height. The block it reads stays in `kept`, for the next
+    /// point of the same line on the same `facet`: nobody else keeps it, or an edit would go
+    /// unseen.
     pub(crate) fn sight_blocked_at(
         &self,
         facet: Facet,
         x: u16,
         y: u16,
         z: i32,
+        kept: &mut Option<(BlockPos, Arc<MatterBlock>)>,
     ) -> Result<bool, DataError> {
         let data = self.facet(facet)?;
-        if z < i32::from(data.land(x, y)?.z) {
-            return Ok(true);
-        }
-        for tile in data.statics(x, y)? {
-            let Some(info) = self.tiledata.static_tile(tile.id) else {
-                continue;
-            };
-            if !info.flags.blocks_sight() {
-                continue;
-            }
-            let (mut base, mut height) = (i32::from(tile.z), i32::from(info.height));
-            if height == 0 {
-                base -= 1;
-                height = 1;
-            }
-            if (base..base + height).contains(&z) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let pos = data.check(x, y)?;
+        let (_, matter) = match kept {
+            Some(it) if it.0 == pos => it,
+            _ => kept.insert((pos, data.matter(pos, &self.tiledata)?)),
+        };
+        let cell = LandBlock::cell_index(x, y);
+        Ok(z < matter.ground(cell).0 || matter.hides(cell, z))
+    }
+
+    /// Whether a thing that stands on tile `(x, y)` hides what is behind it at height `z`. The
+    /// land is not asked.
+    ///
+    /// # Errors
+    /// Unknown facet, out-of-bounds coordinate, or malformed data.
+    pub fn is_hidden_at(&self, facet: Facet, x: u16, y: u16, z: i32) -> Result<bool, DataError> {
+        let data = self.facet(facet)?;
+        let matter = data.matter(data.check(x, y)?, &self.tiledata)?;
+        Ok(matter.hides(LandBlock::cell_index(x, y), z))
     }
 }
 
@@ -742,6 +810,10 @@ pub struct FacetTerrain<'a> {
 impl TerrainSource for FacetTerrain<'_> {
     fn dimensions(&self) -> (u16, u16) {
         (self.data.width, self.data.height)
+    }
+
+    fn catalogue(&self) -> Result<Option<&'static Catalogue>, DataError> {
+        Ok(self.data.catalogue)
     }
 
     fn land_block(&self, pos: BlockPos) -> Result<LandBlock, DataError> {
@@ -1284,6 +1356,8 @@ mod tests {
     #[test]
     fn overlay_edits_shadow_the_mounted_source_and_track_dirty_blocks() -> Result<(), DataError> {
         let (d, terrain) = generated(0xA1)?;
+        // On land the shard grows it is the catalogue that says what art is, not the tiledata.
+        const STONE_WALL: u16 = 0x0080;
         let base = terrain.land_cell(40, 41);
         let pos = BlockPos::of_tile(40, 41);
 
@@ -1295,14 +1369,14 @@ mod tests {
         }
         let at = Point3D::new(41, 41, 10);
         assert!(step(&d, at, Direction::West).is_stepped());
-        d.add_static(Facet::Felucca, 42, 41, WALL, 10, 0)?;
+        d.add_static(Facet::Felucca, 42, 41, STONE_WALL, 10, 0)?;
         assert!(step(&d, at, Direction::East).is_blocked());
         assert_eq!(d.dirty_blocks(Facet::Felucca)?, vec![pos]);
         assert_eq!(d.take_dirty_blocks(Facet::Felucca)?, vec![pos]);
         assert!(d.dirty_blocks(Facet::Felucca)?.is_empty());
 
         assert_eq!(
-            d.remove_statics(Facet::Felucca, 42, 41, |t| t.id == WALL)?,
+            d.remove_statics(Facet::Felucca, 42, 41, |t| t.id == STONE_WALL)?,
             1
         );
         assert!(step(&d, at, Direction::East).is_stepped());

@@ -146,7 +146,7 @@ async fn a_stranger_in_a_bedroom_is_told_to_leave_twice() -> Result<(), String> 
         hall.zip(room)
             .is_some_and(|(a, b)| a.chebyshev_distance(b) <= 6)
     };
-    let (mut state, mut rx, ann, home) = at_a_home(near).await?;
+    let (mut state, mut rx, ann, home) = Box::pin(at_a_home(near)).await?;
     let hall = *home.stands.last().ok_or("a hall")?;
     let room = bedroom(&home).ok_or("a bedroom")?;
     let go = |state: &mut ShardState, (x, y): (u16, u16)| {

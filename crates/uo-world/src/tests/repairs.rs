@@ -6,42 +6,52 @@ use crate::npcs::{NpcRole, NpcSpawn, default_outfit};
 use crate::replay::replay;
 use crate::weapons;
 
-/// What Ann is told when she says "repair" and, given a cursor, picks `item`.
+/// What Ann's client was sent since: the lines, and the cursor that waits for her pick, if any.
+fn heard(rx: &mut mpsc::Receiver<NetCommand>) -> (Vec<String>, Option<u32>) {
+    let (mut lines, mut waiting) = (Vec::new(), None);
+    for (_, packet) in portals::sent(rx) {
+        match packet {
+            ServerPacket::TargetCursor { cursor, .. } => waiting = Some(cursor),
+            ServerPacket::UnicodeMessage { text, .. } => lines.push(text),
+            _ => {}
+        }
+    }
+    (lines, waiting)
+}
+
+/// What Ann is told when she says "repair" and picks each of `items`, one for each cursor she is
+/// given, and the cursor she is left with.
 async fn asks(
     state: &mut ShardState,
     rx: &mut mpsc::Receiver<NetCommand>,
     ann: Serial,
-    item: Serial,
-) -> Vec<String> {
-    let session = SessionId(1);
+    items: &[Serial],
+) -> (Vec<String>, Option<u32>) {
     while rx.try_recv().is_ok() {}
     state.hear(ann, "Repair this, please").await;
-    let mut packets = portals::sent(rx);
-    let cursor = packets.iter().find_map(|(_, packet)| match packet {
-        ServerPacket::TargetCursor { cursor, .. } => Some(*cursor),
-        _ => None,
-    });
-    if let Some(cursor) = cursor {
-        let pick = ClientPacket::TargetResponse {
-            cursor_type: uo_protocol::TARGET_OBJECT,
-            cursor,
-            flags: 0,
-            serial: item,
-            x: 0,
-            y: 0,
-            z: 0,
-            graphic: 0,
+    let (mut lines, mut waiting) = heard(rx);
+    for &item in items {
+        let Some(cursor) = waiting else {
+            lines.push("(no cursor)".to_string());
+            break;
         };
-        state.handle_target_response(session, pick).await;
-        packets.extend(portals::sent(rx));
+        let more;
+        (more, waiting) = picks(state, rx, cursor, item).await;
+        lines.extend(more);
     }
-    packets
-        .into_iter()
-        .filter_map(|(_, packet)| match packet {
-            ServerPacket::UnicodeMessage { text, .. } => Some(text),
-            _ => None,
-        })
-        .collect()
+    (lines, waiting)
+}
+
+/// What Ann is told when she answers `cursor` with `item`, and the cursor she is given next.
+async fn picks(
+    state: &mut ShardState,
+    rx: &mut mpsc::Receiver<NetCommand>,
+    cursor: u32,
+    item: Serial,
+) -> (Vec<String>, Option<u32>) {
+    let pick = physical_verbs::target_object_packet(cursor, item);
+    state.handle_target_response(SessionId(1), pick).await;
+    heard(rx)
 }
 
 #[tokio::test]
@@ -139,19 +149,26 @@ async fn a_blacksmith_makes_a_worn_sword_last_as_new() -> Result<(), String> {
         };
         run(state, blow)
     };
-    let question = "What would you have the blacksmith mend?";
+    let question = "O que o ferreiro deve consertar?";
+    let asked = |fee: &str| {
+        format!(
+            "O ferreiro pede {fee} para consertar steel broadsword. Escolha a mesma peça de novo para \
+             aceitar."
+        )
+    };
+    let paid =
+        |fee: &str| format!("Você paga {fee}, e steel broadsword sai da forja sem um arranhão.");
 
-    assert_eq!(
-        asks(&mut state, &mut rx, ann, sword).await,
-        [question, "That needs no mending."]
-    );
+    let (lines, waiting) = asks(&mut state, &mut rx, ann, &[sword]).await;
+    assert_eq!(lines, [question, "Isso não precisa de conserto."]);
+    assert_eq!(waiting, None);
     // Years of fights at once: steel loses a fifth of the intensity, and has 350 to lose.
     fight(&mut state, 1_745)?;
     assert_eq!(left(&state), Some(1), "one blow from breaking");
-    assert_eq!(
-        asks(&mut state, &mut rx, ann, sword).await,
-        [question, "The blacksmith asks 7 magic stones to mend that."]
-    );
+    let (lines, waiting) = asks(&mut state, &mut rx, ann, &[sword]).await;
+    let short = "O ferreiro pede 7 pedras mágicas para consertar isso, e você não tem o bastante.";
+    assert_eq!(lines, [question, short]);
+    assert_eq!(waiting, None, "there is nothing to accept");
     assert_eq!(left(&state), Some(1), "nothing for nothing");
 
     let stone = GameCommand::DefineMagicStone {
@@ -189,27 +206,41 @@ async fn a_blacksmith_makes_a_worn_sword_last_as_new() -> Result<(), String> {
     };
     run(&mut state, stow)?;
     for plain in [stones, iron] {
-        assert_eq!(
-            asks(&mut state, &mut rx, ann, plain).await,
-            [question, "The blacksmith finds nothing to mend there."]
-        );
+        let (lines, _) = asks(&mut state, &mut rx, ann, &[plain]).await;
+        assert_eq!(lines, [question, "O ferreiro não vê o que consertar aí."]);
     }
-    assert_eq!(
-        asks(&mut state, &mut rx, ann, bob).await,
-        [
-            question,
-            "The blacksmith mends only what you wear or carry."
-        ]
-    );
-    assert_eq!(
-        asks(&mut state, &mut rx, ann, sword).await,
-        [
-            question,
-            "You pay 7 magic stones, and your steel broadsword is as good as new."
-        ]
-    );
-    assert_eq!(left(&state), Some(350));
-    assert_eq!(state.world.item_stack(stones).map(|s| s.amount), Ok(3));
+    let (lines, _) = asks(&mut state, &mut rx, ann, &[bob]).await;
+    let only = "O ferreiro só conserta o que você veste ou carrega.";
+    assert_eq!(lines, [question, only]);
+
+    // He names his price and takes nothing until she picks the piece again (#452).
+    let purse = |state: &ShardState| state.world.item_stack(stones).map_or(0, |s| s.amount);
+    let (lines, waiting) = asks(&mut state, &mut rx, ann, &[sword]).await;
+    assert_eq!((left(&state), purse(&state)), (Some(1), 10), "only asked");
+    assert_eq!(lines, [question, &asked("7 pedras mágicas")]);
+    assert!(waiting.is_some(), "he waits for her answer");
+    // Another piece accepts no price but its own.
+    let (lines, waiting) = asks(&mut state, &mut rx, ann, &[sword, iron]).await;
+    assert_eq!(lines[2..], ["O ferreiro não vê o que consertar aí."]);
+    assert_eq!(waiting, None);
+    assert_eq!((left(&state), purse(&state)), (Some(1), 10));
+    let (lines, _) = asks(&mut state, &mut rx, ann, &[sword, sword]).await;
+    assert_eq!(lines[2..], [paid("7 pedras mágicas")]);
+    assert_eq!((left(&state), purse(&state)), (Some(350), 3));
+
+    // Worn further since he named it, it costs more, and he says so before he takes it.
+    fight(&mut state, 100)?;
+    let (lines, waiting) = asks(&mut state, &mut rx, ann, &[sword]).await;
+    assert_eq!(lines, [question, &asked("1 pedra mágica")]);
+    fight(&mut state, 200)?;
+    let cursor = waiting.ok_or("a cursor")?;
+    let (lines, waiting) = picks(&mut state, &mut rx, cursor, sword).await;
+    assert_eq!(lines, [asked("2 pedras mágicas")]);
+    assert_eq!((left(&state), purse(&state)), (Some(290), 3));
+    let cursor = waiting.ok_or("a cursor")?;
+    let (lines, _) = picks(&mut state, &mut rx, cursor, sword).await;
+    assert_eq!(lines, [paid("2 pedras mágicas")]);
+    assert_eq!((left(&state), purse(&state)), (Some(350), 1));
 
     // It takes another life's worth of blows, and the last one still breaks it.
     fight(&mut state, 1_745)?;
@@ -225,7 +256,8 @@ async fn a_blacksmith_makes_a_worn_sword_last_as_new() -> Result<(), String> {
         to: Point3D::new(at.x, at.y + 7, at.z),
     };
     run(&mut state, away)?;
-    assert!(asks(&mut state, &mut rx, ann, stones).await.is_empty());
+    let (lines, waiting) = asks(&mut state, &mut rx, ann, &[]).await;
+    assert_eq!((lines.len(), waiting), (0, None));
 
     state.run_tick(0.05).await;
     let source = state

@@ -18,15 +18,16 @@
 
 use std::collections::BTreeMap;
 
+use serde::Deserialize;
 use uo_ecsr::{BLUE_CLOSES_TICKS, GameCommand, RED_CLOSES_TICKS, RED_OPENS_TICKS};
-use uo_types::{Point3D, Serial};
+use uo_types::{Facet, Point3D, Serial};
 
 use crate::creatures::{WAKE_RANGE, mix, snapped};
 use crate::inn_temple::INN_TEMPLE_RANGE;
 use crate::law::is_person;
 use crate::minds::utility::{FULL, Reason, weigh};
 use crate::npcs::{self, NpcRole, NpcSpawn};
-use crate::sky::time_at;
+use crate::sky::{days_gone, time_at};
 use crate::state::ShardState;
 use crate::words::says_one_of;
 
@@ -56,7 +57,8 @@ const HELD_TICKS: u64 = 6_000;
 const SNORES: u64 = 6;
 
 /// What one of the townsfolk is at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Activity {
     /// Keeping its post.
     Work,
@@ -185,9 +187,10 @@ pub(crate) struct Routines {
     next_look: u64,
 }
 
-/// How far off the clock `who` is on the day of `tick`, in minutes: up to [`LATE`] either way.
-fn late(who: Serial, tick: u64) -> i32 {
-    let day = tick / (u64::from(DAY) * crate::sky::TICKS_PER_UO_MINUTE);
+/// How far off the clock of `facet` `who` is on the day of `tick`, in minutes: up to [`LATE`]
+/// either way.
+fn late(who: Serial, tick: u64, facet: Facet) -> i32 {
+    let day = days_gone(tick, facet);
     let off = mix(u64::from(who.raw()) ^ mix(day)) % (2 * u64::from(LATE) + 1);
     i32::try_from(off).unwrap_or(0) - i32::from(LATE)
 }
@@ -289,7 +292,7 @@ impl ShardState {
             return;
         };
         let (hours, minutes) = time_at(self.tick, facet, home.x);
-        let clock = i32::from(hours) * 60 + i32::from(minutes) + late(npc, self.tick);
+        let clock = i32::from(hours) * 60 + i32::from(minutes) + late(npc, self.tick, facet);
         let minute = u16::try_from(clock.rem_euclid(i32::from(DAY))).unwrap_or(0);
         let work = Doing {
             activity: keeps,
@@ -529,7 +532,7 @@ mod tests {
     #[test]
     fn everybody_is_a_little_off_and_not_the_same_each_day() {
         let day = u64::from(DAY) * crate::sky::TICKS_PER_UO_MINUTE;
-        let off = |who, of: u64| late(Serial(who), of * day);
+        let off = |who, of: u64| late(Serial(who), of * day, Facet::Felucca);
         let all: Vec<i32> = (0..50).map(|n| off(n, 0)).collect();
         assert!(all.iter().all(|off| off.abs() <= i32::from(LATE)));
         assert!(all.iter().any(|&other| other != all[0]));

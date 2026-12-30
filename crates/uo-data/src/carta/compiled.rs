@@ -1,13 +1,14 @@
 //! A whole carta: the leaves of a facet's chunks, its root, and how it is compiled.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 
-use super::{CHUNK_BLOCKS, CHUNK_SIDE, Digest, FORMAT, Look, Piece, Recipe, Relief, malformed};
+use super::{CHUNK_BLOCKS, CHUNK_SIDE, Digest, FORMAT, Look, Matter, Piece, Recipe, malformed};
 use crate::error::DataError;
 use crate::map::{LAND_BLOCK_SIDE, LAND_CELLS, LandBlock, LandCell};
+use crate::matter::{Body, Catalogue, Ground, MatterBlock};
 use crate::statics::StaticTile;
 use crate::terrain::{BlockPos, TerrainSource, validate_dimensions};
 
@@ -30,7 +31,7 @@ pub struct Carta {
 /// The names of a chunk's leaves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ChunkLeaves {
-    pub(super) relief: Digest,
+    pub(super) matter: Digest,
     pub(super) look: Digest,
 }
 
@@ -39,10 +40,21 @@ pub(super) struct ChunkLeaves {
 pub struct Changed {
     /// The north-west tile of the chunk.
     pub at: (u16, u16),
-    /// Whether something stands higher or lower, came or went.
-    pub relief: bool,
+    /// Whether something came, went, or is there in another way or at another height.
+    pub matter: bool,
     /// Whether something looks different.
     pub look: bool,
+}
+
+/// 8x8 tiles of a carta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    /// The land, as a client's files have it.
+    pub land: LandBlock,
+    /// What stands on it, as they have it. Tile by tile, which is not how they order it.
+    pub statics: Vec<StaticTile>,
+    /// What is there.
+    pub matter: MatterBlock,
 }
 
 /// `(columns, rows)` of the chunks of a facet of this size. Those on its east and south edges
@@ -56,8 +68,13 @@ pub(super) fn span(chunk: u16, size: u16) -> u8 {
     (size - chunk * CHUNK_SIDE).min(CHUNK_SIDE) as u8
 }
 
-/// The relief and the look, each with its name, of the chunk of `source` at `(cx, cy)`, in chunks.
-fn cut(source: &dyn TerrainSource, cx: u16, cy: u16) -> Result<[(Digest, Vec<u8>); 2], DataError> {
+/// The matter and the look, each with its name, of the chunk of `source` at `(cx, cy)`, in chunks.
+fn cut(
+    source: &dyn TerrainSource,
+    catalogue: &Catalogue,
+    cx: u16,
+    cy: u16,
+) -> Result<[(Digest, Vec<u8>); 2], DataError> {
     let (facet_width, facet_height) = source.dimensions();
     let (width, height) = (span(cx, facet_width), span(cy, facet_height));
     let tiles = usize::from(width) * usize::from(height);
@@ -81,14 +98,27 @@ fn cut(source: &dyn TerrainSource, cx: u16, cy: u16) -> Result<[(Digest, Vec<u8>
             }
         }
     }
-    let relief = Relief {
+    let unknown = |what: &str, id: u16| {
+        malformed(format!(
+            "nothing says what {what} {id:04X} is there as: add it with `cargo xtask matter add`"
+        ))
+    };
+    let ground = cells.iter().map(|it| {
+        let ground = catalogue.ground(it.id);
+        Ok((it.z.into(), ground.ok_or_else(|| unknown("land", it.id))?))
+    });
+    let pieces = standing.iter().map(|tile| {
+        let shapes = tile.iter().map(|it| {
+            let shape = catalogue.piece(it.id);
+            Ok((it.z.into(), shape.ok_or_else(|| unknown("art", it.id))?))
+        });
+        shapes.collect::<Result<_, DataError>>()
+    });
+    let matter = Matter {
         width,
         height,
-        ground: cells.iter().map(|it| it.z.into()).collect(),
-        pieces: standing
-            .iter()
-            .map(|tile| tile.iter().map(|it| it.z.into()).collect())
-            .collect(),
+        ground: ground.collect::<Result<_, DataError>>()?,
+        pieces: pieces.collect::<Result<_, _>>()?,
     };
     let piece = |it: &StaticTile| Piece {
         id: it.id,
@@ -101,7 +131,7 @@ fn cut(source: &dyn TerrainSource, cx: u16, cy: u16) -> Result<[(Digest, Vec<u8>
         pieces: standing.iter().flatten().map(piece).collect(),
     };
     let named = |bytes: Vec<u8>| (Digest::of(&bytes), bytes);
-    Ok([named(relief.encode()?), named(look.encode()?)])
+    Ok([named(matter.encode()?), named(look.encode()?)])
 }
 
 /// The columns of chunks one thread compiled, each with its place.
@@ -115,8 +145,8 @@ impl Carta {
     /// them.
     ///
     /// # Errors
-    /// The source fails, or its size is not the recipe's or one no facet has, or a chunk cannot
-    /// be written.
+    /// The source fails, has a size no facet has or that is not the recipe's, or uses art whose
+    /// matter its catalogue does not know.
     pub fn compile(
         recipe: &Recipe,
         source: &dyn TerrainSource,
@@ -130,6 +160,8 @@ impl Carta {
                 recipe.size()
             )));
         }
+        let catalogue = source.catalogue()?;
+        let catalogue = catalogue.ok_or_else(|| malformed("land with no catalogue of its art"))?;
         let (columns, rows) = chunk_dimensions(width, height);
         // Each takes the next column nobody has; where it goes is by its place, not by who was
         // first.
@@ -140,7 +172,7 @@ impl Carta {
                 if cx >= columns {
                     break;
                 }
-                let column = (0..rows).map(|cy| cut(source, cx, cy));
+                let column = (0..rows).map(|cy| cut(source, catalogue, cx, cy));
                 done.push((cx, column.collect::<Result<_, _>>()?));
             }
             Ok(done)
@@ -166,8 +198,8 @@ impl Carta {
         let chunks = done
             .into_iter()
             .flat_map(|(_, column)| column)
-            .map(|[relief, look]| ChunkLeaves {
-                relief: keep(relief),
+            .map(|[matter, look]| ChunkLeaves {
+                matter: keep(matter),
                 look: keep(look),
             })
             .collect();
@@ -198,10 +230,10 @@ impl Carta {
         self.leaves.len()
     }
 
-    /// The name of all its reliefs together.
+    /// The name of all its matter together.
     #[must_use]
-    pub fn relief_root(&self) -> Digest {
-        self.root_of(b"RELF", |chunk| chunk.relief)
+    pub fn matter_root(&self) -> Digest {
+        self.root_of(b"MATR", |chunk| chunk.matter)
     }
 
     /// The name of all its looks together.
@@ -215,7 +247,7 @@ impl Carta {
     pub fn root(&self) -> Digest {
         let mut bytes = b"ROOT".to_vec();
         bytes.extend(FORMAT.to_le_bytes());
-        bytes.extend(self.relief_root().0);
+        bytes.extend(self.matter_root().0);
         bytes.extend(self.look_root().0);
         Digest::of(&bytes)
     }
@@ -230,67 +262,121 @@ impl Carta {
         Digest::of(&bytes)
     }
 
-    /// The relief and the look of the chunk that holds tile `(x, y)`.
+    /// The matter and the look of the chunk that holds tile `(x, y)`.
     ///
     /// # Errors
     /// The tile lies outside the facet.
-    pub fn chunk(&self, x: u16, y: u16) -> Result<(Relief, Look), DataError> {
+    pub fn chunk(&self, x: u16, y: u16) -> Result<(Matter, Look), DataError> {
         if x >= self.width || y >= self.height {
             return Err(malformed(format!("no tile ({x}, {y})")));
         }
         let (_, rows) = chunk_dimensions(self.width, self.height);
         let at = usize::from(x / CHUNK_SIDE) * usize::from(rows) + usize::from(y / CHUNK_SIDE);
+        self.leaves_at(at)
+    }
+
+    fn leaves_at(&self, at: usize) -> Result<(Matter, Look), DataError> {
         let bytes = |leaf: Digest| {
             let bytes = self.leaves.get(&leaf);
             bytes.ok_or_else(|| malformed(format!("leaf {leaf} is missing")))
         };
         let chunk = self.chunks.get(at);
         let chunk = chunk.ok_or_else(|| malformed("it has too few chunks"))?;
-        let relief = Relief::decode(bytes(chunk.relief)?)?;
+        let matter = Matter::decode(bytes(chunk.matter)?)?;
         let look = Look::decode(bytes(chunk.look)?)?;
-        if relief.pieces.iter().map(Vec::len).sum::<usize>() != look.pieces.len() {
-            return Err(malformed("a relief and a look of different pieces"));
+        if matter.pieces.iter().map(Vec::len).sum::<usize>() != look.pieces.len() {
+            return Err(malformed("a matter and a look of different pieces"));
         }
-        Ok((relief, look))
+        Ok((matter, look))
     }
 
-    /// The blocks of the chunk that holds tile `(x, y)`, as a client's files have them.
+    /// The name of what all its art is there as: each art it uses, with its ground or its shape.
+    /// It changes when the catalogue does, for art this land uses.
+    ///
+    /// # Errors
+    /// A leaf is missing or malformed.
+    pub fn kinds(&self) -> Result<Digest, DataError> {
+        let (mut grounds, mut shapes) = (BTreeMap::new(), BTreeMap::new());
+        let mut seen = BTreeSet::new();
+        for (index, chunk) in self.chunks.iter().enumerate() {
+            if !seen.insert((chunk.matter, chunk.look)) {
+                continue;
+            }
+            let (matter, look) = self.leaves_at(index)?;
+            grounds.extend(
+                look.ground
+                    .iter()
+                    .zip(matter.ground.iter().map(|it| it.1))
+                    .map(|(&id, ground)| (id, ground as u8)),
+            );
+            let standing = matter.pieces.iter().flatten().map(|it| it.1);
+            shapes.extend(look.pieces.iter().map(|it| it.id).zip(standing));
+        }
+        let mut bytes = b"KNDS".to_vec();
+        bytes.extend((grounds.len() as u32).to_le_bytes());
+        for (id, ground) in grounds {
+            bytes.extend(id.to_le_bytes());
+            bytes.push(ground);
+        }
+        for (id, shape) in shapes {
+            bytes.extend(id.to_le_bytes());
+            bytes.extend([shape.form as u8, shape.height]);
+        }
+        Ok(Digest::of(&bytes))
+    }
+
+    /// The blocks of the chunk that holds tile `(x, y)`, each with its matter and with the land
+    /// and the statics a client's files would have.
     ///
     /// # Errors
     /// As [`Carta::chunk`], or something stands at a Z those files cannot hold.
-    pub fn blocks(
-        &self,
-        x: u16,
-        y: u16,
-    ) -> Result<BTreeMap<BlockPos, (LandBlock, Vec<StaticTile>)>, DataError> {
-        let (relief, look) = self.chunk(x, y)?;
-        let z = |z: i16| i8::try_from(z).map_err(|_| malformed(format!("Z {z} in a block")));
-        let (west, north) = (x / CHUNK_SIDE * CHUNK_BLOCKS, y / CHUNK_SIDE * CHUNK_BLOCKS);
-        let empty = LandBlock {
-            header: 0,
-            cells: [LandCell::ZERO; LAND_CELLS],
-        };
+    pub fn blocks(&self, x: u16, y: u16) -> Result<BTreeMap<BlockPos, Block>, DataError> {
+        let (matter, look) = self.chunk(x, y)?;
+        let low = |z: i16| i8::try_from(z).map_err(|_| malformed(format!("Z {z} in a block")));
+        let (width, height) = (u16::from(matter.width), u16::from(matter.height));
+        // Where the pieces of each tile begin among all of the chunk's look.
+        let mut firsts = Vec::with_capacity(matter.pieces.len());
+        let mut before = 0;
+        for tile in &matter.pieces {
+            firsts.push(before);
+            before += tile.len();
+        }
         let mut blocks = BTreeMap::new();
-        let mut pieces = look.pieces.iter();
-        let tiles = relief.ground.iter().zip(&relief.pieces).zip(&look.ground);
-        for (tile, ((&ground, standing), &id)) in (0..).zip(tiles) {
-            let (tx, ty) = (
-                tile % u16::from(relief.width),
-                tile / u16::from(relief.width),
-            );
-            let pos = BlockPos::new(west + tx / SIDE, north + ty / SIDE);
-            let (land, statics) = blocks.entry(pos).or_insert_with(|| (empty, Vec::new()));
-            let cell = LandBlock::cell_index(tx, ty);
-            land.cells[cell] = LandCell { id, z: z(ground)? };
-            for (&at, piece) in standing.iter().zip(&mut pieces) {
-                statics.push(StaticTile {
-                    id: piece.id,
-                    x: (tx % SIDE) as u8,
-                    y: (ty % SIDE) as u8,
-                    z: z(at)?,
-                    hue: piece.hue,
-                });
+        for (by, bx) in (0..height / SIDE).flat_map(|by| (0..width / SIDE).map(move |bx| (by, bx)))
+        {
+            let mut cells = [LandCell::ZERO; LAND_CELLS];
+            let mut ground = [(0, Ground::Void); LAND_CELLS];
+            let (mut statics, mut standing) = (Vec::new(), Vec::new());
+            for (cell, (land, here)) in cells.iter_mut().zip(&mut ground).enumerate() {
+                let (tx, ty) = (cell as u16 % SIDE, cell as u16 / SIDE);
+                let tile = usize::from((by * SIDE + ty) * width + bx * SIDE + tx);
+                *here = matter.ground[tile];
+                *land = LandCell {
+                    id: look.ground[tile],
+                    z: low(here.0)?,
+                };
+                let art = look.pieces[firsts[tile]..].iter();
+                for (&(z, shape), piece) in matter.pieces[tile].iter().zip(art) {
+                    standing.push((cell, z, Body::from(shape)));
+                    statics.push(StaticTile {
+                        id: piece.id,
+                        x: tx as u8,
+                        y: ty as u8,
+                        z: low(z)?,
+                        hue: piece.hue,
+                    });
+                }
             }
+            let pos = BlockPos::new(
+                x / CHUNK_SIDE * CHUNK_BLOCKS + bx,
+                y / CHUNK_SIDE * CHUNK_BLOCKS + by,
+            );
+            let block = Block {
+                land: LandBlock { header: 0, cells },
+                statics,
+                matter: MatterBlock::new(ground, standing),
+            };
+            blocks.insert(pos, block);
         }
         Ok(blocks)
     }
@@ -316,7 +402,7 @@ impl Carta {
                     (index / u32::from(rows)) as u16 * CHUNK_SIDE,
                     (index % u32::from(rows)) as u16 * CHUNK_SIDE,
                 ),
-                relief: a.relief != b.relief,
+                matter: a.matter != b.matter,
                 look: a.look != b.look,
             })
             .collect())

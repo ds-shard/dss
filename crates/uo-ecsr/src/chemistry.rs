@@ -17,7 +17,10 @@ use crate::components::{
 };
 use crate::fact::ComponentKind;
 use crate::snapshot::{RelationKind, SnapshotComponent};
-use crate::world::{EcsrError, EcsrWorld, is_valid_prefab_name};
+use crate::spatial_query::SpatialQuery;
+use crate::world::{EcsrError, EcsrWorld, ItemRoot, is_valid_prefab_name};
+
+mod burns;
 
 /// Maximum Chebyshev hops an electric chain may propagate in a single discharge.
 const MAX_ELECTRIC_HOPS: usize = 16;
@@ -33,6 +36,13 @@ const MAX_CONTAINMENT_DEPTH: usize = 32;
 
 /// Multiplicative threshold above which heated flammable matter ignites.
 const IGNITION_SCORE_THRESHOLD: u32 = 90;
+
+/// How many tiles away the heat of what burns still reaches.
+const HEAT_REACH: u16 = 1;
+
+/// How far up and down it does not reach any more: half a storey, which is 20 high (RFC-0067 §3).
+/// So what burns on a table heats what lies on the floor by it, and nothing on the storey above.
+const HEAT_HEIGHT: u8 = 10;
 
 /// Minimum `MiasmaResidue` mark intensity required to spread to cardinal neighbor tiles.
 const MIASMA_SPREAD_MIN_INTENSITY: u16 = 350;
@@ -212,7 +222,9 @@ struct TileMarkField {
 }
 
 impl EcsrWorld {
-    /// Defines or redefines a material prefab with shared `MaterialProps` (RFC-0021).
+    /// Defines or redefines a material prefab with shared `MaterialProps` (RFC-0021). When what it
+    /// can lose changes, each thing made of it keeps the points it had lost
+    /// ([`MaterialState::with_most`]), by serial.
     ///
     /// # Errors
     /// [`EcsrError::InvalidPrefab`] if `name` is invalid or `props` has values above `1000`,
@@ -237,6 +249,11 @@ impl EcsrWorld {
         if self.prefab_is_non_item(name) {
             return Err(EcsrError::NotAnItemType(name.to_string()));
         }
+        let most = |world: &Self| {
+            let view = world.world.entity_from_id(*world.prefabs.get(name)?);
+            view.try_get::<&MaterialProps>(|props| props.max_integrity)
+        };
+        let was = most(self);
         self.define_prefab(
             name,
             &[
@@ -246,7 +263,33 @@ impl EcsrWorld {
                 SnapshotComponent::Weight(Weight(weight)),
                 SnapshotComponent::MaterialProps(props),
             ],
-        )
+        )?;
+        if let Some(was) = was.filter(|&was| was != props.max_integrity) {
+            self.keep_losses(name, was, props.max_integrity);
+        }
+        Ok(())
+    }
+
+    /// Gives everything made of `prefab` the integrity it has now that the most of it went from
+    /// `was` to `now`. What has a matter of its own does not follow the prefab's, and what has no
+    /// state yet is whole.
+    fn keep_losses(&mut self, prefab: &str, was: u16, now: u16) {
+        let Some(&prefab) = self.prefabs.get(prefab) else {
+            return;
+        };
+        let made_of_it = self.by_serial.iter().filter_map(|(&serial, &id)| {
+            let view = self.world.entity_from_id(id);
+            let kind = view.target(flecs::IsA::id(), 0)?;
+            if kind.id() != prefab || view.owns(MaterialProps::id()) {
+                return None;
+            }
+            let state = view.try_get::<&MaterialState>(|state| *state)?;
+            Some((serial, id, state.with_most(was, now), state))
+        });
+        let changed: Vec<_> = made_of_it.filter(|(.., now, was)| now != was).collect();
+        for (serial, id, state, _) in changed {
+            self.set_component(serial, id, SnapshotComponent::MaterialState(state));
+        }
     }
 
     /// Sets per-instance [`MaterialProps`] on an entity, initializing [`MaterialState`] if absent.
@@ -684,7 +727,13 @@ impl EcsrWorld {
         let heated = burning
             .iter()
             .filter_map(|&source| self.resolve_tile_of(source))
-            .flat_map(|(facet, pos)| self.grid.entities_in_range(facet, pos, 1))
+            .flat_map(|(facet, pos)| {
+                let near = self.grid.entities_in_range(facet, pos, HEAT_REACH);
+                near.into_iter().filter(move |&root| {
+                    let at = self.resolve_tile_of(root);
+                    at.is_some_and(|(_, at)| self.is_heated_from(facet, pos, at))
+                })
+            })
             .collect();
         serials.extend(self.matter_in(heated));
         serials.append(&mut burning);
@@ -996,15 +1045,14 @@ impl EcsrWorld {
             {
                 report.marks_created += 1;
             }
-            for neighbor_serial in self.grid.entities_in_range(facet, source_pos, 1) {
+            for neighbor_serial in self.grid.entities_in_range(facet, source_pos, HEAT_REACH) {
                 if neighbor_serial == source_serial {
                     continue;
                 }
                 let Some((efacet, epos)) = self.resolve_tile_of(neighbor_serial) else {
                     continue;
                 };
-                let dist = epos.chebyshev_distance(source_pos);
-                let local_heat = if dist == 0 { radiant } else { radiant / 2 };
+                let local_heat = self.heat_at(facet, radiant, source_pos, epos);
                 if local_heat == 0 {
                     continue;
                 }
@@ -1159,19 +1207,51 @@ impl EcsrWorld {
             else {
                 break;
             };
-            let parent_view = self.world.entity_from_id(parent.id());
-            if let Some(props) = parent_view.try_get::<&MaterialProps>(|p| *p) {
-                let intact = parent_view
-                    .try_get::<&MaterialState>(|s| s.integrity > 0)
-                    .unwrap_or(true);
-                if intact {
-                    let pass = u32::from(MATERIAL_SCALE_MAX - props.thermal_resistance.min(1000));
-                    transmission_num = (transmission_num * pass) / 1000;
-                }
-            }
+            transmission_num = transmission_num * self.passes(parent) / 1000;
             current = parent.id();
         }
         1000 - transmission_num
+    }
+
+    /// How much gets through `item` to whatever is inside it, in thousandths.
+    fn lets_through(&self, item: Serial) -> u32 {
+        self.by_serial
+            .get(&item)
+            .map_or(1000, |&id| self.passes(self.world.entity_from_id(id)))
+    }
+
+    /// [`Self::lets_through`] of what `view` is. All of it, if that is broken or made of nothing
+    /// that chemistry knows.
+    fn passes(&self, view: EntityView<'_>) -> u32 {
+        let intact = view
+            .try_get::<&MaterialState>(|s| s.integrity > 0)
+            .unwrap_or(true);
+        view.try_get::<&MaterialProps>(|p| p.thermal_resistance)
+            .filter(|_| intact)
+            .map_or(1000, |shield| {
+                u32::from(MATERIAL_SCALE_MAX - shield.min(MATERIAL_SCALE_MAX))
+            })
+    }
+
+    /// Whether the heat given off at `from` reaches `at`: within [`HEAT_REACH`] and [`HEAT_HEIGHT`],
+    /// with no wall or shut door of a building between them. Those of the map take up a tile, and
+    /// so more than the reach.
+    fn is_heated_from(&self, facet: Facet, from: Point3D, at: Point3D) -> bool {
+        from.chebyshev_distance(at) <= HEAT_REACH
+            && from.z.abs_diff(at.z) < HEAT_HEIGHT
+            && !self.blocks_sight(facet, from, at)
+    }
+
+    /// What reaches `at` of the heat given off at `from`: all of it on the same tile, half on the
+    /// next.
+    fn heat_at(&self, facet: Facet, given_off: u32, from: Point3D, at: Point3D) -> u32 {
+        if !self.is_heated_from(facet, from, at) {
+            0
+        } else if from.chebyshev_distance(at) == 0 {
+            given_off
+        } else {
+            given_off / 2
+        }
     }
 
     fn tile_mark_field(&self, facet: Facet, pos: Point3D) -> TileMarkField {
@@ -1583,6 +1663,11 @@ impl EcsrWorld {
             .resolve_tile_of(serial)
             .or_else(|| self.entity_tile(serial).ok());
 
+        let carrier = match self.item_root(serial) {
+            Ok(ItemRoot::Held { mobile } | ItemRoot::Worn { mobile, .. }) => Some(mobile),
+            Ok(ItemRoot::Ground { .. } | ItemRoot::Nowhere) | Err(_) => None,
+        };
+
         // Release direct contents to parent container or ground tile before despawning.
         let mut children = self.items_in_container(serial).unwrap_or_default();
         children.sort_unstable();
@@ -1591,6 +1676,10 @@ impl EcsrWorld {
                 let _ = self.put_in_container(child, parent);
             } else if let Some((facet, pos)) = tile {
                 let _ = self.place_item_on_ground(child, facet, pos);
+                self.spill_as_litter(serial, child);
+                if let Some(carrier) = carrier {
+                    self.note_fallen_at_feet(carrier, child);
+                }
             }
         }
 

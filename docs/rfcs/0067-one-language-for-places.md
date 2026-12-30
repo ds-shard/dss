@@ -2,6 +2,7 @@
 
 - **Status:** Proposed (2026-12-28)
 - **Amends:** [RFC-0065](0065-parametric-bim-lite-buildings.md) §1, §2, §3, §8, "A decisão que fica para o dono" e a Emenda 1 (o prédio intacto é mapa; o vivo só sobe quando algo acontece; o blueprint paramétrico sai), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 e §4 (a forma dos arquivos de andar, de cidade e de paisagem)
+- **Amended by:** [RFC-0068](0068-the-carta-map-format.md) §7 e §8 (onde a planta dorme; o que o op-log guarda)
 - **Owner:** `uo-data` (a linguagem, o leitor, a planta e os geradores), `uo-world` (quebra, desabamento, prédio que acorda), `data/places/` (os documentos)
 - **Depends on:** [RFC-0008](0008-op-log-ledger.md) (op-log e replay), [RFC-0009](0009-terrain-cells-biomes.md) (o tile é projeção), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) (síntese determinística), [RFC-0055](0055-world-data-out-of-the-binary.md) (conteúdo com hash no op-log, a partir do ciclo 19)
 
@@ -173,6 +174,8 @@ A costa, as árvores e as pedras continuam sendo da semente, e o tile continua s
 
 ### 7. A planta: o que sai do documento
 
+> Emendada por [RFC-0068](0068-the-carta-map-format.md) §3 e §4: a planta dorme na carta, como partes e pares, e uma parte acorda quando algo a atinge. Ainda não foi feito (passo 4 dela); até lá vale o texto abaixo.
+
 O documento de um prédio, ou o gerador da cidade, produz uma **planta**: espaços, paredes, vãos, materiais, escadas e o que cada parede segura. É a `BuildingPlan` de hoje, com material e apoio. Ela não vive no mundo e não gasta tick. Dela saem três coisas:
 
 | Sai | Quando | Quem usa |
@@ -204,9 +207,13 @@ Parede que chega a zero sai do mapa e deixa entulho. Aí a planta diz o que ela 
 
 ### 8. O que o op-log guarda
 
+> Emendada por [RFC-0068](0068-the-carta-map-format.md) §6: o op-log cita a carta pela raiz, e o banco guarda as folhas. Ainda não foi feito (passo 2 dela).
+
 Nunca a planta inteira. Um prédio posto é uma linha: o hash do documento, o lugar e para que lado olha. Um andar é o hash, a semente e o estado. Um desabamento é uma linha com o que caiu. O resto se recalcula.
 
 O hash é do **sentido** do documento: mudar um comentário ou a ordem das linhas não o muda. Para reabrir um log antigo é preciso ter o documento antigo, e é a RFC-0055 (passo 3) que o guarda no banco. **O ciclo 19 depende disso**, e um ciclo aberto termina com a planta com que começou.
+
+Esse é o hash que o op-log cita. A tabela `place_documents` guarda cada documento sob outro, o do **texto**: dois textos de mesmo sentido podem ter sintaxes diferentes, e o ciclo precisa do que o seu build sabe ler.
 
 ### 9. O que o leitor confere
 
@@ -314,10 +321,31 @@ Até aqui só um teste acordava um prédio. Agora o que queima no mundo (a quím
 1. **Quem lembra o estrago é o prédio.** A §7 dizia que o prédio vivo some quando o fogo acaba. Isso vale para o que saiu inteiro. O que perdeu parede, ou parte dela, fica no mundo até os pedreiros o consertarem: é ele que sabe, também depois de um restart, o que sobrou de cada parede. Com o ar calmo ele não entra em conta nenhuma do tick, e a invariante 3 continua valendo para prédio em que nada aconteceu.
 2. **Uma parede leva pelo menos 5 s para queimar inteira**, por mais quente que esteja. Sem esse piso, uma casa pequena acabava em menos de um segundo, e o ciclo 22 pede tempo de fugir.
 3. **Casas vizinhas dividem a parede do mapa**, então duas delas podem estar acordadas uma ao lado da outra. Prédio que traz as próprias paredes continua sem dividir chão com ninguém.
-4. **O trabalho tem teto por tick:** uma casa acorda e poucas paredes saem do mapa em cada um. Numa rua inteira em chamas, o resto espera a vez, e o calor de quem espera fica guardado. Com 20 casas de madeira ardendo e 19 em ruína, o tick na `metis` ficou em 2,0 ms no meio e 3,7 ms no p99, contra a meta de 5.
+4. **O trabalho tem teto por tick:** uma casa acorda e poucas paredes saem do mapa em cada um. Numa rua inteira em chamas, o resto espera a vez, e o calor de quem espera fica guardado. Guarda-se até um segundo dele, e a casa que não pode acordar, porque um prédio com paredes próprias está no lugar, perde a vez por 5 s e não segura as outras (issue #707). Com 20 casas de madeira ardendo e 19 em ruína, o tick na `metis` ficou em 2,0 ms no meio e 3,7 ms no p99, contra a meta de 5.
 5. **Só onde o cliente recebe o mapa do servidor** (`live_map`). Em outro lugar o jogador continuaria vendo a parede que caiu, então nada queima.
 
 O que ainda falta: nada no jogo acende o primeiro fogo, e qual coisa pode fazê-lo é decisão do dono. A folha da porta fica de pé numa parede que queimou, e o piso fica quando as paredes do pavimento caem. Um buraco aberto com ferramenta não deixa a fumaça sair.
+
+### Emenda 3 (2026-12-30) — Fumaça, calor e queda acabam como um golpe
+
+Até aqui a fumaça, o calor e a queda de um pavimento só baixavam os pontos de vida: quem chegava a zero ficava de pé, sem desmaiar nem morrer, e o jogador não era avisado de nada (issue #637).
+
+1. **Quem perde o último ponto cai como cairia por um golpe ou por veneno:** o explorador desmaia e gasta uma carga, ou morre de vez se não tem nenhuma (RFC-0033 §6, RFC-0043 §3). Os outros morrem e deixam o corpo. Ninguém leva a culpa nem o mérito.
+2. **Quem está desmaiado não perde mais nada na fumaça**, como já é com golpes. Mas acordar ou ser levantado ali dentro é voltar a respirar a mesma fumaça, com um ponto de vida, e cair outra vez gasta outra carga. Resgatar é tirar a pessoa de lá.
+3. **Quem cai de um pavimento chega ao chão antes do dano**, então o corpo fica embaixo, e o jogador se vê lá.
+4. **O comando é `Hurt` (273).** O `ApplyAtmosphereHazard` (388) fica para os logs antigos, que se repetem como foram.
+
+### Emenda 4 (2026-12-30) — A chama fere quem está perto
+
+Até aqui o calor do que queima só chegava às coisas: dava para ficar de pé sobre um baú em chamas, na rua, sem perder nada (issue #641).
+
+1. **Uma regra para todos os corpos,** jogador ou criatura, seja de quem for o fogo. O calor chega ao corpo como chega às coisas: inteiro no mesmo tile, metade no tile ao lado, nada a dois. Não passa de um pavimento a outro, nem por parede ou porta fechada, nem para o corpo nem para as coisas (issue #679): dentro de uma casa, quem leva o fogo para cima é o ar e a parede que queima.
+2. **Cada 50 de calor tiram um ponto por segundo.** Um baú de carvalho tira 5 de quem está em cima e 2 de quem está ao lado. Vários fogos se somam até 10 por segundo, o mesmo teto do pior ar de um cômodo, para que 100 pontos durem os 10 s de fuga do ciclo 22.
+3. **Ninguém paga duas vezes.** A chama cobra no mesmo tick em que o ar do cômodo cobra, e vale só o pior dos dois.
+4. **O que se veste protege pelo material,** como um baú protege o que guarda, mas só a parte do corpo que cobre (a "regra dos nove" das queimaduras). Peça quebrada, ou sem material conhecido, não protege.
+5. **O comando é o mesmo `Hurt` (273),** e quem perde o último ponto cai como na Emenda 3.
+
+Como a cobrança é uma vez por segundo, quem atravessa um fogo pequeno correndo pode passar entre duas delas. O ar já é assim.
 
 ## Follow-ups
 

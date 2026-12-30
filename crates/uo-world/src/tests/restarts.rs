@@ -84,8 +84,9 @@ impl Life {
         let (width, height) = Facet::Felucca.dimensions();
         let island = RafdoniaTerrain::new(42, width, height).map_err(|e| e.to_string())?;
         let island = Arc::new(island);
-        let first = crate::floor1::map(42).map_err(|e| e.to_string())?;
-        let second = wilds::map(42).map_err(|e| e.to_string())?;
+        let first = crate::floor1::map(&crate::Content::test_embedded().plans, 42)
+            .map_err(|e| e.to_string())?;
+        let second = wilds::embedded().map(42).map_err(|e| e.to_string())?;
         let land = bare
             .with_land(Facet::Trammel, Arc::new(first))
             .and_then(|land| land.with_land(Facet::Ilshenar, Arc::new(second)))
@@ -332,7 +333,7 @@ async fn a_restart_in_any_phase_of_the_cycle_takes_nothing_from_an_explorer() ->
 
     // On the second floor, while the first is open and after it closed.
     ann.leap(start + uo_ecsr::DESCENT_OPENS_TICKS).await;
-    let landing = wilds::landings().next().ok_or("a landing")?;
+    let landing = wilds::embedded().landings().next().ok_or("a landing")?;
     ann.enter(PortalKind::Descent, landing)?;
     ann.wait(1).await;
     ann.stops("on the second floor").await?;

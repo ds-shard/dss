@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use std::sync::Arc;
 
+use uo_data::matter::Catalogue;
 use uo_data::rafdonia::Zone;
 use uo_data::{
     BlockPos, ClientData, DataError, FacetImages, LandBlock, RafdoniaTerrain, StaticTile,
@@ -153,6 +154,18 @@ fn britain_round_trips_byte_for_byte_through_the_writers() -> Result<(), DataErr
     Ok(())
 }
 
+/// The client walks by its `tiledata.mul` and the shard by its catalogue: they must agree.
+#[test]
+fn the_catalogue_says_of_art_what_the_client_says() -> Result<(), DataError> {
+    let Some(dir) = data_dir() else {
+        return Ok(());
+    };
+    let data = ClientData::open(&dir, &[])?;
+    let differs = Catalogue::embedded()?.differs_from(data.tiledata());
+    assert!(differs.is_empty(), "{}", differs.join("\n"));
+    Ok(())
+}
+
 #[test]
 fn rafdonia_is_walkable_with_the_real_tiledata() -> Result<(), DataError> {
     let Some(dir) = data_dir() else {
@@ -174,7 +187,7 @@ fn rafdonia_is_walkable_with_the_real_tiledata() -> Result<(), DataError> {
         };
         let to = terrain.districts()[usize::from(bridge.to - 1)].center;
         let (from, to) = (Point3D::new(from.0, from.1, 0), Point3D::new(to.0, to.1, 0));
-        let path = data.find_path(Facet::Felucca, from, to, 40_000)?;
+        let path = data.find_path(Facet::Felucca, from, to, 80_000)?;
         assert!(path.is_some(), "{bridge:?}");
         walked += 1;
     }

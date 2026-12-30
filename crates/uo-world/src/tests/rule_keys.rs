@@ -3,9 +3,9 @@
 
 use super::floor1::{replays, slay_one};
 use super::portals::{ANN, BOB, run, sent};
+use super::rift::GUARDIAN;
 use super::*;
 use crate::floor1::{FLOOR1_HOME, MAGIC_STONE};
-use crate::rift::GUARDIAN;
 use crate::{npcs, plaza::play_rafdonia_plaza};
 use uo_ecsr::{Name, PortalKind, Said, Stance, TaleKind, WorldSnapshot};
 

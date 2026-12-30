@@ -12,7 +12,6 @@ use uo_ecsr::{
 use uo_types::Point3D;
 
 use super::{Grid, Page, item, item_name, skill_name, skill_points, time};
-use crate::alchemy::{ALCHEMY_RECIPES, AlchemyKind};
 use crate::bestiary::window_asked;
 use crate::crafting::{CRAFT_DELAY_TICKS, Craft};
 use crate::feats::{self, Feat};
@@ -22,6 +21,7 @@ use crate::metal_tiers::{ALL_METAL_TIERS, material_damage_bonus, spec_for};
 use crate::npcs::{NpcRole, NpcSpawn};
 use crate::pets::{self, Spoken};
 use crate::physical_verbs::{SpokenVerb, parse_speech};
+use crate::recipes::Draught;
 use crate::requests::Request;
 use crate::routines::Activity;
 use crate::sky::TICKS_PER_UO_MINUTE;
@@ -485,6 +485,8 @@ const fn building_name(kind: BuildingKind) -> &'static str {
 }
 
 fn city() -> String {
+    let content = crate::Content::default_embedded();
+    let plaza = &content.plaza;
     let mut out = String::from(
         "\nEm volta da praça há uma cidade. Quem atende nos prédios faz o mesmo que a gente da \
          [praça](town.md) e ouve as mesmas [palavras](words.md). Onde fica cada prédio depende da \
@@ -493,7 +495,7 @@ fn city() -> String {
     let mut grid = Grid::new(&["Prédio", "Quem atende", "O que vende, em ouro"]);
     let mut nobody = Vec::new();
     for kind in BuildingKind::ALL {
-        let Some((role, wares)) = townsfolk::served_in(kind) else {
+        let Some((role, wares)) = townsfolk::served_in(plaza, kind) else {
             continue;
         };
         let Some(role) = role else {
@@ -693,15 +695,16 @@ fn crafting() -> String {
     }
     out.push_str(&grid.0);
 
+    let content = crate::Content::default_embedded();
     for craft in Craft::ALL {
-        let system = craft.system();
+        let book = content.recipes.of(craft);
         let tool = starter_tool(|graphic| Craft::of_tool(graphic) == Some(craft));
         out.push_str(&format!(
             "\n## {}\n\nSkill: {}. Ferramenta: {tool}. ",
             craft_name(craft),
-            skill_name(system.skill)
+            skill_name(book.skill)
         ));
-        if system.at_anvil {
+        if craft.at_anvil() {
             out.push_str(&format!(
                 "Precisa de uma bigorna e de uma forja a até {} tiles. ",
                 blacksmithy::ANVIL_REACH
@@ -710,18 +713,17 @@ fn crafting() -> String {
         out.push_str(&format!(
             "Cada peça leva {}. Com a skill mínima, {}. Uma falha perde metade do material.\n\n",
             time(CRAFT_DELAY_TICKS),
-            if system.half_at_min {
+            if craft.half_at_min() {
                 "metade das tentativas dá certo"
             } else {
                 "nenhuma tentativa dá certo"
             }
         ));
         let mut grid = Grid::new(&["Peça", "Pede", "Skill para tentar", "Nunca falha"]);
-        for recipe in system.menu.iter().flat_map(|category| category.recipes) {
-            let supply = recipe.supply.unwrap_or(system.supply);
+        for recipe in book.menu.iter().flat_map(|category| &category.recipes) {
             grid.row([
-                recipe.name.to_string(),
-                format!("{} {}", recipe.units, item_name(supply.item_type)),
+                recipe.item.name.clone(),
+                format!("{} {}", recipe.units, item_name(&recipe.supply.item_type)),
                 skill_points(recipe.min),
                 skill_points(recipe.max),
             ]);
@@ -730,16 +732,18 @@ fn crafting() -> String {
     }
 
     out.push_str("\n### O que as poções da alquimia fazem\n\n");
-    for recipe in &ALCHEMY_RECIPES {
-        let does = match recipe.kind {
-            AlchemyKind::MagicWater => {
-                format!("devolve {} de poder da alma", recipe.soul_power_gain)
+    let draughts = content.recipes.of(Craft::Alchemy).menu.iter();
+    for recipe in draughts.flat_map(|category| &category.recipes) {
+        let does = match recipe.draught {
+            Some(Draught::RestoresSoul(amount)) => {
+                format!("devolve {amount} de poder da alma")
             }
-            AlchemyKind::MiasmaAntidote => {
-                format!("protege do miasma por {}", time(recipe.protection_ticks))
+            Some(Draught::ShieldsFromMiasma(ticks)) => {
+                format!("protege do miasma por {}", time(ticks))
             }
+            None => continue,
         };
-        out.push_str(&format!("- **{}:** {does}.\n", recipe.name));
+        out.push_str(&format!("- **{}:** {does}.\n", recipe.item.name));
     }
     out
 }
@@ -761,11 +765,13 @@ fn goods(people: &[NpcSpawn]) -> BTreeMap<String, Origin> {
     for ware in people.iter().flat_map(|person| &person.sells) {
         goods.entry(ware.item_type.clone()).or_default().price = Some(ware.price);
     }
+    let content = crate::Content::default_embedded();
     for craft in Craft::ALL {
-        let recipes = craft.system().menu.iter().flat_map(|c| c.recipes);
+        let menu = &content.recipes.of(craft).menu;
+        let recipes = menu.iter().flat_map(|category| &category.recipes);
         for recipe in recipes {
             let made = Some((craft, recipe.min));
-            goods.entry(recipe.item_type.to_string()).or_default().made = made;
+            goods.entry(recipe.item.item_type.clone()).or_default().made = made;
         }
     }
     goods

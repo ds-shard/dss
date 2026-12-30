@@ -50,7 +50,10 @@ pub(crate) enum Purpose {
     /// Leaping to the tile picked (RFC-0041 §3).
     Leap,
     /// Having a blacksmith mend the gear picked (RFC-0043 §4).
-    Repair,
+    Repair {
+        /// The price it was told, which picking the same piece again accepts.
+        quoted: Option<crate::repairs::Quote>,
+    },
     /// Leaving the pet picked with the stablemaster asked (RFC-0032 §5).
     Stable {
         /// Who was asked to keep it.
@@ -219,7 +222,7 @@ impl ShardState {
             }
             Purpose::PresentEvidence => self.present_evidence_target(session, picked).await,
             Purpose::Leap => self.leap_target_pick(session, picked).await,
-            Purpose::Repair => self.repair_target(session, picked).await,
+            Purpose::Repair { quoted } => self.repair_target(session, quoted, picked).await,
             Purpose::Stable { keeper } => self.stable_target(session, keeper, picked).await,
             Purpose::Scrutinize => self.scrutinize_target_pick(session, picked).await,
             Purpose::Shove { direction } => {

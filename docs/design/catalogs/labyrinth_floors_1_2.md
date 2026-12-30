@@ -16,15 +16,15 @@ O cabeçalho do arquivo diz o que já está em jogo e o que é só catálogo; as
 
 ### Criaturas
 
-| Criatura | Chave | Onde | Quantas | Vida | For / Des / Int | Dano | Skills | Índole | Essência | Saque | Arte | Situação |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **goblin**<br>a goblin | `goblin` | andar, ninho `goblin_pack` | 80 | 40 | 40 / 30 / 15 | 3 a 7 | táticas 50<br>luta corporal 50 | agressiva | essência verde do goblin | pedra mágica: 1 a 3<br>`IronOre`: 1 a 2 (10%)<br>orelha de goblin (25%) | `0x0011` | provisório |
-| **gnomo**<br>a gnome | `gnome` | andar, ninho `gnome_conclave` | 60 | 25 | 20 / 40 / 30 | 2 a 5 | táticas 35<br>luta corporal 35 | calma | essência amarela do gnomo | pedra mágica: 1 a 2<br>`IronOre`: 1 a 2 (10%)<br>barba de gnomo (25%) | `0x0033` | provisório |
-| **ghoul**<br>a ghoul | `ghoul` | andar, ninho `ghoul_brood` | 48 | 60 | 55 / 25 / 10 | 5 a 10 | táticas 55<br>luta corporal 55 | agressiva | essência preta do ghoul | pedra mágica: 2 a 4<br>`IronOre`: 1 a 2 (10%)<br>osso de ghoul (25%) | `0x0099` | provisório |
-| **lobo-lâmina**<br>a blade wolf | `blade_wolf` | andar, ninho `bladewolf_pack` | 40 | 70 | 60 / 70 / 20 | 6 a 12 | táticas 60<br>luta corporal 70 | agressiva | essência branca do lobo-lâmina | pedra mágica: 3 a 5<br>`IronOre`: 1 a 2 (10%)<br>presa de lobo-lâmina (25%) | `0x00E1` | provisório |
-| **o Deathfiend (guardião do 1º andar)**<br>the Deathfiend | `deathfiend` | andar | 1 | 400 | 150 / 80 / 80 | 15 a 25 | táticas 90<br>luta corporal 90 | agressiva | essência vermelha do Deathfiend | pedra mágica: 40 a 60<br>`LythiniumOre`: 2 a 4<br>chifre do Deathfiend | `0x0009` | provisório |
-| **cavaleiro de sangue**<br>a blood knight | `blood_knight` | Cidadela Sangrenta, até 6 tiles do meio | 6 | 80 | 60 / 50 / 20 | 6 a 12 | táticas 70<br>luta corporal 70 | agressiva |  |  | `0x0039`, cor `0x0021` | provisório; decidido: quantas, vida |
-| **o Castelão Sangrento (guardião da Cidadela)**<br>the Bloody Castellan | `bloody_castellan` | Cidadela Sangrenta, até 6 tiles do meio | 1 | 600 | 200 / 90 / 90 | 18 a 30 | táticas 95<br>luta corporal 95 | agressiva | Essência de Guardião do Castelão Sangrento | `MithrilOre`: 2 a 4 | `0x0018`, cor `0x0021` | provisório; decidido: quantas, vida, essência, saque |
+| Criatura | Chave | Onde | Quantas | Vida | For / Des / Int | Dano | Skills | Índole | Essência | Saque | Arte | Situação | Outros campos |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **goblin**<br>a goblin | `goblin` | andar, ninho `goblin_pack` | 80 | 40 | 40 / 30 / 15 | 3 a 7 | táticas 50<br>luta corporal 50 | agressiva | essência verde do goblin | pedra mágica: 1 a 3<br>`IronOre`: 1 a 2 (10%)<br>orelha de goblin (25%) | `0x0011` | provisório | leads\_to = "forest" |
+| **gnomo**<br>a gnome | `gnome` | andar, ninho `gnome_conclave` | 60 | 25 | 20 / 40 / 30 | 2 a 5 | táticas 35<br>luta corporal 35 | calma | essência amarela do gnomo | pedra mágica: 1 a 2<br>`IronOre`: 1 a 2 (10%)<br>barba de gnomo (25%) | `0x0033` | provisório | leads\_to = "desert" |
+| **ghoul**<br>a ghoul | `ghoul` | andar, ninho `ghoul_brood` | 48 | 60 | 55 / 25 / 10 | 5 a 10 | táticas 55<br>luta corporal 55 | agressiva | essência preta do ghoul | pedra mágica: 2 a 4<br>`IronOre`: 1 a 2 (10%)<br>osso de ghoul (25%) | `0x0099` | provisório | leads\_to = "dead"; role = "echo" |
+| **lobo-lâmina**<br>a blade wolf | `blade_wolf` | andar, ninho `bladewolf_pack` | 40 | 70 | 60 / 70 / 20 | 6 a 12 | táticas 60<br>luta corporal 70 | agressiva | essência branca do lobo-lâmina | pedra mágica: 3 a 5<br>`IronOre`: 1 a 2 (10%)<br>presa de lobo-lâmina (25%) | `0x00E1` | provisório | leads\_to = "beasts" |
+| **o Deathfiend (guardião do 1º andar)**<br>the Deathfiend | `deathfiend` | andar | 1 | 400 | 150 / 80 / 80 | 15 a 25 | táticas 90<br>luta corporal 90 | agressiva | essência vermelha do Deathfiend | pedra mágica: 40 a 60<br>`LythiniumOre`: 2 a 4<br>chifre do Deathfiend | `0x0009` | provisório |  |
+| **cavaleiro de sangue**<br>a blood knight | `blood_knight` | Cidadela Sangrenta, até 6 tiles do meio | 6 | 80 | 60 / 50 / 20 | 6 a 12 | táticas 70<br>luta corporal 70 | agressiva |  |  | `0x0039`, cor `0x0021` | provisório; decidido: quantas, vida |  |
+| **o Castelão Sangrento (guardião da Cidadela)**<br>the Bloody Castellan | `bloody_castellan` | Cidadela Sangrenta, até 6 tiles do meio | 1 | 600 | 200 / 90 / 90 | 18 a 30 | táticas 95<br>luta corporal 95 | agressiva | Essência de Guardião do Castelão Sangrento | `MithrilOre`: 2 a 4 | `0x0018`, cor `0x0021` | provisório; decidido: quantas, vida, essência, saque | role = "rift\_guardian" |
 
 ### Essências
 

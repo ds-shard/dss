@@ -233,6 +233,8 @@ pub(super) struct Canvas {
     /// Tiles from here to the nearest that is not the district's, at most 255.
     shore: Vec<u8>,
     pub(super) pieces: Vec<Piece>,
+    /// The storey over it, while it is furnished: what is taller than a storey goes through.
+    pub(super) over: Option<Box<Canvas>>,
 }
 
 impl Canvas {
@@ -249,6 +251,7 @@ impl Canvas {
             rooms: vec![OUTDOORS; size],
             shore: vec![0; size],
             pieces: Vec::new(),
+            over: None,
         };
         for (index, tile) in area.tiles().enumerate() {
             if own(tile) {
@@ -282,6 +285,7 @@ impl Canvas {
             rooms: vec![OUTDOORS; size],
             shore: Vec::new(),
             pieces: Vec::new(),
+            over: None,
         };
         for (index, tile) in area.tiles().enumerate() {
             if inside(&tile) {

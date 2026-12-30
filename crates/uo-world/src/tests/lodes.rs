@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::floor1::{boot, replays, ticks};
 use super::portals::{ANN, both_below, plaza, run, sent};
 use super::*;
-use crate::cavern::lode_chamber;
+use crate::cavern;
 use crate::death::Cause;
 use crate::floor1::{FLOOR1_HOME, VEIN_ORE, VEINS};
 use crate::harvest::{HARVEST_DELAY_TICKS, MINING, MINING_DEFINITION};
@@ -152,7 +152,8 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
     let laid = veins(&state);
     assert_eq!(counted(&laid), full(), "the cycle laid its veins");
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
-    let chambers = (0..u64::from(VEINS)).filter_map(|nth| lode_chamber(cycle.start_tick, nth));
+    let chambers = (0..u64::from(VEINS))
+        .filter_map(|nth| cavern::embedded().lode_chamber(cycle.start_tick, nth));
     for chamber in chambers {
         let mut veins = laid.values();
         let inside = |(_, at, _): &(_, Point3D, _)| {
@@ -476,12 +477,32 @@ async fn the_bodies_of_the_labyrinth_hold_ore_that_stacks_with_what_is_dug() -> 
 }
 
 /// Every vein of a cycle finds a tile that can be walked to from the middle of its chamber.
-#[test]
-fn every_vein_lies_within_a_walk() -> Result<(), String> {
+/// Split into four ranges so nextest executes all 1,000 seeds in parallel across cores.
+fn check_veins_in_range(seeds: std::ops::Range<u64>) -> Result<(), String> {
     for terrain in floor_lands()? {
-        veins_lie_within_a_walk(&terrain)?;
+        veins_lie_within_a_walk(&terrain, seeds.clone())?;
     }
     Ok(())
+}
+
+#[test]
+fn every_vein_lies_within_a_walk_q1() -> Result<(), String> {
+    check_veins_in_range(0..250)
+}
+
+#[test]
+fn every_vein_lies_within_a_walk_q2() -> Result<(), String> {
+    check_veins_in_range(250..500)
+}
+
+#[test]
+fn every_vein_lies_within_a_walk_q3() -> Result<(), String> {
+    check_veins_in_range(500..750)
+}
+
+#[test]
+fn every_vein_lies_within_a_walk_q4() -> Result<(), String> {
+    check_veins_in_range(750..1_000)
 }
 
 /// With a real install (`UO_DATA_DIR`), a vein's rock shows as the client's tile data draws it:
@@ -502,7 +523,10 @@ fn a_veins_rock_is_no_wall_on_a_real_install() -> Result<(), String> {
     Ok(())
 }
 
-fn veins_lie_within_a_walk(terrain: &Arc<ClientData>) -> Result<(), String> {
+fn veins_lie_within_a_walk(
+    terrain: &Arc<ClientData>,
+    seeds: std::ops::Range<u64>,
+) -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
     let (tx, _rx) = mpsc::channel(8);
@@ -521,9 +545,11 @@ fn veins_lie_within_a_walk(terrain: &Arc<ClientData>) -> Result<(), String> {
         },
     );
     let mut slowest = Duration::ZERO;
-    for seed in 0..1_000 {
+    for seed in seeds {
         let started = std::time::Instant::now();
-        let chamber = lode_chamber(seed / 20, seed % 20).ok_or("a chamber")?;
+        let chamber = cavern::embedded()
+            .lode_chamber(seed / 20, seed % 20)
+            .ok_or("a chamber")?;
         let site = state.vein_site(floor, chamber, creatures::mix(seed));
         slowest = slowest.max(started.elapsed());
         let at = site.ok_or_else(|| format!("no tile for the vein of seed {seed}"))?;

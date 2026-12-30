@@ -355,6 +355,10 @@ impl TerrainSource for FractalTerrain {
         (self.width, self.height)
     }
 
+    fn catalogue(&self) -> Result<Option<&'static crate::matter::Catalogue>, DataError> {
+        crate::matter::Catalogue::embedded().map(Some)
+    }
+
     fn land_block(&self, pos: BlockPos) -> Result<LandBlock, DataError> {
         let (ox, oy) = self.check(pos)?;
         let mut cells = [LandCell::ZERO; LAND_CELLS];

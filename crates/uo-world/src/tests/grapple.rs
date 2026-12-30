@@ -3,7 +3,7 @@
 use super::floor1::replays;
 use super::leap_and_taunt::{Pick, asks, rest, stamina, told};
 use super::physical_verbs::{drain_sent, speech_packet};
-use super::portals::{ANN, BOB, plaza, run};
+use super::portals::{ANN, BOB, both_below, expel, plaza, run};
 use super::*;
 use crate::creatures::{Step, step_commands};
 use uo_ecsr::{CreatureStats, DamageRange, GRAPPLE_STAMINA, HOLD_STAMINA, PhysicalAction, Stats};
@@ -295,5 +295,218 @@ async fn a_hold_is_a_crime_and_nobody_holds_what_it_does_not_see() -> Result<(),
         state.run_tick(0.05).await;
     }
     assert_eq!(stamina(&state, ann), spent + 1, "she gets her breath back");
+    Ok(())
+}
+
+/// Whoever is held in a room with a stair does not climb it, and hears why; let go, it does.
+/// Whoever is held where there is no stair hears nothing of one (#682).
+#[tokio::test]
+async fn whoever_is_held_takes_no_stair() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = side_by_side().await?;
+    let origin = Point3D::new(1_600, 1_600, 0);
+    let raise = uo_ecsr::StructureCmd::RaiseStructure {
+        facet: Facet::Trammel,
+        origin,
+        rotation: 0,
+        plan: crate::compile_place("inn_tavern")?,
+    };
+    run(&mut state, GameCommand::Structure(raise))?;
+    // The hall, whose stair goes up from anywhere in it, and the street.
+    let hall = Point3D::new(origin.x + 3, origin.y + 8, 0);
+    let street = Point3D::new(origin.x - 20, origin.y, 0);
+    let line = "Ann segura você: não dá para usar a escada!";
+    let place = |state: &ShardState| state.world.entity_placement(bob).map(|(_, at)| at);
+    let version = ClientVersion::default();
+    for (at, climbs) in [(hall, true), (street, false)] {
+        let beside = Point3D::new(at.x + 1, at.y, at.z);
+        for (mobile, to) in [(bob, at), (ann, beside)] {
+            let facet = Facet::Trammel;
+            run(&mut state, GameCommand::Teleport { mobile, facet, to })?;
+        }
+        asks(&mut state, &mut rx, "grapple", Pick::Thing(bob)).await;
+        assert_eq!(state.world.grappled_by(bob), Some(ann));
+
+        state.open_the_door_ahead(BOB).await;
+        assert_eq!(place(&state), Some(at), "he stays");
+        assert_eq!(state.world.grappled_by(bob), Some(ann), "and is held yet");
+        assert_eq!(heard(&drain_sent(&mut rx), BOB, line), climbs);
+
+        let let_go = speech_packet("let go");
+        state.handle_packet(ANN, version, let_go).await;
+        state.open_the_door_ahead(BOB).await;
+        assert_eq!(place(&state) != Some(at), climbs, "nobody holds him");
+        assert!(!heard(&drain_sent(&mut rx), BOB, line));
+    }
+    state.run_tick(0.05).await;
+    assert!(replays(&state)? > 0);
+    Ok(())
+}
+
+/// Whoever is held on an open portal does not go through it from its menu either, and hears why;
+/// let go, it does (#452).
+#[tokio::test]
+async fn whoever_is_held_enters_no_portal() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = side_by_side().await?;
+    let gates = state.world.portal_gates();
+    let blue = gates.into_iter().find(|(_, gate)| gate.open);
+    let (blue, _) = blue.ok_or("an open portal")?;
+    let at = state.world.ground_item(blue).map_err(|e| e.to_string())?;
+    let beside = Point3D::new(at.pos.x, at.pos.y + 1, at.pos.z);
+    for (mobile, to) in [(ann, beside), (bob, at.pos)] {
+        let facet = at.facet;
+        run(&mut state, GameCommand::Teleport { mobile, facet, to })?;
+    }
+    asks(&mut state, &mut rx, "grapple", Pick::Thing(bob)).await;
+    assert_eq!(state.world.grappled_by(bob), Some(ann));
+
+    let enter = crate::context_menu::Act::Enter.index();
+    state.handle_menu_pick(BOB, blue, enter).await;
+    let stands = state.world.mobile_snapshot(bob).map(|b| (b.facet, b.pos));
+    assert_eq!(stands, Ok((at.facet, at.pos)), "he stays");
+    assert_eq!(state.world.grappled_by(bob), Some(ann), "and is held yet");
+    let packets = drain_sent(&mut rx);
+    assert!(heard(
+        &packets,
+        BOB,
+        "Ann segura você: não dá para entrar no portal!"
+    ));
+
+    let version = ClientVersion::default();
+    state
+        .handle_packet(ANN, version, speech_packet("let go"))
+        .await;
+    state.handle_menu_pick(BOB, blue, enter).await;
+    let below = state.world.mobile_snapshot(bob).map(|b| b.facet);
+    assert_eq!(below.ok(), uo_ecsr::floor_facet(1));
+    state.run_tick(0.05).await;
+    assert!(replays(&state)? > 0);
+    Ok(())
+}
+
+/// A pet somebody holds does not follow its master through a portal: it stays in the hold, its
+/// master hears so once, and it is the master's as before. One that nobody holds goes along, and
+/// so does one its own master held, who let go by leaving (#650).
+#[tokio::test]
+async fn a_held_pet_stays_when_its_master_enters_a_portal() -> Result<(), String> {
+    for holder in ["Ann", "its master", "nobody"] {
+        let (mut state, mut rx, ann, bob) = side_by_side().await?;
+        let gates = state.world.portal_gates();
+        let blue = gates.into_iter().find(|(_, gate)| gate.open);
+        let (blue, _) = blue.ok_or("an open portal")?;
+        let at = state.world.ground_item(blue).map_err(|e| e.to_string())?;
+        let beside = |dy| Point3D::new(at.pos.x, at.pos.y + dy, at.pos.z);
+        for (mobile, to) in [(bob, at.pos), (ann, beside(2))] {
+            let facet = at.facet;
+            run(&mut state, GameCommand::Teleport { mobile, facet, to })?;
+        }
+        let wolf = beast(&mut state, beside(1), Temper::Calm, 10)?;
+        let tame = GameCommand::Creature(CreatureCmd::Tame {
+            tamer: bob,
+            creature: wolf,
+        });
+        run(&mut state, tame)?;
+        let order = state.world.pet_order(wolf);
+        let by = match holder {
+            "Ann" => Some(ann),
+            "its master" => Some(bob),
+            _ => None,
+        };
+        if let Some(by) = by {
+            rest(&mut state, by, 60)?;
+            let hold = PhysicalAction::Grapple { target: wolf };
+            let held = state.perform_action(by, hold).await;
+            held.map_err(|e| format!("{holder}: {e:?}"))?;
+        }
+        assert_eq!(state.world.grappled_by(wolf), by);
+
+        let enter = crate::context_menu::Act::Enter.index();
+        state.handle_menu_pick(BOB, blue, enter).await;
+        for _ in 0..3 {
+            state.run_tick(0.05).await;
+        }
+        let place = |mobile| state.world.entity_placement(mobile);
+        let went = place(bob).map(|(facet, _)| facet);
+        assert_eq!(went, uo_ecsr::floor_facet(1));
+        let stays = by == Some(ann);
+        if stays {
+            assert_eq!(place(wolf), Some((at.facet, beside(1))), "it stays");
+            assert_eq!(state.world.grappled_by(wolf), by, "held yet");
+        } else {
+            assert_eq!(place(wolf), place(bob), "{holder}: it went along");
+        }
+        let packets = drain_sent(&mut rx);
+        let line = "Alguém segura a wolf, que fica para trás.";
+        let told = packets.iter().filter(|&packet| {
+            let packet = std::slice::from_ref(packet);
+            heard(packet, BOB, line)
+        });
+        assert_eq!(told.count(), usize::from(stays), "{holder}");
+        assert_eq!(state.world.controlled_by(wolf), Some(bob));
+        assert_eq!(state.world.pet_order(wolf), order);
+        assert!(replays(&state)? > 0);
+    }
+    Ok(())
+}
+
+/// Bob on the first floor with the wolf he tamed beside him, and Ann holding it. Returns the wolf
+/// after them.
+async fn a_wolf_held_below()
+-> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial, Serial), String> {
+    let (mut state, mut rx, ann, bob) = side_by_side().await?;
+    both_below(&mut state, ann, bob)?;
+    let (floor, at) = state.world.entity_placement(bob).ok_or("Bob's place")?;
+    let wolf = beast(&mut state, at, Temper::Calm, 10)?;
+    let go = GameCommand::Teleport {
+        mobile: wolf,
+        facet: floor,
+        to: at,
+    };
+    run(&mut state, go)?;
+    let tame = GameCommand::Creature(CreatureCmd::Tame {
+        tamer: bob,
+        creature: wolf,
+    });
+    run(&mut state, tame)?;
+    let hold = state.world.grapple(ann, wolf);
+    hold.map_err(|e| e.to_string())?;
+    drain_sent(&mut rx);
+    Ok((state, rx, bob, wolf))
+}
+
+/// What Bob hears when he walks off and the wolf is held.
+const LEFT_BEHIND: &str = "Alguém segura a wolf, que fica para trás.";
+
+/// The floor that closes breaks every hold: a pet held on it is cast out beside its master, who
+/// hears of nobody left behind (#650).
+#[tokio::test]
+async fn a_closing_floor_takes_a_held_pet_too() -> Result<(), String> {
+    let (mut state, mut rx, bob, wolf) = a_wolf_held_below().await?;
+    let place = |state: &ShardState, mobile| state.world.entity_placement(mobile);
+    let floor = place(&state, bob).map(|(facet, _)| facet);
+    expel(&mut state).await?;
+    assert_ne!(place(&state, bob).map(|(facet, _)| facet), floor);
+    assert_eq!(place(&state, wolf), place(&state, bob));
+    assert!(!heard(&drain_sent(&mut rx), BOB, LEFT_BEHIND));
+    Ok(())
+}
+
+/// Whoever is put somewhere else takes a held pet along, out of a hold that still stood: the
+/// holder stays where she is, so nothing but the pet's going ends it (#650).
+#[tokio::test]
+async fn a_master_put_elsewhere_takes_a_held_pet_from_its_holder() -> Result<(), String> {
+    let (mut state, mut rx, bob, wolf) = a_wolf_held_below().await?;
+    let from = state.world.entity_placement(bob).ok_or("Bob's place")?;
+    let (facet, to) = state.config.spawn;
+    let put = GameCommand::Teleport {
+        mobile: bob,
+        facet,
+        to,
+    };
+    run(&mut state, put)?;
+    assert!(state.world.grappled_by(wolf).is_some(), "held yet");
+    state.bring_pets(bob, from).await;
+    assert_eq!(state.world.entity_placement(wolf), Some((facet, to)));
+    assert_eq!(state.world.grappled_by(wolf), None);
+    assert!(!heard(&drain_sent(&mut rx), BOB, LEFT_BEHIND));
     Ok(())
 }

@@ -353,6 +353,14 @@ fn slope(roof: &RoofSet, wing: Area, east_to_west: bool, (x, y): Tile) -> (i32, 
     (from_low.min(from_high) * art::ROOF_STEP, piece)
 }
 
+/// The tiles of `things` where something goes through the floor of the storey above.
+fn through_the_ceiling(things: &[(Tile, i32, u16)]) -> impl Iterator<Item = Tile> {
+    let tall = things
+        .iter()
+        .filter(|(_, _, id)| art::is_taller_than_a_storey(*id));
+    tall.map(|&(tile, _, _)| tile)
+}
+
 impl Raised {
     /// Lays the rooms of `design` on the canvas and opens its doors.
     pub(super) fn lay_out(
@@ -1157,6 +1165,11 @@ impl Raised {
             canvas.put(tile, z, id);
             canvas.make_solid(tile);
         }
+        for tile in through_the_ceiling(&storey.things) {
+            if let Some(over) = &mut canvas.over {
+                over.make_solid(self.design.drawn_tile(tile));
+            }
+        }
         true
     }
 
@@ -1210,6 +1223,18 @@ impl Raised {
         };
         if !tiles.iter().all(bare) || !self.is_all_reached(canvas, &tiles) {
             return false;
+        }
+        if let Some(over) = &mut canvas.over {
+            let mut through: Vec<Tile> = through_the_ceiling(things).collect();
+            through.retain(|&tile| self.owns(over, tile) && over.is_walkable(tile));
+            let shuts = through.iter().any(|&tile| over.is_kept(tile))
+                || !self.is_all_reached(over, &through);
+            if !through.is_empty() && self.is_reached(over.storey) && shuts {
+                return false;
+            }
+            for tile in through {
+                over.make_solid(tile);
+            }
         }
         for &(tile, z, id) in things {
             canvas.put(tile, z, id);
