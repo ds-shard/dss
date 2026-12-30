@@ -18,6 +18,7 @@ Mechanical governance ratchets and the local gate of `dss`.
 | [`perf.rs`](../../../xtask/src/perf.rs) | `cargo xtask perf`: builds `uo-server` at two revisions and compares them under load with `uo-bench` ([RFC-0022](../../rfcs/0022-performance-pipeline.md) §5). |
 | [`rfcs.rs`](../../../xtask/src/rfcs.rs) | `rfc-index-guard` (#161): `docs/rfcs/README.md` stays true to the RFC files, numbers are never reused or skipped, and every supersession is marked on both sides. The rules live in that README ("Status, supersession and numbers"); this guard only checks them. |
 | [`roadmap.rs`](../../../xtask/src/roadmap.rs) | `docs/reference/roadmap/`: the shard maturity matrix generated from `docs/roadmap.toml`, and `roadmap-guard`, which validates the manifest and fails when the generated pages drift ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md)). |
+| [`roadmap/sync.rs`](../../../xtask/src/roadmap/sync.rs) | `cargo xtask roadmap sync`: the state of each slice of `docs/roadmap.toml`, from the issues it links ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md) §8). |
 | [`scope.rs`](../../../xtask/src/scope.rs) | Which crates a change affects: those it touches and every crate that depends on them. |
 | [`swarm.rs`](../../../xtask/src/swarm.rs) | Confidence-gated routing for external swarm workers ([RFC-0011](../../rfcs/0011-confidence-gated-swarm-routing.md)). |
 | [`tables.rs`](../../../xtask/src/tables.rs) | `cargo xtask tables`: the catalogs of `data/`, written out as Markdown tables to read (`docs/design/catalogs/`), and `catalog-tables-guard`, which fails when a table no longer says what its catalog says. |
@@ -55,6 +56,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `DEFAULT_REPEAT` | `3` |  |
 | `UNPLAYED` | `3` | Exit status of `uo-bench run` for a server that did not play the scenario: it refused the config, or too few bots did what the scenario is for. The report it wrote says which. |
+
+### `roadmap/sync.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `PROJECT` | `1` | The project whose `Status` says that work started ([RFC-0039](../../rfcs/0039-github-projects-issue-workflow.md)). |
+| `MAX_EVIDENCE` | `4` | The most evidence paths written for a slice that became `done`. |
 
 ### `swarm.rs`
 

@@ -1235,6 +1235,11 @@ def load_roadmap(repo_dir=None, items=None, worktrees=None):
     overall = _empty_state_counts()
     by_stage = {st["id"]: _empty_state_counts() for st in stages}
     by_group = {g["id"]: _empty_state_counts() for g in groups}
+    # Written by `cargo xtask roadmap sync`, so the board and the page count the same issues.
+    seen = data.get("github") or {}
+    epics = set(seen.get("epics") or [])
+    completed = set(seen.get("completed") or [])
+    stage_issues = {st["id"]: set() for st in stages}
     mapped_rfcs = set()
     subsystems = []
 
@@ -1246,6 +1251,8 @@ def load_roadmap(repo_dir=None, items=None, worktrees=None):
             rfc_nums = [int(n) for n in (sl.get("rfcs") or [])]
             issue_nums = [int(n) for n in (sl.get("issues") or [])]
             mapped_rfcs.update(rfc_nums)
+            if stage in stage_issues:
+                stage_issues[stage].update(n for n in issue_nums if n not in epics)
 
             if state in overall:
                 overall[state] += 1
@@ -1335,7 +1342,14 @@ def load_roadmap(repo_dir=None, items=None, worktrees=None):
         "subsystems": subsystems,
         "summary": {
             "overall": _finalize_counts(overall),
-            "by_stage": {k: _finalize_counts(v) for k, v in by_stage.items()},
+            "by_stage": {
+                k: {
+                    **_finalize_counts(v),
+                    "issues_done": len(stage_issues[k] & completed),
+                    "issues_total": len(stage_issues[k]),
+                }
+                for k, v in by_stage.items()
+            },
             "by_group": {k: _finalize_counts(v) for k, v in by_group.items()},
             "unmapped_rfcs": unmapped_rfcs,
         },

@@ -11,7 +11,12 @@
 # - idea        → Ideia/futuro ainda sem RFC
 #
 # Status das RFCs vem de `docs/rfcs/README.md` (não duplicar aqui).
-# Status de issues/PRs vem do GitHub (não duplicar aqui).
+# O `state` das fatias com issue e a tabela `[github]` são escritos por
+# `cargo xtask roadmap sync` (RFC-0056 §8). O resto é escrito à mão.
+
+[github]
+completed = [469, 557, 568, 572]
+epics = [241, 243, 244, 556, 598]
 
 # ─── Estágios de maturidade progressiva ───────────────────────────────────────
 
@@ -216,7 +221,7 @@ evidence = [
 [[subsystems.slices]]
 stage = "pt2"
 title = "Janela forense da FragmentStone sobre ui_tree"
-state = "specced"
+state = "in_progress"
 rfcs = [10, 33]
 issues = [467]
 
@@ -286,7 +291,7 @@ evidence = [
 [[subsystems.slices]]
 stage = "pt2"
 title = "Relógio e luz próprios do Labirinto"
-state = "specced"
+state = "in_progress"
 rfcs = [24, 33]
 issues = [437]
 
@@ -442,7 +447,7 @@ evidence = [
 [[subsystems.slices]]
 stage = "pt2"
 title = "Corrigir bloqueio de portal desmaiado, crime em corpo e reparo sem confirmar"
-state = "specced"
+state = "in_progress"
 rfcs = [43]
 issues = [452]
 
@@ -628,7 +633,7 @@ evidence = [
 [[subsystems.slices]]
 stage = "pt2"
 title = "'Pegar tudo' em corpo/container e troca automática ao equipar sobre outro item"
-state = "specced"
+state = "in_progress"
 rfcs = [21]
 issues = [477, 524]
 
@@ -969,7 +974,7 @@ evidence = [
 [[subsystems.slices]]
 stage = "beta3"
 title = "Quedas simuladas com semente (crash-sim) para o op-log e check noturno"
-state = "specced"
+state = "in_progress"
 rfcs = [49]
 issues = [464]
 
@@ -997,9 +1002,15 @@ evidence = [
 [[subsystems.slices]]
 stage = "pt2"
 title = "Cenários de benchmark para uo-mind e persistência/compactação"
-state = "specced"
+state = "done"
 rfcs = [22]
 issues = [469, 244]
+evidence = [
+  "crates/uo-bench/scenarios/persistence-compaction.server.toml",
+  "crates/uo-bench/scenarios/minds-load.toml",
+  "crates/uo-bench/scenarios/persistence-compaction.toml",
+  "crates/uo-bench/scenarios/minds-load.server.toml",
+]
 
 [[subsystems.slices]]
 stage = "pt3"

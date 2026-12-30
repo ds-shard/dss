@@ -452,6 +452,7 @@ class TestHttpServer(unittest.TestCase):
                 f.write("| [0003](0003-orphan.md) | Orphan | Proposed |\n")
             with open(os.path.join(tmp, "docs", "roadmap.toml"), "w", encoding="utf-8") as f:
                 f.write(
+                    '[github]\ncompleted = [203]\nepics = [241]\n\n'
                     '[[stages]]\n'
                     'id = "pt1"\nshort = "PT1"\nname = "Playtest 1"\ngoal = "Base"\n\n'
                     '[[groups]]\n'
@@ -461,7 +462,7 @@ class TestHttpServer(unittest.TestCase):
                     '[[subsystems.slices]]\n'
                     'stage = "pt1"\ntitle = "Handshake"\nstate = "done"\nrfcs = [1]\nevidence = ["crates/uo-net/src/lib.rs"]\n\n'
                     '[[subsystems.slices]]\n'
-                    'stage = "pt1"\ntitle = "Future"\nstate = "paper"\nrfcs = [2]\nissues = [204]\n'
+                    'stage = "pt1"\ntitle = "Future"\nstate = "paper"\nrfcs = [2]\nissues = [203, 204, 241]\n'
                 )
             self.store.repo_dir = tmp
             code, body, _ = self._get("/api/roadmap")
@@ -470,6 +471,8 @@ class TestHttpServer(unittest.TestCase):
             self.assertEqual(data["summary"]["overall"]["done"], 1)
             self.assertEqual(data["summary"]["overall"]["paper"], 1)
             self.assertEqual(data["summary"]["by_stage"]["pt1"]["pct_done"], 50)
+            self.assertEqual(data["summary"]["by_stage"]["pt1"]["issues_done"], 1)
+            self.assertEqual(data["summary"]["by_stage"]["pt1"]["issues_total"], 2)
             self.assertEqual(len(data["summary"]["unmapped_rfcs"]), 1)
             self.assertEqual(data["summary"]["unmapped_rfcs"][0]["code"], "RFC-0003")
             future_slice = data["subsystems"][0]["slices"][1]

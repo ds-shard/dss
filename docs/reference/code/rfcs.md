@@ -692,7 +692,7 @@ No file cites it.
 
 [Unified GitHub Projects v2 Workflow Across Server and Client](../../rfcs/0039-github-projects-issue-workflow.md)
 
-No file cites it.
+- [`xtask/src/roadmap/sync.rs`](../../../xtask/src/roadmap/sync.rs)
 
 ## RFC-0040
 
@@ -990,6 +990,7 @@ No file cites it.
 - [`xtask/src/code_docs.rs`](../../../xtask/src/code_docs.rs)
 - [`xtask/src/main.rs`](../../../xtask/src/main.rs)
 - [`xtask/src/roadmap.rs`](../../../xtask/src/roadmap.rs)
+- [`xtask/src/roadmap/sync.rs`](../../../xtask/src/roadmap/sync.rs)
 - [`xtask/src/wiki.rs`](../../../xtask/src/wiki.rs)
 
 ## RFC-0057

@@ -10,6 +10,7 @@
 //! - `cargo xtask carta check|lock|write <dir>|diff <a> <b>` — the shard's land by name, against `data/carta.lock.toml` (RFC-0068)
 //! - `cargo xtask docs` — every generated page of `docs/`: `tables`, the code described by itself (`docs/reference/code/`), the roadmap matrix (`docs/reference/roadmap/`) and the game by itself (`docs/reference/guide/`, `docs/reference/secrets/`; RFC-0056)
 //! - `cargo xtask roadmap` — the shard maturity matrix generated from `docs/roadmap.toml` (`docs/reference/roadmap/`)
+//! - `cargo xtask roadmap sync [--check]` — the states of that manifest from the issues it links, by `gh` (RFC-0056 §8)
 //! - `cargo xtask tables` — the catalogs of `data/` as Markdown tables (`docs/design/catalogs/`)
 //! - `cargo xtask wiki` — the pages of `docs/` as a site with a menu and a search box, in `target/wiki/book/` (RFC-0056)
 //! - `cargo xtask fuzz [target]... [--time <secs>] [--build-only]` — libFuzzer targets for the wire layers (`fuzz/`)
@@ -57,7 +58,7 @@ fn main() -> ExitCode {
         "fuzz" => fuzz::run_fuzz(&root, &args[1..]),
         "carta" => carta::run(&root, &args[1..]),
         "docs" => run_docs(&root),
-        "roadmap" => roadmap::run(&root),
+        "roadmap" => roadmap::command(&root, &args[1..]),
         "tables" => tables::run(&root),
         "wiki" => wiki::run(&root),
         other => Err(format!(

@@ -5,6 +5,9 @@
 //! `docs/roadmap.toml` owns the taxonomy (progressive stages, visual groups, subsystems and their
 //! slices). RFC statuses come from `docs/rfcs/README.md`, never duplicated here. Evidence paths on
 //! `done` slices are verified to exist on disk, and `done` slices may not cite `Suggested` RFCs.
+//! What the manifest says of its issues is written by [`sync`].
+
+mod sync;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -74,6 +77,24 @@ struct Roadmap {
     stages: Vec<Stage>,
     groups: Vec<Group>,
     subsystems: Vec<Subsystem>,
+    /// Linked issues closed as completed, epics aside, as `sync` last saw them.
+    completed: BTreeSet<u32>,
+    /// Linked issues that are epics.
+    epics: BTreeSet<u32>,
+}
+
+impl Roadmap {
+    /// How many of the issues linked by a stage's slices are done, and how many there are: each
+    /// once, epics aside.
+    fn issues_of(&self, stage: &str) -> (usize, usize) {
+        let slices = self.subsystems.iter().flat_map(|it| &it.slices);
+        let linked: BTreeSet<u32> = slices
+            .filter(|it| it.stage == stage)
+            .flat_map(|it| it.issues.iter().copied())
+            .filter(|n| !self.epics.contains(n))
+            .collect();
+        (linked.intersection(&self.completed).count(), linked.len())
+    }
 }
 
 /// One row from `docs/rfcs/README.md`.
@@ -113,6 +134,16 @@ impl Counts {
 
     fn pct_done(&self) -> usize {
         (self.done * 100).checked_div(self.total()).unwrap_or(0)
+    }
+}
+
+/// `cargo xtask roadmap [sync [--check]]`.
+pub(crate) fn command(root: &Path, args: &[String]) -> Result<(), String> {
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => run(root),
+        ["sync"] => sync::run(root, false),
+        ["sync", "--check"] => sync::run(root, true),
+        _ => Err("roadmap takes nothing, `sync` or `sync --check`".to_string()),
     }
 }
 
@@ -259,10 +290,20 @@ fn parse_roadmap(text: &str) -> Result<Roadmap, String> {
         })
         .collect::<Result<Vec<_>, String>>()?;
 
+    let seen = match table.get("github") {
+        None => Table::new(),
+        Some(Value::Table(it)) => it.clone(),
+        Some(_) => return Err(format!("{MANIFEST}: `github` must be a table")),
+    };
+    let numbers =
+        |key: &str| Ok::<_, String>(BTreeSet::from_iter(opt_u32_vec(&seen, key, "github")?));
+
     Ok(Roadmap {
         stages,
         groups,
         subsystems,
+        completed: numbers("completed")?,
+        epics: numbers("epics")?,
     })
 }
 
@@ -523,8 +564,12 @@ fn render_readme(roadmap: &Roadmap, rfcs: &BTreeMap<u16, RfcEntry>) -> String {
     let mut out = String::new();
     out.push_str("# Roadmap & Maturidade do Shard\n\n");
     out.push_str(
-        "> Gerado automaticamente por `cargo xtask docs` a partir de \
-         [`docs/roadmap.toml`](../../roadmap.toml) (RFC-0056). Nunca edite esta página à mão.\n\n",
+        "> Página gerada por `cargo xtask docs` a partir de \
+         [`docs/roadmap.toml`](../../roadmap.toml); nunca a edite à mão. No manifesto, o estado das \
+         fatias ligadas a issues e a contagem de issues vêm do GitHub, por \
+         `cargo xtask roadmap sync`. O resto é escrito à mão: títulos, notas, RFCs, quais issues \
+         cada fatia liga, e o estado das fatias sem issue ou cujas issues ainda não começaram \
+         ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md) §8).\n\n",
     );
     out.push_str(
         "**Legenda:** `●` Pronto na `main` · `◐` Em voo · `○` Especificado (RFC) · \
@@ -543,13 +588,17 @@ fn render_readme(roadmap: &Roadmap, rfcs: &BTreeMap<u16, RfcEntry>) -> String {
 
     out.push_str("## Resumo por estágio\n\n");
     out.push_str(
-        "| Estágio | Objetivo | ● Pronto | ◐ Em voo | ○ Spec | ◌ Papel | · Ideia | Total | % Pronto |\n",
+        "| Estágio | Objetivo | ● Pronto | ◐ Em voo | ○ Spec | ◌ Papel | · Ideia | Total | % Pronto | Issues concluídas |\n",
     );
-    out.push_str("| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    out.push_str("| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     for st in &roadmap.stages {
         let c = by_stage.get(st.id.as_str()).copied().unwrap_or_default();
+        let issues = match roadmap.issues_of(&st.id) {
+            (_, 0) => "—".to_string(),
+            (done, linked) => format!("{done}/{linked}"),
+        };
         out.push_str(&format!(
-            "| **{}** ({}) | {} | {} | {} | {} | {} | {} | {} | {}% |\n",
+            "| **{}** ({}) | {} | {} | {} | {} | {} | {} | {} | {}% | {issues} |\n",
             escape_cell(&st.name),
             st.short,
             escape_cell(&st.goal),
@@ -562,7 +611,10 @@ fn render_readme(roadmap: &Roadmap, rfcs: &BTreeMap<u16, RfcEntry>) -> String {
             c.pct_done()
         ));
     }
-    out.push('\n');
+    out.push_str(
+        "\n**Issues concluídas** conta, uma vez cada, as issues ligadas às fatias do estágio, fora \
+         os épicos.\n\n",
+    );
 
     // Matrix
     out.push_str("## Matriz Subsistema × Estágio\n\n");
