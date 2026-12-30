@@ -128,6 +128,13 @@ if [ "$asked" -eq 0 ] || [ "$asked" -ne "$known" ]; then
   fail=1
 fi
 
+# 7b. What land.yml does with a PR that left the queue. The runners of GitHub have node.
+if command -v node >/dev/null; then
+  node "$(dirname "$script")/land_yml.test.mjs" "$land_yml" || fail=1
+else
+  echo "land: no node here, so the cases of land.yml did not run"
+fi
+
 # 8. A stack lands by its last PR, or nothing changes
 item() { # number head base [body] [label] [draft]
   local label=""
@@ -240,8 +247,38 @@ if [ "$rc" -ne 0 ] \
   || ! grep -q '^pr create --base main --head train/batch-' "$cdir/calls" \
   || ! grep -q '^pr edit 301 --remove-label land$' "$cdir/calls" \
   || ! grep -q '^pr edit 302 --remove-label land$' "$cdir/calls" \
-  || ! grep -q '^pr edit 999 --add-label land$' "$cdir/calls"; then
+  || ! grep -q '^pr edit 999 --add-label land$' "$cdir/calls" \
+  || ! grep -qx '<!-- had-land: 301 302 -->' "$cdir/body"; then
   printf 'FAIL [train live]: rc=%s out=%q calls=%q\n' "$rc" "$out" "$(cat "$cdir/calls")"
+  fail=1
+fi
+
+# 9b2. A PR named by hand may have no land: the train says so, keeps its label as it is, and an
+# abort gives it none
+cdir="$tmp/train_named"
+mkdir -p "$cdir"
+# A branch is named after the second it was made in, which may be that of the train above.
+git -C "$train_tmp/origin.git" for-each-ref --format='delete %(refname)' refs/heads/train \
+  | git -C "$train_tmp/origin.git" update-ref --stdin
+rc=0
+out=$(PATH="$tmp/bin:$PATH" STUB_STATE_DIR="$cdir" \
+  STUB_PR_LIST="[$pr_a,$(train_item 302 feat/b "$sha_b" "Fixes #12")]" \
+  bash "$train_tmp/work/scripts/agent/land" --train 302 301 2>&1) || rc=$?
+if [ "$rc" -ne 0 ] || ! grep -qx '<!-- had-land: 301 -->' "$cdir/body" \
+  || grep -q '^pr edit 302 ' "$cdir/calls"; then
+  printf 'FAIL [train named]: rc=%s out=%q calls=%q\n' "$rc" "$out" "$(cat "$cdir/calls")"
+  fail=1
+fi
+named_view=$(BODY="$cdir/body" python3 -c 'import json, os
+print(json.dumps({"number": 999, "state": "OPEN", "headRefName": "train/batch-x", "body": open(os.environ["BODY"]).read()}))')
+: >"$cdir/calls"
+rc=0
+out=$(PATH="$tmp/bin:$PATH" STUB_STATE_DIR="$cdir" STUB_PR_VIEW_1="$named_view" \
+  STUB_PR_LIST='[{"number":301,"isDraft":false,"labels":[]},{"number":302,"isDraft":false,"labels":[]}]' \
+  bash "$train_tmp/work/scripts/agent/land" --train-abort 999 2>&1) || rc=$?
+if [ "$rc" -ne 0 ] || [[ "$out" != *"restored land on: #301" ]] \
+  || ! grep -q '^pr edit 301 --add-label land$' "$cdir/calls" || grep -q '^pr edit 302 ' "$cdir/calls"; then
+  printf 'FAIL [abort of a train named]: rc=%s out=%q calls=%q\n' "$rc" "$out" "$(cat "$cdir/calls")"
   fail=1
 fi
 
@@ -284,7 +321,7 @@ fi
 # 9d. --train-abort closes open train PR, skips drafts/held members, refuses merged, and handles already-closed
 cdir="$tmp/train_abort"
 mkdir -p "$cdir"
-train_view='{"number":999,"state":"OPEN","headRefName":"train/batch-20261230-060000","body":"<!-- train -->\n## Lands this train\n\n- #301 PR 301\n- #302 PR 302\n- #303 PR 303\n<!-- /train -->"}'
+train_view='{"number":999,"state":"OPEN","headRefName":"train/batch-20261230-060000","body":"<!-- train -->\n## Lands this train\n\n- #301 PR 301\n- #302 PR 302\n- #303 PR 303\n\n<!-- had-land: 301 302 303 -->\n<!-- /train -->"}'
 open_members='[{"number":301,"isDraft":false,"labels":[]},{"number":302,"isDraft":false,"labels":[{"name":"hold"}]},{"number":303,"isDraft":true,"labels":[]}]'
 rc=0
 out=$(PATH="$tmp/bin:$PATH" STUB_STATE_DIR="$cdir" STUB_PR_VIEW_1="$train_view" STUB_PR_LIST="$open_members" \
@@ -312,7 +349,7 @@ fi
 
 cdir="$tmp/train_abort_closed"
 mkdir -p "$cdir"
-closed_view='{"number":999,"state":"CLOSED","headRefName":"train/batch-20261230-060000","body":"<!-- train -->\n- #301 PR 301\n<!-- /train -->"}'
+closed_view='{"number":999,"state":"CLOSED","headRefName":"train/batch-20261230-060000","body":"<!-- train -->\n- #301 PR 301\n<!-- had-land: 301 -->\n<!-- /train -->"}'
 rc=0
 out=$(PATH="$tmp/bin:$PATH" STUB_STATE_DIR="$cdir" STUB_PR_VIEW_1="$closed_view" STUB_PR_LIST="$open_members" \
   bash "$train_tmp/work/scripts/agent/land" --train-abort 999 2>&1) || rc=$?
@@ -320,6 +357,18 @@ if [ "$rc" -ne 0 ] \
   || grep -q '^pr close ' "$cdir/calls" \
   || ! grep -q '^pr edit 301 --add-label land$' "$cdir/calls"; then
   printf 'FAIL [train abort closed]: rc=%s out=%q calls=%q\n' "$rc" "$out" "$(cat "$cdir/calls")"
+  fail=1
+fi
+
+# A train opened before it said who had land gives it to nobody
+cdir="$tmp/train_abort_old"
+mkdir -p "$cdir"
+rc=0
+out=$(PATH="$tmp/bin:$PATH" STUB_STATE_DIR="$cdir" STUB_PR_VIEW_1="${merged_view/MERGED/OPEN}" STUB_PR_LIST="$open_members" \
+  bash "$train_tmp/work/scripts/agent/land" --train-abort 999 2>&1) || rc=$?
+if [ "$rc" -ne 0 ] || [[ "$out" != *"label by hand those that did"* ]] \
+  || ! grep -q '^pr close 999' "$cdir/calls" || grep -q '^pr edit ' "$cdir/calls"; then
+  printf 'FAIL [abort of an old train]: rc=%s out=%q calls=%q\n' "$rc" "$out" "$(cat "$cdir/calls")"
   fail=1
 fi
 

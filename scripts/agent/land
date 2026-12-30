@@ -5,7 +5,7 @@
 #   scripts/agent/land <pr>                                   # add `land` (only when truly ready)
 #   scripts/agent/land --stack <pr>                           # land it with every PR it is stacked on, as one
 #   scripts/agent/land --train [--dry-run] [--max N] [pr ...] # bundle 2..N independent PRs into one train PR
-#   scripts/agent/land --train-abort <train_pr>               # close a failed train PR and restore `land`
+#   scripts/agent/land --train-abort <train_pr>               # close a failed train PR and restore the `land` it took
 #   scripts/agent/land --watch <pr> [--deadline s]            # run with run_in_background
 #   scripts/agent/land --status <pr>                          # one-shot verdict
 #
@@ -240,7 +240,7 @@ for p in selected:
 
   body="$plan_dir/body.md"
   title_file="$plan_dir/title.txt"
-  INCLUDED="${included_nums[*]}" BODY="$body" TITLE_FILE="$title_file" python3 -c '
+  INCLUDED="${included_nums[*]}" HAD_LAND="${included_land[*]}" BODY="$body" TITLE_FILE="$title_file" python3 -c '
 import json, os, re, sys
 prs = {p["number"]: p for p in json.load(sys.stdin)}
 nums = [int(x) for x in os.environ["INCLUDED"].split()]
@@ -252,6 +252,9 @@ lines = ["<!-- train -->", "## Lands this train", ""]
 lines += ["- #%d %s" % (p["number"], p["title"]) for p in picked]
 if issues:
     lines += ["", ", ".join("closes #%d" % n for n in issues).capitalize() + "."]
+# What --train-abort gives `land` back to: a PR named by hand may never have had it.
+had = [str(n) for n, land in zip(nums, os.environ["HAD_LAND"].split()) if land == "1"]
+lines += ["", "<!-- had-land: " + (" ".join(had) or "none") + " -->"]
 lines += ["<!-- /train -->"]
 open(os.environ["TITLE_FILE"], "w").write(title)
 open(os.environ["BODY"], "w").write("\n".join(lines) + "\n")
@@ -308,13 +311,17 @@ nums = re.findall(r"^- #(\d+)\b", m.group(1), flags=re.M)
 if not nums:
     print(f"land --train-abort: #{num} lists no member PRs", file=sys.stderr)
     sys.exit(3)
-print(state + "\t" + " ".join(nums))
+had = re.search(r"^<!-- had-land: (.*?) -->$", m.group(1), flags=re.M)
+if not had:
+    print(f"land --train-abort: #{num} does not say which members had `land`; label by hand those that did", file=sys.stderr)
+had = had.group(1).split() if had else []
+print(state + "\t" + " ".join(n for n in nums if n in had))
 ' <<<"$info") || exit 3
 
   train_state=${parsed%%$'\t'*}
   members=${parsed#*$'\t'}
   if [ "$train_state" = "OPEN" ]; then
-    gh pr close "$train_pr" --delete-branch --comment "Aborted via \`scripts/agent/land --train-abort\`; restoring \`land\` on open member PRs." >/dev/null
+    gh pr close "$train_pr" --delete-branch --comment "Aborted via \`scripts/agent/land --train-abort\`; restoring \`land\` on the open member PRs that had it." >/dev/null
   fi
   open=$(gh pr list --state open --limit 100 --json number,isDraft,labels)
   restore=$(MEMBERS="$members" python3 -c '
