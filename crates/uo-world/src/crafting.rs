@@ -991,6 +991,7 @@ impl ShardState {
                     return None;
                 }
             };
+            self.start_litter(ground_item);
             self.show_units_used(&touched).await;
             self.announce_item(ground_item).await;
             if let Some(&session) = self.serial_to_session.get(&own) {

@@ -4,14 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
-use uo_data::places::Places;
 use uo_ecsr::{EcsrWorld, MaterialProps, MaterialState};
 
 use super::portals::run;
 use super::*;
 use crate::floor1::MAGIC_STONE;
 use crate::metal_tiers::{MetalTier, spec_for};
-use crate::skills_catalog::EMBEDDED_SKILLS_TOML;
 use crate::{Content, ItemType, catalog};
 
 const SWORD: &str = "MithrilBroadsword";
@@ -88,8 +86,7 @@ fn config() -> ShardConfig {
 fn content_with(was: &str, now: &str) -> Result<Arc<Content>, String> {
     let labyrinth = catalog::SOURCE.replacen(was, now, 1);
     assert_ne!(labyrinth, catalog::SOURCE, "the catalog has no {was:?}");
-    let content = Content::from_sources(&labyrinth, Places::raw_source, EMBEDDED_SKILLS_TOML)?;
-    Ok(Arc::new(content))
+    Content::embedded_but(catalog::FILE, Some(&labyrinth)).map(Arc::new)
 }
 
 /// The shard of `config` on the database at `path`, before its first tick.

@@ -18,6 +18,7 @@
 
 use std::collections::BTreeMap;
 
+use serde::Deserialize;
 use uo_ecsr::{BLUE_CLOSES_TICKS, GameCommand, RED_CLOSES_TICKS, RED_OPENS_TICKS};
 use uo_types::{Facet, Point3D, Serial};
 
@@ -56,7 +57,8 @@ const HELD_TICKS: u64 = 6_000;
 const SNORES: u64 = 6;
 
 /// What one of the townsfolk is at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Activity {
     /// Keeping its post.
     Work,

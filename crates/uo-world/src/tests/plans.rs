@@ -1,25 +1,17 @@
 //! Tests of the floors' plans in the shard's content: a shard opens on whole ones, and one that
-//! makes no sense stops the boot and says where (RFC-0055 step 1b).
+//! makes no sense is refused, and the error says where (RFC-0055 step 1b).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use uo_data::places::Places;
 
-use crate::skills_catalog::EMBEDDED_SKILLS_TOML;
-use crate::{Content, ShardConfig, catalog, spawn_shard};
+use crate::{Content, ShardConfig, plans, spawn_shard};
 
 /// Opens a shard that runs the Labyrinth on the embedded content, but for the text of the place
 /// document `id`, which is `source`, and closes it again.
 async fn open_with(id: &str, source: Option<&str>) -> Result<(), String> {
-    let places = |asked: &str| {
-        if asked == id {
-            source
-        } else {
-            Places::raw_source(asked)
-        }
-    };
-    let content = Content::from_sources(catalog::SOURCE, places, EMBEDDED_SKILLS_TOML)?;
+    let content = Content::embedded_but(&plans::path_of(id), source)?;
     let mut config = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
     config.explorers = true;
     config.content = Arc::new(content);
@@ -29,7 +21,7 @@ async fn open_with(id: &str, source: Option<&str>) -> Result<(), String> {
 }
 
 #[tokio::test]
-async fn a_broken_plan_stops_the_boot_and_says_where() -> Result<(), String> {
+async fn a_broken_plan_is_refused_and_the_error_says_where() -> Result<(), String> {
     // The document, what is written there, what a slip makes of it, and what the error names.
     let slips = [
         (
@@ -87,4 +79,25 @@ async fn a_broken_plan_stops_the_boot_and_says_where() -> Result<(), String> {
     let why = open_with("open_lands", None).await.err();
     assert_eq!(why.as_deref(), Some("data/places/open_lands.toml: missing"));
     Ok(())
+}
+
+/// Whatever file of the content is missing, the error names it, and a test cannot replace a file
+/// that the content does not read.
+#[test]
+fn a_missing_file_is_named() {
+    let documents = ["crystal_cavern", "bloody_citadel", "open_lands"].map(plans::path_of);
+    let files = [
+        "labyrinth/floors_1_2.toml",
+        "rafdonia/plaza.toml",
+        "skills.toml",
+    ];
+    for path in files
+        .iter()
+        .copied()
+        .chain(documents.iter().map(String::as_str))
+    {
+        let why = Content::embedded_but(path, None).err();
+        assert_eq!(why, Some(format!("data/{path}: missing")));
+    }
+    assert!(Content::embedded_but("plaza.toml", None).is_err_and(|why| why.contains("no file")));
 }

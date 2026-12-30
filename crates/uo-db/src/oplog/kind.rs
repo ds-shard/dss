@@ -2,7 +2,7 @@
 
 use uo_ecsr::GameCommand;
 
-use super::{CombatKind, CreatureKind, EconomyKind, LabyrinthKind, StructureKind};
+use super::{CombatKind, CreatureKind, EconomyKind, LabyrinthKind, LitterKind, StructureKind};
 
 /// The stored code of each [`GameCommand`] variant in `ops.kind`, but for the domains that keep
 /// their own beside their JSON ([`StructureKind`]).
@@ -104,6 +104,7 @@ impl CommandKind {
         let kind = match command {
             GameCommand::Creature(command) => return CreatureKind::of(command) as i64,
             GameCommand::Labyrinth(command) => return LabyrinthKind::of(command) as i64,
+            GameCommand::Litter(command) => return LitterKind::of(command) as i64,
             GameCommand::Economy(command) => return EconomyKind::of(command) as i64,
             GameCommand::Combat(command) => return CombatKind::of(command) as i64,
             GameCommand::Structure(command) => return StructureKind::of(command) as i64,
