@@ -72,4 +72,4 @@
 
 ## RFCs não mapeadas
 
-- [RFC-0068](../../rfcs/0068-the-carta-map-format.md) — A Carta: um Formato de Mapa que Guarda Relações, Não Imagens (pt-BR) (*Proposed*)
+- [RFC-0068](../../rfcs/0068-the-carta-map-format.md) — A Carta: um Formato de Mapa que Guarda Relações, Não Imagens (pt-BR) (*Accepted*)

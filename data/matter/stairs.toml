@@ -1,0 +1,99 @@
+# What art is there as: its form and how high it stands (RFC-0068 §2). Walking and sight go by it.
+# Written by `cargo xtask matter add`, which takes both from an install of the client. Art of the
+# shard's own is added by hand. Ids are hexadecimal, alone or in ranges.
+# loose: in nobody's way. curtain: hides, and is walked through. solid: in the way, and hides.
+# slab: stood on at its top. step: stood on halfway up. liquid: held water, as solid.
+
+[[pieces]]
+form = "step"
+height = 0
+art = """
+04C1-04C5 0504-050C 0917-0918 120E-1215 1521-1523 17CF-17F2 17FC-180D
+"""
+
+[[pieces]]
+form = "step"
+height = 2
+art = """
+07C0-07C1 0915-0916
+"""
+
+[[pieces]]
+form = "step"
+height = 3
+art = """
+3E40 3E42 3E61 3E7A 3E83-3E84 3E86 3E89 3E98 3EC0 3ED3-3ED5 3EE5 3EE7 3F28
+"""
+
+[[pieces]]
+form = "step"
+height = 5
+art = """
+03EF-0402 070A-071D 071F 0722-0737 0739-074F 0751-0768 076D-0780 0782-0783 0789-079C 07A0-07A2
+07A4-07AF 07B3 07BB-07BC 07C7-07C8 07DA 07DF-07E0 0834 0876 087A-087D 11BC-11BF 2710-2711
+2A81-2A90 35D3-35D6 360A-360D
+"""
+
+[[pieces]]
+form = "step"
+height = 6
+art = """
+089A 089C
+"""
+
+[[pieces]]
+form = "step"
+height = 8
+art = """
+07B7
+"""
+
+[[pieces]]
+form = "step"
+height = 10
+art = """
+03EE 0709 071E 0721 0738 0750 076C 0788 07A3 07BA 0899 089B 089F-08A0 08A2-08A3 1520 1525 35D2
+3609 3DB4-3DB7
+"""
+
+[[pieces]]
+form = "step"
+height = 11
+art = """
+079E 07B1 24ED 24EF-24F0 24F2
+"""
+
+[[pieces]]
+form = "step"
+height = 12
+art = """
+089D-089E 08A1 08A4
+"""
+
+[[pieces]]
+form = "step"
+height = 16
+art = """
+079D 07B2
+"""
+
+[[pieces]]
+form = "step"
+height = 18
+art = """
+07B8
+"""
+
+[[pieces]]
+form = "step"
+height = 22
+art = """
+079F 07B0 07B9 08A5-08A6 24EC 24EE 24F1 24F3 2FE6-2FE7
+"""
+
+[[pieces]]
+form = "step"
+height = 35
+art = """
+2FDE-2FDF 3DB2-3DB3
+"""

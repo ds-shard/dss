@@ -1,0 +1,55 @@
+# What art is there as: its form and how high it stands (RFC-0068 §2). Walking and sight go by it.
+# Written by `cargo xtask matter add`, which takes both from an install of the client. Art of the
+# shard's own is added by hand. Ids are hexadecimal, alone or in ranges.
+# loose: in nobody's way. curtain: hides, and is walked through. solid: in the way, and hides.
+# slab: stood on at its top. step: stood on halfway up. liquid: held water, as solid.
+
+[[pieces]]
+form = "slab"
+height = 0
+art = """
+040B-041E 0490-0498 049B-04C0 04C6-0503 050D-052C 052F-0553 055D-0585 05EF 063B-063E 0652-065D
+081D 0911-0914 0AA9-0AFB 0CB9-0CBD 0D29 0D32-0D34 0E5C-0E60 0E62 0E65 0E68 0EDF-0EE2 0FE6-0FEE
+1098-10A3 11C0-11C5 1216 177D-1789 17BD-17C0 181D-1828 1B01-1B08 1DD3-1DFC 1E36-1E3E 1E40-1E51
+1E53-1E5B 2198 21BC 2425-2452 245E-246B 2722-2751 286E-2885 28A4-28AF 2960-298F 29C0-29DB
+2A1D-2A29 2A3C-2A44 2AC8-2AC9 2ACD-2ACE 2BB5-2BB8 2BCF 2CEC-2CEE 2D38-2D3B 2DCB-2DCE 2E01
+2E40-2E47 3004-3007 314C-3154 31F4-31FB 3209-320A 3258-3265 326A-326F 32C4-32C7 32E8-32EB 337A
+34D9-34EC 3567-357E 35AE-35BD 361A-3622 3869-3910
+"""
+
+[[pieces]]
+form = "slab"
+height = 1
+art = """
+0554-055C 062B-0632 0637-063A 07C9-07D0 0B5E 0C16 0F3B-0F3C 11E2-11E9 1397 163A-163C 1A99-1A9B
+307B-3083
+"""
+
+[[pieces]]
+form = "slab"
+height = 2
+art = """
+07BD-07BF 07C2-07C6
+"""
+
+[[pieces]]
+form = "slab"
+height = 3
+art = """
+0C31-0C36 118F-1192 127E 1283-1284 1289-128A 128F-1290 1295 3E64-3E65 3E88 3E8B 3E8F 3E92-3E93
+3EA1 3EAC-3EB0 3EB7 3EB9
+"""
+
+[[pieces]]
+form = "slab"
+height = 4
+art = """
+0D2A
+"""
+
+[[pieces]]
+form = "slab"
+height = 5
+art = """
+0720 0769-076B 0781 0784-0787 07B4-07B6 127F-1282 1285 1287-1288 128B-128E 1291 1293-1294
+"""

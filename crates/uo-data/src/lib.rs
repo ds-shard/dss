@@ -21,6 +21,7 @@ mod error;
 mod live;
 mod los;
 mod map;
+pub mod matter;
 mod overlay;
 mod path;
 mod physics;

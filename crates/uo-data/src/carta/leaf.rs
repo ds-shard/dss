@@ -6,7 +6,7 @@
 //!
 //! | Leaf | After that |
 //! | :--- | :--- |
-//! | `RELF` | the ground's Z of each tile (`i16`); how many pieces each has (`u16`); each piece's Z (`i16`) |
+//! | `MATR` | the ground's Z of each tile (`i16`); the number of its [`Ground`] (`u8`); how many pieces each has (`u16`); each piece's Z (`i16`); the number of its [`Form`] (`u8`); its height (`u8`) |
 //! | `LOOK` | the ground's palette (`u16` length, then `u16` art); the pieces' (`u32` length, then `u16` art and `u16` hue); how many pieces (`u32`); each tile's place in the first palette; each piece's in the second |
 //!
 //! A palette holds what the leaf uses, each once, in ascending order. A place in one takes a byte
@@ -20,21 +20,22 @@ use std::collections::BTreeSet;
 use super::{CHUNK_SIDE, FORMAT, malformed};
 use crate::bytes::Reader;
 use crate::error::DataError;
+use crate::matter::{Form, Ground, Shape};
 
-const RELIEF: [u8; 4] = *b"RELF";
+const MATTER: [u8; 4] = *b"MATR";
 const LOOK: [u8; 4] = *b"LOOK";
 
-/// How high things are in a chunk.
+/// What is there in a chunk, and how high. Walking and sight need nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Relief {
+pub struct Matter {
     /// Tiles across, up to [`CHUNK_SIDE`].
     pub width: u8,
     /// Tiles down, up to [`CHUNK_SIDE`].
     pub height: u8,
-    /// The ground's Z of each tile, row by row.
-    pub ground: Vec<i16>,
-    /// The Z of the pieces of each tile, in the order they lie.
-    pub pieces: Vec<Vec<i16>>,
+    /// The Z and the kind of ground of each tile, row by row.
+    pub ground: Vec<(i16, Ground)>,
+    /// The Z and the shape of the pieces of each tile, in the order they lie.
+    pub pieces: Vec<Vec<(i16, Shape)>>,
 }
 
 /// The art of a thing put on the ground.
@@ -55,7 +56,7 @@ pub struct Look {
     pub height: u8,
     /// The land tile id of each tile, row by row.
     pub ground: Vec<u16>,
-    /// The pieces of the whole chunk, tile by tile, as the [`Relief`] counts them.
+    /// The pieces of the whole chunk, tile by tile, as the [`Matter`] counts them.
     pub pieces: Vec<Piece>,
 }
 
@@ -153,47 +154,73 @@ fn read_places<T: Copy>(
     Ok(things)
 }
 
-impl Relief {
+impl Matter {
     /// The bytes of this leaf.
     ///
     /// # Errors
     /// Its lists do not fit its size, or a tile has more pieces than can be counted.
     pub fn encode(&self) -> Result<Vec<u8>, DataError> {
-        let mut out = start(RELIEF, self.width, self.height, self.ground.len())?;
+        let mut out = start(MATTER, self.width, self.height, self.ground.len())?;
         if self.pieces.len() != self.ground.len() {
-            return Err(malformed("a relief whose lists are of two lengths"));
+            return Err(malformed("matter whose lists are of two lengths"));
         }
-        out.extend(self.ground.iter().flat_map(|z| z.to_le_bytes()));
+        out.extend(self.ground.iter().flat_map(|(z, _)| z.to_le_bytes()));
+        out.extend(self.ground.iter().map(|&(_, ground)| ground as u8));
         for tile in &self.pieces {
             let many = u16::try_from(tile.len())
                 .map_err(|_| malformed(format!("{} pieces on a tile", tile.len())))?;
             out.extend(many.to_le_bytes());
         }
-        out.extend(self.pieces.iter().flatten().flat_map(|z| z.to_le_bytes()));
+        let pieces = || self.pieces.iter().flatten();
+        out.extend(pieces().flat_map(|(z, _)| z.to_le_bytes()));
+        out.extend(pieces().map(|(_, shape)| shape.form as u8));
+        out.extend(pieces().map(|(_, shape)| shape.height));
         Ok(out)
     }
 
     /// The leaf of these bytes.
     ///
     /// # Errors
-    /// They are no relief, or not the bytes [`Relief::encode`] gives.
+    /// They are no matter, or not the bytes [`Matter::encode`] gives.
     pub fn decode(bytes: &[u8]) -> Result<Self, DataError> {
-        let mut reader = Reader::new("relief", bytes);
-        let (width, height, tiles) = open(RELIEF, &mut reader)?;
-        count(&reader, tiles, 4)?;
-        let read = |reader: &mut Reader<'_>, many: usize| -> Result<Vec<i16>, DataError> {
+        let mut reader = Reader::new("matter", bytes);
+        let (width, height, tiles) = open(MATTER, &mut reader)?;
+        let zs = |reader: &mut Reader<'_>, many: usize| -> Result<Vec<i16>, DataError> {
             (0..count(reader, many, 2)?).map(|_| reader.i16()).collect()
         };
-        let ground = read(&mut reader, tiles)?;
-        let counts: Vec<u16> = (0..tiles).map(|_| reader.u16()).collect::<Result<_, _>>()?;
-        let pieces = counts
-            .into_iter()
-            .map(|many| read(&mut reader, many.into()))
+        let at = zs(&mut reader, tiles)?;
+        let kinds = reader.bytes(tiles)?.iter().map(|&number| {
+            let kind = Ground::ALL.get(usize::from(number)).copied();
+            kind.ok_or_else(|| malformed(format!("no ground has the number {number}")))
+        });
+        let kinds: Vec<Ground> = kinds.collect::<Result<_, _>>()?;
+        let counts: Vec<u16> = (0..count(&reader, tiles, 2)?)
+            .map(|_| reader.u16())
             .collect::<Result<_, _>>()?;
+        let many = counts.iter().map(|&it| usize::from(it)).sum();
+        let piece_at = zs(&mut reader, many)?;
+        let forms = reader.bytes(many)?;
+        let heights = reader.bytes(many)?;
+        let mut all = piece_at.into_iter().zip(forms).zip(heights);
+        let mut pieces = Vec::with_capacity(tiles);
+        for many in counts {
+            let tile = all.by_ref().take(many.into()).map(|((z, &form), &height)| {
+                let known = Form::ALL.get(usize::from(form)).copied();
+                let form = known.ok_or_else(|| malformed(format!("no form has the number {form}")));
+                Ok((
+                    z,
+                    Shape {
+                        form: form?,
+                        height,
+                    },
+                ))
+            });
+            pieces.push(tile.collect::<Result<_, DataError>>()?);
+        }
         let leaf = Self {
             width,
             height,
-            ground,
+            ground: at.into_iter().zip(kinds).collect(),
             pieces,
         };
         only_way(bytes, leaf.encode())?;

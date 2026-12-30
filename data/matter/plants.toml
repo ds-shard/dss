@@ -1,0 +1,78 @@
+# What art is there as: its form and how high it stands (RFC-0068 §2). Walking and sight go by it.
+# Written by `cargo xtask matter add`, which takes both from an install of the client. Art of the
+# shard's own is added by hand. Ids are hexadecimal, alone or in ranges.
+# loose: in nobody's way. curtain: hides, and is walked through. solid: in the way, and hides.
+# slab: stood on at its top. step: stood on halfway up. liquid: held water, as solid.
+
+[[pieces]]
+form = "loose"
+height = 0
+art = """
+0001
+"""
+
+[[pieces]]
+form = "loose"
+height = 1
+art = """
+3EDC 3EDE-3EE1 3EE3
+"""
+
+[[pieces]]
+form = "loose"
+height = 2
+art = """
+0D45-0D53 0D5C-0D69 0D73-0D7F 0D87-0D90 0D95-0D97 0D99-0D9B 0D9D-0D9F 0DA1-0DA3 0DA5-0DA7
+0DA9-0DAB 12BE-12C7 30A6-30BC 30C8-30D3
+"""
+
+[[pieces]]
+form = "loose"
+height = 3
+art = """
+3E58-3E59 3E5B-3E5C 3E6A-3E6B 3E6D-3E6E 3E70-3E71 3E73-3E74 3EC9-3ECA 3ECC-3ECF 3ED1-3ED2
+"""
+
+[[pieces]]
+form = "loose"
+height = 20
+art = """
+2471-2475 2478-247C 39A3-39BC 39C3-39D3 39E7-3A06 3A09-3A1E 3A33-3A44 3A9E-3AA5 3AAB-3AB3
+3AB6-3AB8 3ABC-3AC1 3AC4-3AC7 3ACC-3AD4 3ADC-3AE4 3AE8-3AEB
+"""
+
+[[pieces]]
+form = "loose"
+height = 22
+art = """
+3122-3124
+"""
+
+[[pieces]]
+form = "solid"
+height = 1
+art = """
+3EDD 3EE2
+"""
+
+[[pieces]]
+form = "solid"
+height = 2
+art = """
+0CCE-0CCF 0CD1-0CD2 0CD4-0CD5 0CD7 0CD9 0CDB-0CDC 0CDE-0CDF 0CE1-0CE2 0CE4-0CE5 0CE7-0CE8
+0CF9-0CFA 0CFC-0CFD 0CFF-0D00 0D02-0D03 0DB7
+"""
+
+[[pieces]]
+form = "solid"
+height = 3
+art = """
+3E57 3E5A 3E6C 3E72 3EC8 3ECB 3ED0
+"""
+
+[[pieces]]
+form = "solid"
+height = 20
+art = """
+26EF-26F3
+"""

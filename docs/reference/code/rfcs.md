@@ -1126,5 +1126,8 @@ No file cites it.
 - [`crates/uo-data/src/carta/lock.rs`](../../../crates/uo-data/src/carta/lock.rs)
 - [`crates/uo-data/src/carta/mod.rs`](../../../crates/uo-data/src/carta/mod.rs)
 - [`crates/uo-data/src/dungeon/open.rs`](../../../crates/uo-data/src/dungeon/open.rs)
+- [`crates/uo-data/src/matter/catalogue.rs`](../../../crates/uo-data/src/matter/catalogue.rs)
+- [`crates/uo-data/src/matter/mod.rs`](../../../crates/uo-data/src/matter/mod.rs)
 - [`xtask/src/carta.rs`](../../../xtask/src/carta.rs)
 - [`xtask/src/main.rs`](../../../xtask/src/main.rs)
+- [`xtask/src/matter.rs`](../../../xtask/src/matter.rs)

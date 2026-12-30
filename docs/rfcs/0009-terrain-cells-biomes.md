@@ -1,7 +1,7 @@
 # RFC-0009: Terrain Cells, Biomes, Marks and Tile Projection
 
 - **Status:** Accepted (2026-12-22)
-- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (cells are 8×8 on Rafdonia)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (cells are 8×8 on Rafdonia), [RFC-0068](0068-the-carta-map-format.md) §1 and §8 (what walk and sight read; the packet to the client)
 - **Owner:** `uo-ecsr` (cell, biome and mark entities), `uo-world` (cadence, projection, streaming), `uo-data` (layers, writers), `uo-protocol` (UltimaLive `0x3F`)
 - **Depends on:** RFC-0001 (ECSR), RFC-0004 (projection boundary), RFC-0006 (A1, B1, B2, B3), RFC-0008 (op-log), RFC-0010 (client fork, authoring tools)
 
@@ -19,6 +19,8 @@ The land itself changes in this shard: seasons and climate move continuously eve
 ## Decision
 
 ### 1. Layers
+
+> Amended by [RFC-0068](0068-the-carta-map-format.md) §2: walk and line of sight read matter, which a carta holds or `data/matter/` gives for the art, and not the look.
 
 | Layer | What | Lives in | Op-log |
 | :--- | :--- | :--- | :--- |
@@ -99,6 +101,8 @@ Logging every cell step would still write ~1 900 facts/s on Felucca at 16×16 an
 - Authored tiles carry their own material (a road is `Cobble`), so rules decide whether climate can affect them (grass may overgrow a dirt road, not a paved one).
 
 ### 8. Delivery to clients
+
+> Amended by [RFC-0068](0068-the-carta-map-format.md) §7: the client asks by hash for the leaves the shard announced. Not built yet (its step 5); until then `0x3F` below is what runs.
 
 1. **UltimaLive `0x3F` (all ClassicUO-based clients):** block query, CRC compare against cached CRCs of projected blocks (invalidated by the dirty set), push mismatched blocks. Its command `0x01` advertises the sizes of generated facets, and `0xBF 0x4E5D` the land they start from ([RFC-0017](0017-shard-client.md) §3, bit 1).
 2. **Client-fork field streaming (extension, RFC-0010):** instead of the projected blocks (≈ 200 B or more each, with statics), send the changed cell's fields (tens of bytes), and let the client fork run the same `project_block`, shipped as a Rust library it loads natively, so both sides compute identical tiles. The server stays authoritative for walk and LOS and still answers `0x3F` CRC checks, so any divergence self-heals.

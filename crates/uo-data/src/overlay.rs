@@ -270,6 +270,18 @@ impl TerrainSource for Layered<'_> {
         self.base.dimensions()
     }
 
+    fn catalogue(&self) -> Result<Option<&'static crate::matter::Catalogue>, DataError> {
+        self.base.catalogue()
+    }
+
+    fn matter_block(&self, pos: BlockPos) -> Result<Option<crate::matter::MatterBlock>, DataError> {
+        // What was edited is art, on land that was matter.
+        if self.overlay.land_block(pos).is_some() || self.overlay.static_block(pos).is_some() {
+            return Ok(None);
+        }
+        self.base.matter_block(pos)
+    }
+
     fn land_block(&self, pos: BlockPos) -> Result<LandBlock, DataError> {
         match self.overlay.land_block(pos) {
             Some(block) if self.contains_block(pos) => Ok(*block),

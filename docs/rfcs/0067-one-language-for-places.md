@@ -2,6 +2,7 @@
 
 - **Status:** Proposed (2026-12-28)
 - **Amends:** [RFC-0065](0065-parametric-bim-lite-buildings.md) §1, §2, §3, §8, "A decisão que fica para o dono" e a Emenda 1 (o prédio intacto é mapa; o vivo só sobe quando algo acontece; o blueprint paramétrico sai), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 e §4 (a forma dos arquivos de andar, de cidade e de paisagem)
+- **Amended by:** [RFC-0068](0068-the-carta-map-format.md) §7 e §8 (onde a planta dorme; o que o op-log guarda)
 - **Owner:** `uo-data` (a linguagem, o leitor, a planta e os geradores), `uo-world` (quebra, desabamento, prédio que acorda), `data/places/` (os documentos)
 - **Depends on:** [RFC-0008](0008-op-log-ledger.md) (op-log e replay), [RFC-0009](0009-terrain-cells-biomes.md) (o tile é projeção), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) (síntese determinística), [RFC-0055](0055-world-data-out-of-the-binary.md) (conteúdo com hash no op-log, a partir do ciclo 19)
 
@@ -173,6 +174,8 @@ A costa, as árvores e as pedras continuam sendo da semente, e o tile continua s
 
 ### 7. A planta: o que sai do documento
 
+> Emendada por [RFC-0068](0068-the-carta-map-format.md) §3 e §4: a planta dorme na carta, como partes e pares, e uma parte acorda quando algo a atinge. Ainda não foi feito (passo 4 dela); até lá vale o texto abaixo.
+
 O documento de um prédio, ou o gerador da cidade, produz uma **planta**: espaços, paredes, vãos, materiais, escadas e o que cada parede segura. É a `BuildingPlan` de hoje, com material e apoio. Ela não vive no mundo e não gasta tick. Dela saem três coisas:
 
 | Sai | Quando | Quem usa |
@@ -203,6 +206,8 @@ Parede que chega a zero sai do mapa e deixa entulho. Aí a planta diz o que ela 
 - **A folha da porta é a dona do estado dela.** O prédio vivo lê se está aberta.
 
 ### 8. O que o op-log guarda
+
+> Emendada por [RFC-0068](0068-the-carta-map-format.md) §6: o op-log cita a carta pela raiz, e o banco guarda as folhas. Ainda não foi feito (passo 2 dela).
 
 Nunca a planta inteira. Um prédio posto é uma linha: o hash do documento, o lugar e para que lado olha. Um andar é o hash, a semente e o estado. Um desabamento é uma linha com o que caiu. O resto se recalcula.
 

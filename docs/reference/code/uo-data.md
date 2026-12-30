@@ -21,6 +21,7 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 | [`carta/lock.rs`](../../../crates/uo-data/src/carta/lock.rs) | The land the shard grows, held to what it was: every place in `LANDS` compiled, against the recipe and the roots written in `data/carta.lock.toml`. |
 | [`carta/mod.rs`](../../../crates/uo-data/src/carta/mod.rs) | The Carta: a map as content with a name, compiled from what a generator grows ([RFC-0068](../../rfcs/0068-the-carta-map-format.md)). |
 | [`carta/recipe.rs`](../../../crates/uo-data/src/carta/recipe.rs) | What a carta was made of. |
+| [`carta/terrain.rs`](../../../crates/uo-data/src/carta/terrain.rs) | A carta under the game, where a generator or a client's files would be. |
 | [`client.rs`](../../../crates/uo-data/src/client.rs) | `ClientData`: the facade that ties tiledata, land and statics together and answers the terrain questions the shard asks (tile contents, walk Z, line of sight). |
 | [`dungeon/carving.rs`](../../../crates/uo-data/src/dungeon/carving.rs) | What a floor is carved from: rects at a height or along a ramp, and which of them wins a tile. |
 | [`dungeon/corridors.rs`](../../../crates/uo-data/src/dungeon/corridors.rs) | The tunnels of a floor: where each opening leaves its rooms, how it bends and climbs, and the branches the grammar adds. |
@@ -39,6 +40,8 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 | [`live.rs`](../../../crates/uo-data/src/live.rs) | A block as a running client keeps it, and the hash it compares it by ([RFC-0009](../../rfcs/0009-terrain-cells-biomes.md) §8). |
 | [`los.rs`](../../../crates/uo-data/src/los.rs) | Symmetric 3D line of sight (UOnyx `world_has_line_of_sight`, POL ordering). |
 | [`map.rs`](../../../crates/uo-data/src/map.rs) | Land blocks: the `map*.mul` cells that give every tile its texture and height. |
+| [`matter/catalogue.rs`](../../../crates/uo-data/src/matter/catalogue.rs) | The shard's catalogue of art: what each is there as (`data/matter/`). |
+| [`matter/mod.rs`](../../../crates/uo-data/src/matter/mod.rs) | Matter: what is there on a tile, whatever draws it ([RFC-0068](../../rfcs/0068-the-carta-map-format.md) §2). |
 | [`overlay.rs`](../../../crates/uo-data/src/overlay.rs) | Copy-on-write terrain edits that shadow a base `TerrainSource` without mutating it. |
 | [`path.rs`](../../../crates/uo-data/src/path.rs) | Path finding: the walk a mobile can take from one tile to another, by the same rules as a single step (`ClientData::resolve_step`). |
 | [`physics.rs`](../../../crates/uo-data/src/physics.rs) | Movement physics: the Z a mobile lands on when it steps, and whether it fits there. |
@@ -112,7 +115,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value |
 | --- | --- |
-| `RELIEF` | `*b"RELF"` |
+| `MATTER` | `*b"MATR"` |
 | `LOOK` | `*b"LOOK"` |
 
 ### `carta/mod.rs`
@@ -121,7 +124,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | --- | --- | --- |
 | `CHUNK_SIDE` | `32` | Tiles across a chunk: four blocks of the client, two cells of the shard's grid ([RFC-0035](../../rfcs/0035-spatial-grid-cells.md)). |
 | `CHUNK_BLOCKS` | `CHUNK_SIDE / crate::map::LAND_BLOCK_SIDE as u16` | Blocks across a chunk. |
-| `FORMAT` | `1` | The way leaves, roots and files are written. It is part of every recipe: change it with any of them. |
+| `FORMAT` | `2` | The way leaves, roots and files are written. It is part of every recipe: change it with any of them. |
+
+### `carta/terrain.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `CHUNKS_KEPT` | `64` | Chunks kept as they were read. `crate::ClientData` keeps blocks, so this only has to spare reading a chunk again for the next of its sixteen blocks. |
 
 ### `client.rs`
 
@@ -251,6 +260,18 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `LAND_BLOCK_SIDE` | `8` | Edge of a land block, in tiles. |
 | `LAND_CELLS` | `64` | Number of cells in a land block. |
 
+### `matter/catalogue.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `LINE` | `95` | How wide a line of ids may be. |
+
+### `matter/mod.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `SIDE` | `crate::map::LAND_BLOCK_SIDE as u8` | Tiles across a block. |
+
 ### `path.rs`
 
 | Number | Value | What it is |
@@ -264,9 +285,9 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `MAX_STEP_HEIGHT` | `2` | Largest height a single step may climb. |
 | `MOBILE_HEIGHT` | `16` | Vertical room a mobile needs above the surface it stands on. |
 | `LEAP_CLEARANCE` | `10` | How high above its feet a leaping mobile draws them up: what ends below that is leapt over. |
-| `WALK_BLOCK` | `1` | The object occupies space a mobile cannot share. |
-| `WALK_SURFACE` | `2` | The object can be stood on at full height. |
-| `WALK_BRIDGE` | `4` | The object can be stood on at half its height (stairs, raised floors). |
+| `WALK_BLOCK` | `Body::BLOCK` | The object occupies space a mobile cannot share. |
+| `WALK_SURFACE` | `Body::SURFACE` | The object can be stood on at full height. |
+| `WALK_BRIDGE` | `Body::BRIDGE` | The object can be stood on at half its height (stairs, raised floors). |
 
 ### `places/drainage.rs`
 
@@ -440,7 +461,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `RAFDONIA_VERSION` | `1` | The version of what `RafdoniaTerrain` grows. Raise it whenever its documents and a seed come to give another island ([RFC-0068](../../rfcs/0068-the-carta-map-format.md) §1). |
+| `RAFDONIA_VERSION` | `2` | The version of what `RafdoniaTerrain` grows. Raise it whenever its documents and a seed come to give another island ([RFC-0068](../../rfcs/0068-the-carta-map-format.md) §1). |
 | `ISLAND_SIDE` | `2400` | Side of the island's square, in tiles. A facet must be at least this big on both axes. |
 | `CORE_SIDE` | `core::SIDE as u16` | Side of the walled core, in tiles. |
 | `DISTRICT_COUNT` | `13` | Number of districts in the core, numbered `1..=DISTRICT_COUNT`. |

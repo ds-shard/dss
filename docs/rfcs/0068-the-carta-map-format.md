@@ -1,8 +1,8 @@
 # RFC-0068: A Carta: um Formato de Mapa que Guarda Relações, Não Imagens (pt-BR)
 
-- **Status:** Proposed (2026-12-29)
-- **Altera se aceita:** [RFC-0009](0009-terrain-cells-biomes.md) §1 e §8 (o tile deixa de ser guardado; o pacote ao cliente), [RFC-0067](0067-one-language-for-places.md) §7 e §8 (onde a planta dorme, o que o op-log guarda)
-- **Owner (se aceita):** `uo-data` (`carta/`: codificador, leitor, conferência), `uo-world` (acordar, cicatriz, envio), `uo-db` (folhas guardadas por hash), `uo-protocol` (pacotes), `dss-client` (`Dss/Carta/`)
+- **Status:** Accepted (2026-12-30)
+- **Amends:** [RFC-0009](0009-terrain-cells-biomes.md) §1 e §8 (o que andar e ver leem; o pacote ao cliente), [RFC-0067](0067-one-language-for-places.md) §7 e §8 (onde a planta dorme, o que o op-log guarda)
+- **Owner:** `uo-data` (`carta/`: codificador, leitor, conferência; `matter/`: o catálogo), `uo-world` (acordar, cicatriz, envio), `uo-db` (folhas guardadas por hash), `uo-protocol` (pacotes), `dss-client` (`Dss/Carta/`)
 - **Depends on:** [RFC-0001](0001-ecsr-not-a-tree-architecture.md) (relações), [RFC-0006](0006-design-pillars.md) (B1 a B5), [RFC-0008](0008-op-log-ledger.md) (op-log), [RFC-0055](0055-world-data-out-of-the-binary.md) (conteúdo com hash), [RFC-0066](0066-field-of-view.md) (o cliente não recebe o que deve esconder)
 
 ## Context
@@ -40,7 +40,7 @@ Uma carta tem dois nomes, e a diferença entre eles é o que faz a conferência 
 
 **A mesma receita dá sempre a mesma raiz.** Se der outra, é defeito: o gerador mudou sem mudar de versão, ou algo de fora entrou na conta. Hoje isso passaria em silêncio.
 
-**A trava.** `data/carta.lock.toml` guarda a receita e a raiz de cada lugar, e um teste de `uo-data` as confere no `cargo xtask check`. `cargo xtask carta lock` escreve a trava de novo, mas **se recusa** a trocar uma raiz cuja receita não mudou: ou se sobe a versão do gerador, ou se acha o que ficou fora da receita.
+**A trava.** `data/carta.lock.toml` guarda a receita e a raiz de cada lugar, e o que as artes em uso são, e um teste de `uo-data` as confere no `cargo xtask check`. `cargo xtask carta lock` escreve a trava de novo, mas **se recusa** a trocar uma raiz cuja receita não mudou: ou se sobe a versão do gerador, ou se acha o que ficou fora da receita.
 
 As regras que garantem isso:
 
@@ -59,7 +59,7 @@ A raiz é um hash sobre uma lista plana de chunks. Serve para conferir. Ela não
 
 Um chunk tem 32×32 tiles: 4×4 blocos do cliente e 2×2 células da grade espacial (RFC-0035). Cada chunk tem cinco **folhas**, com hash próprio. Folhas iguais são guardadas uma vez.
 
-**O passo 1 tem só duas: relevo e aparência.** O relevo é a altura do chão e das peças. Dizer de que cada coisa é feita ainda pede o `tiledata.mul`, que não está no git nem no CI. A folha de matéria entra no passo 3, com a prova de paridade, e toma o lugar do relevo. Os bytes de cada folha estão descritos em `crates/uo-data/src/carta/leaf.rs`, e os do arquivo em `file.rs`.
+**O passo 1 tem só duas: relevo e aparência.** O relevo é a altura do chão e das peças. Dizer de que cada coisa é feita ainda pede o `tiledata.mul`, que não está no git nem no CI. No passo 3 a matéria tomou o lugar do relevo (ver "O catálogo", abaixo). Os bytes de cada folha estão descritos em `crates/uo-data/src/carta/leaf.rs`, e os do arquivo em `file.rs`.
 
 | Folha | O que tem | Quem recebe |
 | :--- | :--- | :--- |
@@ -69,7 +69,18 @@ Um chunk tem 32×32 tiles: 4×4 blocos do cliente e 2×2 células da grade espac
 | **Partes** | as coisas com nome que há ali e os tiles que ocupam | só o shard |
 | **Pares** | as relações entre as partes | só o shard |
 
-**Matéria.** Uma coluna é uma lista de estratos `(z_base, z_topo, substância, forma)`. A forma é cheia, laje, rampa, degrau, líquido ou folhagem. Guarda-se o que é sólido; **o vazio se calcula**, e com ele o teto de uma caverna, o vão sob uma ponte e o céu aberto. São os spans da Emenda 1 da RFC-0067 sem guardar piso e teto como dois fatos que podem discordar.
+**Matéria.** Uma coluna é uma lista de estratos `(z_base, z_topo, substância, forma)`. A forma é cheia, laje, rampa, degrau, líquido ou folhagem. A substância ainda não está na folha (passo 4): a arte não a conta, porque o mesmo parapeito serve a paredes de duas madeiras, e quem sabe é o documento.
+
+Guarda-se o que é sólido; **o vazio se calcula**, e com ele o teto de uma caverna, o vão sob uma ponte e o céu aberto. São os spans da Emenda 1 da RFC-0067 sem guardar piso e teto como dois fatos que podem discordar.
+
+**O catálogo.** `data/matter/` diz o que cada arte é no chão, por família, em faixas de ids. O shard é o dono dele. O `tiledata.mul` é só uma das fontes para enchê-lo.
+
+- **É maior do que o uso, de propósito.** Os geradores usam 415 artes de peça e 37 de chão. O catálogo tem 12.959 e 4.102, para que qualquer um deles escolha à vontade. São as artes que todo cliente tem (ids até `3FFF`), menos roupas, armas e portas que abrem.
+- **Cresce por comando:** `cargo xtask matter add plants 4C9E-4CA0` lê a forma e a altura da instalação do cliente. Arte própria do `dss-client` entra à mão: uma linha com a forma e a altura.
+- **As formas** são seis: solta, cortina (tapa a vista e deixa passar, como um arco), cheia, laje, degrau e líquido. Rampa é o próprio chão, pelos quatro cantos.
+- **Uma arte que a trava não use pode entrar sem mexer na trava.** Por isso o catálogo não está na receita. A trava guarda à parte o que as artes *em uso* são, e distingue "o catálogo mudou" de "o gerador mudou calado".
+- **O que não está no catálogo** (mapas de uma instalação, edições com arte de fora) segue pelo `tiledata.mul`, como antes. Uma carta não: ela recusa arte sem linha no catálogo.
+- **Shard e cliente têm de concordar**, ou o passo do cliente volta atrás. `cargo xtask matter check` compara o catálogo com a instalação.
 
 O Z é `i16` no arquivo. `Point3D`, os pacotes e o cliente usam `i8`, então o leitor da v1 recusa o que passar de −128 a 127. Alargar o jogo é outra RFC; o formato só não será o motivo de adiá-la.
 
@@ -194,7 +205,10 @@ E onde o formato não é rizomático: a grade de 32×32 estria o espaço, e a ra
 - **De 1 a N threads**, que pegam os chunks em qualquer ordem: mesma raiz (feito no passo 1).
 - **Outra arquitetura** (ARM) contra a mesma trava, por noite: ainda por fazer.
 - **Ida e volta** por `proptest` (feito no passo 1), e o leitor no fuzz antes de ler bytes da rede (passo 5).
-- **Paridade:** cada passo e cada vista pela matéria iguais aos de `physics.rs` e `los.rs`, em todos os tiles dos três mapas.
+- **Paridade:** cada passo e cada vista pela matéria iguais aos de antes, pelo `tiledata.mul`. Medido em 2026-12-30, com o código velho e o novo, sobre Rafdonia e os três andares (semente 24301): 7,4 milhões de tiles, 50 milhões de passos dados e 109 milhões de vistas livres, sem nenhuma diferença. Essa medida é da troca da fonte, antes da correção da escada logo abaixo. Ficaram de fora 63 de cada 64 tiles de mar aberto e de vazio. No CI, um teste pinta toda a arte de outra coisa e confere que ninguém anda nem vê diferente.
+- **O que a troca descobriu:** o teste que sobe a cada andar da cidade usava alturas inventadas para a escada, e com as do catálogo ninguém subia. Eram dois erros antigos, que o jogo já tinha com o `tiledata.mul` de verdade:
+  - A folga sobre a cabeça contava a escada pela altura inteira, e o bloco de baixo (10 de altura) trancava o degrau posto no meio dele. O cliente termina a escada na metade, onde se pisa, e o servidor agora também.
+  - Forno e lareira são mais altos que um andar e saíam pelo chão do de cima, na frente de portas. A cidade agora só os põe onde não trancam ninguém lá em cima (`RAFDONIA_VERSION` 2).
 - **Vetores comuns** a Rust e C#, num arquivo só.
 
 ## Alternatives rejected
@@ -214,7 +228,7 @@ Cada passo vale sozinho, e dá para parar em qualquer um.
 | ---: | :--- | :--- |
 | 1 | Codificador, raiz, trava e `cargo xtask carta`, com as folhas de relevo e aparência | mudança silenciosa de gerador passa a falhar no CI |
 | 2 | `LayCarta` e folhas no banco | ciclo e replay não dependem mais da versão do gerador |
-| 3 | `CartaTerrain`, atrás de `TerrainSource`; passo e vista pela matéria | andar e ver deixam de depender de `tiledata.mul`; o `.mul` vira exportação |
+| 3 | Catálogo, folha de matéria e `CartaTerrain`, atrás de `TerrainSource`; passo e vista pela matéria | andar e ver deixam de depender de `tiledata.mul` na terra do shard; o `.mul` vira exportação |
 | 4 | Partes, pares, acordar e cicatriz | desabamento e incêndio (ciclos 20 a 22) leem uma fonte só |
 | 5 | Bit 13 e cache no `dss-client` | fim da cópia de 240 MB e do hash de 16 bits |
 | 6 | Aparência como receita, intensidades | Rafdonia perto de 2,5 MB (estimativa: a matéria mais a arte das peças) |
