@@ -18,10 +18,10 @@ use uo_ecsr::{
 use uo_types::{Point3D, Serial};
 
 use crate::containers;
+use crate::ledger::{EconomyLedger, Pile};
 use crate::loot::{GOLD, gold_coin};
 use crate::requests::Want;
 use crate::state::ShardState;
-use crate::weight;
 
 /// How near an `ExchangeBroker` a player must stand to exchange stones.
 pub(crate) const EXCHANGE_RANGE: u16 = 4;
@@ -92,7 +92,12 @@ impl ShardState {
         let mut touched = Vec::new();
         let mut total_stones: u32 = 0;
         let mut total_gold: u32 = 0;
-        for (pile, units) in weight::stone_piles(&self.world, pack) {
+        for Pile {
+            serial: pile,
+            units,
+            container,
+        } in self.ledger().stone_piles(mobile)
+        {
             let Some(rate) = stone_grade(&self.world, pile).and_then(gold_for_grade) else {
                 continue;
             };
@@ -100,9 +105,7 @@ impl ShardState {
                 pile,
                 amount: units,
             });
-            if let Ok(contained) = self.world.contained_item(pile) {
-                touched.push((pile, contained.container));
-            }
+            touched.extend(container.map(|container| (pile, container)));
             total_stones = total_stones.saturating_add(u32::from(units));
             total_gold = total_gold.saturating_add(u32::from(units).saturating_mul(rate));
         }

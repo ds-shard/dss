@@ -31,6 +31,7 @@ use crate::catalog::{Catalog, Place};
 use crate::creatures::{self, CreatureSpawn};
 use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
 use crate::items::ItemType;
+use crate::ledger::EconomyLedger;
 use crate::requests::Want;
 use crate::state::ShardState;
 
@@ -166,7 +167,7 @@ impl ShardState {
             .await;
             return;
         }
-        let stones = self.stones_for(explorer, OFFERING);
+        let stones = self.ledger().stones_for(explorer, OFFERING);
         if stones.amount < OFFERING || want == Want::Price {
             self.tell_mobile(
                 explorer,

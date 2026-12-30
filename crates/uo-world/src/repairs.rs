@@ -9,6 +9,7 @@ use uo_net::SessionId;
 use uo_protocol::TargetFlags;
 use uo_types::Serial;
 
+use crate::ledger::EconomyLedger;
 use crate::requests::Request;
 use crate::state::ShardState;
 use crate::targeting::{Picked, Purpose};
@@ -58,7 +59,7 @@ impl ShardState {
             1 => "1 magic stone".to_string(),
             _ => format!("{fee} magic stones"),
         };
-        let stones = self.stones_for(mobile, fee);
+        let stones = self.ledger().stones_for(mobile, fee);
         if stones.amount < fee {
             return format!("The blacksmith asks {price} to mend that.");
         }

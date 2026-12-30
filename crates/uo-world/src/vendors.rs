@@ -23,6 +23,7 @@ use uo_protocol::{ContainedItem, PacketReader, ServerPacket, VendorSellOffer, Ve
 use uo_types::{Layer, Serial};
 
 use crate::containers::gump_of;
+use crate::ledger::{EconomyLedger, Purse};
 use crate::loot::GOLD;
 use crate::npcs;
 use crate::{state::ShardState, weight};
@@ -377,30 +378,12 @@ impl ShardState {
             self.say_to(session, vendor, CANNOT_AFFORD).await;
             return;
         };
-        let in_pack = weight::gold_piles(&self.world, pack);
-        let in_bank = self
-            .bank_box_of(buyer)
-            .map(|bank| weight::gold_piles(&self.world, bank))
-            .unwrap_or_default();
-        let total = |piles: &[(Serial, u16)]| piles.iter().map(|&(_, n)| u32::from(n)).sum::<u32>();
-        let (piles, from_bank) = if total(&in_pack) >= cost {
-            (in_pack, false)
-        } else if total(&in_bank) >= cost {
-            (in_bank, true)
-        } else {
+        let Some((purse, payment)) = self.ledger().gold_for(buyer, cost) else {
             self.say_to(session, vendor, CANNOT_AFFORD).await;
             return;
         };
-        let mut paid = Vec::new();
-        let mut owed = cost;
-        for (pile, units) in piles {
-            if owed == 0 {
-                break;
-            }
-            let take = u16::try_from(owed.min(u32::from(units))).unwrap_or(units);
-            paid.push(UnitsTaken { pile, amount: take });
-            owed -= u32::from(take);
-        }
+        let from_bank = purse == Purse::Bank;
+        let paid = payment.paid;
         let gold_out = if from_bank {
             0
         } else {
@@ -428,13 +411,6 @@ impl ShardState {
             return;
         }
 
-        let containers: Vec<(Serial, Serial)> = paid
-            .iter()
-            .filter_map(|taken| {
-                let container = self.world.contained_item(taken.pile).ok()?.container;
-                Some((taken.pile, container))
-            })
-            .collect();
         let before: Vec<Serial> = self.world.items_in_container(pack).unwrap_or_default();
         let bought = match self.apply_command(GameCommand::Economy(EconomyCmd::Buy {
             buyer,
@@ -460,7 +436,7 @@ impl ShardState {
             *left = left.saturating_sub(*n);
         }
 
-        self.show_trade(containers, bought, pack).await;
+        self.show_trade(payment.piles, bought, pack).await;
         self.send_status(session, buyer, buyer).await;
         let thanks = if from_bank {
             format!(

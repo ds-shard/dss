@@ -13,8 +13,9 @@ use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::{Layer, Serial};
 
+use crate::ledger::EconomyLedger;
 use crate::npcs::{BANK_BOX, BANKER_RANGE};
-use crate::{state::ShardState, weight};
+use crate::state::ShardState;
 
 impl ShardState {
     /// The bank box `mobile` wears, if it has one.
@@ -45,9 +46,7 @@ impl ShardState {
 
     /// `banker` tells `mobile` the gold in its bank box.
     pub(crate) async fn tell_balance(&self, mobile: Serial, banker: Serial) {
-        let gold = self
-            .bank_box_of(mobile)
-            .map_or(0, |bank| weight::gold_inside(&self.world, bank));
+        let gold = self.ledger().balance(mobile);
         self.npc_say(banker, &format!("Thy current bank balance is {gold} gold."))
             .await;
     }
