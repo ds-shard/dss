@@ -238,7 +238,7 @@ pub struct VendorSellOffer {
     pub amount: u16,
     /// What the vendor pays for one unit, in gold.
     pub price: u16,
-    /// Name the gump shows (ASCII; a number is read as a cliloc id).
+    /// Name the gump shows (Latin-1; a number is read as a cliloc id).
     pub name: String,
 }
 
@@ -2502,12 +2502,7 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_serial(*container);
             w.write_u8(count);
             for ware in wares {
-                let name: Vec<u8> = ware
-                    .name
-                    .chars()
-                    .take(MAX_WARE_NAME)
-                    .map(|ch| u8::try_from(u32::from(ch)).unwrap_or(b'?'))
-                    .collect();
+                let name = shop_name(&ware.name);
                 w.write_u32_be(ware.price);
                 // The length counts the NUL that ends the name.
                 w.write_u8(u8::try_from(name.len() + 1).unwrap_or(u8::MAX));
@@ -2526,17 +2521,7 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_serial(*vendor);
             w.write_u16_be(count);
             for offer in offers {
-                let name: Vec<u8> = offer
-                    .name
-                    .chars()
-                    .take(MAX_WARE_NAME)
-                    .map(|ch| {
-                        u8::try_from(u32::from(ch))
-                            .ok()
-                            .filter(u8::is_ascii)
-                            .unwrap_or(b'?')
-                    })
-                    .collect();
+                let name = shop_name(&offer.name);
                 w.write_serial(offer.serial);
                 w.write_u16_be(offer.graphic);
                 w.write_u16_be(offer.hue);
@@ -3061,6 +3046,15 @@ fn encode_world_item(item: &GroundItem, layout: WorldItemLayout) -> Result<Vec<u
 
 /// Longest ware name a `0x74` carries: its length byte also counts the closing NUL.
 const MAX_WARE_NAME: usize = 254;
+
+/// The bytes of a name in a vendor's list, to buy (`0x74`) or to sell (`0x9E`): Latin-1, so the
+/// accents of Portuguese arrive whole, with `?` for what Latin-1 lacks.
+fn shop_name(name: &str) -> Vec<u8> {
+    name.chars()
+        .take(MAX_WARE_NAME)
+        .map(|ch| u8::try_from(u32::from(ch)).unwrap_or(b'?'))
+        .collect()
+}
 
 /// `0x24`: what clients `>= 7.0.9.0` read after the gump id (ModernUO writes `0x7D`).
 const OPEN_CONTAINER_HIGH_SEAS_TRAILER: u16 = 0x007D;
@@ -5122,20 +5116,19 @@ mod tests {
                 hue: 0,
                 amount: 3,
                 price: 4,
-                name: "torch".to_string(),
+                name: "maçã".to_string(),
             }],
         };
         let wire = encode_server_packet(&list).expect("encode 0x9E");
-        assert_eq!(wire.len(), 9 + 14 + 5);
+        assert_eq!(wire.len(), 9 + 14 + 4);
         assert_eq!(
             &wire[..9],
-            &[0x9E, 0x00, 28, 0x00, 0x00, 0x00, 0x42, 0x00, 0x01]
+            &[0x9E, 0x00, 27, 0x00, 0x00, 0x00, 0x42, 0x00, 0x01]
         );
         assert_eq!(
             &wire[9..],
             &[
-                0x40, 0x00, 0x00, 0x07, 0x0F, 0x6B, 0, 0, 0, 3, 0, 4, 0, 5, b't', b'o', b'r', b'c',
-                b'h'
+                0x40, 0x00, 0x00, 0x07, 0x0F, 0x6B, 0, 0, 0, 3, 0, 4, 0, 4, b'm', b'a', 0xE7, 0xE3
             ]
         );
         assert_eq!(decode_server_packet(&wire, version), Ok(list));
