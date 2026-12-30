@@ -80,6 +80,7 @@ mod speech;
 mod stables;
 mod status;
 mod structures;
+mod take_all;
 mod taxes;
 mod testimony;
 mod thinkers;

@@ -16,7 +16,8 @@
 //! player.
 
 use uo_ecsr::{
-    ItemRoot, MobileSnapshot, PortalKind, SCRUTINIZE_MAX_RANGE, TAUNT_RANGE, Temper, mount_item,
+    CORPSE_GRAPHIC, ItemRoot, MobileSnapshot, PortalKind, SCRUTINIZE_MAX_RANGE, TAUNT_RANGE,
+    Temper, mount_item,
 };
 use uo_net::SessionId;
 use uo_protocol::{Hint, LiftRejectReason, Menu, MenuEntry, PartyRequest, ServerPacket};
@@ -38,7 +39,7 @@ use crate::{containers, doors, gains, guards, healing, mounts, npcs, packs, tami
 /// What a player reads when it picks what is there no more, or in grey.
 const NOT_NOW: &str = "Agora não dá para fazer isso.";
 /// What a player reads when it would take something with something else in its hand.
-const HANDS_FULL: &str = "Você já está segurando alguma coisa.";
+pub(crate) const HANDS_FULL: &str = "Você já está segurando alguma coisa.";
 
 /// What a player reads who would strike a vein with no pickaxe.
 const NO_PICK: &str = "Você precisa de uma picareta ou de uma pá na mochila.";
@@ -188,6 +189,8 @@ acts! {
     Mine: "Golpear com a picareta";
     /// Shuts an open door.
     Close: "Fechar";
+    /// Empties a corpse or a container into the backpack (`take_all.rs`).
+    TakeAll: "Pegar tudo";
 }
 
 impl Act {
@@ -277,7 +280,8 @@ impl Act {
             | Self::Offer
             | Self::LayDown
             | Self::Throw
-            | Self::Bandage => false,
+            | Self::Bandage
+            | Self::TakeAll => false,
         }
     }
 
@@ -295,9 +299,12 @@ impl Act {
             Self::Open => Some(containers::REACH),
             Self::Close => Some(doors::REACH),
             Self::Eat | Self::Drink | Self::Use => Some(uses::USE_REACH),
-            Self::Absorb | Self::ReadPast | Self::Take | Self::Wear | Self::AnimalPack => {
-                Some(ITEM_REACH)
-            }
+            Self::Absorb
+            | Self::ReadPast
+            | Self::Take
+            | Self::TakeAll
+            | Self::Wear
+            | Self::AnimalPack => Some(ITEM_REACH),
             Self::Examine => Some(SCRUTINIZE_MAX_RANGE),
             Self::Mount => Some(mounts::MOUNT_RANGE),
             Self::Taunt => Some(TAUNT_RANGE),
@@ -559,7 +566,12 @@ impl ShardState {
         let Ok(inside) = self.world.contained_item(item) else {
             return false;
         };
-        let corpse = self.outermost_container(inside.container);
+        self.robbing_is_a_crime(own, inside.container)
+    }
+
+    /// Whether lifting anything out of `container` would make `own` a criminal.
+    pub(crate) fn robbing_is_a_crime(&self, own: Serial, container: Serial) -> bool {
+        let corpse = self.outermost_container(container);
         self.law
             .looting_is_a_crime(&self.world, &self.parties, own, corpse)
     }
@@ -674,6 +686,14 @@ impl ShardState {
             offers.push(at(Act::ReadPast, within_reach));
         } else if containers::gump_of(graphic).is_some() {
             offers.push(at(Act::Open, self.reachable_container(own, item).is_some()));
+            // From afar nobody can tell whether there is anything in it, and only a corpse is
+            // worth the walk.
+            let worth_a_walk = graphic == CORPSE_GRAPHIC
+                && away > ITEM_REACH
+                && !self.leads_into_a_crime(me, item);
+            if worth_a_walk || !self.takeable_in(me, item).is_empty() {
+                offers.push(at(Act::TakeAll, !worth_a_walk));
+            }
         } else {
             let item_type = self
                 .world
@@ -913,6 +933,7 @@ impl ShardState {
             Act::Take | Act::TakeOff | Act::Wear | Act::LayDown => {
                 self.take_or_wear(session, own, serial, act).await;
             }
+            Act::TakeAll => self.take_all(session, own, serial).await,
             Act::Examine => self.scrutinize_target_pick(session, picked).await,
             Act::Attack => {
                 // Nobody strikes with its weapon lowered.
@@ -967,7 +988,13 @@ impl ShardState {
     /// Lifts `item` and at once puts it where `act` says, as a drag does in two steps.
     /// The client did not lift it, so it is told that the item is gone before it is told where it
     /// went.
-    async fn take_or_wear(&mut self, session: SessionId, own: Serial, item: Serial, act: Act) {
+    pub(crate) async fn take_or_wear(
+        &mut self,
+        session: SessionId,
+        own: Serial,
+        item: Serial,
+        act: Act,
+    ) {
         if self.world.held_item(own).is_some() {
             self.tell(session, HANDS_FULL).await;
             return;

@@ -56,3 +56,5 @@ Passou do que aguenta, cada passo custa fôlego, e o dobro correndo.
 | 100 | 390 |
 
 A mochila leva no máximo 550 stones, e a de um animal de carga, 1600.
+
+No menu de um corpo ou de um baú, "Pegar tudo" põe na mochila um item a cada 0,5 s, e deixa o que não cabe e o que faria você passar do que aguenta.

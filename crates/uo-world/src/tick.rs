@@ -257,6 +257,7 @@ impl ShardState {
         self.metrics.lap("poison", &mut lap);
         self.run_targets().await;
         self.run_bandages().await;
+        self.run_take_all().await;
         self.run_taming().await;
         self.run_harvests().await;
         self.run_crafts().await;

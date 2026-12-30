@@ -121,6 +121,7 @@ mod state;
 mod status;
 mod stones;
 mod structures;
+mod take_all;
 mod taming;
 mod targeting;
 mod taxes;

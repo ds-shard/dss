@@ -943,9 +943,12 @@ fn survival() -> String {
     }
     out.push_str(&grid.0);
     out.push_str(&format!(
-        "\nA mochila leva no máximo {} stones, e a de um animal de carga, {}.\n",
+        "\nA mochila leva no máximo {} stones, e a de um animal de carga, {}.\n\n\
+         No menu de um corpo ou de um baú, \"Pegar tudo\" põe na mochila um item a cada {}, e \
+         deixa o que não cabe e o que faria você passar do que aguenta.\n",
         weight::BACKPACK_MAX_WEIGHT,
-        crate::packs::PACK_MAX_WEIGHT
+        crate::packs::PACK_MAX_WEIGHT,
+        time(crate::take_all::BEAT)
     ));
     out
 }
