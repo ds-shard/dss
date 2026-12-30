@@ -68,13 +68,15 @@ impl EcsrWorld {
 
     /// The first `most` items whose time is up at tick `now`, those due first before the others,
     /// and of one tick by serial. One on a cursor is not among them until it is back on the
-    /// ground.
+    /// ground, nor is one that is kept for good and that nobody can lift any more, for as long as
+    /// it is both: it takes nobody's place.
     #[must_use]
     pub fn litter_due(&self, now: u64, most: usize) -> Vec<Serial> {
         let dues = self.dues.0.borrow();
         let due = dues.in_order.iter().take_while(|&&(due, _)| due <= now);
         due.map(|&(_, item)| item)
             .filter(|&item| self.grid.contains(item))
+            .filter(|&item| !(self.stays_put(item) && self.keeps_for_good(item)))
             .take(most)
             .collect()
     }
@@ -138,6 +140,30 @@ impl EcsrWorld {
             || self
                 .items_in_container(item)
                 .is_ok_and(|held| held.into_iter().any(|inner| self.keeps_for_good(inner)))
+    }
+
+    /// How many items `item` is, with everything in it.
+    #[must_use]
+    pub fn count_with_contents(&self, item: Serial) -> usize {
+        let held = self.items_in_container(item).unwrap_or_default();
+        1 + held
+            .into_iter()
+            .map(|inner| self.count_with_contents(inner))
+            .sum::<usize>()
+    }
+
+    /// Notes that `item`, which `mobile` had, landed at its feet because its place is gone. What a
+    /// creature had is nobody's litter.
+    pub(crate) fn note_fallen_at_feet(&mut self, mobile: Serial, item: Serial) {
+        if self.creature(mobile).is_none() {
+            self.fallen_at_feet.push(item);
+        }
+    }
+
+    /// What landed at the feet of a person who had it, because the place it was lifted from, or
+    /// the container it was in, is gone, since this was last asked.
+    pub fn take_fallen_at_feet(&mut self) -> Vec<Serial> {
+        std::mem::take(&mut self.fallen_at_feet)
     }
 
     /// What comes out of `container`, which breaks on the ground, has the time that it had left:
