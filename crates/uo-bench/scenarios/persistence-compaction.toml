@@ -1,0 +1,19 @@
+# Active shard with SQLite persistence, ground items, creatures and forced autosaves/compactions
+# inside the measurement window (RFC-0022).
+description = "50 bots generating op-log traffic across 3 SQLite autosave/compaction cycles"
+
+[run]
+warmup_s = 5
+measure_s = 35
+login_timeout_s = 180
+
+[load]
+bots = 50
+spread = 1
+wander = 10
+move_interval_ms = 200
+speech_interval_ms = 5000
+
+[server]
+config = "persistence-compaction.server.toml"
+database = true

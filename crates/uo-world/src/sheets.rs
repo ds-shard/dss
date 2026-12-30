@@ -7,7 +7,6 @@ use uo_protocol::{UiNode, UiWidget};
 use uo_types::Serial;
 
 use crate::bestiary::{color_name, place};
-use crate::catalog::catalog;
 use crate::hearsay::some_of;
 use crate::state::ShardState;
 use crate::windows::{Page, button, node, text};
@@ -127,7 +126,7 @@ impl ShardState {
                 let kind = self.world.essence_kind(essence);
                 // One bought or picked up tells nothing of a creature its account never killed.
                 let kind = kind.filter(|kind| known.contains(kind));
-                let page = kind.and_then(|kind| catalog().page(&kind));
+                let page = kind.and_then(|kind| self.config.content.catalog.page(&kind));
                 let props = self.world.essence_props(essence);
                 let (grade, color, power) = props.map_or(("?".to_string(), "?", false), |props| {
                     let power = props.active_ids[0] != 0;

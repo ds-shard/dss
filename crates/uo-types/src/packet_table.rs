@@ -113,6 +113,14 @@ pub const FIELD_OF_VIEW_PAYLOAD_LENGTH: usize = 3;
 /// The widest cone `0xBF 0x4E5C` may carry, in degrees: all around.
 pub const FIELD_OF_VIEW_MAX_CONE: u16 = 360;
 
+/// `0xBF` General Information subcommand that names the land each map of the shard is before the
+/// shard sends any of it, server to client (`0x4E5D`; RFC-0017 §3, gated behind
+/// [`crate::Capabilities::MAP_DEFS`]). Its length varies.
+pub const MAP_BASE_SUBCOMMAND: u16 = 0x4E5D;
+
+/// Bytes of one map in `0xBF 0x4E5D` (map 1B + land tile 2B BE + z 1B).
+pub const MAP_BASE_ENTRY_LENGTH: usize = 4;
+
 /// Maximum cells allowed in one `0xBF 0x4E5B` structure snapshot.
 pub const BIM_MAX_CELLS: usize = 256;
 

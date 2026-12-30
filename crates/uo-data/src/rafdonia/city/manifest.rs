@@ -138,7 +138,7 @@ pub(super) struct CityManifest {
 }
 
 /// The city the island is grown with.
-const CITY: &str = include_str!("../../../../../data/rafdonia/city.toml");
+pub(in crate::rafdonia) const CITY: &str = include_str!("../../../../../data/rafdonia/city.toml");
 
 impl CityManifest {
     /// The manifest compiled in.

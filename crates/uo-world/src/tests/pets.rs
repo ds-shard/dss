@@ -491,6 +491,7 @@ async fn a_new_account_character_gets_a_tamed_mountable_horse_without_duplicates
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, replayed) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

@@ -1,0 +1,76 @@
+# Forces autosave and history compaction every 10 s so save stalls appear in a 35 s window.
+autosave_interval_s = 10
+history_days = 1
+
+[[item_types]]
+type = "GoldCoin"
+name = "gold coin"
+graphic = 0x0EED
+
+[[item_types]]
+type = "Apple"
+name = "apple"
+graphic = 0x09D0
+
+[[creatures]]
+key = "rabbit"
+name = "a rabbit"
+body = 205
+x = 1500
+y = 1622
+z = 10
+range = 10
+count = 20
+temper = "timid"
+
+[[items]]
+type = "GoldCoin"
+x = 1492
+y = 1626
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1494
+y = 1626
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1496
+y = 1626
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1498
+y = 1626
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1492
+y = 1630
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1494
+y = 1630
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1496
+y = 1630
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1498
+y = 1630
+z = 10

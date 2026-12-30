@@ -203,7 +203,8 @@ async fn the_stones_of_an_expedition_buy_what_the_next_one_needs() -> Result<(),
     let (mut state, mut rx, ann) = shard()?;
     state.run_tick(0.05).await;
     let pack = state.worn_backpack(ann).ok_or("a backpack")?;
-    run(&mut state, magic_stone_type())?;
+    let stone = magic_stone_type(&state.config.content.catalog);
+    run(&mut state, stone)?;
     let stones = GameCommand::SpawnItemIn {
         item_type: MAGIC_STONE.to_string(),
         container: pack,

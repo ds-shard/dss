@@ -116,6 +116,18 @@ impl CreatureFile {
     /// No key, or one that is none, a facet, temper, poison, skill or loot line it does not know, a home off its map, no
     /// hits or damage upside down.
     pub fn into_spawn(self) -> Result<CreatureSpawn, String> {
+        self.into_spawn_with(&crate::Content::default_embedded().skills)
+    }
+
+    /// The spawn rule this table describes, resolving skill slugs against `skills`.
+    ///
+    /// # Errors
+    /// No key, or one that is none, a facet, temper, poison, skill or loot line it does not know, a home off its map, no
+    /// hits or damage upside down.
+    pub fn into_spawn_with(
+        self,
+        skills: &crate::skills_catalog::SkillCatalog,
+    ) -> Result<CreatureSpawn, String> {
         let key = rule_keys::required("creatures", &self.name, self.key.as_deref())?;
         let facet = Facet::from_id(self.facet)
             .ok_or_else(|| format!("creatures {:?}: unknown facet {}", self.name, self.facet))?;
@@ -138,7 +150,7 @@ impl CreatureFile {
                     )
                 })?,
         };
-        let stats = self.stats()?;
+        let stats = self.stats(skills)?;
         let poison = match self.poison.as_deref() {
             None => None,
             Some(name) => Some(
@@ -177,7 +189,10 @@ impl CreatureFile {
     }
 
     /// What each creature of the rule is made of, or `None` when the rule names none of it.
-    fn stats(&self) -> Result<Option<CreatureStats>, String> {
+    fn stats(
+        &self,
+        catalog: &crate::skills_catalog::SkillCatalog,
+    ) -> Result<Option<CreatureStats>, String> {
         if self.hits.is_none()
             && self.str_val.is_none()
             && self.dex_val.is_none()
@@ -211,7 +226,7 @@ impl CreatureFile {
         for (name, &points) in &self.skills {
             // A catalog slug, or a classic skill's name for the catalog skill it stands for
             // (RFC-0046). A classic skill the catalog has no stand-in for is left out.
-            let skill = match crate::skills_catalog::SkillCatalog::embedded().by_slug(name) {
+            let skill = match catalog.by_slug(name) {
                 Some(def) => Some(def.id),
                 None => skill_id(name)
                     .map(skill_ids::from_legacy)

@@ -1,0 +1,20 @@
+# A crowd wandering among the houses, walls and doors of Rafdonia (RFC-0066 rollout 3), on
+# made-up tile data so no client files are needed.
+description = "120 bots walking among the walls and houses of Rafdonia"
+
+[run]
+warmup_s = 5
+measure_s = 30
+login_timeout_s = 180
+
+[load]
+bots = 120
+spread = 2
+wander = 30
+move_interval_ms = 200
+running = true
+speech_interval_ms = 15000
+
+[server]
+config = "rafdonia-city.server.toml"
+land = true

@@ -11,6 +11,7 @@ Mechanical governance ratchets and local-CI parity runner for `dss`.
 | File | What it is |
 | --- | --- |
 | [`bim.rs`](../../../xtask/src/bim.rs) | Structural guard for `data/places/` documents and `materials.toml` ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §9). |
+| [`carta.rs`](../../../xtask/src/carta.rs) | `cargo xtask carta`: the shard's land as cartas, and whether it is still what `data/carta.lock.toml` says ([RFC-0068](../../rfcs/0068-the-carta-map-format.md)). The rules are `uo_data::carta`'s; a test of `uo-data` holds every change to the lock. |
 | [`code_docs.rs`](../../../xtask/src/code_docs.rs) | `docs/reference/code/`: the code described by itself, written by `cargo xtask docs`, and `code-reference-guard`, which fails when a page no longer says what the code says ([RFC-0056](../../rfcs/0056-documentation-that-writes-itself.md)). |
 | [`fuzz.rs`](../../../xtask/src/fuzz.rs) | `cargo xtask fuzz` — runs the libFuzzer targets in `fuzz/` (issue #153). |
 | [`main.rs`](../../../xtask/src/main.rs) | Mechanical governance ratchets and local-CI parity runner for `dss`. |

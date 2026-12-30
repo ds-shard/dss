@@ -185,6 +185,7 @@ async fn what_a_model_picks_is_said_aloud_and_replays_without_it() -> Result<(),
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

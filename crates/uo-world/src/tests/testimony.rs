@@ -306,6 +306,7 @@ async fn a_word_may_grow_firmer_at_once_but_turns_only_after_a_while() -> Result
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, _) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

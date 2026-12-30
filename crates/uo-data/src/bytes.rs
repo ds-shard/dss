@@ -56,6 +56,11 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
 
+    /// Reads the next `count` bytes as they stand.
+    pub(crate) fn bytes(&mut self, count: usize) -> Result<&'a [u8], DataError> {
+        self.take(count)
+    }
+
     /// Reads a `u8`.
     pub(crate) fn u8(&mut self) -> Result<u8, DataError> {
         Ok(self.array::<1>()?[0])

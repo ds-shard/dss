@@ -1,0 +1,19 @@
+# Rafdonia's plaza with thinking townsfolk active under uo-mind (RFC-0018, RFC-0022).
+# Measures tick-loop isolation and /proc overhead when bots walk and talk around active minds.
+description = "40 bots walking and talking on Rafdonia's plaza with uo-mind thinkers active"
+
+[run]
+warmup_s = 5
+measure_s = 30
+login_timeout_s = 180
+
+[load]
+bots = 40
+spread = 2
+wander = 12
+move_interval_ms = 250
+speech_interval_ms = 5000
+
+[server]
+config = "minds-load.server.toml"
+land = true
