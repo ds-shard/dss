@@ -23,18 +23,21 @@ use crate::{creatures, tick};
 /// rock or of a wall, or what a new world already has, like an oak chest. A shard that defined it
 /// from a table first would drop stones that nobody takes, drop no essence, and make gear and
 /// walls that never wear; one that already has it would refuse the table for ever. What a smith
-/// forges of each metal is in `recipes`.
-pub(crate) fn is_shards_own_type(recipes: &Recipes, item_type: &str) -> bool {
+/// forges of each metal is in `recipes`; `new_world` is one that nothing was added to.
+pub(crate) fn is_shards_own_type(
+    new_world: &EcsrWorld,
+    recipes: &Recipes,
+    item_type: &str,
+) -> bool {
     item_type == crate::floor1::MAGIC_STONE
         || item_type.starts_with("Essence_")
         || builtin_matter(recipes, item_type).is_some()
-        || is_born_with_the_world(item_type)
+        || is_born_with_the_world(new_world, item_type)
 }
 
-/// Whether a new world already has the prefab `name`, and it is more than an item's look.
-fn is_born_with_the_world(name: &str) -> bool {
-    let world = EcsrWorld::new();
-    world.prefab_definition(name).is_some() && !world.is_item_type(name)
+/// Whether `new_world` already has the prefab `name`, and it is more than an item's look.
+fn is_born_with_the_world(new_world: &EcsrWorld, name: &str) -> bool {
+    new_world.prefab_definition(name).is_some() && !new_world.is_item_type(name)
 }
 
 /// An item type: what every item of the type shares until it sets its own (RFC-0021).

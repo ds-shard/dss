@@ -3,7 +3,7 @@
 //! [`crate::plaza_file`]) both write it, and what makes it an [`ItemType`].
 
 use serde::Deserialize;
-use uo_ecsr::is_valid_prefab_name;
+use uo_ecsr::{EcsrWorld, is_valid_prefab_name};
 
 use crate::items::{ItemType, is_shards_own_type};
 use crate::recipes::Recipes;
@@ -41,7 +41,7 @@ impl ItemTypeFile {
                 self.item_type
             ));
         }
-        if is_shards_own_type(recipes, &self.item_type) {
+        if is_shards_own_type(&EcsrWorld::new(), recipes, &self.item_type) {
             return Err(format!(
                 "item_types {:?}: the shard defines this type itself, with what no table can \
                  give",

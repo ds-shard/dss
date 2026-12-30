@@ -6,13 +6,14 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
-use uo_ecsr::is_valid_prefab_name;
+use uo_ecsr::{EcsrWorld, is_valid_prefab_name};
 
 use crate::catalog::Catalog;
 use crate::crafting::Craft;
 use crate::harvest;
 use crate::items::{ItemType, is_shards_own_type};
 use crate::skills_catalog::SkillCatalog;
+use crate::townsfolk;
 
 /// Where the recipes are under `data/`, and the text of it.
 pub(crate) const FILE: &str = "recipes.toml";
@@ -196,6 +197,9 @@ impl RecipeFile {
         if self.name.is_empty() {
             return wrong("no name");
         }
+        if self.graphic == 0 {
+            return wrong("no graphic");
+        }
         let (min, max) = self.skill;
         if min >= max {
             return wrong(&format!("skill {:?} is upside down", [min, max]));
@@ -206,10 +210,20 @@ impl RecipeFile {
         if self.draught.is_some() != (craft == Craft::Alchemy) {
             return wrong("the alchemist's items, and no other, say what their `draught` does");
         }
+        if let Some(Draught::RestoresSoul(0) | Draught::ShieldsFromMiasma(0)) = self.draught {
+            return wrong("its draught does nothing");
+        }
         let supply = self.supply.as_deref().unwrap_or(usual);
         let Some(supply) = supplies.get(supply) else {
             return wrong(&format!("no [[supplies]] table is of {supply:?}"));
         };
+        let units = u32::from(self.units);
+        if units.checked_mul(supply.unit_weight).is_none() {
+            let used = &supply.item_type;
+            return wrong(&format!(
+                "{units} units of {used:?} weigh more than can be counted"
+            ));
+        }
         Ok(Recipe {
             supply: supply.clone(),
             item: ItemType {
@@ -254,6 +268,10 @@ pub(crate) fn parse(source: &str, skills: &SkillCatalog) -> Result<Recipes, Stri
         let Some(skill) = skills.by_slug(&craft.skill) else {
             return wrong(format!("no skill {:?} in the catalog", craft.skill));
         };
+        let categories = craft.menu.len();
+        if !(1..=MOST_SHOWN).contains(&categories) {
+            return wrong(format!("{categories} categories, not 1 to {MOST_SHOWN}"));
+        }
         let mut menu = Vec::new();
         for category in craft.menu {
             let items = category.recipes.len();
@@ -276,10 +294,6 @@ pub(crate) fn parse(source: &str, skills: &SkillCatalog) -> Result<Recipes, Stri
                 recipes,
             });
         }
-        if !(1..=MOST_SHOWN).contains(&menu.len()) {
-            let many = menu.len();
-            return wrong(format!("{many} categories, not 1 to {MOST_SHOWN}"));
-        }
         let book = CraftBook {
             skill: skill.id,
             title: craft.title,
@@ -300,6 +314,7 @@ impl Recipes {
     /// Refuses a recipe that uses up what is no item of the shard or of `catalog`, or makes what
     /// something else of the shard already is.
     pub(crate) fn check(&self, catalog: &Catalog) -> Result<(), String> {
+        let new_world = EcsrWorld::new();
         for Recipe { item, supply, .. } in self.all() {
             let (made, used) = (&item.item_type, &supply.item_type);
             let known = harvest::builtin_command(catalog, self, used).is_some();
@@ -307,7 +322,8 @@ impl Recipes {
                 let why = "is no item the shard knows";
                 return Err(format!("recipe {made:?}: uses up {used:?}, which {why}"));
             }
-            let taken = is_shards_own_type(self, made)
+            let taken = is_shards_own_type(&new_world, self, made)
+                || [townsfolk::ANVIL, townsfolk::FORGE].contains(&made.as_str())
                 || harvest::not_crafted_type(catalog, made).is_some();
             if taken {
                 let why = "the shard has an item of this type already";

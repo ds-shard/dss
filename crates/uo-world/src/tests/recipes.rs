@@ -82,9 +82,39 @@ fn a_wrong_recipe_is_refused_and_the_error_says_which() -> Result<(), String> {
             "recipe \"MagicStone\": the shard has an item of this type already",
         ),
         (
+            "type = \"Stool\"",
+            "type = \"TownAnvil\"",
+            "recipe \"TownAnvil\": the shard has an item of this type already",
+        ),
+        (
+            "type = \"Stool\"",
+            "type = \"TownForge\"",
+            "recipe \"TownForge\": the shard has an item of this type already",
+        ),
+        (
             "name = \"stool\"",
             "name = \"\"",
             "recipe \"Stool\": no name",
+        ),
+        (
+            "graphic = 0x0A2A",
+            "graphic = 0",
+            "recipe \"Stool\": no graphic",
+        ),
+        (
+            "unit_weight = 2",
+            "unit_weight = 4_000_000_000",
+            "recipe \"BarrelStaves\": 5 units of \"Log\" weigh more",
+        ),
+        (
+            "restores_soul = 10",
+            "restores_soul = 0",
+            "recipe \"MagicWater\": its draught does nothing",
+        ),
+        (
+            "shields_from_miasma = 6000",
+            "shields_from_miasma = 0",
+            "recipe \"MiasmaAntidote\": its draught does nothing",
         ),
         (
             "skill = [453, 953]",
@@ -124,6 +154,18 @@ fn a_wrong_recipe_is_refused_and_the_error_says_which() -> Result<(), String> {
     let alchemy = SOURCE.find("[[crafts]]\ncraft = \"alchemy\"");
     let alchemy = alchemy.ok_or("the alchemist's table")?;
     refused(&SOURCE[..alchemy], "crafts: none is Alchemy")?;
+    // The alchemist's table is the last of the file: what follows it is in its menu.
+    let antidote = SOURCE.find("[[crafts.menu.recipes]]\ntype = \"MiasmaAntidote\"");
+    let antidote = &SOURCE[antidote.ok_or("the antidote")?..];
+    refused(
+        &format!("{SOURCE}\n{}", antidote.repeat(9)),
+        "crafts Alchemy: Text(\"Draughts\") has 11 items, not 1 to 10",
+    )?;
+    let category = "\n[[crafts.menu]]\nlabel = \"More\"\nrecipes = []\n";
+    refused(
+        &format!("{SOURCE}{}", category.repeat(10)),
+        "crafts Alchemy: 11 categories, not 1 to 10",
+    )?;
     let twice = format!(
         "{SOURCE}\n{}",
         SOURCE[alchemy..].replace("type = \"M", "type = \"N")
