@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use super::plaza::PLAZA;
 use crate::plaza_file::{FILE, Plaza, SOURCE};
-use crate::{Content, ShardConfig, play_rafdonia_plaza, spawn_shard};
+use crate::{Content, MAX_WARES, ShardConfig, play_rafdonia_plaza, spawn_shard};
 
 /// The smallest shop of the file, whole.
 const CITY_TAILOR: &str = "\
@@ -32,6 +32,15 @@ async fn open_with(source: &str) -> Result<(), String> {
 #[tokio::test]
 async fn a_wrong_entry_is_refused_and_the_error_says_which() -> Result<(), String> {
     open_with(SOURCE).await?;
+    let bandage = "    { item_type = \"Bandage\", price = 5, stock = 200 },\n";
+    let too_many = format!(
+        "[[shops]]\nkey = \"city_tailor\"\nsells = [\n{}]\n",
+        bandage.repeat(MAX_WARES + 1)
+    );
+    let too_many_says = format!(
+        "shops \"city_tailor\": sells {} wares, at most {MAX_WARES}",
+        MAX_WARES + 1
+    );
     // What is written, what a slip makes of it, and what the error says after the file.
     let slips = [
         ("schema = 1", "schema = 2", "schema 2"),
@@ -144,6 +153,17 @@ async fn a_wrong_entry_is_refused_and_the_error_says_which() -> Result<(), Strin
             CITY_TAILOR,
             "[[shops]]\nkey = \"city_tailor\"\nsells = []\n",
             "shops \"city_tailor\": sells nothing",
+        ),
+        (CITY_TAILOR, &too_many, &too_many_says),
+        (
+            "key = \"city_tailor\"\n",
+            "key = \"city_tailor\"\nkeeper = \"Ana\"\n",
+            "TOML parse error",
+        ),
+        (
+            "key = \"city_carpenter\"\nsells = [\n    { item_type = \"Saw\"",
+            "key = \"city_carpenter\"\nsells = [\n    { item_type = \"Hatchet\"",
+            "shops \"city_carpenter\": sells \"Hatchet\" twice",
         ),
         (
             "[[items]]\ntype = \"TownAnvil\"",
