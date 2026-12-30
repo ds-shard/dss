@@ -20,6 +20,14 @@ case "${1:-} ${2:-}" in
     printf '%s\n' "$STUB_PR_VIEW_1"
     exit "${STUB_PR_VIEW_1_RC:-0}"
     ;;
+  "pr list") printf '%s\n' "$STUB_PR_LIST" ;;
+  "pr edit")
+    while [ $# -gt 0 ]; do
+      [ "$1" != --body-file ] || cat "$2" >"$state_dir/body"
+      shift
+    done
+    ;;
+  "api repos/{owner}/{repo}/compare/"*) echo "${STUB_BEHIND_BY:-0}" ;;
   *)
     echo "unexpected gh call: $*" >&2
     exit 99
@@ -106,6 +114,46 @@ if [ "$asked" -eq 0 ] || [ "$asked" -ne "$known" ]; then
   echo "FAIL [gates of land.yml]: it asks for $asked checks, scripts/agent/land reads $known"
   fail=1
 fi
+
+# 8. A stack lands by its last PR, or nothing changes
+item() { # number head base [body] [label] [draft]
+  local label=""
+  [ -z "${5:-}" ] || label="{\"name\":\"$5\"}"
+  printf '{"number":%s,"title":"Part %s","body":"%s","isDraft":%s,"labels":[%s],"headRefName":"%s","headRefOid":"sha%s","baseRefName":"%s","isCrossRepository":false}' \
+    "$1" "$1" "${4:-}" "${6:-false}" "$label" "$2" "$1" "$3"
+}
+cdir=""
+stack_case() { # name list behind_by want_rc want_sub want_edits
+  local name=$1 want_rc=$4 want_sub=$5 want_edits=$6 out rc=0 edits
+  cdir="$tmp/stack_$RANDOM$RANDOM"
+  mkdir -p "$cdir"
+  out=$(PATH="$tmp/bin:$PATH" STUB_STATE_DIR="$cdir" STUB_PR_LIST="[$2]" STUB_BEHIND_BY="$3" \
+    bash "$script" --stack 225 2>&1) || rc=$?
+  edits=$(sed -n '/^pr edit /{s/--body-file [^ ]*/--body-file F/;p}' "$cdir/calls" | paste -sd'|')
+  if [ "$rc" -ne "$want_rc" ] || [[ "$out" != *"$want_sub"* ]] || [ "$edits" != "$want_edits" ]; then
+    printf 'FAIL [%s]: rc=%s (want %s) edits=%q (want %q) out=%q (want substr %q)\n' \
+      "$name" "$rc" "$want_rc" "$edits" "$want_edits" "$out" "$want_sub"
+    fail=1
+  fi
+}
+top=$(item 225 c b "Mine.\n\nCloses #9")
+middle=$(item 224 b a "Fixes #8, resolves #7")
+bottom=$(item 223 a main "See #6")
+labelled="pr edit 225 --add-label land"
+stack_case "a stack of three" "$top,$middle,$bottom" 0 0 "stands for: #224 #223" \
+  "pr edit 225 --base main --body-file F|$labelled"
+want=$'Mine.\n\nCloses #9\n\n<!-- stack -->\n## Lands this stack\n\n- #223 Part 223\n- #224 Part 224\n\nCloses #7, closes #8.\n<!-- /stack -->'
+if [ "$(cat "$cdir/body")" != "$want" ]; then
+  printf 'FAIL [description of a stack]: %q\n' "$(cat "$cdir/body")"
+  fail=1
+fi
+stack_case "a PR on main has no stack" "$(item 225 c main)" 0 0 "labelled land" "$labelled"
+stack_case "a PR below has new commits" "$top,$middle,$bottom" 2 3 "lacks 2 commit(s) of #224" ""
+stack_case "a PR below is held" "$top,$middle,$(item 223 a main "" hold)" 0 3 "#223 is blocked by label: hold" ""
+stack_case "a PR below is a draft" "$top,$(item 224 b main "" "" true)" 0 3 "#224 is a draft" ""
+stack_case "a base with no PR" "$top" 0 3 "#225 is on b, which has no open PR" ""
+stack_case "a circle" "$top,$(item 224 b c)" 0 3 "circle" ""
+stack_case "too many" "$top,$middle,$(item 223 a z),$(item 222 z y),$(item 221 y main)" 0 3 "--stack 224" ""
 
 [ "$fail" -eq 0 ] && echo "land: all cases pass"
 exit "$fail"
