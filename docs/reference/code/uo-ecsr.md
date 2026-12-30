@@ -21,7 +21,10 @@ Entity-Component-System-Relationship ("Not-a-Tree") RPG world backed by Flecs v4
 | [`command/physical.rs`](../../../crates/uo-ecsr/src/command/physical.rs) | What `GameCommand::PerformAction` does: the physical verbs ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §3). |
 | [`command/structure.rs`](../../../crates/uo-ecsr/src/command/structure.rs) | The commands on buildings of rooms ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4), and the first domain of `GameCommand` with an enum of its own: what `uo-db` stores of them is in its `oplog/structures.rs`, and what they do to the world in `uo-world`'s `structures.rs`. |
 | [`components.rs`](../../../crates/uo-ecsr/src/components.rs) | Flecs v4 components and Entity-Entity relationship markers for `dss`. |
+| [`components/essences.rs`](../../../crates/uo-ecsr/src/components/essences.rs) | Dungeon and Stone: essences and stones ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3). |
+| [`components/explorers.rs`](../../../crates/uo-ecsr/src/components/explorers.rs) | Dungeon and Stone: explorers, knockouts and permadeath ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3, §6). |
 | [`components/floor_plan.rs`](../../../crates/uo-ecsr/src/components/floor_plan.rs) | The plan of a floor ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1): chambers and the openings between them. Each is a non-wire entity with a `Name` and an `(InFacet, _)` pair, and `(Space, ConnectedVia, Opening)` is the graph. |
+| [`components/labyrinth.rs`](../../../crates/uo-ecsr/src/components/labyrinth.rs) | Dungeon and Stone: the Labyrinth's cycle and its portals ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2–3). |
 | [`components/litter.rs`](../../../crates/uo-ecsr/src/components/litter.rs) | What a player leaves on the ground ([RFC-0021](../../rfcs/0021-items-on-the-ground.md) §6). |
 | [`components/structures.rs`](../../../crates/uo-ecsr/src/components/structures.rs) | A building of rooms, alive in the world ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). The building, its cells, its walls and its portals are non-wire entities: `(cell \| wall \| portal, PartOfStructure, building)`, `(cell, BoundedBy, wall)`, `(portal, HostedIn, wall)` and `(portal, Connects, cell)` are the graph that sound, smoke and steps travel. |
 | [`fact.rs`](../../../crates/uo-ecsr/src/fact.rs) | Facts: the semantic state changes an `EcsrWorld` makes, recorded for the op-log ([RFC-0008](../../rfcs/0008-op-log-ledger.md)). |
@@ -109,18 +112,33 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `AMBIENT_TEMPERATURE_C` | `20` | Ambient room temperature in degrees Celsius. |
 | `MATERIAL_SCALE_MAX` | `1000` | Upper bound of normalized material properties, wetness, contamination, and mark intensity. |
 | `REPAIR_PER_STONE` | `50` | Integrity a blacksmith gives back for one magic stone ([RFC-0043](../../rfcs/0043-smith-temple-trades-falls-and-the-citadel-exit.md) §4). Provisional. |
+
+### `components/essences.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `ESSENCE_TAMING_MAX` | `1000` | Most taming progress an absorbed essence reaches ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.1). |
+| `GRADE_HIGHEST` | `1` | Highest grade of a creature, its essence and its stones. |
+| `GRADE_LOWEST` | `10` | Lowest grade of a creature, its essence and its stones. |
+
+### `components/explorers.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
 | `KNOCKOUT_CHARGES_DEFAULT` | `3` | Knockout charges a new explorer starts with and can hold ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §6): three falls are survived, the fourth is permanent. |
 | `DOWNED_TICKS` | `900` | How long a knocked-out mobile stays down before it may wake by itself: 45 s at 20 Hz ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §6.1). |
 | `EXECUTE_COOLDOWN_TICKS` | `1_728_000` | How long a downed victim cannot be executed again after an execution: 24 real hours at 20 Hz ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §6.1), so one body cannot be drained of several charges in a row. |
+
+### `components/labyrinth.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
 | `BLUE_CLOSES_TICKS` | `12_000` | Ticks after a cycle's start at which the Blue portal closes: 10 minutes at 20 Hz ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2). |
 | `RED_OPENS_TICKS` | `60_000` | Ticks after a cycle's start at which the Red portal opens: 50 minutes. |
 | `RED_CLOSES_TICKS` | `72_000` | Ticks after a cycle's start at which the Red portal closes: 60 minutes. |
 | `FLOOR1_EXPULSION_TICKS` | `144_000` | Ticks after a cycle's start at which the first floor closes and expels everyone on it: 120 minutes. |
 | `DESCENT_OPENS_TICKS` | `72_000` | Ticks after a cycle's start at which the first floor's ways down to the second open: 60 minutes, as the Red portal closes (provisional, [RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.3). They close with the first floor. |
 | `FLOOR2_EXPULSION_TICKS` | `216_000` | Ticks after a cycle's start at which the second floor closes and expels everyone on it: 180 minutes ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2), an hour after the first floor. |
-| `ESSENCE_TAMING_MAX` | `1000` | Most taming progress an absorbed essence reaches ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.1). |
-| `GRADE_HIGHEST` | `1` | Highest grade of a creature, its essence and its stones. |
-| `GRADE_LOWEST` | `10` | Lowest grade of a creature, its essence and its stones. |
 
 ### `components/structures.rs`
 
