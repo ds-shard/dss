@@ -55,6 +55,7 @@ mod minds;
 mod movement;
 mod noise;
 mod openings;
+mod pace;
 mod packs;
 mod persistence;
 mod pets;

@@ -41,6 +41,7 @@ No file cites it.
 
 [Lessons from POL Server for a Rhizomatic ECSR Shard](../../rfcs/0005-pol-lessons-for-rhizomatic-ecsr.md)
 
+- [`crates/uo-world/src/pace.rs`](../../../crates/uo-world/src/pace.rs)
 - [`crates/uo-world/src/session.rs`](../../../crates/uo-world/src/session.rs)
 - [`xtask/src/rfcs.rs`](../../../xtask/src/rfcs.rs)
 

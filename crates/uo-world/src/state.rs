@@ -28,6 +28,7 @@ use crate::minds::{
     CalibratedChoiceProvider, MindBudgetConfig, MindDecision, MindProvider, MindScheduler,
     ObservationDigest, RulesProvider,
 };
+use crate::pace::Pace;
 use crate::routines::Routines;
 use crate::speech::Breath;
 use crate::windows::{Shown, Window};
@@ -104,6 +105,8 @@ pub(crate) struct SessionState {
     pub(crate) refused_character_requests: u8,
     /// Wire movement sequence tracker (`255 -> 1` wrap; resets to `0` on `0x20` or `0x21`).
     pub(crate) expected_move_seq: MoveSequence,
+    /// The steps its player may take, and those that wait for their tick (`pace.rs`).
+    pub(crate) pace: Pace,
     /// Containers this client opened (`0x24`), which get `0x25` and `0x1D` as items move.
     pub(crate) open_containers: BTreeSet<Serial>,
     /// The banker this player asked for its bank box, while the box is open (RFC-0025 §3).
@@ -151,6 +154,7 @@ impl Default for SessionState {
             login_digest: None,
             refused_character_requests: 0,
             expected_move_seq: MoveSequence::INITIAL,
+            pace: Pace::default(),
             open_containers: BTreeSet::new(),
             bank_with: None,
             announced_capabilities: None,

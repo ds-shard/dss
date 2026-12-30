@@ -217,6 +217,7 @@ impl ShardState {
         let start = std::time::Instant::now();
         let mut lap = start;
         self.hurry_labyrinth();
+        self.run_held_steps().await;
         while let Some((_seq, event)) = self.inbox.pop_front() {
             self.metrics.events_applied += 1;
             match event {
