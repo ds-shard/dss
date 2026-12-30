@@ -1,9 +1,9 @@
 # RFC-0058: Atributos em Três Pilares, Subatributos com Coeficientes, Valores Negativos e Contagem Regressiva na Quarta Queda (pt-BR)
 
-- **Status:** Suggested (2026-12-26)
-- **Altera se aceita:** [RFC-0013](0013-character-creation.md) §2, [RFC-0015](0015-skills.md) §5, [RFC-0016](0016-names-paperdolls-status.md) §4, [RFC-0023](0023-combat-and-death.md) §3, §6 e §10, [RFC-0029](0029-poison-and-paralysis.md) §2, §5 e §6, [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §3.1 e §6, [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §2, [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3, [RFC-0046](0046-original-skills-catalog.md) (`base_attr`), [RFC-0051](0051-threat-and-how-creatures-fight.md) §1 e §2
-- **Owner (se aceita):** `uo-types` (IDs de pilar e subatributo), `uo-ecsr` (`SubStats`, `Countdown`, `Satiety`, `CurseStack`), `uo-world` (fórmulas derivadas, limiares, `Countdown`, `Threat`, projeção de status), `uo-db` (serialização determinística e `CommandKind`s)
-- **Depends on:** [RFC-0057](0057-dungeon-and-stone-canon-roadmap.md), [RFC-0008](0008-op-log-ledger.md), [RFC-0023](0023-combat-and-death.md), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6, [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3, RFC-0055 *(Reserved PR #470)*
+- **Status:** Accepted (2026-12-30; suggested 2026-12-26)
+- **Amends:** [RFC-0013](0013-character-creation.md) §2, [RFC-0015](0015-skills.md) §5, [RFC-0016](0016-names-paperdolls-status.md) §4, [RFC-0023](0023-combat-and-death.md) §3, §6 e §10, [RFC-0029](0029-poison-and-paralysis.md) §2, §5 e §6, [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §3.1 e §6, [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §2, [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3, [RFC-0046](0046-original-skills-catalog.md) (`base_attr`), [RFC-0051](0051-threat-and-how-creatures-fight.md) §1 e §2
+- **Owner:** `uo-types` (IDs de pilar e subatributo), `uo-ecsr` (`SubStats`, `Countdown`, `Satiety`, `CurseStack`), `uo-world` (fórmulas derivadas, limiares, `Countdown`, `Threat`, projeção de status), `uo-db` (serialização determinística e `CommandKind`s)
+- **Depends on:** [RFC-0057](0057-dungeon-and-stone-canon-roadmap.md), [RFC-0008](0008-op-log-ledger.md), [RFC-0023](0023-combat-and-death.md), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6, [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3, [RFC-0055](0055-world-data-out-of-the-binary.md)
 - **Fonte de referência:** `Deokhu - Surviving the Game as a Barbarian Archive (EN).epub` (`02-status.xhtml`, `13-world.xhtml` *Stat System*, `17-board.xhtml` *Threat Value*) e [dungeon-and-stone-compendium.md](../design/dungeon-and-stone-compendium.md)
 
 ## Contexto
@@ -112,7 +112,7 @@ Seguindo `13-world.xhtml`: componentes `Satiety` e `Hydration` ficam **ativos ap
 - **Comandos logados (`GameCommand`):** `AdjustSubStat`, `SetCurseStack`, `StartCountdown { mobile, mental_power, drain_per_second, healing_sealed }`, `EndCountdown { mobile, survived }`, `UpdateSatiety`.
 - **Mapeamento de `base_attr` em [RFC-0046](0046-original-skills-catalog.md):** `FOR`/`DES`/`INT`/`VON` passam a referenciar subatributos/pilares correspondentes (`FOR` → `Strength`/`Physical`, `DES` → `Flexibility`/`Precision`, `INT` → `Cognition`/`Supernatural`, `VON` → `MentalPower`/`Mental`), sem quebrar os IDs `0..=261`.
 
-## Impacto em RFCs Existentes (se aceita)
+## Impacto em RFCs Existentes
 
 - **[RFC-0013](0013-character-creation.md) §2:** substitui atributos iniciais `10..=60` (soma 80/90) pelo perfil inicial de subatributos da raça ([RFC-0060](0060-six-races-and-divergent-growth-systems.md)).
 - **[RFC-0015](0015-skills.md) §5:** substitui ganhos de `STR/DEX/INT` por evolução nos 3 pilares/subatributos (as perícias permanecem na [RFC-0046](0046-original-skills-catalog.md)).
@@ -125,7 +125,7 @@ Seguindo `13-world.xhtml`: componentes `Satiety` e `Hydration` ficam **ativos ap
 - **[RFC-0046](0046-original-skills-catalog.md):** mapeamento explícito de `base_attr` aos 3 pilares/subatributos.
 - **[RFC-0051](0051-threat-and-how-creatures-fight.md) §1 e §2:** adiciona modificadores de `Threat` (Marca estágio 3, `[Wild Burst]`, aparar, companheiros) e ligação com `CombatIndex`.
 
-## Invariantes (se aceita)
+## Invariantes
 
 1. **Pilares derivados, nunca duplicados:** `Physical`, `Mental` e `Supernatural` não são salvos como fonte primária no SQLite; sempre derivam de `SubStats` + modificadores ativos + `data/stats.toml`.
 2. **Aritmética inteira determinística:** coeficientes e `CombatIndex` usam inteiros/ponto fixo (`i32`/`i64`) no núcleo `uo-ecsr`/`uo-world`, evitando deriva de ponto flutuante em replay ([RFC-0008](0008-op-log-ledger.md), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §2).
@@ -139,6 +139,8 @@ Seguindo `13-world.xhtml`: componentes `Satiety` e `Hydration` ficam **ativos ap
 - **Usar ponto flutuante (`f64`) para coeficientes e `CombatIndex`:** quebra a promessa de determinismo bit-idêntico entre plataformas.
 
 ## Questões em Aberto
+
+> Aceita em 2026-12-30 com estas escolhas ainda abertas. Quem for implementar pergunta ao dono antes, e a resposta entra aqui.
 
 - Qual escala de ponto fixo usar em `data/stats.toml` (ex.: `1/100` para representar `0.5`, `3.0` e frações como `1390.55` sem perda)?
 - Durante `Countdown`, golpes adicionais recebidos podem drenar `MentalPower` extra (encurtando o tempo) ou apenas manter o relógio correndo em `drain_per_second = 3`?

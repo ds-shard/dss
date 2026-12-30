@@ -1,9 +1,9 @@
 # RFC-0063: Labirinto em Dez Andares (+ B1), Fendas, Efeitos de Campo, Peças Ocultas e Conquistas (pt-BR)
 
-- **Status:** Suggested (2026-12-26)
-- **Altera se aceita:** [RFC-0019](0019-creatures-that-wander.md) §1 e §3, [RFC-0020](0020-reflexes.md) §5, [RFC-0024](0024-a-world-to-walk.md) §2 e §3, [RFC-0030](0030-secure-trade-and-parties.md) §3, [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §2 e §3.3, [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1–§3, [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §6, [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §2 e §3
-- **Owner (se aceita):** `uo-data` (manifestos de andares, Fendas, `FieldEffect`s, peças ocultas e conquistas), `uo-world` (geração por arquétipo, ciclo de Fendas, rolagem/leilão de saque, rastreador de conquistas), `uo-ecsr` (`FieldEffect`, `CrackInstance`, `FloorLordLock`, `HiddenPieceState`, `AchievementRecord`), `uo-db` (`CommandKind`s e estado contínuo dos andares 6+)
-- **Depends on:** [RFC-0057](0057-dungeon-and-stone-canon-roadmap.md), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md), [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md), [RFC-0061](0061-magic-traditions-professions-and-ability-layer.md), [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md), [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md), [RFC-0048](0048-story-sifting-for-the-chronicler.md), [RFC-0008](0008-op-log-ledger.md), [RFC-0053](0053-a-name-is-only-text.md), RFC-0055 *(Reserved PR #470)*
+- **Status:** Accepted (2026-12-30; suggested 2026-12-26)
+- **Amends:** [RFC-0019](0019-creatures-that-wander.md) §1 e §3, [RFC-0020](0020-reflexes.md) §5, [RFC-0024](0024-a-world-to-walk.md) §2 e §3, [RFC-0030](0030-secure-trade-and-parties.md) §3, [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §2 e §3.3, [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1–§3, [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §6, [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §2 e §3
+- **Owner:** `uo-data` (manifestos de andares, Fendas, `FieldEffect`s, peças ocultas e conquistas), `uo-world` (geração por arquétipo, ciclo de Fendas, rolagem/leilão de saque, rastreador de conquistas), `uo-ecsr` (`FieldEffect`, `CrackInstance`, `FloorLordLock`, `HiddenPieceState`, `AchievementRecord`), `uo-db` (`CommandKind`s e estado contínuo dos andares 6+)
+- **Depends on:** [RFC-0057](0057-dungeon-and-stone-canon-roadmap.md), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md), [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md), [RFC-0061](0061-magic-traditions-professions-and-ability-layer.md), [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md), [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md), [RFC-0048](0048-story-sifting-for-the-chronicler.md), [RFC-0008](0008-op-log-ledger.md), [RFC-0053](0053-a-name-is-only-text.md), [RFC-0055](0055-world-data-out-of-the-binary.md)
 - **Fonte de referência:** `Deokhu - Surviving the Game as a Barbarian Archive (EN).epub` (`05-monsters.xhtml`, `09-labyrinth.xhtml`, `10-cracks.xhtml`, `11-hidden-pieces.xhtml`, `12-achievements.xhtml`, `13-world.xhtml`) e [dungeon-and-stone-compendium.md](../design/dungeon-and-stone-compendium.md)
 
 ## Contexto
@@ -90,7 +90,7 @@ Modificadores ambientais declarados nos manifestos TOML (por andar, região, Fen
 - **Componentes:** `FloorRegime`, `FieldEffect(BTreeSet<FieldEffectId>)`, `CrackInstance { rule_key, variant, opened_tick, guardian_dead }`, `FloorLordUnlock`, `HiddenPieceState`, `AchievementRecord(BTreeSet<RuleKey>)`.
 - **Comandos op-log:** `OpenCrack`, `CompleteCrack`, `TriggerDimensionalCollapse`, `ResolveLootRoll`, `RecordEssenceDebt`, `TriggerHiddenPiece`, `GrantAchievement`.
 
-## Impacto em RFCs Existentes (se aceita)
+## Impacto em RFCs Existentes
 
 - **[RFC-0019](0019-creatures-that-wander.md) §1 e §3:** adiciona graus `9..=0`, 6 categorias de monstro, respawn de espelho e spawns temporizados (Dia 7).
 - **[RFC-0020](0020-reflexes.md) §5:** comportamento de variantes abissais de fim de ciclo (Berzak) e chefes multi-fase.
@@ -101,7 +101,7 @@ Modificadores ambientais declarados nos manifestos TOML (por andar, região, Fen
 - **[RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §6:** generaliza a barreira e saída da Cidadela Sangrenta para todas as 25 Fendas.
 - **[RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §2 e §3:** integra 4 Fendas + Berzak no 1º andar e as 4 regiões canônicas no 2º andar preservando `2048×2048` e ninhos.
 
-## Invariantes (se aceita)
+## Invariantes
 
 1. **Separação de regime temporal:** andares 1–5 reiniciam completamente ao fim do ciclo; andares 6–10 e B1 persistem estado entre aberturas no SQLite/op-log.
 2. **Nenhuma Fenda sem `RuleKey` e sem variante determinística:** variante rara, abertura natural e dados de saque são decididos no `GameCommand`, nunca re-sorteados no replay.
@@ -115,6 +115,8 @@ Modificadores ambientais declarados nos manifestos TOML (por andar, região, Fen
 - **Hardcodar cada uma das 25 Fendas em Rust:** violaria `RFC-0040` e `RFC-0055`, impedindo autoria declarativa e documentação automática (`RFC-0056`).
 
 ## Questões em Aberto
+
+> Aceita em 2026-12-30 com estas escolhas ainda abertas. Quem for implementar pergunta ao dono antes, e a resposta entra aqui.
 
 - Qual escala de compressão temporal aplicar às janelas dos andares 2–7 no MMO (mantendo a proporção relativa `168 h → 240 h → 15 d → 23 d → 30 d → 60 d → 75 d` sobre o ciclo acelerado do 1º andar)?
 - Na Ilha do Paraíso (5º andar, PvP Battle Royale), qual mínimo de participantes dispara a instância em períodos de baixa população do shard?

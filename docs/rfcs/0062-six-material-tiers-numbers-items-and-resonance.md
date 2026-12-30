@@ -1,9 +1,9 @@
 # RFC-0062: Seis Patamares Materiais, Itens Numerados, Talismãs, Bolsas Espaciais e Ressonância de Conjuntos (pt-BR)
 
-- **Status:** Suggested (2026-12-26)
-- **Altera se aceita:** [RFC-0023](0023-combat-and-death.md) §8, [RFC-0025](0025-gold-stacks-weight-bank.md) §2, [RFC-0028](0028-gathering-and-crafting.md) §1–§6, [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §3.3 e §7, [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §4, [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §1–§7
-- **Owner (se aceita):** `uo-types` (IDs de patamar material, faixa de Number e talismã), `uo-ecsr` (`MaterialTier`, `ItemLevel`, `NumberedRelic`, `SoulLink`, `Indestructible`, `TalismanSlot`, `SpatialBag`, `SetResonance`), `uo-world` (forja com Água Mágica, bônus anão `1,5×`, combate/ressonância, desativação por `FieldEffect`), `uo-db` (`CommandKind`s e registro mundial de Relíquias)
-- **Depends on:** [RFC-0057](0057-dungeon-and-stone-canon-roadmap.md), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md), [RFC-0060](0060-six-races-and-divergent-growth-systems.md), [RFC-0028](0028-gathering-and-crafting.md), [RFC-0044](0044-tier-ore-in-veins-and-bodies.md), [RFC-0008](0008-op-log-ledger.md), [RFC-0053](0053-a-name-is-only-text.md), RFC-0055 *(Reserved PR #470)*
+- **Status:** Accepted (2026-12-30; suggested 2026-12-26)
+- **Amends:** [RFC-0023](0023-combat-and-death.md) §8, [RFC-0025](0025-gold-stacks-weight-bank.md) §2, [RFC-0028](0028-gathering-and-crafting.md) §1–§6, [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §3.3 e §7, [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §4, [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §1–§7
+- **Owner:** `uo-types` (IDs de patamar material, faixa de Number e talismã), `uo-ecsr` (`MaterialTier`, `ItemLevel`, `NumberedRelic`, `SoulLink`, `Indestructible`, `TalismanSlot`, `SpatialBag`, `SetResonance`), `uo-world` (forja com Água Mágica, bônus anão `1,5×`, combate/ressonância, desativação por `FieldEffect`), `uo-db` (`CommandKind`s e registro mundial de Relíquias)
+- **Depends on:** [RFC-0057](0057-dungeon-and-stone-canon-roadmap.md), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md), [RFC-0060](0060-six-races-and-divergent-growth-systems.md), [RFC-0028](0028-gathering-and-crafting.md), [RFC-0044](0044-tier-ore-in-veins-and-bodies.md), [RFC-0008](0008-op-log-ledger.md), [RFC-0053](0053-a-name-is-only-text.md), [RFC-0055](0055-world-data-out-of-the-binary.md)
 - **Fonte de referência:** `Deokhu - Surviving the Game as a Barbarian Archive (EN).epub` (`07-equipment.xhtml`, `13-world.xhtml` *Equipment & Numbers*) e [dungeon-and-stone-compendium.md](../design/dungeon-and-stone-compendium.md)
 
 ## Contexto
@@ -84,7 +84,7 @@ Estende o inventário e o cálculo de peso da [RFC-0025](0025-gold-stacks-weight
 - **Componentes em `uo-ecsr`:** `MaterialTier(u8)`, `ItemLevel(u32)`, `NumberedRelic { number: Option<u16>, tier, rule_key }`, `SoulLink { owner, level: u8 }`, `Indestructible`, `TalismanSlot`, `SpatialBag { capacity, weight_reduction_bps, lifo_only }`, `SetResonance`.
 - **Comandos op-log:** `CraftWithMagicWater`, `AdvanceSoulLink`, `EquipTalisman`, `PushSpatialBag`, `PopSpatialBag`, `ActivateRelicEffect`, `UseSpecialConsumable`.
 
-## Impacto em RFCs Existentes (se aceita)
+## Impacto em RFCs Existentes
 
 - **[RFC-0023](0023-combat-and-death.md) §8:** saque de cadáveres respeita *soulbound* (`Aegis Relics`) e regras de queda de *Numbers*.
 - **[RFC-0025](0025-gold-stacks-weight-bank.md) §2:** adiciona `SpatialBag` (redução de peso, pilha LIFO vs. acesso aleatório e bloqueio por `FieldEffect`).
@@ -93,7 +93,7 @@ Estende o inventário e o cálculo de peso da [RFC-0025](0025-gold-stacks-weight
 - **[RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §4:** ferreiro respeita o componente `Indestructible` em *Numbers* (`Double` e superiores).
 - **[RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §1–§7:** amplia de 4 para 6 patamares materiais (adicionando Pedra da Lua, Adamantium, Mystium e `Arc`).
 
-## Invariantes (se aceita)
+## Invariantes
 
 1. **No máximo 1 Talismã ativo** por móbile em qualquer tick.
 2. **LIFO estrito sem encantamento de retirada individual:** `SpatialBag { lifo_only: true }` recusa retirada de índice diferente do topo da pilha.
@@ -108,6 +108,8 @@ Estende o inventário e o cálculo de peso da [RFC-0025](0025-gold-stacks-weight
 - **Tratar Bolsas Espaciais como mochilas comuns com mais slots:** perderia o risco tático do modo LIFO e do bloqueio espacial na Rocha de Gelo.
 
 ## Questões em Aberto
+
+> Aceita em 2026-12-30 com estas escolhas ainda abertas. Quem for implementar pergunta ao dono antes, e a resposta entra aqui.
 
 - No MMO, cada Item Numerado `Single` (`1–9`) deve ser **estritamente 1 instância global por shard** (com retorno ao pool após inatividade/morte) ou permitir múltiplas instâncias raras por temporada?
 - Qual taxa de avanço de *Soul Link* (`+5%`/nível até `+50%`) evita *grinding* trivial mantendo valor em combate real?

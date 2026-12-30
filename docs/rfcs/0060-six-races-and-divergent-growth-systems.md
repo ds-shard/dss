@@ -1,9 +1,9 @@
 # RFC-0060: As Seis Raças de Rafdonia e Seus Sistemas Próprios de Fortalecimento (pt-BR)
 
-- **Status:** Suggested (2026-12-26)
-- **Altera se aceita:** [RFC-0013](0013-character-creation.md) §2, [RFC-0023](0023-combat-and-death.md) §3 e §9, [RFC-0026](0026-people-and-vendors.md) §1, [RFC-0032](0032-taming-pets-and-mounts.md) §1 e §4, [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §9, [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §1, [RFC-0051](0051-threat-and-how-creatures-fight.md) §1
-- **Owner (se aceita):** `uo-types` (enum/IDs de raça), `uo-ecsr` (`Race`, `SpiritEngraving`, `SpiritBeastContract`, `SpiritBlooming`, `DragonBlessing`, `AuraState`), `uo-world` (criação, rituais, combate/bônus raciais), `uo-db` (`CommandKind`s)
-- **Depends on:** [RFC-0057](0057-dungeon-and-stone-canon-roadmap.md), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md), [RFC-0032](0032-taming-pets-and-mounts.md), RFC-0055 *(Reserved PR #470)*
+- **Status:** Accepted (2026-12-30; suggested 2026-12-26)
+- **Amends:** [RFC-0013](0013-character-creation.md) §2, [RFC-0023](0023-combat-and-death.md) §3 e §9, [RFC-0026](0026-people-and-vendors.md) §1, [RFC-0032](0032-taming-pets-and-mounts.md) §1 e §4, [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §9, [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §1, [RFC-0051](0051-threat-and-how-creatures-fight.md) §1
+- **Owner:** `uo-types` (enum/IDs de raça), `uo-ecsr` (`Race`, `SpiritEngraving`, `SpiritBeastContract`, `SpiritBlooming`, `DragonBlessing`, `AuraState`), `uo-world` (criação, rituais, combate/bônus raciais), `uo-db` (`CommandKind`s)
+- **Depends on:** [RFC-0057](0057-dungeon-and-stone-canon-roadmap.md), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md), [RFC-0032](0032-taming-pets-and-mounts.md), [RFC-0055](0055-world-data-out-of-the-binary.md)
 - **Fonte de referência:** `Deokhu - Surviving the Game as a Barbarian Archive (EN).epub` (`13-world.xhtml` *Races* & *Racial Ability Systems*, `12-achievements.xhtml` *inscription* & *blessing*) e [dungeon-and-stone-compendium.md](../design/dungeon-and-stone-compendium.md)
 
 ## Contexto
@@ -86,7 +86,7 @@ Definidas declarativamente em `data/races.toml` (sem árvores de herança; cada 
 - **Componentes/Relações:** `Race(RaceId)`, `KinTribe(TribeId)` (para Homens-Fera), `SpiritEngraving { stage: u8, path_s3: u8, path_s6: u8, days_equipped_map }`, `SpiritBeastContract`, `SpiritBlooming`, `DragonBlessing`, `AuraState`.
 - **Comandos op-log:** `AdvanceSpiritEngraving { mobile, target_stage, branch_choice }`, `ContractSpiritBeast`, `FeedSpiritBeast`, `BloomSpirit`, `GrantDragonBlessing`, `ToggleAura`.
 
-## Impacto em RFCs Existentes (se aceita)
+## Impacto em RFCs Existentes
 
 - **[RFC-0013](0013-character-creation.md) §2:** substitui o mapeamento de 3 raças UO pelas 5 raças jogáveis D&S (mais Draconiano configurável), com aparências e trajes iniciais no `dss-client`.
 - **[RFC-0023](0023-combat-and-death.md) §3 e §9:** suporta penetração de `90%` da Aura sobre armadura e resistência mágica.
@@ -96,7 +96,7 @@ Definidas declarativamente em `data/races.toml` (sem árvores de herança; cada 
 - **[RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §1:** atualiza `appearance::racial_size` para as 6 raças D&S.
 - **[RFC-0051](0051-threat-and-how-creatures-fight.md) §1:** integra bônus de `Threat` vindos de `SpiritEngraving` (estágio 3 e `[Wild Burst]`).
 
-## Invariantes (se aceita)
+## Invariantes
 
 1. **Uma raça por personagem** via componente `Race`, sem herança de classe OOP.
 2. **Doma comum ≠ Fera Espiritual:** `ControlledBy` ([RFC-0032](0032-taming-pets-and-mounts.md)) e `SpiritBeastContract` são relações distintas; uma fera espiritual nunca ocupa vagas de estábulo comum.
@@ -110,6 +110,8 @@ Definidas declarativamente em `data/races.toml` (sem árvores de herança; cada 
 - **Fundir Feras Espirituais na doma comum da [RFC-0032](0032-taming-pets-and-mounts.md):** misturaria cavalos de carga e estábulo com contratos espirituais únicos e estágios de Autoridade.
 
 ## Questões em Aberto
+
+> Aceita em 2026-12-30 com estas escolhas ainda abertas. Quem for implementar pergunta ao dono antes, e a resposta entra aqui.
 
 - **Altura dos Bárbaros:** começar em `130%` (`Large`, passa em `NarrowPassage`) ou `145%` (`Giant`, travado em passagens de 1–2 tiles desde o dia 1)?
 - **Draconianos:** mantê-los exclusivos de NPCs/nobreza (como no jogo original *Dungeon and Stone*) ou liberá-los por conquista de conta?

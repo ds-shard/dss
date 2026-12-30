@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
 - **Amends:** [RFC-0019](0019-creatures-that-wander.md) §1 and §3 (a creature with a master is not counted by its rule; the default rules include horses)
-- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (§4: no default horses), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§3: someone knocked out gives no orders, and no pet attacks one), [RFC-0053](0053-a-name-is-only-text.md) §3 (§6: spawn rules know their creatures by key, not by the name a pet gets back)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (§4: no default horses), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§3: someone knocked out gives no orders, and no pet attacks one), [RFC-0053](0053-a-name-is-only-text.md) §3 (§6: spawn rules know their creatures by key, not by the name a pet gets back), [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §5 (§1 and §4: the beastkin's spirit beast is a contract of its own; common pets and mounts stay as they are)
 - **Owner:** `uo-world` (taming, the pet planner, speech orders, mounting by double-click, the stablemaster), `uo-ecsr` (`ControlledBy`, `RiddenBy`, `StabledBy`, `PetOrder`, `Tame`, `OrderPet`, `ReleasePet`, `Mount`, `Dismount`, `StablePet`, `ClaimPet`, `RenamePet`), `uo-db` (storage, `CommandKind` 220 to 227), `uo-server` (default horses)
 - **Depends on:** RFC-0001 (relationships), RFC-0008 (op-log, command replay), RFC-0015 (skills and gains), RFC-0019 (creatures), RFC-0023 (combat), RFC-0027 (notoriety)
 
@@ -15,6 +15,8 @@ The rules follow ModernUO before Age of Shadows (`AnimalTaming.cs`, `BaseCreatur
 ## Decision
 
 ### 1. Ownership is a relationship
+
+> Amended by [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §5, accepted 2026-12-30, not built yet: the beastkin's spirit beast is a contract of its own; common pets and mounts stay as they are.
 
 A tamed creature carries the exclusive pair `(ControlledBy, master)`, the relationship RFC-0001 already names. It is world state: saved, logged as facts and rewound. Flecs drops the pair when the master is deleted, and the creature goes wild again. A creature with a master:
 
@@ -46,6 +48,8 @@ A living master's speech orders its pets within 14 tiles (ModernUO `RangePercept
 The pet planner (`pets::Pets`) walks only controlled creatures, like the combat planner walks only fighters: a pet with a `Follow` order walks after its target, and one that guards, or whose attack is over, after its master, when more than one tile away (one step every walking or running period); a guarding pet with no fight gets `Attack` on the first mobile within 10 tiles that fights its master. Steps are `Move` commands, fights are `Attack` and `Strike`, so the replay re-runs them.
 
 ### 4. Mounts
+
+> Amended by [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §5, accepted 2026-12-30, not built yet: the beastkin's spirit beast is a contract of its own; common pets and mounts stay as they are.
 
 Horses, llamas and ostards are mountable (`uo_ecsr::mount_item`, ModernUO's body to mount-item table). A living master double-clicks its own mountable pet within one tile and not already riding: `GameCommand::Mount { rider, mount }` (`CommandKind` 223) relates `(mount, RiddenBy, rider)`, takes the mount out of the spatial grid (like an offline character, it keeps its place) and gives the rider a worn mount item on layer `0x19` with the mount's graphic and name. ClassicUO draws the rider mounted and moves it at riding speed. Double-clicking oneself while riding dismounts: `GameCommand::Dismount { rider }` (`CommandKind` 224) deletes the mount item, drops the pair and puts the mount on the rider's tile facing its way. A rider dismounts when it dies (`kill` first gets it off, so the mount is not left in the corpse) or is deleted; logging out keeps it mounted. While ridden, the mount cannot be a combatant, hears no orders, is not walked by the pet planner and cannot be released. The default shard spawns two calm horses near the birth tile.
 

@@ -4,7 +4,7 @@
 
 * **Amends:** [RFC-0009](0009-terrain-cells-biomes.md) §3 (células de 8×8 em Rafdonia), [RFC-0020](0020-reflexes.md) §5, [RFC-0029](0029-poison-and-paralysis.md) §6 e [RFC-0032](0032-taming-pets-and-mounts.md) §4 (sem criaturas por padrão), [RFC-0023](0023-combat-and-death.md) §6 e §8 (3 cargas de desmaio e morte permanente no lugar de fantasmas ressuscitados em Ankh; Pedras e essências como saque), [RFC-0024](0024-a-world-to-walk.md) §1, §2, §5 e §6 (Rafdonia e os andares do Labirinto no lugar de Felucca e Trammel; o relógio e a luz do Labirinto; portais Azul, Vermelho e de descida), [RFC-0025](0025-gold-stacks-weight-bank.md) §3 (Pedras Mágicas como moeda; cofres físicos além do banco), [RFC-0026](0026-people-and-vendors.md) §5 (sem fantasmas, o Sacerdote do Templo recupera cargas de desmaio), [RFC-0027](0027-notoriety-and-guards.md) §3 e §5 (guardas e notoriedade automática só em Rafdonia)
 
-* **Amended by:** [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4 (§1: ruas, prédios, praças e jardins dos distritos saem de um manifesto e da semente), §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente), [RFC-0042](0042-the-only-client-is-dss-client.md) (§1: como o corte visual cinza é enviado), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §1 e §3 a §6 (§3.3 e §6: o preço de tirar uma essência, toda queda é desmaio, o ferreiro que conserta, criaturas do andar só no início do ciclo e o portal de saída da cidadela), [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 a §5 (§3.3: veios de minério que vêm com o ciclo e minério no saque), [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §2.2 (do 1º andar só se sai descendo ou na expulsão) e §3.3 (as criaturas nascem em ninhos, não em volta de um ponto), [RFC-0046](0046-original-skills-catalog.md) (§7: substituição das skills clássicas por catálogo declarativo de 250 skills em 2 camadas)
+* **Amended by:** [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4 (§1: ruas, prédios, praças e jardins dos distritos saem de um manifesto e da semente), §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente), [RFC-0042](0042-the-only-client-is-dss-client.md) (§1: como o corte visual cinza é enviado), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §1 e §3 a §6 (§3.3 e §6: o preço de tirar uma essência, toda queda é desmaio, o ferreiro que conserta, criaturas do andar só no início do ciclo e o portal de saída da cidadela), [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 a §5 (§3.3: veios de minério que vêm com o ciclo e minério no saque), [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §2.2 (do 1º andar só se sai descendo ou na expulsão) e §3.3 (as criaturas nascem em ninhos, não em volta de um ponto), [RFC-0046](0046-original-skills-catalog.md) (§7: substituição das skills clássicas por catálogo declarativo de 250 skills em 2 camadas), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §1 e §5 (§3.1 e §6: o progresso do explorador lê os três pilares; a quarta queda abre uma contagem regressiva), [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md) §1 a §4 (§3.1 e §3.3: outra curva de poder da alma, essência que dura 30 min no chão, tipos especiais e cores), [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §1 (§9: o imposto lê a raça), [RFC-0061](0061-magic-traditions-professions-and-ability-layer.md) §3 a §6 (§7 (frente 9): magia com recursos separados, as escolas da Torre e a Magia de Distorção), [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md) §1 e §2 (§3.3 e §7: equipamento em seis patamares e itens numerados), [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §1 e §4 (§2 e §3.3: os dois portais do 1º andar ficam; os outros andares e as fendas entram acima dele), [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §1 e §2 (§1, §3.3 e §9: o 14º distrito, Pedras Mágicas por grau, e imposto por raça e grau)
 
 * **Owner:** `uo-ecsr` (componentes D&S, queries cacheadas, observers, `CommandQueue`), `uo-world` (ciclo de portais, desmaio/permadeath, planners síncronos, refatoração de módulos), `uo-db` (novos `CommandKind`s, leitura forense via Pedra-Fragmento), `uo-data` (ilha de Rafdonia + borda de miasma), `uo-protocol` (`0x3F` UltimaLive, filtro cinza/iluminação)
 
@@ -27,6 +27,8 @@ Além do alinhamento de game design, esta RFC corrige dois débitos técnicos id
 ## Decision
 
 ### 1. Topologia do Mundo e Faixa Cinza de Miasma
+
+> Emendada por [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §1 e §2, aceita em 2026-12-30, ainda não feita: o 14º distrito, Pedras Mágicas por grau, e imposto por raça e grau.
 
 O mundo abandona Felucca inteira (29 M de tiles) em favor de facetas compactas e de alta densidade:
 
@@ -59,6 +61,8 @@ O mundo abandona Felucca inteira (29 M de tiles) em favor de facetas compactas e
 * **Facetas Efêmeras — Fendas (Rifts):** instâncias criadas sob demanda por abertura natural ou oferenda no monumento central; fecham após derrotar o Guardião ou expulsão do andar.
 
 ### 2. Relógio Dual e Abertura em Dois Portais (Azul e Vermelho)
+
+> Emendada por [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §1 e §4, aceita em 2026-12-30, ainda não feita: os dois portais do 1º andar ficam; os outros andares e as fendas entram acima dele.
 
 O relógio determinístico permanece em **20 Hz** (`1 min = 1.200 ticks`; `1 h = 72.000 ticks`).
 
@@ -96,6 +100,10 @@ Seja $x$ o tick de abertura do ciclo na Praça Dimensional (`cycle_start_tick = 
 Tudo no loop de *Dungeon and Stone* entra como entidade, componente ou relação — sem flags globais nem árvores de classe.
 
 #### 3.1 Novos Componentes e Relações
+
+> Emendada por [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §1 e §5, aceita em 2026-12-30, ainda não feita: o progresso do explorador lê os três pilares; a quarta queda abre uma contagem regressiva.
+
+> Emendada por [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md) §1 a §4, aceita em 2026-12-30, ainda não feita: outra curva de poder da alma, essência que dura 30 min no chão, tipos especiais e cores.
 
 ```
 // --- Ciclo do Labirinto e Portais ---
@@ -199,6 +207,14 @@ pub struct FragmentStone {
 
 #### 3.3 Números Provisórios (2026-12-20)
 
+> Emendada por [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md) §1 a §4, aceita em 2026-12-30, ainda não feita: outra curva de poder da alma, essência que dura 30 min no chão, tipos especiais e cores.
+
+> Emendada por [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md) §1 e §2, aceita em 2026-12-30, ainda não feita: equipamento em seis patamares e itens numerados.
+
+> Emendada por [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §1 e §4, aceita em 2026-12-30, ainda não feita: os dois portais do 1º andar ficam; os outros andares e as fendas entram acima dele.
+
+> Emendada por [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §1 e §2, aceita em 2026-12-30, ainda não feita: o 14º distrito, Pedras Mágicas por grau, e imposto por raça e grau.
+
 > Amended by [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §3: as criaturas do 1º andar nascem em ninhos espalhados pela caverna, 229 ao todo.
 
 Clara pediu números provisórios para destravar o 1º andar. Os valores abaixo são só para jogar e testar. Os das criaturas, essências, partes de monstro e artefatos dos andares 1 e 2 ficam em `data/labyrinth/floors_1_2.toml` (lido por `crates/uo-world/src/catalog.rs`), que marca em cada entrada o que é provisório e o que a Clara já decidiu; a curva de queda e o tempo da essência no chão ficam em `crates/uo-world/src/floor1.rs`:
@@ -289,6 +305,8 @@ A arquitetura divide o comportamento de móbiles em três camadas sem sobreposi�
 \
 6. Combate, Desmaio (3 Cargas) e Morte Permanente
 
+> Emendada por [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §1 e §5, aceita em 2026-12-30, ainda não feita: o progresso do explorador lê os três pilares; a quarta queda abre uma contagem regressiva.
+
 1. **Queda com `knockout_charges > 0`:**
 
    * `Strike` letal decrementa `knockout_charges` (`3 → 2 → 1`) e aplica `Downed { since_tick, wake_tick: now + 900 }` (45 s).
@@ -318,6 +336,10 @@ A arquitetura divide o comportamento de móbiles em três camadas sem sobreposi�
    * **O que a conta sabe** é a união dos abates de todos os personagens dela, vivos ou com epitáfio (`EcsrWorld::species_known_to`); o novo explorador vê essas páginas no Bestiário desde o começo. A experiência não passa: ele ganha a do seu próprio primeiro abate, e a curva de drop conta só os abates dele. Um personagem apagado sem ter morrido leva o que sabia.
 
 ### 7. Reclassificação das 15 Frentes de `docs/design/basic-uo-parity.md`
+
+> Emendada por [RFC-0061](0061-magic-traditions-professions-and-ability-layer.md) §3 a §6, aceita em 2026-12-30, ainda não feita: magia com recursos separados, as escolas da Torre e a Magia de Distorção.
+
+> Emendada por [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md) §1 e §2, aceita em 2026-12-30, ainda não feita: equipamento em seis patamares e itens numerados.
 
 Esta tabela substitui a ordem puramente OSI de `basic-uo-parity.md` pela ordem de valor do Vertical Slice D&S + UO:
 
@@ -351,6 +373,10 @@ Esta tabela substitui a ordem puramente OSI de `basic-uo-parity.md` pela ordem d
 * **Fase 3 — `uo-mind` Assíncrono e UI Rica (contínuo):** extrair `run_minds` para o worker Tokio `uo-mind`; entregar 3 telas em `ui_tree` (`RFC-0010`): Folha de Essências/Subatributos, Cronômetro dos Portais/Leilão de Party e Crônicas/Bestiário.
 
 ### 9. Imposto Anual de Residência
+
+> Emendada por [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §1, aceita em 2026-12-30, ainda não feita: o imposto lê a raça.
+
+> Emendada por [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §1 e §2, aceita em 2026-12-30, ainda não feita: o 14º distrito, Pedras Mágicas por grau, e imposto por raça e grau.
 
 O imposto é uma pressão leve, não um foco do jogo:
 

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-12)
 - **Amends:** [RFC-0005](0005-pol-lessons-for-rhizomatic-ecsr.md) §2.3 (another mobile's hits are sent out of 25, not out of 1000), [RFC-0015](0015-skills.md) §3 (`0x34` type `4` is answered with a status bar)
-- **Amended by:** [RFC-0023](0023-combat-and-death.md) §5 and §9 (damage range and armor on the player's own bar), [RFC-0025](0025-gold-stacks-weight-bank.md) §2 (carried weight and gold), [RFC-0027](0027-notoriety-and-guards.md) §1 (a clicked mobile's name color is computed for its viewer), [RFC-0030](0030-secure-trade-and-parties.md) §3 (party members see each other's real hits), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §2 (§2 and §3: a shape far off in the dark has no name and no paperdoll)
+- **Amended by:** [RFC-0023](0023-combat-and-death.md) §5 and §9 (damage range and armor on the player's own bar), [RFC-0025](0025-gold-stacks-weight-bank.md) §2 (carried weight and gold), [RFC-0027](0027-notoriety-and-guards.md) §1 (a clicked mobile's name color is computed for its viewer), [RFC-0030](0030-secure-trade-and-parties.md) §3 (party members see each other's real hits), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §2 (§2 and §3: a shape far off in the dark has no name and no paperdoll), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §4 (§4: the status shows the three pillars, `ItemLevel`, `CombatIndex` and the countdown), [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md) §5 (§4: the status shows the explorer's grade and the locked essence slots)
 - **Owner:** `uo-world` (who may look at what), `uo-protocol` (`0x06`, `0x09`, `0x88`, `0x11`)
 - **Depends on:** RFC-0014 (mobiles in view), RFC-0015 (`0x34`)
 
@@ -31,6 +31,10 @@ A single click on a mobile is answered with a `0xAE` from that mobile: type `0x0
 - The client draws the paperdoll from the items it already knows from `0x2E` and `0x78`.
 
 ### 4. Status bars (`0x34` type `4` → `0x11`)
+
+> Amended by [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §4, accepted 2026-12-30, not built yet: the status shows the three pillars, `ItemLevel`, `CombatIndex` and the countdown.
+
+> Amended by [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md) §5, accepted 2026-12-30, not built yet: the status shows the explorer's grade and the locked essence slots.
 
 - **The player's own bar** is status version `5` (ModernUO's Mondain's Legacy layout, 91 bytes): name, hits, then sex, the three stats, stamina, mana, gold, armor, weight, max weight, race, stat cap, followers, resistances, luck, damage and tithing.
 - What the world does not model yet reads `0`: gold, armor, resistances, luck, damage, tithing, followers. Weight is the body's 14 stones; max weight is `40 + 3.5 × strength`; the stat cap is 225 and max followers 5 (ModernUO defaults).

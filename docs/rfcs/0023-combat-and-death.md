@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-16)
 - **Amends:** [RFC-0005](0005-pol-lessons-for-rhizomatic-ecsr.md) §3 (a corpse's `0x89` is sent before its `0x3C`), [RFC-0014](0014-mobiles-in-view.md) §2 (invariant 2: the living do not all see a ghost), [RFC-0016](0016-names-paperdolls-status.md) §4 (damage and armor on the status bar), [RFC-0019](0019-creatures-that-wander.md) §1 and §3 (the `Creature` component; what a spawn rule holds and counts by)
-- **Amended by:** [RFC-0026](0026-people-and-vendors.md) §5 (a healer resurrects a ghost that walks up to it), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6 and §7 (three knockout charges, then permanent death, instead of ghosts raised at an ankh; Magic Stones, parts and essences as loot), [RFC-0051](0051-threat-and-how-creatures-fight.md) §3–5 (whom a creature fights, when it turns on someone else, and how it chases), [RFC-0053](0053-a-name-is-only-text.md) §3 (§8: a corpse finds its loot by the creature's key)
+- **Amended by:** [RFC-0026](0026-people-and-vendors.md) §5 (a healer resurrects a ghost that walks up to it), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6 and §7 (three knockout charges, then permanent death, instead of ghosts raised at an ankh; Magic Stones, parts and essences as loot), [RFC-0051](0051-threat-and-how-creatures-fight.md) §3–5 (whom a creature fights, when it turns on someone else, and how it chases), [RFC-0053](0053-a-name-is-only-text.md) §3 (§8: a corpse finds its loot by the creature's key), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §1 and §5 (§3, §6 and §10: damage, dodging and regeneration read substats; the fourth fall starts a countdown), [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §2 (§3 and §9: human aura goes through 90% of armor and magic resistance), [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md) §2 (§8: what a corpse gives up when it holds bound or numbered items)
 - **Owner:** `uo-world` (combat planner, swings, chasing, telling players), `uo-ecsr` (combatant, `Attack`, `Strike`, death), `uo-protocol` (`0x05`, `0xAA`, `0x2F`, `0x6E`, `0x0B`, `0xA1`; `0xAF` and `0x2C` in phase 2; `0xA2` and `0xA3` in phase 3), `uo-db` (storage, `CommandKind` 113 and 114; 115 and 116 in phase 2; 117 for loot; 118 for regeneration)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0015 (skills), RFC-0016 (hidden hits), RFC-0019 (creatures, spawn rules), RFC-0020 (tempers, the planner pattern)
 
@@ -31,6 +31,10 @@ In phase 1 a mobile that is not a creature (a character or a guest) never drops 
 A miss changes nothing in the world, so it is not a command: the attacker swings, and only the players who see it are told.
 
 ### 3. The combat planner
+
+> Amended by [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §1 and §5, accepted 2026-12-30, not built yet: damage, dodging and regeneration read substats; the fourth fall starts a countdown.
+
+> Amended by [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §2, accepted 2026-12-30, not built yet: human aura goes through 90% of armor and magic resistance.
 
 `combat::Combat` keeps, per fighting mobile, the tick of its next swing. Like the wander planner it is not world state: a restart starts every fighter ready to swing. Each tick it walks the mobiles that have a combatant (a Flecs query on `(Targeting, *)`, sorted by serial), so its cost follows the number of fighters, never the number of mobiles. A mobile swings when:
 
@@ -63,6 +67,8 @@ A creature whose combatant is out of reach steps towards it every `RUN_PERIOD` (
 
 ### 6. Death (phase 2)
 
+> Amended by [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §1 and §5, accepted 2026-12-30, not built yet: damage, dodging and regeneration read substats; the fourth fall starts a countdown.
+
 A blow that brings the defender to 0 hits kills it, inside the same `Strike`, so a replay kills it too:
 
 - **A corpse** appears where it fell (`EcsrWorld::kill`): an item with graphic `0x2006` named "corpse of" the mobile, whose amount is the dead body and whose hue is its skin, holding everything it wore (moved in serial order) and everything its backpack held. Hair and beard stay on a ghost, and so does its emptied backpack. A corpse opens with gump `0x09` and cannot be lifted. Players who see the mobile fall get `0xAF` (Death Animation) and then the corpse as a ground item; the dying player's own client is not sent `0xAF`, since ClassicUO ignores it for its own character, and is sent `0x1D` for everything that went into the corpse before the corpse comes.
@@ -83,6 +89,8 @@ The table is not world state and nothing in the op-log names it: the planner rea
 
 ### 8. Loot (2026-12-16)
 
+> Amended by [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md) §2, accepted 2026-12-30, not built yet: what a corpse gives up when it holds bound or numbered items.
+
 A spawn rule (RFC-0019) can list loot: lines of an item type, a chance in percent and an amount range (`loot = [{ type = "GoldCoin", min = 10, max = 25 }]` in `[[creatures]]`). When `Strike` kills a creature and makes its corpse, the shard finds the creature's rule the way the spawner counts it (home tile, temper, facet, name and body), rolls each line on `mix(corpse ^ tick ^ salt ^ line)` and fills the corpse with one `SpawnItemIn { item_type, container, at, amount, hue }` (`CommandKind` 117) per line that comes up, before anyone is shown the corpse. The command carries the amount and the spot in the corpse gump it rolled, so a replay never rolls (invariant 2). A line whose type the world does not define gives nothing, and a rule changed since the creature spawned gives no loot. The gold coin (`GoldCoin`, graphic `0x0EED`, weightless) is defined by the shard when a rule loots it and the config does not define it. The default undead carry gold: skeletons 10 to 25 coins, zombies 15 to 35.
 
 > Amended by [RFC-0053](0053-a-name-is-only-text.md) §3: the rule is the one with the creature's key, facet and home tile, so a rule that changed since still gives its loot.
@@ -93,11 +101,15 @@ A corpse opens with double-click like any container, and what it holds is lifted
 
 ### 9. Armor (phase 3)
 
+> Amended by [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §2, accepted 2026-12-30, not built yet: human aura goes through 90% of armor and magic resistance.
+
 Armor is known by its graphic too: `armor.rs` lists the classic leather, studded, ringmail, chainmail, bone and plate pieces and the helmets, with ModernUO's pre-AOS armor ratings. A piece covers the slot of the layer it is worn on: neck, gloves, helm, arms, legs (pants) and chest (inner torso or shirt). A blow lands on one slot with ModernUO's odds (neck 7%, hands 7%, arms 14%, head 15%, legs 22%, chest 35%), and the piece there absorbs half its rating plus up to half again; at least 1 damage always gets through. The absorbing happens in the planner with the rest of the roll, so `Strike` still carries the final damage and the op-log is unchanged.
 
 The status bar (`0x11`) shows the armor rating as ModernUO does, each slot's rating weighted by its odds and rounded, and is sent again to the wearer whenever a worn item comes on or off. Shields wait for Parrying; magic and exceptional pieces wait for crafting and loot.
 
 ### 10. Regeneration (phase 3)
+
+> Amended by [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §1 and §5, accepted 2026-12-30, not built yet: damage, dodging and regeneration read substats; the fourth fall starts a countdown.
 
 Hits, stamina and mana come back with time, at ModernUO's rates before Age of Shadows (`RegenRates.cs`): one hit every 11 s (`HITS_PERIOD`, 220 ticks) and one point of stamina every 7 s (`STAM_PERIOD`, 140 ticks) for players and creatures alike, and one point of mana every `7 − 239p/2400 + 19p²/48000` seconds, where `p` is half of Intelligence plus Meditation (id 46) in points: 7 s with neither, 3 s at 50 points, 1 s at 100 and 0.75 s from 120. Armor's penalty and active meditation wait for their fronts.
 

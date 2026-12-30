@@ -1,7 +1,7 @@
 # RFC-0019: Creatures That Spawn and Wander
 
 - **Status:** Accepted (2026-12-12)
-- **Amended by:** [RFC-0020](0020-reflexes.md) §1 and §5 (a creature's `temper`, which a rule counts by; aggressive creatures in the default rules), [RFC-0023](0023-combat-and-death.md) §8 and §11 (loot; hits, stats, damage and skills from the rule), [RFC-0029](0029-poison-and-paralysis.md) §6 (a rule's poison), [RFC-0032](0032-taming-pets-and-mounts.md) §1 and §4 (a creature with a master is not counted by its rule; horses in the default rules), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §5 (§3: a Labyrinth floor's creatures rise only as a cycle starts), [RFC-0053](0053-a-name-is-only-text.md) §3 (§3: a rule counts by key, facet and home tile)
+- **Amended by:** [RFC-0020](0020-reflexes.md) §1 and §5 (a creature's `temper`, which a rule counts by; aggressive creatures in the default rules), [RFC-0023](0023-combat-and-death.md) §8 and §11 (loot; hits, stats, damage and skills from the rule), [RFC-0029](0029-poison-and-paralysis.md) §6 (a rule's poison), [RFC-0032](0032-taming-pets-and-mounts.md) §1 and §4 (a creature with a master is not counted by its rule; horses in the default rules), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §5 (§3: a Labyrinth floor's creatures rise only as a cycle starts), [RFC-0053](0053-a-name-is-only-text.md) §3 (§3: a rule counts by key, facet and home tile), [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §2 and §3 (§1 and §3: creatures have a grade from 9 to 0 and one of six categories, and some rise only on a given day of the cycle)
 - **Owner:** `uo-world` (spawn rules, wander planner, announcing moves), `uo-ecsr` (`Creature`, `SpawnCreature`), `uo-db` (storage, `CommandKind` 109), `uo-server` (`[[creatures]]`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), the A* of `uo-data` (`ClientData::find_path`)
 
@@ -13,6 +13,8 @@ Until now every mobile in the world was a player's: a guest that lives as long a
 
 ### 1. The `Creature` component
 
+> Amended by [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §2 and §3, accepted 2026-12-30, not built yet: creatures have a grade from 9 to 0 and one of six categories, and some rise only on a given day of the cycle.
+
 `Creature { home: Point3D, range: u8 }` marks a mobile the shard plays by itself: it wanders within `range` tiles (Chebyshev) of `home`. It is world state: saved, logged as a fact and rewound with the creature (`ComponentKind::Creature`, stored as `{"home": {"x", "y", "z"}, "range"}`). A creature has no account and no session, and is not a prefab instance: it is a plain mobile with its own body, hue and name.
 
 > Amended: `Creature` also holds a `temper` ([RFC-0020](0020-reflexes.md) §1) and the damage range of its blows ([RFC-0023](0023-combat-and-death.md) §11).
@@ -22,6 +24,8 @@ Until now every mobile in the world was a player's: a guest that lives as long a
 `GameCommand::SpawnCreature { name, body, hue, facet, at, home, range }` (`CommandKind` 109) spawns one creature on tile `at`, Z included. The spawner settles the tile (and its Z from terrain) before it makes the command, so a replay puts the creature in the same place whatever terrain the replaying build has. Its facts (spawn, components, `InFacet`) are logged like any mobile's; it has no actor.
 
 ### 3. Spawn rules
+
+> Amended by [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §2 and §3, accepted 2026-12-30, not built yet: creatures have a grade from 9 to 0 and one of six categories, and some rise only on a given day of the cycle.
 
 `ShardConfig::creatures` is a list of `CreatureSpawn { name, body, hue, facet, home, range, count, loot, stats }` (`[[creatures]]` tables in `uo-server.toml`; empty by default in `ShardConfig`, while `uo-server` gives a config with no `creatures` key a few rabbits and cats near the birth tile, so a fresh shard has something to fight, RFC-0023, and aggressive skeletons and zombies far from it, RFC-0020 §5). On the first tick after boot and then every `SPAWN_PERIOD` (200 ticks, 10 s), the spawner counts the living creatures of each rule (same home tile, facet, name and body) and spawns the missing ones. Each appears on a tile picked within the rule's range and the facet's edges, Z-snapped to terrain, or on the home tile when the picked one cannot be walked to from home within a small A* budget. A rule whose home tile has no place to stand spawns nothing and logs a warning. At most `MAX_SPAWNS_PER_TICK` (8) creatures appear in one tick; a rule still short after that is topped up on the next tick, so a boot or a large refill never holds up player commands. Changing a rule leaves the creatures of the old rule in the world.
 

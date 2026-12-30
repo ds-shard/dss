@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-11)
 - **Amends:** [RFC-0012](0012-accounts-and-characters.md) §4 (five slots; a character is made on the creation screen, not on the first `0x5D`)
-- **Amended by:** [RFC-0015](0015-skills.md) §2 (the starting skills chosen on the screen are kept), [RFC-0036](0036-clients-served.md) §1 (no client older than 7.0.18 reaches the creation screen; races are read as from 7.0.0)
+- **Amended by:** [RFC-0015](0015-skills.md) §2 (the starting skills chosen on the screen are kept), [RFC-0036](0036-clients-served.md) §1 (no client older than 7.0.18 reaches the creation screen; races are read as from 7.0.0), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §1 (§2: the starting attributes give way to the race's substats), [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §1 (§2: the three races of UO give way to the six of Rafdonia)
 - **Owner:** `uo-world` (creation screen handlers, appearance rules), `uo-ecsr` (`CharacterLook`, `DeleteCharacter`), `uo-protocol` (`0x00`/`0xF8`, `0x83`, `0x85`, `0x86`, `0x53`, `0x2E`), `uo-db` (op-log code 107)
 - **Depends on:** RFC-0012 (accounts and characters), RFC-0008 (op-log)
 
@@ -18,6 +18,10 @@ RFC-0012 bound one character to each account. Its first `0x5D` made the characte
 - A guest (no database) keeps the RFC-0012 behaviour: one slot named after its login, and `0x5D` makes a mobile for the session.
 
 ### 2. Creating a character (`0x00` and `0xF8`)
+
+> Amended by [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §1, accepted 2026-12-30, not built yet: the starting attributes give way to the race's substats.
+
+> Amended by [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §1, accepted 2026-12-30, not built yet: the three races of UO give way to the six of Rafdonia.
 
 - Clients from 7.0.16 on send `0xF8` (106 bytes, four skills); older ones send `0x00` (104 bytes, three skills). Both decode to one `CharacterCreation`.
 

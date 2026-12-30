@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (2026-12-23; §7 em 2026-12-24)
 - **Amends:** [RFC-0028](0028-gathering-and-crafting.md) §1 e §2 (minério também sai de veios que o ciclo põe, e o que resta neles está no mundo) e §4 (na forja também se faz aço, de lingotes de ferro), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §3.3 (veios que vêm com o ciclo no 1º andar, e minério no saque das criaturas dele)
+- **Amended by:** [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md) §1 e §6 (§1 a §7: de quatro para seis patamares de material)
 - **Owner:** `uo-world` (`lodes.rs`: os veios do ciclo; `floor1.rs`: os números daqui; `harvest.rs`: a escavação; `loot.rs`: o saque; `alloys.rs`: o aço), `uo-ecsr` (`DecayCorpse` também recolhe um veio)
 - **Depends on:** RFC-0008 (op-log), RFC-0021 (tipos de item), RFC-0028 (mineração, fundição e forja), RFC-0033 §3.3 (o metal de cada rocha e o mithril do Castellan) e §7 (os quatro metais), RFC-0043 §5 (o andar se renova com o ciclo)
 
@@ -12,6 +13,8 @@ Fundir e forjar aço, lythinium, irídio e mithril já funcionava, mas nenhum jo
 Os números de Clara, provisórios, estão na RFC-0033 §3.3: que metal cada rocha guarda, o ferro de quem não alcança o mínimo do metal e o mithril do Castellan. Eles não bastavam no 1º andar de então, um ponto do mapa de Britain: das poucas rochas a até 40 tiles do centro, só duas foram alcançadas a pé (busca de 2026-12-23), e as duas dão ferro. Esta RFC põe veios nele e minério nos corpos. Tirando a frase do dono, que é a primeira do §1, **toda regra e todo número desta RFC é provisório**: foi escolhido para implementar e pode mudar sem outra RFC.
 
 ## Decision
+
+> Emendada por [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md) §1 e §6 (§1 a §7), aceita em 2026-12-30, ainda não feita: de quatro para seis patamares de material.
 
 1. **O minério dos patamares sai de veios do Labirinto e do corpo das criaturas de lá.** A ilha só dá ferro.
 2. **O ciclo põe veios no 1º andar, como põe as criaturas** (RFC-0043 §5). O que sobrou dos veios do ciclo anterior some quando o novo começa. Um veio esgotado some e não volta até o ciclo seguinte.

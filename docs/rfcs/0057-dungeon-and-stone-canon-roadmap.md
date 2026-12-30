@@ -1,9 +1,9 @@
 # RFC-0057: Linha de RFCs Dungeon and Stone (Arquivo Deokhu): Arquitetura, Convergências e Mapa de Impacto (pt-BR)
 
-- **Status:** Suggested (2026-12-26)
-- **Altera se aceita:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) (guarda-chuva de revisão; ver matriz completa abaixo para todas as 23 RFCs impactadas)
-- **Owner (se aceita):** `docs/rfcs/` (coordenação da linha `0057`–`0064`); cada RFC filha nomeia suas crates donas
-- **Depends on:** [RFC-0001](0001-ecsr-not-a-tree-architecture.md) (ECSR sem árvores OOP), [RFC-0006](0006-design-pillars.md) (pilares A1–B6), [RFC-0008](0008-op-log-ledger.md) (op-log determinístico), [RFC-0053](0053-a-name-is-only-text.md) (`RuleKey`), RFC-0055 *(Reserved PR #470 — dados fora do binário)*, [RFC-0056](0056-documentation-that-writes-itself.md) (documentação gerada)
+- **Status:** Accepted (2026-12-30; suggested 2026-12-26)
+- **Emendas:** nenhuma por si só. Cada RFC filha traz as suas em `Amends:`, e a matriz abaixo cobre as 23 RFCs que elas mudam
+- **Owner:** `docs/rfcs/` (coordenação da linha `0057`–`0064`); cada RFC filha nomeia suas crates donas
+- **Depends on:** [RFC-0001](0001-ecsr-not-a-tree-architecture.md) (ECSR sem árvores OOP), [RFC-0006](0006-design-pillars.md) (pilares A1–B6), [RFC-0008](0008-op-log-ledger.md) (op-log determinístico), [RFC-0053](0053-a-name-is-only-text.md) (`RuleKey`), [RFC-0055](0055-world-data-out-of-the-binary.md) (dados fora do binário), [RFC-0056](0056-documentation-that-writes-itself.md) (documentação gerada)
 - **Fonte de referência:** `Deokhu - Surviving the Game as a Barbarian Archive (EN).epub` (e datasets traduzidos `translated/*.json` do mesmo acervo) e [dungeon-and-stone-compendium.md](../design/dungeon-and-stone-compendium.md)
 
 ## Contexto
@@ -28,7 +28,7 @@ O arquivo offline **Deokhu** (`Deokhu - Surviving the Game as a Barbarian Archiv
 
 > **Nota metodológica sobre fontes.** O arquivo Deokhu mistura cânone da novel (citado por `epNNN`), registros do fan-game (ex.: `15-stats.xhtml`, *Explorer Statistics*) e lacunas admitidas pelo próprio autor (já listadas em [dungeon-and-stone-compendium.md](../design/dungeon-and-stone-compendium.md)). Em caso de conflito interno — como pequenas divergências de `CombatIndex` em `ep034`–`ep100`, ou o preço da 1ª marca espiritual (550 mil no Namu vs. 800 mil no cap. 21) — a implementação no `dss` adota a fórmula/regra explícita definida em `data/*.toml` e nunca copia contradições literalmente.
 
-Esta RFC é o mapa mestre da linha `0057`–`0064`. Todas nascem em **`Status: Suggested`** para revisão e aprovação individual do dono; nenhuma modifica cabeçalhos `Amended by:` das 56 RFCs existentes até que seja promovida.
+Esta RFC é o mapa mestre da linha `0057`–`0064`. Todas nasceram em `Suggested`, em 2026-12-26, e o dono aceitou as oito em 2026-12-30. No mesmo dia as RFCs que elas mudam receberam o seu `Amended by:`. Nada disto está feito no código ainda, e cada RFC lista as escolhas que continuam abertas.
 
 ## Proposta
 
@@ -83,7 +83,7 @@ Nenhuma RFC da linha `0057`–`0064` copia os 229 monstros, 166 essências, 578 
 1. As **regras mecânicas e fórmulas** (incluindo o que difere da novel).
 2. Os **componentes/relações Flecs ECSR** (sem árvores OOP, sem `HashMap`).
 3. Os **`GameCommand`s** determinísticos no op-log ([RFC-0008](0008-op-log-ledger.md)).
-4. O **esquema dos futuros arquivos declarativos** em `data/` (ex.: `data/stats.toml`, `data/essences.toml`, `data/races.toml`, `data/items_numbers.toml`, `data/cracks.toml`, `data/hidden_pieces.toml`, `data/achievements.toml`), em sinergia direta com a **RFC-0055** *(Reserved PR #470 — dados fora do binário)* e a [RFC-0056](0056-documentation-that-writes-itself.md) (geração automática dos catálogos e wiki).
+4. O **esquema dos futuros arquivos declarativos** em `data/` (ex.: `data/stats.toml`, `data/essences.toml`, `data/races.toml`, `data/items_numbers.toml`, `data/cracks.toml`, `data/hidden_pieces.toml`, `data/achievements.toml`), em sinergia direta com a [RFC-0055](0055-world-data-out-of-the-binary.md) (dados fora do binário) e a [RFC-0056](0056-documentation-that-writes-itself.md) (geração automática dos catálogos e wiki).
 
 ### 4. Matriz Completa das 56 RFCs Existentes (`0001`–`0056`)
 
@@ -145,19 +145,19 @@ A tabela abaixo cobre **todas as 56 RFCs** do índice ([README.md](README.md)): 
 | [0052](0052-one-request-one-rule.md) | Um pedido, uma regra | **Não muda** | Novos NPCs usam o mesmo despachante de pedidos | — |
 | [0053](0053-a-name-is-only-text.md) | `RuleKey` | **Não muda** | Chave estável ideal para monstros, essências, Numbers e Fendas | — |
 | [0054](0054-audit-control-system.md) | Controle de auditoria | **Não muda** | Governança inalterada | — |
-| 0055 | Dados do mundo fora do binário *(Reserved PR #470)* | **Não muda** | **Sinergia direta:** sustenta `data/*.toml` fora do binário | — |
+| [0055](0055-world-data-out-of-the-binary.md) | Dados do mundo fora do binário | **Não muda** | **Sinergia direta:** sustenta `data/*.toml` fora do binário | — |
 | [0056](0056-documentation-that-writes-itself.md) | Documentação que se escreve | **Não muda** | **Sinergia direta:** gera catálogos/wiki a partir dos novos `data/*.toml` | — |
 
 **Conferência:** 33 RFCs intactas + 23 RFCs emendáveis = **56 RFCs**.
 
-## Impacto em RFCs Existentes (se aceita)
+## Impacto em RFCs Existentes
 
-Por si só, esta RFC guarda-chuva não altera nenhuma regra em execução. Ao aceitar qualquer RFC filha (`0058`–`0064`), a PR correspondente deve:
+Por si só, esta RFC guarda-chuva não altera nenhuma regra em execução. Ao aceitar qualquer RFC filha (`0058`–`0064`), a PR correspondente deve (feito em 2026-12-30, para as sete de uma vez):
 1. Promover a RFC filha para `Proposed`/`Accepted`.
 2. Adicionar `Amends:` nela e `Amended by:` simétrico nos cabeçalhos das RFCs impactadas listadas na matriz acima (`xtask/src/rfcs.rs` valida essa simetria).
 3. Atualizar `docs/design/basic-uo-parity.md` e os catálogos gerados (`cargo xtask docs`).
 
-## Invariantes (se aceita)
+## Invariantes
 
 1. **Zero árvores OOP:** nenhum sistema das RFCs `0058`–`0064` introduz `enum ItemKind` monolítico ou herança de classes; tudo é entidade + componente + relação Flecs ([RFC-0001](0001-ecsr-not-a-tree-architecture.md)).
 2. **Determinismo total:** zero `HashMap`/`HashSet` em `uo-ecsr`/`uo-world`; toda rolagem (cor de essência, variante de Fenda, dado de saque, trava de vaga em perda de nível) viaja no `GameCommand` do op-log ([RFC-0008](0008-op-log-ledger.md)).
@@ -174,12 +174,14 @@ Por si só, esta RFC guarda-chuva não altera nenhuma regra em execução. Ao ac
 
 ## Rollout Sugerido
 
-1. **Onda 0 (Fundação de dados):** concluir RFC-0055 *(Reserved PR #470)* para externalizar `data/*.toml` com hash de conteúdo.
+1. **Onda 0 (Fundação de dados):** concluir [RFC-0055](0055-world-data-out-of-the-binary.md) para externalizar `data/*.toml` com hash de conteúdo.
 2. **Onda 1 (Núcleo do personagem):** [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) (3 pilares + `Countdown` na 4ª queda) → [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md) (essências plenas + Grau 9→1).
 3. **Onda 2 (Identidade e poder):** [RFC-0060](0060-six-races-and-divergent-growth-systems.md) (6 raças) → [RFC-0061](0061-magic-traditions-professions-and-ability-layer.md) (feitiços como perícias) → [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md) (6 patamares + Numbers).
 4. **Onda 3 (Mundo em escala):** [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) (andares 3–10 + B1, Fendas, `FieldEffect`s, peças ocultas e conquistas) → [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) (14 distritos, economia graduada, nobreza e facções).
 
 ## Questões em Aberto
 
-- Quando promover cada RFC de `Suggested` para `Proposed`/`Accepted`, definir quais valores do fan-game Deokhu (`15-stats.xhtml`) viram piso de balanceamento vs. valores próprios do `dss`.
+> Aceita em 2026-12-30 com estas escolhas ainda abertas. Quem for implementar pergunta ao dono antes, e a resposta entra aqui.
+
+- As oito foram aceitas sem fixar isto: definir quais valores do fan-game Deokhu (`15-stats.xhtml`) viram piso de balanceamento vs. valores próprios do `dss`.
 - Definir o momento certo para abrir uma RFC separada sobre **Espíritos Malignos / *Ghost Busters* / Polícia Secreta** (retidos fora desta linha).

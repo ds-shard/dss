@@ -4,7 +4,7 @@
 
 * **Amends:** [RFC-0014](0014-mobiles-in-view.md) §1 e §2 (quem está longe, no escuro, chega como silhueta), [RFC-0016](0016-names-paperdolls-status.md) §2 e §3 (a silhueta não tem nome nem paperdoll)
 
-* **Amended by:** [RFC-0066](0066-field-of-view.md) (§2: com `field_of_view` ligado, quem não é visto não chega nem como silhueta)
+* **Amended by:** [RFC-0066](0066-field-of-view.md) (§2: com `field_of_view` ligado, quem não é visto não chega nem como silhueta), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §1 (§2: os sentidos leem subatributos), [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md) §6 (§1: o tamanho que cada essência dá vai para `data/essences.toml`), [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §1 (§1: os tamanhos passam a ser os das seis raças)
 
 * **Owner:** `uo-types`, `uo-protocol`, `uo-ecsr`, `uo-world`, `dss-client`
 
@@ -19,6 +19,10 @@ Este documento fixa três contratos transversais entre servidor (`ds-shard/dss`)
 ## Decision
 
 ### 1. Escala Corporal (`BodyScale`) sem Duplicar Sprites
+
+> Emendada por [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md) §6, aceita em 2026-12-30, ainda não feita: o tamanho que cada essência dá vai para `data/essences.toml`.
+
+> Emendada por [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §1, aceita em 2026-12-30, ainda não feita: os tamanhos passam a ser os das seis raças.
 
 * **Componente:** `BodyScale(u16)` no intervalo `50..=250` (percentual; padrão `100`), persistido em `WorldSnapshot` e no op-log (`uo-db`).
 * **Projeção de rede (capability-gated):** a negociação de capacidade permanece em `0xBF 0x4E54` (bit **8**, `BODY_SCALE`, RFC-0017); as atualizações por móbile trafegam em **`0xBF 0x4E55`** (`BODY_SCALE_SUBCOMMAND`, 11 bytes BE: `serial: 4B`, `scale_pct: 2B`). Clientes clássicos sem o bit continuam funcionando sem alteração.
@@ -43,6 +47,8 @@ Este documento fixa três contratos transversais entre servidor (`ds-shard/dss`)
   * Magia: entra com as escolas de magia, que ainda não existem.
 
 ### 2. Sentidos Autoritativos (`Senses`, `NoiseImpulse`, `SensoryCondition`)
+
+> Emendada por [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §1, aceita em 2026-12-30, ainda não feita: os sentidos leem subatributos.
 
 > Alterada pela [RFC-0066](0066-field-of-view.md): antes da nitidez vem a pergunta se a pessoa é vista, pelo cone, pela distância e pelo que está no meio.
 

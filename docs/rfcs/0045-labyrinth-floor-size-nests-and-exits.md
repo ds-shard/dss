@@ -3,6 +3,7 @@
 * **Status:** Accepted (2026-12-22; §2 e §5 em 2026-12-24)
 
 * **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §2.2 (do 1º andar só se sai descendo ou na expulsão) e §3.3 (as criaturas nascem em ninhos, não em volta de um ponto), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 (a Caverna de Cristal tem 2048×2048 tiles, não 512×512)
+* **Amended by:** [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §1 e §4 (§2 e §3: as fendas do 1º andar e as quatro regiões do 2º, com o mesmo tamanho e os mesmos ninhos)
 
 * **Owner:** `uo-data` (`data/floors/`, síntese), `uo-world` (`cavern.rs`: os lugares; `floor1.rs`: as criaturas; portais)
 
@@ -26,6 +27,8 @@ Pelos túneis, da parede oeste da câmara mais a oeste à parede leste da mais a
 
 ### 2. O 2º andar é uma região grande com quatro sub-regiões
 
+> Emendada por [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §1 e §4, aceita em 2026-12-30, ainda não feita: as fendas do 1º andar e as quatro regiões do 2º, com o mesmo tamanho e os mesmos ninhos.
+
 Elas vão da **floresta** ao **deserto**. Em 2026-12-24 o dono aprovou as quatro, de oeste a leste, o tamanho, os ninhos e quantas criaturas vivem neles, e pediu que as espécies fossem as do 2º andar de *Dungeon and Stone* (*Surviving the Game as a Barbarian*):
 
 | Região | Terreno | Espécies (ninhos, criaturas) |
@@ -42,6 +45,8 @@ Elas vão da **floresta** ao **deserto**. Em 2026-12-24 o dono aprovou as quatro
 * **Quando:** as criaturas sobem quando as descidas abrem, uma hora depois do início do ciclo, porque até então o andar ainda guarda os exploradores do ciclo anterior. O Dullahan tem um ninho só dele e nasce sempre nele. As que sobram somem com a expulsão do andar. O resto é como no 1º andar (§3).
 
 ### 3. As criaturas do 1º andar nascem em ninhos (provisório)
+
+> Emendada por [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §1 e §4, aceita em 2026-12-30, ainda não feita: as fendas do 1º andar e as quatro regiões do 2º, com o mesmo tamanho e os mesmos ninhos.
 
 * **Quatro ninhos por espécie, no lado dela:** goblins ao norte, lobos-lâmina a leste, ghouls ao sul e gnomos a oeste, como no RFC-0040. Três ninhos ficam na borda e um, o portão, ao lado do Salão do Monumento. Um ninho é um `Space` cujo `owner_tag` é o da espécie.
 * **Nada nasce** nas quatro câmaras dos cantos, nas galerias e lagos de cristal, no Salão do Monumento ou nos túneis. As criaturas ainda podem vagar e perseguir até lá.

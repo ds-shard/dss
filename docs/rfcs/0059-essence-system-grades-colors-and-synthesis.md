@@ -1,9 +1,9 @@
 # RFC-0059: Sistema Pleno de Essências: Graus 9–0, Cores, Guardiões, Senhores de Andar, Síntese e Grau de Explorador (pt-BR)
 
-- **Status:** Suggested (2026-12-26)
-- **Altera se aceita:** [RFC-0016](0016-names-paperdolls-status.md) §4, [RFC-0026](0026-people-and-vendors.md) §5, [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §3.1 e §3.3, [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §1, [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §1
-- **Owner (se aceita):** `uo-types` (graus, cores), `uo-ecsr` (`AbsorbedEssence`, `EssenceProps`, `SealedEssence`, `ExplorerProgress`), `uo-world` (drop, absorção, doma, remoção/sacrifício, síntese, cálculo de Grau), `uo-db` (`CommandKind`s)
-- **Depends on:** [RFC-0057](0057-dungeon-and-stone-canon-roadmap.md), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md), [RFC-0008](0008-op-log-ledger.md), [RFC-0053](0053-a-name-is-only-text.md), RFC-0055 *(Reserved PR #470)*
+- **Status:** Accepted (2026-12-30; suggested 2026-12-26)
+- **Amends:** [RFC-0016](0016-names-paperdolls-status.md) §4, [RFC-0026](0026-people-and-vendors.md) §5, [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §3.1 e §3.3, [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §1, [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §1
+- **Owner:** `uo-types` (graus, cores), `uo-ecsr` (`AbsorbedEssence`, `EssenceProps`, `SealedEssence`, `ExplorerProgress`), `uo-world` (drop, absorção, doma, remoção/sacrifício, síntese, cálculo de Grau), `uo-db` (`CommandKind`s)
+- **Depends on:** [RFC-0057](0057-dungeon-and-stone-canon-roadmap.md), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md), [RFC-0008](0008-op-log-ledger.md), [RFC-0053](0053-a-name-is-only-text.md), [RFC-0055](0055-world-data-out-of-the-binary.md)
 - **Fonte de referência:** `Deokhu - Surviving the Game as a Barbarian Archive (EN).epub` (`06-essences.xhtml`, `13-world.xhtml` *Essence System* & *Grade System*) e [dungeon-and-stone-compendium.md](../design/dungeon-and-stone-compendium.md)
 
 ## Contexto
@@ -67,7 +67,7 @@ O Grau é um derivado legível pela Guilda dos Exploradores ([RFC-0064](0064-rap
 - **Comandos op-log:** `AbsorbEssence`, `UpgradeEssenceToGuardian`, `LockEssenceSlot`, `RerollEssenceStats`, `SacrificeGuardianEssence`, `SynthesizeCustomEssence`, `SealEssence`, `InheritEssence`.
 - **Catálogo:** os 166 registros do Deokhu (`essences.json`) serão importados para `data/essences.toml` em PRs de conteúdo (via RFC-0055), mantendo `one-owner-per-fact`.
 
-## Impacto em RFCs Existentes (se aceita)
+## Impacto em RFCs Existentes
 
 - **[RFC-0016](0016-names-paperdolls-status.md) §4:** expõe Grau de Explorador (`9..=1`) e vagas trancadas/seladas na folha de status.
 - **[RFC-0026](0026-people-and-vendors.md) §5:** sacerdote de grau bispo/santo assume remoção e sacrifício de Essência de Guardião.
@@ -75,7 +75,7 @@ O Grau é um derivado legível pela Guilda dos Exploradores ([RFC-0064](0064-rap
 - **[RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §1:** `size` de cada essência migra para `data/essences.toml` (mesmo contrato de `settle_size`).
 - **[RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §1:** impede remoção de `FloorLord` e adiciona opção de sacrifício de Essência de Guardião.
 
-## Invariantes (se aceita)
+## Invariantes
 
 1. **Uma essência de Senhor de Andar por ator**, marcada `removable = false`.
 2. **Nenhuma duplicata de linhagem/habilidade**, exceto promoção `Normal → Guardian` da mesma `RuleKey`.
@@ -90,6 +90,8 @@ O Grau é um derivado legível pela Guilda dos Exploradores ([RFC-0064](0064-rap
 - **Manter a taxa fixa de `0.01%` da novel sem configuração:** pode gerar frustração excessiva no MMO; a taxa fica parametrizável em `data/essences.toml` preservando a curva de ressonância.
 
 ## Questões em Aberto
+
+> Aceita em 2026-12-30 com estas escolhas ainda abertas. Quem for implementar pergunta ao dono antes, e a resposta entra aqui.
 
 - Qual taxa base de drop usar no MMO entre `0.01%` (novel), `1%–5%` (provisório atual) ou tabela escalada por grau (ex.: Grau 9 mais comum, Grau 3 chegando a 5%)?
 - O custo de remoção no Templo (`100 × 2^N` atual vs. `5M × 2^N` do Deokhu) acompanha a reescala monetária da [RFC-0064](0064-raphdonia-districts-economy-and-polities.md)?

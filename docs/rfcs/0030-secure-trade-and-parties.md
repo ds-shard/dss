@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
 - **Amends:** [RFC-0016](0016-names-paperdolls-status.md) §4 and invariant 2 (party members see each other's real hits)
-- **Amended by:** [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §2 and §3 (§1: both players may open an offered container; a knocked-out player does not trade; §3: a party loots the corpse of a member who lets it, and sees its members' stamina and mana)
+- **Amended by:** [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §2 and §3 (§1: both players may open an offered container; a knocked-out player does not trade; §3: a party loots the corpse of a member who lets it, and sees its members' stamina and mana), [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §3 and §4 (§3: loot dice, the auction and debt of an essence, and how a party enters a crack)
 - **Owner:** `uo-world` (trade windows, `trade.rs`; parties, `party.rs`), `uo-ecsr` (`GameCommand::Trade`), `uo-protocol` (`0x6F` and `0xBF` sub `0x06` both ways), `uo-db` (`CommandKind` 250)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0025 (backpack weight limit), RFC-0026 (gold)
 
@@ -44,6 +44,8 @@ The two boxes are containers only the clients know, with serials from `0x7E00_00
 From the client, `0x6F` names the player's own box: action 1 cancels, action 2 carries the new state of its accept box as a `u32`, action 3 the gold and platinum offered from the bank.
 
 ### 3. Parties
+
+> Amended by [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §3 and §4, accepted 2026-12-30, not built yet: loot dice, the auction and debt of an essence, and how a party enters a crack.
 
 A party is the shard's, as an open trade is: nothing saves or logs it, so it changes nothing in the world and a restart forgets it. Its first member is its leader, the others follow in the order they joined; it holds at most 6 players, counting those invited (the owner's number, 2026-12-24; ModernUO's is 10).
 

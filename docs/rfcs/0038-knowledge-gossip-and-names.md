@@ -4,6 +4,7 @@
 - **Owner:** `uo-ecsr` (profiles, knowledge relations, deeds), `uo-world` (the identity label, per-viewer notoriety, the witness pass, the gossip planner, per-viewer names in packets), `uo-db` (storage and new `CommandKind`s)
 - **Depends on:** [RFC-0006](0006-design-pillars.md) pillars B2 and B5, [RFC-0008](0008-op-log-ledger.md) (logged commands), [RFC-0016](0016-names-paperdolls-status.md) (names), [RFC-0018](0018-minds-off-the-tick.md) §6 (dense relations), [RFC-0027](0027-notoriety-and-guards.md) (crimes, guards)
 - **Amends:** [RFC-0027](0027-notoriety-and-guards.md) §1, §3, §4, §6 and invariant 1 (notoriety and crimes become what each viewer knows)
+- **Amended by:** [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §3 (§6 and §7: recording orbs and truth magic count as evidence of a witnessed crime)
 - **Amends, when built:** RFC-0016 §2 and §3 (names become per viewer)
 - **Design:** what this means in play lives in [the social world](../design/social-world.md) §6
 - **Origin:** Owner's request and decisions (2026-12-19; 2026-12-24: a murder counts wherever its victim dies, and whoever did not see it does not know; 2026-12-25: a murderer is red only to a direct witness, and rumours and gossip form a system of information in which "truth is more about structure than what really happened")
@@ -97,6 +98,8 @@ The paperdoll (`0x88`) shows the same label. When the viewer knows several names
 
 ### 6. Witnessing a deed
 
+> Amended by [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §3, accepted 2026-12-30, not built yet: recording orbs and truth magic count as evidence of a witnessed crime.
+
 When a deed happens, a **witness pass** runs once, at the tick of the deed. It picks every mobile within perception range (`WITNESS_RANGE`, 12 tiles to start) that is alive, not asleep and not the doer, and that has line of sight to the doer or the victim (`uo-data` 3D LOS). Each witness becomes aware with `source: Witnessed`. It also records:
 
 - `doer_seen` and `victim_seen`: **the profiles the witness saw.** A doer who is `Hidden` leaves no `doer_seen`. A crime in full plate attaches to the plate profile, and the face profile stays clean for anyone who does not link the two;
@@ -109,6 +112,8 @@ Also:
 - **Witnesses react through existing paths.** Townsfolk in a guarded area call the guards on a doer they recognize, which builds RFC-0027's follow-up. Witnesses flee or fight by their temper. A witness with a mind (RFC-0018) gets a wake reason `WitnessedDeed`.
 
 ### 7. Tales: what people say, and what becomes true
+
+> Amended by [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §3, accepted 2026-12-30, not built yet: recording orbs and truth magic count as evidence of a witnessed crime.
 
 The owner set the principle: truth is structure. The mechanism below is this RFC's proposal, and every number in it is provisional.
 

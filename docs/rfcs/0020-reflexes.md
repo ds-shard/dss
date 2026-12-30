@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-12)
 - **Amends:** [RFC-0019](0019-creatures-that-wander.md) §1 and §3 (a creature's `temper`, which a rule counts by; aggressive creatures in the default rules)
-- **Amended by:** [RFC-0027](0027-notoriety-and-guards.md) §7 (a fourth temper, `Guard`), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (no default rules), [RFC-0051](0051-threat-and-how-creatures-fight.md) §3 (whom an aggressive creature picks)
+- **Amended by:** [RFC-0027](0027-notoriety-and-guards.md) §7 (a fourth temper, `Guard`), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (no default rules), [RFC-0051](0051-threat-and-how-creatures-fight.md) §3 (whom an aggressive creature picks), [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §3 (§5: how the abyssal creatures of a cycle's end and bosses with phases behave)
 - **Owner:** `uo-world` (wake queue in the wander planner, fleeing), `uo-ecsr` (`Temper`), `uo-db` (storage), `uo-server` (`temper` key)
 - **Depends on:** RFC-0018 §2 (wake-ups, not polling), RFC-0019 (creatures, the wander planner)
 
@@ -39,6 +39,8 @@ A served wake ranks the eight tiles `FLEE_DISTANCE` (6) away in each direction, 
 Fleeing adds no command kind: the creature's steps are `Move` commands like any other, so replay re-runs them without the planner (RFC-0008 invariant 2).
 
 ### 5. Aggressive creatures (2026-12-16)
+
+> Amended by [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §3, accepted 2026-12-30, not built yet: how the abyssal creatures of a cycle's end and bosses with phases behave.
 
 A third temper, `Aggressive` (`"aggressive"` in config, JSON and the op-log), is the reflex combat (RFC-0023) made possible: the creature goes for a living player who comes near.
 

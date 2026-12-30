@@ -4,7 +4,7 @@
 
 * **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente; os distritos da cidade também saem de um manifesto), [RFC-0027](0027-notoriety-and-guards.md) §3 (quebrar a parede de um prédio é crime)
 
-* **Amended by:** [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §1 (a Caverna de Cristal tem 2048×2048 tiles, não 512×512), [RFC-0067](0067-one-language-for-places.md) §1 e §4 (a forma dos arquivos de andar, de cidade e de paisagem)
+* **Amended by:** [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §1 (a Caverna de Cristal tem 2048×2048 tiles, não 512×512), [RFC-0067](0067-one-language-for-places.md) §1 e §4 (a forma dos arquivos de andar, de cidade e de paisagem), [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §1 e §5 (§1 a §3: quatro arquétipos de andar novos, tempo contínuo do 6º em diante, efeitos de campo e peças ocultas), [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §1 (§4: o 14º distrito, o Santuário Bárbaro e quem pode entrar em cada distrito)
 
 * **Owner:** `uo-data` (manifesto TOML, síntese determinística, validação BFS/walk-Z/LOS, cidade e atlas), `uo-ecsr` e `uo-world` (resumo de ciclo do op-log, regeneração cíclica e orgânica)
 
@@ -19,6 +19,8 @@ Ao mesmo tempo, desenhar cada corredor à mão no editor não escala para um lab
 A solução adotada é deslocar a ênfase de **geração procedural pura** para **mapas declarativos com síntese determinística e regeneração procedural**.
 
 ## Decision
+
+> Emendada por [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §1 e §5 (§1 a §3), aceita em 2026-12-30, ainda não feita: quatro arquétipos de andar novos, tempo contínuo do 6º em diante, efeitos de campo e peças ocultas.
 
 O pipeline de mapas e andares segue **3 estágios distintos**:
 
@@ -118,6 +120,8 @@ A linguagem declarativa de dungeons e sua síntese comportam-se como uma **funç
 * **Regeneração orgânica contínua (Ilha de Rafdonia e Andares 6+):** a malha de terreno base é fixa após o boot inicial. A regeneração roda continuamente via `Cell`/`Biome`/`TerrainMark` (RFC-0009) e `chemistry.rs`: clareiras queimadas voltam a virar mata, o perímetro cinza de `WitchMiasma` avança se o círculo da cidade enfraquecer e recua quando alimentado por Pedras Mágicas, e jazidas/fauna se recompõem ecologicamente (ou colapsam sob caça predatória).
 
 ### 4. A cidade de Rafdonia (2026-12-26)
+
+> Emendada por [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §1, aceita em 2026-12-30, ainda não feita: o 14º distrito, o Santuário Bárbaro e quem pode entrar em cada distrito.
 
 > Emendada por [RFC-0067](0067-one-language-for-places.md) §3 e §6: os prédios desenhados, o traçado e a ilha passam à linguagem comum. O que sai deles não muda.
 

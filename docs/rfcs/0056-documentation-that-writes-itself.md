@@ -1,6 +1,6 @@
 # RFC-0056: A Documentação que se Escreve: Código e Jogo (pt-BR)
 
-- **Status:** Proposed (2026-12-26)
+- **Status:** Accepted (2026-12-30; proposed 2026-12-26)
 - **Owner:** `xtask` (`tables.rs`, `code_docs.rs`, `wiki.rs`), `uo-world` (`reference/`), `docs/reference/`
 - **Depends on:** [RFC-0003](0003-agent-governance-and-land.md) (guards), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) (o jogo descrito), [RFC-0053](0053-a-name-is-only-text.md) (a chave de cada criatura)
 
