@@ -19,6 +19,9 @@ pub(crate) const WILDS: &str = "open_lands";
 /// A way down from the first floor to the second, as the catalog tells it (`leads_to`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct WayDown<'a> {
+    /// The key of the creature that says so, for errors: a slip in either file makes the two
+    /// disagree, so whoever reads one must find both.
+    pub(crate) key: &'a str,
     /// The tag of the nests it may stand in.
     pub(crate) people: &'a str,
     /// The region of the second floor it leads to.

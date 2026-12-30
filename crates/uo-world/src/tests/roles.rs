@@ -229,3 +229,27 @@ async fn roles_that_make_no_sense_stop_the_boot_and_say_where() -> Result<(), St
     assert!(cut_off.starts_with(says), "{cut_off}");
     Ok(())
 }
+
+/// A region or a nest that the floors' plans do not have may be a slip in either file: the error
+/// names the plan that lacks it, and the catalog and the creature that ask for it.
+#[tokio::test]
+async fn a_way_down_the_plans_do_not_have_names_the_creature_too() {
+    let slips = [
+        (
+            "\"forest\"",
+            "\"forset\"",
+            "data/places/open_lands.toml: regions: no `forset`, where creature \"moth\" of \
+             data/labyrinth/floors_1_2.toml leads_to",
+        ),
+        (
+            "\"goblin_pack\"",
+            "\"goblin_pak\"",
+            "data/places/crystal_cavern.toml: spaces: no nest of `goblin_pak`, where creature \
+             \"moth\" of data/labyrinth/floors_1_2.toml lives",
+        ),
+    ];
+    for (written, slip, says) in slips {
+        let why = open_with(&SMALL.replace(written, slip)).await.err();
+        assert_eq!(why.as_deref(), Some(says), "{slip}");
+    }
+}

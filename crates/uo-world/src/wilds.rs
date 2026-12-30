@@ -4,10 +4,8 @@
 //! stands too, and leads back up to it (RFC-0045 §4).
 //!
 //! Whichever nest of a species the way down stands in, it leads to that species' side of the
-//! floor below, which the catalog names (`leads_to`, [`crate::catalog`]): the goblins' to the
-//! forest, the blade wolves' to the canyon of the beasts, the ghouls' to the land of the dead and
-//! the gnomes' to the desert. Places stay where they are
-//! whatever the seed, so none of this asks for the grown land.
+//! floor below, which the catalog names (`leads_to`, [`crate::catalog`]). Places stay where they
+//! are whatever the seed, so none of this asks for the grown land.
 
 use std::io;
 
@@ -15,6 +13,7 @@ use uo_data::dungeon::{DungeonFacet, OpenFloor, OpenManifest};
 use uo_data::{BlockPos, DataError};
 use uo_types::{Facet, Point3D, Serial};
 
+use crate::catalog;
 use crate::cavern::{self, Cavern, Chamber};
 use crate::creatures::mix;
 use crate::plans::{self, WayDown};
@@ -57,28 +56,28 @@ impl Wilds {
     ///
     /// # Errors
     /// A way down has no nest of its people to stand in, or no tile to lead to, or a region
-    /// explorers may arrive at has no way down to it: the document at fault, and where in it and
-    /// why.
+    /// explorers may arrive at has no way down to it: the document that lacks it, where in it, and
+    /// the creature of the catalog that asks for it, since the slip may be in either file.
     pub(crate) fn of(
         plan: OpenManifest,
         cavern: &Cavern,
         ways: &[WayDown<'_>],
     ) -> Result<Self, (&'static str, String)> {
-        let way = |&WayDown { people, region }: &WayDown<'_>| {
+        let way = |way: &WayDown<'_>| {
+            let &WayDown { people, region, .. } = way;
+            let who = format!("creature {:?} of {}", way.key, catalog::FILE);
             let nests: Vec<Chamber> = cavern.nests(people).collect();
             if nests.is_empty() {
-                let why = format!(
-                    "spaces: no nest of `{people}`, where the way down to `{region}` stands"
-                );
+                let why = format!("spaces: no nest of `{people}`, where {who} lives");
                 return Err((plans::CAVERN, why));
             }
             let Some(nth) = plan.regions.iter().position(|it| it.name == region) else {
-                let why = format!("regions: no `{region}`, where a way down leads");
+                let why = format!("regions: no `{region}`, where {who} leads_to");
                 return Err((plans::WILDS, why));
             };
             let landings = landings_of(&plan, region);
             if landings.is_empty() {
-                let why = format!("portals: none in region `{region}`, where a way down leads");
+                let why = format!("portals: none in region `{region}`, where {who} leads_to");
                 return Err((plans::WILDS, why));
             }
             Ok((nth, Way { nests, landings }))
@@ -93,8 +92,9 @@ impl Wilds {
         });
         if let Some(region) = cut_off {
             let why = format!(
-                "regions: `{}` has portals, and no creature of the catalog leads_to it",
-                region.name
+                "regions: `{}` has portals, and no creature of {} leads_to it",
+                region.name,
+                catalog::FILE
             );
             return Err((plans::WILDS, why));
         }

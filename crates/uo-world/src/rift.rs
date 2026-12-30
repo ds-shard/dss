@@ -255,11 +255,13 @@ impl ShardState {
         fallen: &MobileSnapshot,
         learners: &[Serial],
     ) {
+        if !of_the_citadel(creature) {
+            return;
+        }
         let content = Arc::clone(&self.config.content);
         let guardian = content.catalog.of_role(Role::RiftGuardian);
-        let guardian =
-            guardian.filter(|it| fallen.rule_key.as_ref().map(RuleKey::as_str) == Some(it.key()));
-        let Some(guardian) = guardian.filter(|_| of_the_citadel(creature)) else {
+        let key = fallen.rule_key.as_ref().map(RuleKey::as_str);
+        let Some(guardian) = guardian.filter(|it| key == Some(it.key())) else {
             return;
         };
         let essence = guardian.essence.as_deref();

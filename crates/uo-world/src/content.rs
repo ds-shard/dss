@@ -42,7 +42,7 @@ impl Content {
         skills_toml: &str,
     ) -> Result<Self, String> {
         let skills = SkillCatalog::parse_toml(skills_toml).map_err(|err| err.to_string())?;
-        let in_catalog = |err| format!("data/labyrinth/floors_1_2.toml: {err}");
+        let in_catalog = |err| format!("{}: {err}", catalog::FILE);
         let labyrinth = catalog::read(labyrinth_toml).map_err(in_catalog)?;
         let plans = Plans::read(places, &labyrinth.ways().map_err(in_catalog)?)?;
         let catalog = catalog::parse(labyrinth, &skills, &plans).map_err(in_catalog)?;
