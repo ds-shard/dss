@@ -977,17 +977,15 @@ pub enum ServerPacket {
         /// `1` on the wire in the grey, `0` out of it.
         grey: bool,
     },
-    /// `0xBF` sub `0x4E5C` (8 bytes): how a client's player sees (RFC-0066 §6). Sent only to
-    /// sessions that negotiated [`Capabilities::FIELD_OF_VIEW`], by a shard that hides whom a
-    /// player does not see.
+    /// `0xBF` sub `0x4E5C` (8 bytes): how a client's player sees (RFC-0066 §6). Sent only with
+    /// [`Capabilities::FIELD_OF_VIEW`], by a shard that hides whom a player does not see.
     FieldOfView {
         /// How wide it sees, in degrees; `360` is all around and `0` takes the rule off.
         cone: u16,
         /// How far it notices what is around it, in half tiles.
         near: u8,
     },
-    /// `0xBF` sub `0x4E5D` (dynamic): what each map is before the shard sends its land (RFC-0017
-    /// §3). Sent only to sessions that negotiated [`Capabilities::MAP_DEFS`].
+    /// `0xBF` sub `0x4E5D` (dynamic): what each map is before the shard sends its land.
     MapBases(Vec<MapBase>),
     /// `0xBF` sub `0x4E5B` (dynamic): BIM-lite structure snapshot or live delta (RFC-0065 §5).
     BimStructures(BimStructureMessage),

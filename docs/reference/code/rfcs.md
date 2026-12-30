@@ -212,6 +212,7 @@ No file cites it.
 
 [The Shard Client: a ClassicUO Soft Fork Now, a Rust Client Next](../../rfcs/0017-shard-client.md)
 
+- [`crates/uo-protocol/src/live_map.rs`](../../../crates/uo-protocol/src/live_map.rs)
 - [`crates/uo-protocol/src/packets.rs`](../../../crates/uo-protocol/src/packets.rs)
 - [`crates/uo-protocol/src/shard_ext.rs`](../../../crates/uo-protocol/src/shard_ext.rs)
 - [`crates/uo-types/src/capabilities.rs`](../../../crates/uo-types/src/capabilities.rs)

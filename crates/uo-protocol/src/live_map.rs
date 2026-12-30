@@ -54,8 +54,8 @@ pub struct LiveMapSize {
     pub wrap_width: u16,
 }
 
-/// What a map is, all over, before the server sends any of its land (`0xBF 0x4E5D`,
-/// [`MapBase`]).
+/// What a map is, all over, before the server sends any of its land (`0xBF 0x4E5D`, RFC-0017 §3).
+/// Sent only to sessions that negotiated [`uo_types::Capabilities::MAP_DEFS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MapBase {
     /// Which map.
