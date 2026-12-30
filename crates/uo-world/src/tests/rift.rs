@@ -3,14 +3,20 @@
 //! rift and opens a way out that lets nobody in, and its visitors leave when they like (RFC-0043
 //! §6); the whole run replays with no divergence.
 
-use super::portals::{ANN, BOB, both_below, plaza, run, sent};
+use super::portals::{ANN, BOB, both_below, plaza_of, run, sent};
 use super::*;
 use crate::command::CommandRules;
 use crate::config::LabyrinthPlaza;
 use crate::death::Cause;
 use crate::floor1::{FLOOR1_HOME, MAGIC_STONE};
 use crate::replay::replay;
-use crate::rift::{CITADEL, GUARDIAN, GUARDIAN_ESSENCE, KNIGHT, MONUMENT_AT, RIFT_AT};
+use crate::rift::{CITADEL, MONUMENT_AT, RIFT_AT};
+
+/// The citadel's creatures of the shipped content, and what its guardian leaves: keys saved
+/// worlds hold (RFC-0053), which only the tests name.
+pub(super) const KNIGHT: &str = "blood_knight";
+pub(super) const GUARDIAN: &str = "bloody_castellan";
+const GUARDIAN_ESSENCE: &str = "Essence_Castellan_Red";
 
 #[tokio::test]
 async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<(), String> {
@@ -214,7 +220,7 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
 }
 
 /// The rift that stands open, if one does.
-fn open_rift(state: &ShardState) -> Option<Serial> {
+pub(super) fn open_rift(state: &ShardState) -> Option<Serial> {
     let gates = state.world.portal_gates();
     let rift = |(_, gate): &(Serial, uo_ecsr::PortalGate)| gate.kind == uo_ecsr::PortalKind::Rift;
     gates.into_iter().find(rift).map(|(portal, _)| portal)
@@ -222,13 +228,13 @@ fn open_rift(state: &ShardState) -> Option<Serial> {
 
 /// Both ends of the citadel's way out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct WayOut {
-    inside: Serial,
-    outside: Serial,
+pub(super) struct WayOut {
+    pub(super) inside: Serial,
+    pub(super) outside: Serial,
 }
 
 /// The way out, if it stands: its open end is in the citadel, and its shut one by the monument.
-fn way_out(state: &ShardState) -> Option<WayOut> {
+pub(super) fn way_out(state: &ShardState) -> Option<WayOut> {
     let ends = state.world.portals_of(uo_ecsr::PortalKind::RiftExit);
     let end = |open| {
         let is = |&&end: &&Serial| state.world.portal_gate(end).is_some_and(|g| g.open == open);
@@ -242,14 +248,14 @@ fn way_out(state: &ShardState) -> Option<WayOut> {
 }
 
 /// Where `item` lies on the first floor.
-fn lies(state: &ShardState, item: Serial) -> Option<Point3D> {
+pub(super) fn lies(state: &ShardState, item: Serial) -> Option<Point3D> {
     let ground = state.world.ground_item(item).ok()?;
     (Some(ground.facet) == uo_ecsr::floor_facet(1)).then_some(ground.pos)
 }
 
 /// `mobile` walks onto `to` from the tile west of it, as its client asks: a turn, if it faces
 /// elsewhere, and a step.
-async fn step_onto(
+pub(super) async fn step_onto(
     state: &mut ShardState,
     session: SessionId,
     mobile: Serial,
@@ -302,14 +308,14 @@ fn gone(packets: &[(SessionId, ServerPacket)], session: SessionId, item: Serial)
 }
 
 /// What the shard logged since it booted replays with no divergence, to the same world.
-fn replays(state: &ShardState) -> Result<(), String> {
+pub(super) fn replays(state: &ShardState) -> Result<(), String> {
     let db = state.db.as_ref().ok_or("a database")?;
     let source = db.load_replay().map_err(|e| e.to_string())?;
     let rules = CommandRules {
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
-        content: crate::Content::test_embedded(),
+        content: &state.config.content,
     };
     let (report, world) = replay(&source.ok_or("a checkpoint")?, rules)?;
     assert_eq!(report.divergence, None, "{report}");
@@ -317,15 +323,15 @@ fn replays(state: &ShardState) -> Result<(), String> {
     Ok(())
 }
 
-/// The citadel's guardian, while it lives.
-fn guardian(state: &ShardState) -> Option<Serial> {
+/// The citadel's creature known by `key`, while it lives.
+fn of_the_citadel(state: &ShardState, key: &str) -> Option<Serial> {
     let floor = uo_ecsr::floor_facet(1)?;
     let near = state.world.mobiles_in_range(floor, CITADEL, 24);
     near.into_iter().find(|&mobile| {
         state
             .world
             .rule_key(mobile)
-            .is_some_and(|key| key.as_str() == GUARDIAN)
+            .is_some_and(|known| known.as_str() == key)
     })
 }
 
@@ -341,7 +347,23 @@ async fn offered() -> Result<
     ),
     String,
 > {
-    let (mut state, mut rx, ann, bob) = plaza().await?;
+    offered_in(crate::Content::default_embedded()).await
+}
+
+/// [`offered`], in the world of `content`.
+pub(super) async fn offered_in(
+    content: Arc<crate::Content>,
+) -> Result<
+    (
+        ShardState,
+        mpsc::Receiver<NetCommand>,
+        Serial,
+        Serial,
+        Serial,
+    ),
+    String,
+> {
+    let (mut state, mut rx, ann, bob) = plaza_of(content).await?;
     both_below(&mut state, ann, bob)?;
     state.ensure_backpack(ann);
     let (pack, _) = state.backpack_of(ann).ok_or("a backpack")?;
@@ -366,7 +388,7 @@ async fn offered() -> Result<
 }
 
 /// Ann goes through the rift, and stands in the citadel.
-async fn enter(state: &mut ShardState, ann: Serial) -> Result<(), String> {
+pub(super) async fn enter(state: &mut ShardState, ann: Serial) -> Result<(), String> {
     let portal = open_rift(state).ok_or("a rift")?;
     let enter = GameCommand::Labyrinth(LabyrinthCmd::EnterPortal {
         mobile: ann,
@@ -380,13 +402,22 @@ async fn enter(state: &mut ShardState, ann: Serial) -> Result<(), String> {
 
 /// Ann's poison ends the Castellan, as a blow or a cast would. Returns where it fell.
 async fn slay(state: &mut ShardState, ann: Serial) -> Result<Point3D, String> {
-    let castellan = guardian(state).ok_or("the Castellan")?;
+    slay_the(GUARDIAN, state, ann).await
+}
+
+/// [`slay`], of the citadel's creature known by `key`.
+pub(super) async fn slay_the(
+    key: &str,
+    state: &mut ShardState,
+    ann: Serial,
+) -> Result<Point3D, String> {
+    let castellan = of_the_citadel(state, key).ok_or_else(|| format!("no {key}"))?;
     let fallen = state.world.mobile_snapshot(castellan);
     assert!(state.poison_mobile(ann, castellan, 4).await);
     state
         .poison_pulse(castellan, 10_000, Some(ann), false)
         .await;
-    assert!(!state.world.contains(castellan), "the Castellan is dead");
+    assert!(!state.world.contains(castellan), "{key} is dead");
     fallen.map(|m| m.pos).map_err(|e| e.to_string())
 }
 
@@ -412,7 +443,7 @@ fn essence_at(state: &ShardState, pos: Point3D) -> Option<Serial> {
     drops.find(|essence| lying.contains(essence))
 }
 
-fn stands(state: &ShardState, mobile: Serial) -> Option<Point3D> {
+pub(super) fn stands(state: &ShardState, mobile: Serial) -> Option<Point3D> {
     state.world.mobile_snapshot(mobile).ok().map(|m| m.pos)
 }
 
@@ -443,7 +474,7 @@ async fn a_rift_comes_and_goes_on_the_screens_around_it() -> Result<(), String> 
 }
 
 /// Ann takes the essence in her pack, and stays while it is there.
-async fn take_essence(
+pub(super) async fn take_essence(
     state: &mut ShardState,
     ann: Serial,
     fell_at: Point3D,
@@ -534,7 +565,7 @@ async fn the_way_out_opens_away_from_the_essence() -> Result<(), String> {
         let (mut state, _rx, ann, _, _) = offered().await?;
         enter(&mut state, ann).await?;
         let there = GameCommand::Teleport {
-            mobile: guardian(&state).ok_or("the Castellan")?,
+            mobile: of_the_citadel(&state, GUARDIAN).ok_or("the Castellan")?,
             facet: uo_ecsr::floor_facet(1).ok_or("floor 1")?,
             to: falls,
         };
@@ -775,7 +806,7 @@ async fn no_rift_opens_over_the_visitors_of_the_last() -> Result<(), String> {
     state.hear(bob, "offer").await;
     assert_eq!(open_rift(&state), None);
     assert!(way_out(&state).is_some(), "she can still leave");
-    assert_eq!(guardian(&state), None);
+    assert_eq!(of_the_citadel(&state, GUARDIAN), None);
     let kept = state.world.item_stack(stones).map(|s| s.amount);
     assert_eq!(kept, Ok(200), "nothing taken");
     assert!(
@@ -840,7 +871,7 @@ async fn whoever_is_away_when_the_next_rift_opens_comes_back_by_the_monument() -
         give_stones(&mut state, bob)?;
         state.hear(bob, "offer").await;
         assert!(open_rift(&state).is_some(), "{left}: she holds nobody up");
-        assert!(guardian(&state).is_some());
+        assert!(of_the_citadel(&state, GUARDIAN).is_some());
 
         let there = comes_back(&mut state, ann).await?;
         assert_eq!(there, Some((floor, FLOOR1_HOME)), "{left}");

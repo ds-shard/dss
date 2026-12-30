@@ -35,7 +35,7 @@ struct RoomContractFixture {
 fn assert_empty_spatial_contract<S: SpatialQuery>(spatial: &S, facet: Facet) {
     let a = Point3D::new(100, 100, 0);
     let b = Point3D::new(101, 100, 0);
-    assert!(!spatial.has_structures());
+    assert!(!spatial.has_walls());
     assert_eq!(spatial.sight_between(facet, a, b), 1_000);
     assert!(!spatial.blocks_sight(facet, a, b));
     assert_eq!(spatial.sound_between(facet, a, b), None);
@@ -53,7 +53,7 @@ fn assert_room_spatial_contract<S: SpatialQuery>(
     spatial: &S,
     f: &RoomContractFixture,
 ) -> Result<(), String> {
-    assert!(spatial.has_structures());
+    assert!(spatial.has_walls());
     assert_eq!(
         spatial.enclosure_at(f.facet, f.inside_door),
         Some(Enclosure::Indoor)
@@ -278,7 +278,7 @@ struct MockSpatial {
 }
 
 impl SpatialQuery for MockSpatial {
-    fn has_structures(&self) -> bool {
+    fn has_walls(&self) -> bool {
         self.enclosure.is_some()
     }
 

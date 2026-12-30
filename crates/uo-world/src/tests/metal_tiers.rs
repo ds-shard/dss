@@ -595,6 +595,8 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
         .map_err(|e| e.to_string())?;
     assert_eq!(ground.pos, me.pos);
     assert_eq!(ground.hue, lyth.hue);
+    let goes = state.world.litter_until(ground_sword);
+    assert!(goes.is_some(), "it is left there as if dropped");
     assert_eq!(
         state
             .world

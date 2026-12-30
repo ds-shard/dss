@@ -14,6 +14,7 @@ mod context_menu;
 mod crafting;
 mod creature_casts;
 mod creatures;
+mod cycle_plan;
 mod doors;
 mod drag_drop;
 mod essences;
@@ -32,6 +33,7 @@ mod floor1_shape;
 mod floor2;
 mod floor2_fights;
 mod floor_anew;
+mod floor_content;
 mod footwork;
 mod fragment;
 mod gossip;
@@ -47,6 +49,7 @@ mod labyrinth;
 mod law;
 mod leap_and_taunt;
 mod ledger_contract;
+mod litter;
 mod live_map;
 mod lodes;
 mod metal_tiers;
@@ -54,20 +57,25 @@ mod miasma;
 mod minds;
 mod movement;
 mod noise;
+mod open_fire;
 mod openings;
 mod packs;
 mod persistence;
 mod pets;
 mod physical_verbs;
 mod planned;
+mod plans;
 mod plaza;
+mod plaza_file;
 mod portals;
+mod recipes;
 mod reference;
 mod repairs;
 mod requests;
 mod rescue;
 mod restarts;
 mod rift;
+mod roles;
 mod routines;
 mod rubble;
 mod rule_keys;
@@ -87,6 +95,7 @@ mod threat;
 mod tooltips;
 mod townsfolk;
 mod trade;
+mod types_follow;
 mod veins;
 mod wake_sleep;
 mod whole_game;
@@ -1159,8 +1168,11 @@ fn floor_lands() -> Result<Vec<Arc<ClientData>>, String> {
     for seed in FLOOR_SEEDS.into_iter().take(2) {
         let mut land = bare.clone();
         for (facet, floor) in [
-            (Facet::Trammel, crate::floor1::map(seed)),
-            (Facet::Ilshenar, crate::wilds::map(seed)),
+            (
+                Facet::Trammel,
+                crate::floor1::map(&crate::Content::test_embedded().plans, seed),
+            ),
+            (Facet::Ilshenar, crate::wilds::embedded().map(seed)),
         ] {
             let floor = Arc::new(floor.map_err(|e| text(&e))?);
             land = land.with_land(facet, floor).map_err(|e| text(&e))?;

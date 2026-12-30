@@ -17,7 +17,6 @@ use crate::catalog::{Catalog, EssenceKind};
 use crate::essences::{PendingCast, Power};
 use crate::fight_numbers::*;
 use crate::physical_verbs::in_sight;
-use crate::rift::GUARDIAN_ESSENCE;
 use crate::state::ShardState;
 use crate::threat::fighter;
 
@@ -79,7 +78,7 @@ pub(crate) fn of_kind(essence: &EssenceKind) -> Option<Innate> {
         "Essence_Goblin_Green" => (When::FoeNotPoisoned, GOBLIN_RECHARGE),
         "Essence_Gnome_Yellow" => (When::Always, GNOME_RECHARGE),
         "Essence_Ghoul_Black" => (When::HurtBelow(GHOUL_DRAINS_BELOW), GHOUL_RECHARGE),
-        "Essence_Deathfiend_Red" | GUARDIAN_ESSENCE => (When::Always, CHIEF_RECHARGE),
+        "Essence_Deathfiend_Red" | "Essence_Castellan_Red" => (When::Always, CHIEF_RECHARGE),
         // The blade wolf has its teeth.
         _ => return None,
     };

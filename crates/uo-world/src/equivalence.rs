@@ -415,74 +415,99 @@ async fn play(seed: u64, ticks: u64) -> Result<(ShardState, BTreeMap<u64, Saved>
     Ok((state, timeline))
 }
 
-const SEEDS: [u64; 6] = [1, 7, 42, 2026, 31_337, 65_521];
-
 /// RFC-0008 invariants 1 and 2, end to end: whichever way the world is rebuilt from what the
 /// shard saved, it is the world the shard had, down to every query's answer.
-#[tokio::test]
-async fn every_rebuilt_world_is_the_live_world() -> Result<(), String> {
-    for seed in SEEDS {
-        let (state, timeline) = play(seed, 200).await?;
-        let live = &state.world;
-        assert!(
-            state.serial_to_session.is_empty(),
-            "seed {seed}: everyone left"
-        );
-        let db = state.db.as_ref().ok_or("a database")?;
+async fn assert_rebuilt_world_is_live_world(seed: u64) -> Result<(), String> {
+    let (state, timeline) = play(seed, 200).await?;
+    let live = &state.world;
+    assert!(
+        state.serial_to_session.is_empty(),
+        "seed {seed}: everyone left"
+    );
+    let db = state.db.as_ref().ok_or("a database")?;
 
-        // A restart: the newest checkpoint and the facts after it.
-        let recovery = db
-            .load_recovery()
-            .map_err(|e| e.to_string())?
-            .ok_or("a checkpoint")?;
-        let (recovered, tick) =
-            build_world(None, Some(&recovery), None).map_err(|e| e.to_string())?;
-        assert_eq!(tick, recovery.tick);
-        assert_same_world(live, &recovered, &format!("seed {seed}: recovery"));
+    // A restart: the newest checkpoint and the facts after it.
+    let recovery = db
+        .load_recovery()
+        .map_err(|e| e.to_string())?
+        .ok_or("a checkpoint")?;
+    let (recovered, tick) = build_world(None, Some(&recovery), None).map_err(|e| e.to_string())?;
+    assert_eq!(tick, recovery.tick);
+    assert_same_world(live, &recovered, &format!("seed {seed}: recovery"));
 
-        // The commands since the newest checkpoint, run again.
-        let source = db
-            .load_replay()
-            .map_err(|e| e.to_string())?
-            .ok_or("a checkpoint")?;
-        let (report, replayed) = replay::replay(&source, rules(&state.config))?;
-        assert_eq!(report.divergence, None, "seed {seed}: {report}");
-        assert_same_world(live, &replayed, &format!("seed {seed}: command replay"));
+    // The commands since the newest checkpoint, run again.
+    let source = db
+        .load_replay()
+        .map_err(|e| e.to_string())?
+        .ok_or("a checkpoint")?;
+    let (report, replayed) = replay::replay(&source, rules(&state.config))?;
+    assert_eq!(report.divergence, None, "seed {seed}: {report}");
+    assert_same_world(live, &replayed, &format!("seed {seed}: command replay"));
 
-        // The world at every tick, from whichever checkpoint comes before it. The history ends
-        // at the newest tick that logged something; the idle ticks after it changed nothing.
-        let head = recovery.tick;
-        for (&tick, expected) in &timeline {
-            let past = db.load_at_tick(tick.min(head)).map_err(|e| e.to_string())?;
-            let rebuilt = history::rebuild(&past)?;
-            let what = format!("seed {seed}: the world at tick {tick}");
-            assert!(rebuilt.snapshot() == expected.snapshot, "{what}");
-            // Every snapshot, but the full query comparison on every third tick, to keep the
-            // test quick; the seeds still reach every kind of tick.
-            if tick % 3 != 0 {
-                continue;
-            }
-            let restored =
-                EcsrWorld::from_snapshot(&expected.snapshot).map_err(|e| e.to_string())?;
-            assert_same_world(&restored, &rebuilt, &what);
-            if let Some(view) = &expected.live_view {
-                assert!(
-                    &rebuilt.query_view() == view,
-                    "{what}: the live queries differ"
-                );
-            }
-        }
-        let past = db.load_at_tick(head).map_err(|e| e.to_string())?;
+    // The world at every tick, from whichever checkpoint comes before it. The history ends
+    // at the newest tick that logged something; the idle ticks after it changed nothing.
+    let head = recovery.tick;
+    for (&tick, expected) in &timeline {
+        let past = db.load_at_tick(tick.min(head)).map_err(|e| e.to_string())?;
         let rebuilt = history::rebuild(&past)?;
-        assert_same_world(
-            live,
-            &rebuilt,
-            &format!("seed {seed}: world at the last tick"),
-        );
-
-        // The live world restored from its own snapshot.
-        let restored = EcsrWorld::from_snapshot(&live.snapshot()).map_err(|e| e.to_string())?;
-        assert_same_world(live, &restored, &format!("seed {seed}: restored snapshot"));
+        let what = format!("seed {seed}: the world at tick {tick}");
+        assert!(rebuilt.snapshot() == expected.snapshot, "{what}");
+        // Every snapshot, but the full query comparison on every third tick, to keep the
+        // test quick; the seeds still reach every kind of tick.
+        if tick % 3 != 0 {
+            continue;
+        }
+        let restored = EcsrWorld::from_snapshot(&expected.snapshot).map_err(|e| e.to_string())?;
+        assert_same_world(&restored, &rebuilt, &what);
+        if let Some(view) = &expected.live_view {
+            assert!(
+                &rebuilt.query_view() == view,
+                "{what}: the live queries differ"
+            );
+        }
     }
+    let past = db.load_at_tick(head).map_err(|e| e.to_string())?;
+    let rebuilt = history::rebuild(&past)?;
+    assert_same_world(
+        live,
+        &rebuilt,
+        &format!("seed {seed}: world at the last tick"),
+    );
+
+    // The live world restored from its own snapshot.
+    let restored = EcsrWorld::from_snapshot(&live.snapshot()).map_err(|e| e.to_string())?;
+    assert_same_world(live, &restored, &format!("seed {seed}: restored snapshot"));
     Ok(())
+}
+
+// Each seed runs as its own test so nextest distributes the six 200-tick runs across cores and
+// partitions instead of holding one runner on an 80-second serial loop.
+#[tokio::test]
+async fn every_rebuilt_world_is_the_live_world_seed_1() -> Result<(), String> {
+    assert_rebuilt_world_is_live_world(1).await
+}
+
+#[tokio::test]
+async fn every_rebuilt_world_is_the_live_world_seed_7() -> Result<(), String> {
+    assert_rebuilt_world_is_live_world(7).await
+}
+
+#[tokio::test]
+async fn every_rebuilt_world_is_the_live_world_seed_42() -> Result<(), String> {
+    assert_rebuilt_world_is_live_world(42).await
+}
+
+#[tokio::test]
+async fn every_rebuilt_world_is_the_live_world_seed_2026() -> Result<(), String> {
+    assert_rebuilt_world_is_live_world(2026).await
+}
+
+#[tokio::test]
+async fn every_rebuilt_world_is_the_live_world_seed_31337() -> Result<(), String> {
+    assert_rebuilt_world_is_live_world(31_337).await
+}
+
+#[tokio::test]
+async fn every_rebuilt_world_is_the_live_world_seed_65521() -> Result<(), String> {
+    assert_rebuilt_world_is_live_world(65_521).await
 }

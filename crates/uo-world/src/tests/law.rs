@@ -7,8 +7,8 @@ use crate::knockout::EXECUTE_CAST_TICKS;
 use crate::law::{CRIMINAL_TICKS, CrimeClaimKind, EVIDENCE_RANGE, GUARDS_KEYWORD};
 use crate::replay::replay;
 use crate::state::SessionState;
-use crate::targeting::Purpose;
-use uo_ecsr::{DocumentPlacement, LabyrinthStart, SocialRelation};
+use crate::targeting::{Picked, Purpose};
+use uo_ecsr::{DocumentPlacement, LabyrinthStart, PhysicalAction, SocialRelation};
 use uo_protocol::{TARGET_OBJECT, TargetFlags, TradeAction};
 
 pub(super) const PLAZA: Point3D = Point3D::new(1495, 1629, 10);
@@ -348,6 +348,243 @@ async fn floor1_pvp_murder_and_looting_leave_perpetrator_and_looter_blue_in_rafd
                 .all(|m| !m.contains("criminal") && !m.contains("Guards") && !m.contains("murder")),
             "unexpected law messages for {session:?}: {msgs:?}"
         );
+    }
+    Ok(())
+}
+
+/// Ann lies dead on the plaza with a trinket in a bag in her pack, and Bob, whom she never
+/// fought, stands by, in sight of Carl. Returns the shard, what it sends, Bob, the corpse and the
+/// trinket.
+async fn a_corpse_on_the_plaza() -> Result<
+    (
+        ShardState,
+        mpsc::Receiver<NetCommand>,
+        Serial,
+        Serial,
+        Serial,
+    ),
+    String,
+> {
+    let (mut state, rx) = law_shard(None, false)?;
+    let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
+    let bob = spawn_player(&mut state, 2, "Bob", SessionId(2))?;
+    // Guards are called only on whom somebody saw.
+    spawn_player(&mut state, 3, "Carl", SessionId(3))?;
+    let (pack, _) = state.backpack_of(ann).ok_or("ann pack")?;
+    let world = &mut state.world;
+    let bag = world
+        .spawn_item("a bag", None, Some(0x0E76))
+        .map_err(|e| e.to_string())?;
+    let trinket = world
+        .spawn_item("trinket", None, Some(0x1F19))
+        .map_err(|e| e.to_string())?;
+    for (item, container) in [(bag, pack), (trinket, bag)] {
+        world
+            .put_in_container(item, container)
+            .map_err(|e| e.to_string())?;
+    }
+    let fallen = world.mobile_snapshot(ann).map_err(|e| e.to_string())?;
+    let corpse = world.kill(ann).map_err(|e| e.to_string())?;
+    let cause = crate::death::Cause::Poison(None);
+    state.fall(&fallen, None, corpse, None, cause).await;
+    Ok((state, rx, bob, corpse, trinket))
+}
+
+/// Throwing out of a corpse is lifting out of it, to the law too, however deep the thing lay
+/// (#452).
+#[tokio::test]
+async fn throwing_out_of_an_innocents_corpse_loots_it() -> Result<(), String> {
+    let (mut state, _rx, bob, corpse, trinket) = a_corpse_on_the_plaza().await?;
+    let throw = |target| PhysicalAction::Throw {
+        target,
+        dest: Point3D::new(PLAZA.x + 1, PLAZA.y, PLAZA.z),
+    };
+    // What lies loose beside the corpse is nobody's.
+    let loose = state
+        .world
+        .spawn_item("pebble", None, Some(0x1F19))
+        .map_err(|e| e.to_string())?;
+    state
+        .world
+        .place_item_on_ground(loose, Facet::Felucca, PLAZA)
+        .map_err(|e| e.to_string())?;
+    let thrown = state.perform_action(bob, throw(loose)).await;
+    thrown.map_err(|e| format!("{e:?}"))?;
+    assert!(!state.law.is_criminal(bob, state.tick), "a pebble");
+
+    assert_eq!(state.outermost_container(trinket), corpse);
+    let thrown = state.perform_action(bob, throw(trinket)).await;
+    thrown.map_err(|e| format!("{e:?}"))?;
+    assert!(state.world.ground_item(trinket).is_ok(), "it flew");
+    assert!(state.law.is_criminal(bob, state.tick), "Bob looted Ann");
+    assert!(state.law.is_callable(bob, state.tick), "in a guarded town");
+    Ok(())
+}
+
+/// Bob, hurt, tired, hungry, poisoned and short of soul power, so that whatever he uses up does
+/// something for him.
+fn in_need_of_everything(state: &mut ShardState, bob: Serial) -> Result<(), String> {
+    let needy = |world: &mut EcsrWorld| {
+        let vitals = uo_ecsr::Vitals {
+            hits: 50,
+            hits_max: 100,
+            stam: 10,
+            stam_max: 50,
+            mana: 50,
+            mana_max: 50,
+        };
+        world.set_vitals(bob, vitals)?;
+        world.set_hunger(bob, 5)?;
+        world.poison(bob, 0)?;
+        world.enlist_explorer(bob)?;
+        let costly = uo_ecsr::EssenceProps {
+            grade: 9,
+            color: uo_ecsr::EssenceColor::Blue,
+            is_guardian: false,
+            passive_id: 0,
+            active_ids: [0; 4],
+            soul_cost: 12,
+        };
+        world.define_essence("Essence_Costly", costly, 0x1F1C, 0)?;
+        let drop = world.spawn_essence_drop("Essence_Costly", Facet::Felucca, PLAZA, 10_000)?;
+        world.absorb_essence(bob, drop, 1).map(|_| ())
+    };
+    needy(&mut state.world).map_err(|e| e.to_string())
+}
+
+/// Bob uses up one of the `item`s, a bandage on himself.
+async fn uses_one_up(state: &mut ShardState, bob: Serial, item: Serial) -> Result<(), String> {
+    let had = state.world.amount_of(item).map_err(|e| e.to_string())?;
+    let session = state.serial_to_session[&bob];
+    if !state.use_item(session, item).await {
+        return Err("it is of no use".to_string());
+    }
+    if let Some(cursor) = state.targets.get(&session) {
+        assert!(matches!(cursor.purpose, Purpose::Bandage { .. }));
+        assert!(!state.law.is_criminal(bob, state.tick), "he was only asked");
+        let himself = Picked::Object(bob);
+        state.bandage_target(session, item, himself).await;
+    }
+    let left = state.world.amount_of(item).unwrap_or(0);
+    assert_eq!(left + 1, had, "one is used up");
+    Ok(())
+}
+
+/// Using a thing up out of a corpse is taking it out of the corpse, to the law too, however deep
+/// it lay and whether or not any of it is left (#649).
+#[tokio::test]
+async fn using_things_up_out_of_an_innocents_corpse_loots_it() -> Result<(), String> {
+    let mut unpunished = Vec::new();
+    for (name, graphic, amount) in [
+        ("Bandage", 0x0E21, 1),
+        ("Bread", 0x103B, 1),
+        ("Bread", 0x103B, 2),
+        ("CurePotion", 0x0F07, 1),
+        ("HealPotion", 0x0F0C, 1),
+        ("LesserPoisonPotion", 0x0F0A, 1),
+        ("MagicWater", 0x0F09, 1),
+        ("MiasmaAntidote", 0x0F06, 1),
+        ("RefreshPotion", 0x0F0B, 1),
+    ] {
+        let (mut state, _rx, bob, corpse, trinket) = a_corpse_on_the_plaza().await?;
+        in_need_of_everything(&mut state, bob)?;
+        let bag = state.world.contained_item(trinket);
+        let bag = bag.map_err(|e| e.to_string())?.container;
+        let item = super::trade::put_in(&mut state, bag, name, graphic, amount)?;
+        assert_eq!(state.outermost_container(item), corpse);
+        let used = uses_one_up(&mut state, bob, item).await;
+        used.map_err(|e| format!("{name}: {e}"))?;
+        // In town, so guards can be called on him too.
+        if !(state.law.is_criminal(bob, state.tick) && state.law.is_callable(bob, state.tick)) {
+            unpunished.push((name, amount));
+        }
+    }
+    assert_eq!(unpunished, []);
+    Ok(())
+}
+
+/// Using a thing up is no crime where lifting it is none: out of one's own pack, a chest on the
+/// ground, one's own corpse, that of someone who started the fight it died in or who lets its
+/// party loot it, or a creature's (#649).
+#[tokio::test]
+async fn using_up_what_one_may_take_is_no_crime() -> Result<(), String> {
+    for whose in [
+        "his pack",
+        "a chest",
+        "his own corpse",
+        "a lawful kill",
+        "his party's",
+        "a creature's",
+    ] {
+        let (mut state, _rx, bob, corpse, _) = a_corpse_on_the_plaza().await?;
+        in_need_of_everything(&mut state, bob)?;
+        let ann = state.session_to_serial[&SessionId(1)];
+        let (law, world, tick) = (&mut state.law, &state.world, state.tick);
+        let mut container = corpse;
+        match whose {
+            "his pack" => container = state.worn_backpack(bob).ok_or("a pack")?,
+            // The law knows of no corpse there.
+            "a chest" => law.corpse_gone(corpse),
+            "his own corpse" => law.corpse_fell(world, bob, corpse, tick),
+            "his party's" => {
+                super::rescue::joins(&mut state, ann, SessionId(2), bob).await;
+                let lets = uo_protocol::PartyRequest::CanLoot(true);
+                let lets = ClientPacket::Party(lets);
+                super::rescue::sends(&mut state, SessionId(1), lets).await;
+                assert!(state.parties.may_loot(ann, bob));
+            }
+            "a creature's" => {
+                let spawn = GameCommand::Creature(CreatureCmd::SpawnCreature {
+                    name: "a cow".to_string(),
+                    key: Some(key_of("a cow")),
+                    body: 0x00D8,
+                    hue: 0,
+                    facet: Facet::Felucca,
+                    at: PLAZA,
+                    home: PLAZA,
+                    range: 0,
+                    temper: Temper::Calm,
+                    stats: None,
+                });
+                let cow = super::portals::run(&mut state, spawn)?.ok_or("a cow")?;
+                container = super::floor1::slay_one(&mut state, bob, cow).await?;
+            }
+            _ => {
+                law.attack(world, ann, bob, tick);
+                law.attack(world, bob, ann, tick);
+                law.corpse_fell(world, ann, corpse, tick);
+            }
+        }
+        let bread = super::trade::put_in(&mut state, container, "Bread", 0x103B, 1)?;
+        uses_one_up(&mut state, bob, bread).await?;
+        assert!(!state.law.is_criminal(bob, state.tick), "{whose}");
+    }
+    Ok(())
+}
+
+/// A use that is refused takes nothing out of the corpse, and is no crime (#649).
+#[tokio::test]
+async fn a_refused_use_out_of_an_innocents_corpse_is_no_crime() -> Result<(), String> {
+    // Bob is whole, rested and full, so that none of these would do anything for him.
+    for (name, graphic) in [
+        ("Bandage", 0x0E21),
+        ("Bread", 0x103B),
+        ("CurePotion", 0x0F07),
+        ("HealPotion", 0x0F0C),
+        ("RefreshPotion", 0x0F0B),
+    ] {
+        let (mut state, _rx, bob, corpse, _) = a_corpse_on_the_plaza().await?;
+        let full = state.world.set_hunger(bob, uo_ecsr::HUNGER_MAX);
+        full.map_err(|e| e.to_string())?;
+        let item = super::trade::put_in(&mut state, corpse, name, graphic, 1)?;
+        let session = SessionId(2);
+        assert!(state.use_item(session, item).await, "{name}");
+        if name == "Bandage" {
+            let himself = Picked::Object(bob);
+            state.bandage_target(session, item, himself).await;
+        }
+        assert_eq!(state.world.amount_of(item), Ok(1), "{name}: refused");
+        assert!(!state.law.is_criminal(bob, state.tick), "{name}");
     }
     Ok(())
 }

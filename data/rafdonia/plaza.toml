@@ -1,0 +1,364 @@
+# The Dimensional Plaza of Rafdonia (RFC-0033 §2.2, §6, §7 fronts 6 and 7): who keeps a post there,
+# what they sell and for how much, how they spend the day, the anvil and the forge of the town, the
+# wares of the city's shops, and the herds that graze outside the city (RFC-0055 step 5a).
+#
+# The shard reads this file as it opens (`crates/uo-world/src/plaza_file.rs`) and does not open if
+# an entry makes no sense. The tables are those of `uo-server.toml` by the same names, but for
+# places: `at = [x, y]` counts tiles from the middle of the plaza, east and south.
+#
+# A `key` and a `type` are what saved worlds know a person, a creature or an item by: they never
+# change (RFC-0053). A name may.
+#
+# Every place, ware and price here is provisional (RFC-0033 §3.3). Prices are ModernUO's (`SBInfo`),
+# but for the heal potion it does not sell, at twice its price for a lesser one. The shops stop at
+# chainmail: iron plate, and every metal above iron, is the players' smiths' to make at the forge.
+# No shields: they stop no blow yet.
+
+schema = 1
+
+# --- People ---------------------------------------------------------------------------------
+#
+# Who serves explorers for stones stands to the north, who trades to the south. Vendors stand
+# further apart than one hears "buy" from the next. The city's armorers, weaponsmiths and
+# apothecaries sell what the plaza's do, so those three keys have to be here.
+#
+# `body` 0x0190 is a man, 0x0191 a woman; `hue` is the skin's.
+#
+# `thinks`: a mind of its own decides what it says to who comes near (RFC-0018): the few whose posts
+# everyone passes.
+#
+# `called` is what it answers to besides its name when somebody asks where it is, in lower case and
+# without accents. `day` is what it does away from its post, in hours of the world: `until` before
+# `from` is the next day. They eat in turns, and not at noon: a portal to the Labyrinth opens about
+# then on Rafdonia's own land, and explorers come before lunch. At the inn each has a seat of its
+# own, a few steps behind the innkeeper and near enough to hear the others; they sleep by the
+# plaza's edge. The inn is open late: its keeper sees to the shops in the afternoon and sleeps
+# there from 3 to 9.
+
+[[npcs]]
+key = "priest"
+name = "Ilda"
+role = "priest"
+body = 0x0190
+hue = 0x83EA
+at = [-2, -4]
+thinks = true
+called = ["sacerdotisa", "sacerdote", "padre", "templo", "priest"]
+day = [
+    { activity = "eat", from = 14, until = 15, at = [0, -9] },
+    { activity = "company", from = 20, until = 22, at = [0, -9] },
+    { activity = "sleep", from = 23, until = 5, at = [-6, -20] },
+]
+
+[[npcs]]
+key = "innkeeper"
+name = "Tobias"
+role = "innkeeper"
+body = 0x0190
+hue = 0x83EA
+at = [2, -4]
+thinks = true
+called = ["estalajadeiro", "estalagem", "taverna", "innkeeper", "inn"]
+day = [
+    { activity = "errand", from = 17, until = 18, at = [3, 8] },
+    { activity = "sleep", from = 3, until = 9, at = [2, -5] },
+]
+
+[[npcs]]
+key = "tax_collector"
+name = "Odo"
+role = "tax collector"
+body = 0x0190
+hue = 0x83EA
+at = [0, -4]
+called = ["cobrador", "coletor", "imposto", "collector"]
+day = [
+    { activity = "eat", from = 10, until = 11, at = [4, -9] },
+    { activity = "company", from = 18, until = 22, at = [4, -9] },
+    { activity = "sleep", from = 22, until = 7, at = [0, -20] },
+]
+
+[[npcs]]
+key = "blacksmith"
+name = "Brom"
+role = "blacksmith"
+body = 0x0190
+hue = 0x83EA
+at = [4, -4]
+called = ["ferreiro", "ferreira", "forja", "blacksmith"]
+day = [
+    { activity = "eat", from = 15, until = 16, at = [1, -8] },
+    { activity = "company", from = 19, until = 22, at = [1, -8] },
+    { activity = "sleep", from = 22, until = 6, at = [12, -20] },
+]
+
+[[npcs]]
+key = "stablemaster"
+name = "Hugo"
+role = "stablemaster"
+body = 0x0190
+hue = 0x83EA
+at = [-4, -4]
+called = ["estabulo", "cavalarico", "estribeiro", "stablemaster"]
+day = [
+    { activity = "eat", from = 16, until = 17, at = [3, -8] },
+    { activity = "company", from = 19, until = 21, at = [3, -8] },
+    { activity = "sleep", from = 21, until = 5, at = [-12, -20] },
+]
+
+[[npcs]]
+key = "exchange_broker"
+name = "Livia"
+role = "exchange"
+body = 0x0190
+hue = 0x83EA
+at = [-2, 4]
+called = ["cambista", "cambio", "corretora", "corretor", "broker"]
+day = [
+    { activity = "eat", from = 10, until = 11, at = [0, -11] },
+    { activity = "company", from = 18, until = 21, at = [0, -11] },
+    { activity = "sleep", from = 22, until = 7, at = [-6, 20] },
+]
+
+[[npcs]]
+key = "banker"
+name = "Ruy"
+role = "banker"
+body = 0x0190
+hue = 0x83EA
+at = [2, 4]
+called = ["banqueiro", "banqueira", "banco", "banker", "bank"]
+day = [
+    { activity = "eat", from = 14, until = 15, at = [4, -11] },
+    { activity = "company", from = 19, until = 22, at = [4, -11] },
+    { activity = "sleep", from = 23, until = 6, at = [6, 20] },
+]
+
+[[npcs]]
+key = "armorer"
+name = "Petra"
+title = "the armorer"
+role = "vendor"
+body = 0x0190
+hue = 0x83EA
+at = [-6, 5]
+called = ["armadura", "armaduras", "armeiro", "armeira", "armorer"]
+day = [
+    { activity = "eat", from = 15, until = 16, at = [1, -12] },
+    { activity = "company", from = 19, until = 22, at = [1, -12] },
+    { activity = "sleep", from = 22, until = 6, at = [-14, 20] },
+]
+sells = [
+    { item_type = "RingmailGloves", price = 93, stock = 20 },
+    { item_type = "RingmailLegs", price = 90, stock = 20 },
+    { item_type = "RingmailArms", price = 85, stock = 20 },
+    { item_type = "RingmailChest", price = 121, stock = 20 },
+    { item_type = "ChainCoif", price = 17, stock = 20 },
+    { item_type = "ChainLegs", price = 149, stock = 20 },
+    { item_type = "ChainChest", price = 143, stock = 20 },
+    { item_type = "Bascinet", price = 18, stock = 20 },
+    { item_type = "Helmet", price = 31, stock = 20 },
+    { item_type = "NorseHelm", price = 18, stock = 20 },
+]
+
+[[npcs]]
+key = "weaponsmith"
+name = "Goran"
+title = "the weaponsmith"
+role = "vendor"
+body = 0x0190
+hue = 0x83EA
+at = [0, 6]
+thinks = true
+called = ["arma", "armas", "weaponsmith"]
+day = [
+    { activity = "eat", from = 16, until = 17, at = [3, -12] },
+    { activity = "company", from = 20, until = 23, at = [3, -12] },
+    { activity = "sleep", from = 23, until = 7, at = [0, 20] },
+]
+sells = [
+    { item_type = "Dagger", price = 21, stock = 20 },
+    { item_type = "Katana", price = 33, stock = 20 },
+    { item_type = "Longsword", price = 55, stock = 20 },
+    { item_type = "VikingSword", price = 55, stock = 20 },
+    { item_type = "Kryss", price = 32, stock = 20 },
+    { item_type = "Spear", price = 31, stock = 20 },
+    { item_type = "Mace", price = 28, stock = 20 },
+    { item_type = "WarHammer", price = 25, stock = 20 },
+    { item_type = "QuarterStaff", price = 19, stock = 20 },
+    { item_type = "Axe", price = 40, stock = 20 },
+    { item_type = "BattleAxe", price = 26, stock = 20 },
+    { item_type = "Bardiche", price = 60, stock = 20 },
+    { item_type = "SmithHammer", price = 21, stock = 20 },
+    { item_type = "Pickaxe", price = 25, stock = 20 },
+    { item_type = "Hatchet", price = 25, stock = 20 },
+    { item_type = "Saw", price = 15, stock = 20 },
+]
+
+[[npcs]]
+key = "apothecary"
+name = "Nadia"
+title = "the apothecary"
+role = "vendor"
+body = 0x0190
+hue = 0x83EA
+at = [6, 5]
+called = ["botica", "boticario", "boticaria", "pocoes", "apothecary"]
+day = [
+    { activity = "eat", from = 14, until = 15, at = [2, -10] },
+    { activity = "company", from = 18, until = 21, at = [2, -10] },
+    { activity = "sleep", from = 21, until = 6, at = [14, 20] },
+]
+sells = [
+    { item_type = "Bandage", price = 5, stock = 200 },
+    { item_type = "HealPotion", price = 30, stock = 200 },
+    { item_type = "RefreshPotion", price = 15, stock = 200 },
+    { item_type = "CurePotion", price = 15, stock = 200 },
+    { item_type = "MortarPestle", price = 8, stock = 200 },
+    { item_type = "BreadLoaf", price = 6, stock = 200 },
+    { item_type = "CookedBird", price = 17, stock = 200 },
+]
+
+# --- The city's shops ------------------------------------------------------------------------
+#
+# What the shops of the city sell that have no fellow on the plaza, by the `key` of who keeps them.
+# They are here and not in a file of their own so that whoever changes a price sees every shop that
+# asks it. Who keeps which building, and where, is the shard's to say (`townsfolk.rs`): all five
+# have to be here, and no other.
+
+# What one takes below besides weapons: tools of the gatherers, bandages and food.
+[[shops]]
+key = "city_provisioner"
+sells = [
+    { item_type = "Pickaxe", price = 25, stock = 200 },
+    { item_type = "Hatchet", price = 25, stock = 200 },
+    { item_type = "Bandage", price = 5, stock = 200 },
+    { item_type = "RefreshPotion", price = 15, stock = 200 },
+    { item_type = "BreadLoaf", price = 6, stock = 200 },
+    { item_type = "CookedBird", price = 17, stock = 200 },
+]
+
+[[shops]]
+key = "city_baker"
+sells = [
+    { item_type = "BreadLoaf", price = 6, stock = 200 },
+]
+
+[[shops]]
+key = "city_taverner"
+sells = [
+    { item_type = "BreadLoaf", price = 6, stock = 200 },
+    { item_type = "CookedBird", price = 17, stock = 200 },
+]
+
+[[shops]]
+key = "city_tailor"
+sells = [
+    { item_type = "Bandage", price = 5, stock = 200 },
+]
+
+[[shops]]
+key = "city_carpenter"
+sells = [
+    { item_type = "Saw", price = 15, stock = 20 },
+    { item_type = "Hatchet", price = 25, stock = 20 },
+    { item_type = "QuarterStaff", price = 19, stock = 20 },
+    { item_type = "SmithHammer", price = 21, stock = 20 },
+]
+
+# --- The workshop ---------------------------------------------------------------------------
+#
+# By Brom's post: whoever stands between the two reaches both. The city's smithies have the same
+# two, so both types have to be here. Nobody lifts a thing of weight 255.
+
+[[item_types]]
+type = "TownAnvil"
+name = "anvil"
+graphic = 0x0FAF
+weight = 255
+
+[[item_types]]
+type = "TownForge"
+name = "forge"
+graphic = 0x0FB1
+weight = 255
+
+[[items]]
+type = "TownAnvil"
+at = [6, -5]
+
+[[items]]
+type = "TownForge"
+at = [6, -3]
+
+# --- Herds ----------------------------------------------------------------------------------
+#
+# Calm beasts to tame (RFC-0032), in the wild ring past one `side` of the city, `range` tiles
+# around their home. The creatures are ModernUO's, at the middle of their ranges; the herds, their
+# sizes and their places are provisional. A new character's first horse is the one of the key
+# `horse`, so it has to be here.
+
+[[creatures]]
+key = "horse"
+name = "a horse"
+body = 0x00C8
+side = "east"
+range = 8
+count = 4
+hits = 36
+str = 60
+dex = 65
+int = 8
+damage = [3, 4]
+
+[[creatures]]
+key = "llama"
+name = "a llama"
+body = 0x00DC
+side = "north"
+range = 8
+count = 3
+hits = 21
+str = 35
+dex = 45
+int = 23
+damage = [3, 5]
+
+[[creatures]]
+key = "forest_ostard"
+name = "a forest ostard"
+body = 0x00DA
+side = "west"
+range = 8
+count = 2
+hits = 80
+str = 132
+dex = 65
+int = 8
+damage = [8, 14]
+
+[[creatures]]
+key = "pack_horse"
+name = "a pack horse"
+body = 0x0123
+side = "south"
+range = 8
+count = 2
+hits = 70
+str = 82
+dex = 45
+int = 8
+damage = [5, 11]
+
+[[creatures]]
+key = "pack_llama"
+name = "a pack llama"
+body = 0x0124
+side = "south"
+range = 8
+count = 2
+hits = 50
+str = 66
+dex = 45
+int = 23
+damage = [2, 6]

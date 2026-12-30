@@ -14,13 +14,13 @@ use uo_types::{Facet, Point3D, Serial};
 
 use super::guide::POISONS;
 use super::{Grid, Page, color_name, hundreds, item_name, skill_name, skill_points, time};
-use crate::catalog::{CatalogCreature, EssenceKind, Place, SOURCE};
+use crate::catalog::{Catalog, CatalogCreature, EssenceKind, Place, Role, SOURCE};
 use crate::creature_casts::{self, When};
 use crate::essences::ESSENCE_CAST_WINDUP_TICKS;
 use crate::floor1::{self, ESSENCE_FADE_TICKS, VEINS, drop_chance};
 use crate::harvest::Resource;
 use crate::metal_tiers::{MetalTier, spec_for, tier_for_ore};
-use crate::{fauna, fight_numbers, lodes, poison, rift, taming};
+use crate::{fight_numbers, lodes, poison, rift, taming};
 
 pub(super) const LEAD: &str = "**Estraga a surpresa.** Aqui está o que o jogo deixa para \
      descobrir jogando. É para quem faz o jogo; quem joga fica melhor com o \
@@ -70,6 +70,12 @@ impl Names {
             }
         }
         Ok(Self(names))
+    }
+
+    /// The name of the creature that has `role` in `catalog`, empty if none does.
+    fn of_role<'a>(&'a self, catalog: &'a Catalog, role: Role) -> &'a str {
+        let creature = catalog.of_role(role);
+        creature.map_or("", |creature| self.of(creature.key()))
     }
 
     /// The name of what the catalog knows by `key`, or the key if it has none.
@@ -229,6 +235,7 @@ fn left_by<'a>(content: &'a crate::Content, essence: &EssenceKind) -> Option<&'a
 }
 
 fn essences(names: &Names) -> Result<String, String> {
+    let content = crate::Content::default_embedded();
     let mut out = format!(
         "\n## A chance de cair\n\nCada morte dá uma chance, que cresce com quantas daquela espécie \
          você já matou. Num grupo, vale a conta de quem matou mais. A essência fica {} no chão.\n\n",
@@ -249,7 +256,7 @@ fn essences(names: &Names) -> Result<String, String> {
     out.push_str(&grid.0);
     out.push_str(&format!(
         "\nA do {} não tem sorteio: cai sempre.\n",
-        plain(names.of(rift::GUARDIAN))
+        plain(names.of_role(&content.catalog, Role::RiftGuardian))
     ));
 
     out.push_str(
@@ -265,7 +272,6 @@ fn essences(names: &Names) -> Result<String, String> {
     ]);
     let mut powers = Grid::new(&["Essência", "O poder faz", "Alma por uso"]);
     let mut mastery = None;
-    let content = crate::Content::default_embedded();
     for kind in &content.catalog.essences {
         let trial = try_out(kind).map_err(|why| format!("{}: {why}", kind.id))?;
         let creature = left_by(&content, kind).map_or(kind.id.as_str(), CatalogCreature::key);
@@ -435,7 +441,7 @@ fn creatures(names: &Names) -> Result<String, String> {
         "\n## Ecos dos mortos\n\nOnde um explorador morreu de vez no 1º andar, o ciclo seguinte traz \
          {} criaturas da espécie {} por morte, até {} na mesma câmara.\n",
         floor1::ECHO_PER_DEATH,
-        names.of(floor1::ECHO_SPECIES),
+        names.of_role(&content.catalog, Role::Echo),
         floor1::ECHO_MOST
     ));
 
@@ -447,7 +453,7 @@ fn creatures(names: &Names) -> Result<String, String> {
          dentro: {}. Quando o {} cai, a fenda se fecha e abre a saída.\n",
         rift::OFFERING,
         listed(citadel.collect()),
-        plain(names.of(rift::GUARDIAN))
+        plain(names.of_role(&content.catalog, Role::RiftGuardian))
     ));
 
     out.push_str(&format!(
@@ -463,15 +469,17 @@ fn creatures(names: &Names) -> Result<String, String> {
         "Skill para tentar",
         "Nunca falha",
     ]);
-    for herd in &fauna::HERDS {
+    for herd in &content.plaza.herds {
+        let herd = &herd.rule;
+        let stats = herd.stats.as_ref().ok_or("a herd with no stats")?;
         let (least, sure) = taming::min_skill(herd.body).map_or_else(Default::default, |min| {
             (tenths(min - 250), tenths(min + 250))
         });
-        let [weak, strong] = herd.damage;
+        let (weak, strong) = (stats.damage.min, stats.damage.max);
         grid.row([
-            animal(herd.key).to_string(),
+            animal(herd.key.as_str()).to_string(),
             herd.count.to_string(),
-            herd.hits.to_string(),
+            stats.hits.to_string(),
             format!("{weak} a {strong}"),
             least,
             sure,

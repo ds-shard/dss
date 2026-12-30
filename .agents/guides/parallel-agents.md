@@ -41,6 +41,7 @@ Two agents working on two systems should not touch the same lines, so their PRs 
 2. Push, open the PR, and run a `boundary-reviewer` round (`.agents/agents/` in `agy`, `.claude/agents/` in Claude Code). Add a `wire-verifier` round when packets changed.
 3. Run `scripts/agent/land <pr>` only when it is truly done: green, threads resolved, no owner decision pending. `land.yml` puts it in the Merge Queue once guards, check and smoke pass, and the queue runs every test on top of the latest `main` before it squash-merges ([RFC-0003](../../docs/rfcs/0003-agent-governance-and-land.md)).
 4. Run `scripts/agent/land --watch <pr>` in the background (`run_command` with `WaitMsBeforeAsync=500` in `agy`, or `run_in_background` in Claude Code; exit 0 merged, 3 needs you, 4 closed, 124 deadline). Never poll the API in a tight loop: every agent shares the owner's 5,000 calls an hour.
+- **A stack lands by its last PR.** Keep the PRs apart for review, get the last branch through the gate, then run `scripts/agent/land --stack <last pr>`: it holds the commits of the others, so there is one gate and one trip through the queue, not one of each per PR. At most 4 PRs at a time, since they become one commit to revert or bisect. The others close by themselves when it merges. PRs that do not need each other are not a stack: branch each from `main`, and the queue tests them side by side.
 - Labels: `land` opts in; `incomplete` and `hold` block; `smoke-waived` needs a one-line reason in the PR body.
 
 ## External workers (DeepSeek)

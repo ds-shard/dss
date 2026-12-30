@@ -10,6 +10,8 @@
 //! to be met. They sleep in their own beds, take the air near their doors in the morning and sit
 //! at the nearest tavern in the evening (`routines.rs`). Whoever keeps a shop sleeps over it.
 
+use std::sync::Arc;
+
 use uo_data::RafdoniaTerrain;
 use uo_data::rafdonia::{Building, BuildingKind, Fixture, RoomUse, STOREY};
 use uo_ecsr::{FIXED_WEIGHT, RuleKey};
@@ -20,31 +22,24 @@ use crate::creatures::mix;
 use crate::doors;
 use crate::items::{ItemPlacement, ItemType};
 use crate::npcs::{NpcRole, NpcSpawn, default_outfit};
-use crate::plaza::{ARMOR, STOCK, SUPPLIES, SUPPLY_STOCK, WEAPONS, wares};
+use crate::plaza_file::Plaza;
 use crate::routines::{Activity, Routine, Shift};
 use crate::vendors::Ware;
 
-/// Item types and prices.
-type Wares = &'static [(&'static str, u32)];
-
-/// What one takes below besides weapons: tools of the gatherers, bandages and food.
-const PROVISIONS: [(&str, u32); 6] = [
-    ("Pickaxe", 25),
-    ("Hatchet", 25),
-    (crate::uses::BANDAGE_TYPE, 5),
-    ("RefreshPotion", 15),
-    ("BreadLoaf", 6),
-    ("CookedBird", 17),
+/// The keys of the plaza's vendors ([`crate::plaza_file`]) whose wares the city's shops of the
+/// trade sell too.
+pub(crate) const PLAZA_SHOPS: [&str; 3] = ["armorer", "weaponsmith", "apothecary"];
+/// The keys of whoever keeps the city's other shops, whose wares are in the same file.
+pub(crate) const CITY_SHOPS: [&str; 5] = [
+    "city_provisioner",
+    "city_baker",
+    "city_taverner",
+    "city_tailor",
+    "city_carpenter",
 ];
-const BREAD: [(&str, u32); 1] = [("BreadLoaf", 6)];
-const SUPPER: [(&str, u32); 2] = [("BreadLoaf", 6), ("CookedBird", 17)];
-const CLOTH: [(&str, u32); 1] = [(crate::uses::BANDAGE_TYPE, 5)];
-const JOINERY: [(&str, u32); 4] = [
-    ("Saw", 15),
-    ("Hatchet", 25),
-    ("QuarterStaff", 19),
-    ("SmithHammer", 21),
-];
+/// The plaza's own types a smith works at, which stand in the city's smithies too.
+pub(crate) const ANVIL: &str = "TownAnvil";
+pub(crate) const FORGE: &str = "TownForge";
 
 /// What whoever keeps a building does there: the key and the title they go by, the role they
 /// play, and what they sell. The keys are not the plaza's, so whoever thinks there
@@ -53,8 +48,16 @@ struct Post {
     key: &'static str,
     title: &'static str,
     role: Option<NpcRole>,
-    sells: Wares,
-    stock: u16,
+    sells: Sells,
+}
+
+/// What a post of the city sells, all of it in the plaza's file ([`crate::plaza_file`]).
+enum Sells {
+    Nothing,
+    /// The wares written there for its own key, one of [`CITY_SHOPS`].
+    ItsOwn,
+    /// What the plaza's vendor with this key does, one of [`PLAZA_SHOPS`].
+    AsThePlazas(&'static str),
 }
 
 impl Post {
@@ -63,18 +66,16 @@ impl Post {
             key,
             title: role.title(),
             role: Some(role),
-            sells: &[],
-            stock: 0,
+            sells: Sells::Nothing,
         }
     }
 
-    const fn shop(key: &'static str, title: &'static str, sells: Wares, stock: u16) -> Self {
+    const fn shop(key: &'static str, title: &'static str, sells: Sells) -> Self {
         Self {
             key,
             title,
             role: Some(NpcRole::Vendor),
             sells,
-            stock,
         }
     }
 
@@ -84,8 +85,7 @@ impl Post {
             key,
             title,
             role: None,
-            sells: &[],
-            stock: 0,
+            sells: Sells::Nothing,
         }
     }
 
@@ -102,21 +102,24 @@ impl Post {
             Kind::Inn => Self::of(NpcRole::Innkeeper, "city_innkeeper"),
             Kind::Stable => Self::of(NpcRole::Stablemaster, "city_stablemaster"),
             Kind::Smithy => Self::of(NpcRole::Blacksmith, "city_blacksmith"),
-            Kind::Armorer => Self::shop("city_armorer", "the armorer", &ARMOR, STOCK),
-            Kind::Weaponsmith => Self::shop("city_weaponsmith", "the weaponsmith", &WEAPONS, STOCK),
-            Kind::Apothecary => {
-                Self::shop("city_apothecary", "the apothecary", &SUPPLIES, SUPPLY_STOCK)
+            Kind::Armorer => {
+                Self::shop("city_armorer", "the armorer", Sells::AsThePlazas("armorer"))
             }
-            Kind::Provisioner => Self::shop(
-                "city_provisioner",
-                "the provisioner",
-                &PROVISIONS,
-                SUPPLY_STOCK,
+            Kind::Weaponsmith => Self::shop(
+                "city_weaponsmith",
+                "the weaponsmith",
+                Sells::AsThePlazas("weaponsmith"),
             ),
-            Kind::Bakery => Self::shop("city_baker", "the baker", &BREAD, SUPPLY_STOCK),
-            Kind::Tavern => Self::shop("city_taverner", "the taverner", &SUPPER, SUPPLY_STOCK),
-            Kind::Tailor => Self::shop("city_tailor", "the tailor", &CLOTH, SUPPLY_STOCK),
-            Kind::Carpenter => Self::shop("city_carpenter", "the carpenter", &JOINERY, STOCK),
+            Kind::Apothecary => Self::shop(
+                "city_apothecary",
+                "the apothecary",
+                Sells::AsThePlazas("apothecary"),
+            ),
+            Kind::Provisioner => Self::shop("city_provisioner", "the provisioner", Sells::ItsOwn),
+            Kind::Bakery => Self::shop("city_baker", "the baker", Sells::ItsOwn),
+            Kind::Tavern => Self::shop("city_taverner", "the taverner", Sells::ItsOwn),
+            Kind::Tailor => Self::shop("city_tailor", "the tailor", Sells::ItsOwn),
+            Kind::Carpenter => Self::shop("city_carpenter", "the carpenter", Sells::ItsOwn),
             Kind::Library => Self::hand("city_librarian", "the librarian"),
             Kind::Barracks => Self::hand("city_guard_captain", "the guard captain"),
             Kind::MageTower => Self::hand("city_tower_mage", "the mage"),
@@ -126,20 +129,31 @@ impl Post {
             Kind::Warehouse => Self::hand("city_storekeeper", "the storekeeper"),
         })
     }
+
+    /// What it sells, in a city around `plaza`.
+    fn wares(&self, plaza: &Plaza) -> Vec<Ware> {
+        let sold = match self.sells {
+            Sells::Nothing => &[],
+            Sells::ItsOwn => plaza.shop(self.key),
+            Sells::AsThePlazas(key) => plaza.wares_of(key),
+        };
+        sold.to_vec()
+    }
 }
 
-/// What whoever keeps a building of `kind` does for players, and what they sell; `None` where
-/// people only live.
-pub(crate) fn served_in(kind: BuildingKind) -> Option<(Option<NpcRole>, Vec<Ware>)> {
+/// What whoever keeps a building of `kind` does for players, and what they sell, in a city around
+/// `plaza`; `None` where people only live.
+pub(crate) fn served_in(plaza: &Plaza, kind: BuildingKind) -> Option<(Option<NpcRole>, Vec<Ware>)> {
     let post = Post::in_a(kind)?;
-    Some((post.role, wares(post.sells, post.stock)))
+    Some((post.role, post.wares(plaza)))
 }
 
 /// Opens every shop and public building of `island` on facet 0.
 pub(crate) fn open_the_city(config: &mut ShardConfig, island: &RafdoniaTerrain) {
+    let content = Arc::clone(&config.content);
     config.doors.extend(doors::of_the_city(island));
     for (nth, building) in island.buildings().iter().enumerate() {
-        let whose = keeper_of(building).or_else(|| resident_of(building));
+        let whose = keeper_of(&content.plaza, building).or_else(|| resident_of(building));
         if let Some(npc) = whose {
             if !config.keep_posts {
                 config.routines.extend(day_of(island, building, &npc, nth));
@@ -159,15 +173,15 @@ pub(crate) fn open_the_city(config: &mut ShardConfig, island: &RafdoniaTerrain) 
         for &(fixture, tile) in &building.fixtures {
             // The plaza's own types ([`crate::plaza`]): what a smith works at is the same.
             let item_type = match fixture {
-                Fixture::Anvil => "TownAnvil",
-                Fixture::Forge => "TownForge",
+                Fixture::Anvil => ANVIL,
+                Fixture::Forge => FORGE,
             };
             place(config, item_type, tile);
         }
     }
 }
 
-fn keeper_of(building: &Building) -> Option<NpcSpawn> {
+fn keeper_of(plaza: &Plaza, building: &Building) -> Option<NpcSpawn> {
     let post = Post::in_a(building.kind)?;
     let (keeper, tile) = (&building.owner, building.post?);
     let body = if keeper.woman { 0x0191 } else { 0x0190 };
@@ -183,7 +197,7 @@ fn keeper_of(building: &Building) -> Option<NpcSpawn> {
         home: Point3D::new(tile.0, tile.1, 0),
         range: 0,
         outfit: default_outfit(body),
-        sells: wares(post.sells, post.stock),
+        sells: post.wares(plaza),
         buys: Vec::new(),
     })
 }

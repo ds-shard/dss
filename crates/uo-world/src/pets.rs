@@ -243,33 +243,48 @@ impl Pets {
 }
 
 impl ShardState {
-    /// `master` just went somewhere else from `from` (a Labyrinth portal, a rift, the floor's
-    /// expulsion): its living pets that follow or guard it within [`TRAVEL_RANGE`] of `from`
-    /// go with it (logged `Teleport`s), and whoever saw them is shown the change. A ridden
-    /// mount goes as the rider's mount item.
+    /// `master` just walked through a portal from `from`: the pets beside it go with it, except
+    /// one that somebody holds, which takes no step (RFC-0041 §3). That one stays where it is, in
+    /// the hold, and its master hears so.
+    pub(crate) async fn lead_pets(&mut self, master: Serial, from: (Facet, Point3D)) {
+        let Ok(now) = self.world.mobile_snapshot(master) else {
+            return;
+        };
+        for pet in self.pets_beside(master, from) {
+            if self.world.grappled_by(pet.serial).is_some() {
+                let why = format!("Alguém segura {}, que fica para trás.", pet.name);
+                self.tell_mobile(master, &why).await;
+                continue;
+            }
+            self.send_pet(&pet, now.facet, now.pos).await;
+        }
+    }
+
+    /// `master` was just put somewhere else from `from` (the floor's expulsion, a new offering at
+    /// the monument, ground that is no more): the pets beside it go with it, out of any hold, as
+    /// their master is.
     pub(crate) async fn bring_pets(&mut self, master: Serial, from: (Facet, Point3D)) {
         let Ok(now) = self.world.mobile_snapshot(master) else {
             return;
         };
-        for pet in self.world.pets_of(master) {
-            let Ok(before) = self.world.mobile_snapshot(pet) else {
-                continue;
-            };
-            let follows = self
-                .world
-                .pet_order(pet)
-                .and_then(|order| leader(order, master))
-                == Some(master);
-            if !follows
-                || self.world.put_away(pet)
-                || self.world.dead(pet).is_some()
-                || before.facet != from.0
-                || before.pos.chebyshev_distance(from.1) > TRAVEL_RANGE
-            {
-                continue;
-            }
-            self.send_pet(&before, now.facet, now.pos).await;
+        for pet in self.pets_beside(master, from) {
+            self.send_pet(&pet, now.facet, now.pos).await;
         }
+    }
+
+    /// `master`'s living pets that follow or guard it within [`TRAVEL_RANGE`] of `from`, where it
+    /// stood until now. A ridden mount is not among them: it goes as the rider's mount item.
+    fn pets_beside(&self, master: Serial, from: (Facet, Point3D)) -> Vec<MobileSnapshot> {
+        let beside = |&pet: &Serial| {
+            let order = self.world.pet_order(pet);
+            order.and_then(|order| leader(order, master)) == Some(master)
+                && !self.world.put_away(pet)
+                && self.world.dead(pet).is_none()
+        };
+        let pets = self.world.pets_of(master).into_iter().filter(beside);
+        pets.filter_map(|pet| self.world.mobile_snapshot(pet).ok())
+            .filter(|it| it.facet == from.0 && it.pos.chebyshev_distance(from.1) <= TRAVEL_RANGE)
+            .collect()
     }
 
     /// The floor on `floor` just closed: every living pet still on it goes to `to` on

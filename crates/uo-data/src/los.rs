@@ -32,6 +32,9 @@ impl ClientData {
     /// smaller `z`), so `a → b` and `b → a` always agree. Endpoints never block; every other
     /// point is blocked by land above it or by a sight-blocking static spanning its Z.
     ///
+    /// The map is asked for a block once, when the line comes into it, and not for every tile: in a
+    /// crowd this is most of what sight costs (issue #621).
+    ///
     /// # Errors
     /// Unknown facet, out-of-bounds tile, or malformed data.
     pub fn line_of_sight(
@@ -50,12 +53,13 @@ impl ClientData {
         } else {
             ((ax, ay, az), (bx, by, bz))
         };
+        let mut block = None;
         for (x, y, z) in bresenham_3d(start, end) {
             if (x, y, z) == (ax, ay, az) || (x, y, z) == (bx, by, bz) {
                 continue;
             }
             // Coordinates on the segment between two in-map tiles stay in u16 range.
-            if self.sight_blocked_at(facet, x as u16, y as u16, z)? {
+            if self.sight_blocked_at(facet, x as u16, y as u16, z, &mut block)? {
                 return Ok(false);
             }
         }
@@ -132,19 +136,4 @@ pub(crate) fn bresenham_3d(start: (i32, i32, i32), end: (i32, i32, i32)) -> Vec<
 }
 
 #[cfg(test)]
-mod tests {
-    use super::bresenham_3d;
-
-    #[test]
-    fn bresenham_includes_both_endpoints_and_is_contiguous() {
-        for end in [(7, 3, -5), (-4, 9, 2), (1, 1, 30), (0, 0, 0)] {
-            let points = bresenham_3d((0, 0, 0), end);
-            assert_eq!(points.first(), Some(&(0, 0, 0)));
-            assert_eq!(points.last(), Some(&end));
-            for w in points.windows(2) {
-                let (a, b) = (w[0], w[1]);
-                assert!((a.0 - b.0).abs() <= 1 && (a.1 - b.1).abs() <= 1 && (a.2 - b.2).abs() <= 1);
-            }
-        }
-    }
-}
+mod tests;

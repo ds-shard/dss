@@ -118,26 +118,34 @@ impl Planner<'_> {
             }
         }
         self.open_shops();
-        let (mut buildings, mut above) = self.raise();
+        let (mut buildings, above) = self.raise();
         self.dress(square, &forts, &blocks, &uses, &buildings);
         self.dress_between(&parcels, &blocks, &graveyards);
         let canvas = &mut self.site.canvas;
+        // From the ground up, so that each storey is furnished round what comes through its floor.
+        let mut above = above.into_iter().map(Box::new);
+        canvas.over = above.next();
         for building in &mut buildings {
             let at = building.step;
             building.furnish(canvas, &mut Dice::new(self.site.seed, SALT_HOUSE, at));
         }
-        for storey in &mut above {
+        let mut furnished = Vec::new();
+        let mut next = canvas.over.take();
+        while let Some(mut storey) = next {
             let nth = storey.storey;
+            storey.over = above.next();
             for building in buildings.iter().filter(|it| it.design.storeys > nth) {
                 let at = building.design.at(2, nth);
                 let mut dice = Dice::new(self.site.seed, SALT_UPSTAIRS, at);
-                building.furnish_above(storey, &mut dice);
+                building.furnish_above(&mut storey, &mut dice);
             }
             canvas.pieces.append(&mut storey.pieces);
+            next = storey.over.take();
+            furnished.push(*storey);
         }
         Plan {
             canvas: self.site.canvas,
-            above,
+            above: furnished,
             buildings,
             places,
             square,

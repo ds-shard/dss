@@ -261,6 +261,7 @@ async fn a_client_that_arrives_among_thousands_of_items_is_not_cut() -> Result<(
         minds: None,
         shutdown_rx,
         metrics_tx: watch::channel(ShardMetrics::new(config.tick_interval)).0,
+        floor: crate::floor1::KeptFloor::default(),
     };
     let client = async move {
         let ver = ClientVersion::DEFAULT_CLASSIC_UO;

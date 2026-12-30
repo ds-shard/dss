@@ -8,16 +8,21 @@
 //! - `cargo xtask swarm route|record|calibrate` — confidence-gated worker routing (RFC-0011)
 //! - `cargo xtask perf --base <rev> [--head <rev>] [--scenario <name>]...` — compare two revisions under load (RFC-0022)
 //! - `cargo xtask carta check|lock|write <dir>|diff <a> <b>` — the shard's land by name, against `data/carta.lock.toml` (RFC-0068)
+//! - `cargo xtask matter check|add <family> <ids>` — the shard's catalogue of what art is there as, `data/matter/` (RFC-0068)
 //! - `cargo xtask docs` — every generated page of `docs/`: `tables`, the code described by itself (`docs/reference/code/`), the roadmap matrix (`docs/reference/roadmap/`) and the game by itself (`docs/reference/guide/`, `docs/reference/secrets/`; RFC-0056)
 //! - `cargo xtask roadmap` — the shard maturity matrix generated from `docs/roadmap.toml` (`docs/reference/roadmap/`)
 //! - `cargo xtask tables` — the catalogs of `data/` as Markdown tables (`docs/design/catalogs/`)
 //! - `cargo xtask wiki` — the pages of `docs/` as a site with a menu and a search box, in `target/wiki/book/` (RFC-0056)
 //! - `cargo xtask fuzz [target]... [--time <secs>] [--build-only]` — libFuzzer targets for the wire layers (`fuzz/`)
 
+#[cfg(feature = "data")]
 mod bim;
+#[cfg(feature = "data")]
 mod carta;
 mod code_docs;
 mod fuzz;
+#[cfg(feature = "data")]
+mod matter;
 mod perf;
 mod rfcs;
 mod roadmap;
@@ -55,13 +60,20 @@ fn main() -> ExitCode {
         "swarm" => swarm::run(&args[1..]),
         "perf" => perf::run_perf(&root, &args[1..]),
         "fuzz" => fuzz::run_fuzz(&root, &args[1..]),
+        #[cfg(feature = "data")]
         "carta" => carta::run(&root, &args[1..]),
+        #[cfg(not(feature = "data"))]
+        "carta" => Err("xtask was built with --no-default-features; rebuild with default features for `carta`".to_string()),
+        #[cfg(feature = "data")]
+        "matter" => matter::run(&root, &args[1..]),
+        #[cfg(not(feature = "data"))]
+        "matter" => Err("xtask was built with --no-default-features; rebuild with default features for `matter`".to_string()),
         "docs" => run_docs(&root),
         "roadmap" => roadmap::run(&root),
         "tables" => tables::run(&root),
         "wiki" => wiki::run(&root),
         other => Err(format!(
-            "unknown xtask command '{other}'. Expected: check [--workspace] [--skip-smoke] | scope | guards | smoke | swarm | perf | fuzz | carta | docs | roadmap | tables | wiki"
+            "unknown xtask command '{other}'. Expected: check [--workspace] [--skip-smoke] | scope | guards | smoke | swarm | perf | fuzz | carta | matter | docs | roadmap | tables | wiki"
         )),
     };
 
@@ -212,7 +224,22 @@ fn run_smoke(root: &Path) -> Result<(), String> {
     )
 }
 
+fn require_data(cmd: &str) -> Result<(), String> {
+    #[cfg(feature = "data")]
+    {
+        let _ = cmd;
+        Ok(())
+    }
+    #[cfg(not(feature = "data"))]
+    {
+        Err(format!(
+            "xtask was built with --no-default-features; rebuild with default features for `{cmd}`"
+        ))
+    }
+}
+
 fn run_guards(root: &Path) -> Result<(), String> {
+    require_data("guards")?;
     println!("[xtask] Running structural ratchets...");
     guard_claude_pointer(root)?;
     guard_doc_sizes(root)?;
@@ -221,6 +248,7 @@ fn run_guards(root: &Path) -> Result<(), String> {
     code_docs::guard_code_reference(root)?;
     roadmap::guard_roadmap(root)?;
     wiki::guard_wiki(root)?;
+    #[cfg(feature = "data")]
     bim::guard_blueprints(root)?;
     guard_catalog_sync(root)?;
     guard_crate_boundaries(root)?;
@@ -229,8 +257,7 @@ fn run_guards(root: &Path) -> Result<(), String> {
     guard_gitignore_hygiene(root)?;
     guard_toolchain(root)?;
     guard_agent_configs(root)?;
-    guard_agent_hooks(root)?;
-    guard_audit_register(root)?;
+    guard_agent_scripts_parallel(root)?;
     println!("[xtask] All structural ratchets passed.");
     Ok(())
 }
@@ -504,53 +531,56 @@ if errors:
     }
 }
 
-/// Ratchet (RFC-0054): every audit recommendation keeps its two start dates, a deadline moves at most once
-/// and only with the audit's approval, and the script that enforces it passes its own tests.
-fn guard_audit_register(root: &Path) -> Result<(), String> {
-    for args in [
-        &["scripts/agent/audit.test.py"][..],
-        &["scripts/agent/audit", "check"][..],
-    ] {
-        let out = Command::new("python3")
-            .args(args)
-            .current_dir(root)
-            .output()
-            .map_err(|e| format!("audit-guard: failed to run python3: {e}"))?;
-        if !out.status.success() {
-            return Err(format!(
-                "audit-guard: {} failed:\n{}{}",
-                args.join(" "),
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ));
-        }
-    }
-    Ok(())
-}
+/// Ratchet: agent hook self-tests and the audit register checks (RFC-0054) each run in an
+/// isolated temp dir with read-only repo access, so run them concurrently to cut wall-clock time.
+fn guard_agent_scripts_parallel(root: &Path) -> Result<(), String> {
+    let tasks: [(&str, &str, &[&str]); 5] = [
+        (
+            "agent-hooks-guard",
+            "bash",
+            &[".agents/hooks/guard-git.test.sh"],
+        ),
+        (
+            "agent-hooks-guard",
+            "bash",
+            &[".agents/hooks/test-guard-git.sh"],
+        ),
+        ("agent-hooks-guard", "bash", &["scripts/agent/land.test.sh"]),
+        ("audit-guard", "python3", &["scripts/agent/audit.test.py"]),
+        ("audit-guard", "python3", &["scripts/agent/audit", "check"]),
+    ];
 
-/// Ratchet: agent hooks and helper scripts pass their self-tests under temp_dir.
-fn guard_agent_hooks(root: &Path) -> Result<(), String> {
-    for rel in [
-        ".agents/hooks/guard-git.test.sh",
-        ".agents/hooks/test-guard-git.sh",
-        "scripts/agent/land.test.sh",
-    ] {
-        let script = root.join(rel);
-        let out = Command::new("bash")
-            .arg(&script)
-            .current_dir(root)
-            .output()
-            .map_err(|e| format!("failed to run {}: {e}", script.display()))?;
-        if !out.status.success() {
-            return Err(format!(
-                "agent-hooks-guard: {} failed:\n{}{}",
-                script.display(),
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ));
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = tasks
+            .iter()
+            .map(|&(label, program, args)| {
+                scope.spawn(move || {
+                    let out = Command::new(program)
+                        .args(args)
+                        .current_dir(root)
+                        .output()
+                        .map_err(|e| format!("{label}: failed to run {program}: {e}"))?;
+                    if !out.status.success() {
+                        return Err(format!(
+                            "{label}: {} failed:\n{}{}",
+                            args.join(" "),
+                            String::from_utf8_lossy(&out.stdout),
+                            String::from_utf8_lossy(&out.stderr)
+                        ));
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+
+        for handle in handles {
+            match handle.join() {
+                Ok(res) => res?,
+                Err(_) => return Err("agent-scripts-guard: worker thread panicked".to_string()),
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// Ratchet (RFC-0008 invariant 4): the simulation crates use ordered collections only, so no

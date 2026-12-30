@@ -176,7 +176,7 @@ async fn two_companions_clear_a_corpse_and_come_back_together() -> Result<(), St
         .world
         .mobile_snapshot(ann)
         .map_err(|e| e.to_string())?;
-    let rule = crate::floor1::creatures(&crate::Content::test_embedded().catalog)
+    let rule = crate::floor1::creatures(crate::Content::test_embedded())
         .into_iter()
         .find(|rule| rule.name == "a goblin")
         .ok_or("the goblin rule")?;

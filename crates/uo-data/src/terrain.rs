@@ -9,6 +9,7 @@ use std::fmt;
 
 use crate::error::DataError;
 use crate::map::{LAND_BLOCK_BYTES, LAND_BLOCK_SIDE, LandBlock, LandStore};
+use crate::matter::{Catalogue, MatterBlock};
 use crate::statics::{StaticTile, StaticsStore};
 
 /// Position of an 8x8 block, in blocks (tile `(x, y)` lies in block `(x / 8, y / 8)`).
@@ -86,6 +87,25 @@ pub trait TerrainSource: fmt::Debug + Send + Sync {
     /// # Errors
     /// `pos` lies outside the facet, or the backing data is unreadable or malformed.
     fn static_block(&self, pos: BlockPos) -> Result<Vec<StaticTile>, DataError>;
+
+    /// What says how this source's art is there. `None` for land drawn with the art of a client's
+    /// install, of which its own `tiledata.mul` tells.
+    ///
+    /// # Errors
+    /// The catalogue makes no sense.
+    fn catalogue(&self) -> Result<Option<&'static Catalogue>, DataError> {
+        Ok(None)
+    }
+
+    /// The matter of the block at `pos`, from a source that holds it. `None` from one that holds
+    /// only art, whose matter is then what the art is there as.
+    ///
+    /// # Errors
+    /// `pos` lies outside the facet, or the backing data is malformed.
+    fn matter_block(&self, pos: BlockPos) -> Result<Option<MatterBlock>, DataError> {
+        let _ = pos;
+        Ok(None)
+    }
 
     /// `(columns, rows)` of 8x8 blocks.
     fn block_dimensions(&self) -> (u16, u16) {

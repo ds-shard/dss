@@ -2,6 +2,7 @@
 
 use super::floor1::replays;
 use super::portals::{both_below, plaza, run, sent};
+use super::rift::{GUARDIAN, KNIGHT};
 use super::*;
 use crate::fight_numbers::{CASTERS_AT_ONCE, CHIEF_WINDUP, GOBLIN_RECHARGE, THINK_PERIOD, WINDUP};
 use crate::floor1::FLOOR1_HOME;
@@ -214,7 +215,7 @@ async fn a_blow_breaks_a_cast_but_for_the_chiefs() -> Result<(), String> {
     ticks(&mut state, CHIEF_WINDUP).await;
     assert_eq!(hits(&state, ann), full - 13);
 
-    let castellan = on_floor1(&mut state, crate::rift::GUARDIAN, 5, ann)?;
+    let castellan = on_floor1(&mut state, GUARDIAN, 5, ann)?;
     winds_up(&mut state, castellan).await?;
     beside(&mut state, bob, castellan)?;
     let shove = uo_ecsr::PhysicalAction::Shove {
@@ -314,7 +315,7 @@ async fn whoever_has_no_essence_of_the_labyrinth_does_not_cast() -> Result<(), S
         ..
     } = below().await?;
     let mut others = Vec::new();
-    for name in ["a blade wolf", crate::rift::KNIGHT, "a wolf"] {
+    for name in ["a blade wolf", KNIGHT, "a wolf"] {
         others.push(on_floor1(&mut state, name, 7, ann)?);
     }
     let there = Point3D::new(100, 100, 0);
