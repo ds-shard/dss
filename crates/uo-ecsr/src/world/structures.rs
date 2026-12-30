@@ -800,10 +800,18 @@ impl EcsrWorld {
         self.queries.structures.is_true()
     }
 
+    /// Whether some building in the world has walls of its own, and not on the map
+    /// ([`StructureRoot::walls_on_map`]): without any, none bars, hides or muffles anything. The
+    /// observers of the index keep the answer.
+    #[must_use]
+    pub fn has_structure_walls(&self) -> bool {
+        self.structure_index.has_walls()
+    }
+
     /// The building and room covering tile `pos` on `facet`, if any.
     #[must_use]
     pub fn structure_cell_at(&self, facet: Facet, pos: Point3D) -> Option<(Serial, StructureCell)> {
-        if !self.has_structures() {
+        if !self.has_structure_walls() {
             return None;
         }
         for structure in self.structures_near(facet, pos, pos) {
@@ -822,7 +830,7 @@ impl EcsrWorld {
         from: Point3D,
         to: Point3D,
     ) -> Option<StructurePortal> {
-        if from == to || !self.has_structures() {
+        if from == to || !self.has_structure_walls() {
             return None;
         }
         for structure in self.structures_near(facet, from, to) {
@@ -855,7 +863,7 @@ impl EcsrWorld {
         from: Point3D,
         to: Point3D,
     ) -> Option<StructureWall> {
-        if from == to || !self.has_structures() {
+        if from == to || !self.has_structure_walls() {
             return None;
         }
         for structure in self.structures_near(facet, from, to) {
@@ -877,7 +885,7 @@ impl EcsrWorld {
         to: Point3D,
         ghost: bool,
     ) -> bool {
-        if from == to || !self.has_structures() {
+        if from == to || !self.has_structure_walls() {
             return false;
         }
         self.structures_near(facet, from, to)
@@ -889,7 +897,7 @@ impl EcsrWorld {
     /// (`1_000` when no building wall stands in the way, `0` when an opaque wall or shut leaf does).
     #[must_use]
     pub fn structure_sight_between(&self, facet: Facet, from: Point3D, to: Point3D) -> u16 {
-        if from == to || !self.has_structures() {
+        if from == to || !self.has_structure_walls() {
             return 1_000;
         }
         let mut left = 1_000_u32;
@@ -907,7 +915,7 @@ impl EcsrWorld {
     /// building so open-air and floor-plan acoustics apply unchanged.
     #[must_use]
     pub fn structure_sound_between(&self, facet: Facet, from: Point3D, to: Point3D) -> Option<u16> {
-        if !self.has_structures() {
+        if !self.has_structure_walls() {
             return None;
         }
         let from_in = self.structure_cell_at(facet, from);
