@@ -118,7 +118,7 @@ pub struct Openings {
     pub inner_door: Passage,
     /// A door with something piled against it.
     pub barricade: Passage,
-    /// A window.
+    /// A window with its shutters closed.
     pub window: Passage,
     /// An arch, which has no leaf.
     pub archway: Passage,

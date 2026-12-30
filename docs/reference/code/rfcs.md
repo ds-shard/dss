@@ -1113,6 +1113,7 @@ No file cites it.
 - [`crates/uo-world/src/config.rs`](../../../crates/uo-world/src/config.rs)
 - [`crates/uo-world/src/floor1.rs`](../../../crates/uo-world/src/floor1.rs)
 - [`crates/uo-world/src/headless.rs`](../../../crates/uo-world/src/headless.rs)
+- [`crates/uo-world/src/rafdonia_structures.rs`](../../../crates/uo-world/src/rafdonia_structures.rs)
 - [`crates/uo-world/src/state.rs`](../../../crates/uo-world/src/state.rs)
 - [`crates/uo-world/src/structures.rs`](../../../crates/uo-world/src/structures.rs)
 - [`crates/uo-world/src/wake_sleep.rs`](../../../crates/uo-world/src/wake_sleep.rs)

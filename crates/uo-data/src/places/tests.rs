@@ -762,10 +762,12 @@ fn materials_refuse_openings_past_the_whole_or_left_out() -> Tested {
 
     let past = format!(
         "{before}[openings.window]{}",
-        window.replacen("1000", "1001", 1)
+        window.replacen("heat = ", "heat = 1", 1)
     );
     let refused = Materials::from_toml("materials.toml", &past).err();
-    let refused = refused.ok_or("1001 per mille went through")?.to_string();
+    let refused = refused
+        .ok_or("more than all the heat went through")?
+        .to_string();
     assert!(refused.contains("openings.window"), "{refused}");
     Ok(())
 }

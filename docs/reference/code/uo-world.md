@@ -804,7 +804,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 
 | Number | Value | What it is |
 | --- | --- | --- |
-| `ASM_EXT_STONE_WALL` | `1` | Assembly IDs matching `blueprints/projection.toml`. |
+| `ASM_EXT_STONE_WALL` | `1` | The numbers the client knows the two kinds of wall by. |
 | `ASM_INT_TIMBER_PARTITION` | `2` |  |
 
 ### `reference/guide.rs`

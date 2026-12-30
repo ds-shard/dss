@@ -4,7 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::LazyLock;
 
+use uo_data::places::{Materials, Passage, WallMaterial};
 use uo_ecsr::{
     BoundarySegment, EcsrError, EcsrWorld, Enclosure, GameCommand, Permeability, PlannedCell,
     PlannedPortal, PlannedStair, PlannedWall, SpaceCell, Structure, StructureCmd, StructurePlan,
@@ -50,8 +52,28 @@ fn place_blueprint_hash(id: &str, meaning: u64) -> [u8; 32] {
     out
 }
 
+/// The materials of every building (RFC-0067 §4), read once: a fire asks for them each tick.
+///
+/// # Errors
+/// Returns what is wrong with the table the server carries.
+pub(crate) fn materials() -> Result<&'static Materials, String> {
+    static TABLE: LazyLock<Result<Materials, String>> =
+        LazyLock::new(|| Materials::embedded().map_err(|err| err.to_string()));
+    TABLE.as_ref().map_err(Clone::clone)
+}
+
+/// What the materials table says gets through a wall while it stands.
+pub(crate) const fn through_wall(material: &WallMaterial) -> Permeability {
+    Permeability {
+        sight: 0,
+        sound: 1_000u16.saturating_sub(material.sound_attenuation_permille),
+        gas: 0,
+        heat: 1_000u16.saturating_sub(material.thermal_resistance),
+    }
+}
+
 /// What the materials table says gets through an opening.
-const fn passage(it: uo_data::places::Passage) -> Permeability {
+pub(crate) const fn passage(it: Passage) -> Permeability {
     Permeability {
         sight: it.sight,
         sound: it.sound,
@@ -68,7 +90,7 @@ const fn passage(it: uo_data::places::Passage) -> Permeability {
 /// material.
 pub fn place_to_structure_plan(
     place: &uo_data::places::Place,
-    materials: &uo_data::places::Materials,
+    materials: &Materials,
 ) -> Result<StructurePlan, String> {
     let projected = place.project_building(materials, 0)?;
     let storey_h_mm = u32::try_from(i32::from(uo_data::rafdonia::STOREY) * 100)
@@ -166,12 +188,7 @@ pub fn place_to_structure_plan(
                 max_hp: mat.max_integrity,
                 load_bearing: mat.load_bearing,
                 flammability: mat.flammability,
-                through: Permeability {
-                    sight: 0,
-                    sound: 1_000u16.saturating_sub(mat.sound_attenuation_permille),
-                    gas: 0,
-                    heat: 1_000u16.saturating_sub(mat.thermal_resistance),
-                },
+                through: through_wall(mat),
             },
             cells: sides,
         });
@@ -295,12 +312,11 @@ pub fn place_to_structure_plan(
 /// # Errors
 /// Returns a message if the id is unknown, is not a building, or fails validation.
 pub fn compile_place(id: &str) -> Result<StructurePlan, String> {
-    let materials = uo_data::places::Materials::embedded().map_err(|err| err.to_string())?;
     let places = uo_data::places::Places::embedded().map_err(|err| err.to_string())?;
     let place = places
         .get(id)
         .ok_or_else(|| format!("unknown place document `{id}`"))?;
-    place_to_structure_plan(place, &materials)
+    place_to_structure_plan(place, materials()?)
 }
 
 /// Reads and compiles a `data/places/` building TOML file from disk into a [`StructurePlan`].
@@ -311,8 +327,7 @@ pub fn compile_place_file(path: &Path) -> Result<StructurePlan, String> {
     let named = path.display().to_string();
     let text = std::fs::read_to_string(path).map_err(|err| format!("{named}: {err}"))?;
     let place = uo_data::places::Place::read(&named, &text).map_err(|err| err.to_string())?;
-    let materials = uo_data::places::Materials::embedded().map_err(|err| err.to_string())?;
-    place_to_structure_plan(&place, &materials)
+    place_to_structure_plan(&place, materials()?)
 }
 
 /// The tiles a [`StructurePlan`] occupies when raised at `origin`, turned `rotation` quarters
