@@ -50,6 +50,16 @@ fn place_blueprint_hash(id: &str, meaning: u64) -> [u8; 32] {
     out
 }
 
+/// What the materials table says gets through an opening.
+const fn passage(it: uo_data::places::Passage) -> Permeability {
+    Permeability {
+        sight: it.sight,
+        sound: it.sound,
+        gas: it.gas,
+        heat: it.heat,
+    }
+}
+
 /// Converts a `data/places/` building document and material table into a [`StructurePlan`]
 /// aligned with the city's tile grid and `STOREY = 20` Z convention (RFC-0067 §3, §4, §7).
 ///
@@ -166,66 +176,46 @@ pub fn place_to_structure_plan(
             cells: sides,
         });
         if let Some(opening) = w.opening {
+            let door = passage(if w.exterior {
+                materials.openings.outer_door
+            } else {
+                materials.openings.inner_door
+            });
             let portal_spec = match opening {
                 uo_data::places::WallOpeningKind::Door => Some((
                     WallPortalKind::Door,
                     WallPortalState::Closed,
                     0u16,
                     door_head_mm,
-                    Permeability {
-                        sight: 0,
-                        sound: if w.exterior { 50 } else { 200 },
-                        gas: if w.exterior { 20 } else { 50 },
-                        heat: if w.exterior { 714 } else { 833 },
-                    },
+                    door,
                 )),
                 uo_data::places::WallOpeningKind::LockedDoor => Some((
                     WallPortalKind::Door,
                     WallPortalState::Locked,
                     0u16,
                     door_head_mm,
-                    Permeability {
-                        sight: 0,
-                        sound: if w.exterior { 50 } else { 200 },
-                        gas: if w.exterior { 20 } else { 50 },
-                        heat: if w.exterior { 714 } else { 833 },
-                    },
+                    door,
                 )),
                 uo_data::places::WallOpeningKind::Barricade => Some((
                     WallPortalKind::Door,
                     WallPortalState::Barricaded,
                     0u16,
                     door_head_mm,
-                    Permeability {
-                        sight: 100,
-                        sound: 300,
-                        gas: 200,
-                        heat: 800,
-                    },
+                    passage(materials.openings.barricade),
                 )),
                 uo_data::places::WallOpeningKind::Archway => Some((
                     WallPortalKind::Archway,
                     WallPortalState::Open,
                     0u16,
                     door_head_mm,
-                    Permeability {
-                        sight: 1_000,
-                        sound: 1_000,
-                        gas: 1_000,
-                        heat: 1_000,
-                    },
+                    passage(materials.openings.archway),
                 )),
                 uo_data::places::WallOpeningKind::Window => Some((
                     WallPortalKind::Window,
                     WallPortalState::Open,
                     900u16,
                     window_head_mm,
-                    Permeability {
-                        sight: 1_000,
-                        sound: 800,
-                        gas: 800,
-                        heat: 909,
-                    },
+                    passage(materials.openings.window),
                 )),
                 // A sign hangs on a solid wall and opens no portal.
                 uo_data::places::WallOpeningKind::Sign => None,
@@ -283,12 +273,7 @@ pub fn place_to_structure_plan(
                 link: VerticalLink {
                     width_q: u16::try_from(TILE_Q).unwrap_or(4),
                     clear_height_mm: storey_h_mm,
-                    through: Permeability {
-                        sight: 600,
-                        sound: 850,
-                        gas: 800,
-                        heat: 800,
-                    },
+                    through: passage(materials.openings.stair),
                 },
             });
         }

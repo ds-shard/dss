@@ -1,8 +1,8 @@
 //! Single table of building materials (`data/places/materials.toml`, RFC-0067 §4).
 //!
 //! Holds wall and roof physics (integrity, flammability, thermal resistance, load-bearing span,
-//! sound attenuation in permille) alongside the classic client static art ids for walls, roofs,
-//! floors and stairs.
+//! sound attenuation in permille) and what gets through doors, windows and stairs, alongside the
+//! classic client static art ids for walls, roofs, floors and stairs.
 
 use std::collections::BTreeMap;
 
@@ -94,6 +94,38 @@ pub struct StairArt {
     pub east: u16,
 }
 
+/// What gets through an opening while it is shut, in permille (`0..=1000`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Passage {
+    /// Of sight.
+    pub sight: u16,
+    /// Of sound.
+    pub sound: u16,
+    /// Of gas and smoke.
+    pub gas: u16,
+    /// Of heat.
+    pub heat: u16,
+}
+
+/// What gets through each kind of opening of a building.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Openings {
+    /// A door between a room and the outdoors, locked or not.
+    pub outer_door: Passage,
+    /// A door between two rooms, locked or not.
+    pub inner_door: Passage,
+    /// A door with something piled against it.
+    pub barricade: Passage,
+    /// A window.
+    pub window: Passage,
+    /// An arch, which has no leaf.
+    pub archway: Passage,
+    /// The well of a stair, between one storey and the next.
+    pub stair: Passage,
+}
+
 /// The complete material table parsed from `data/places/materials.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -106,6 +138,8 @@ pub struct Materials {
     pub walls: BTreeMap<String, WallMaterial>,
     /// Roof materials by name.
     pub roofs: BTreeMap<String, RoofMaterial>,
+    /// What gets through the openings.
+    pub openings: Openings,
 }
 
 impl Materials {
@@ -152,6 +186,27 @@ impl Materials {
         ] {
             if id == 0 {
                 return Err(Fault::new(format!("stairs.{part}"), "art id cannot be 0"));
+            }
+        }
+        for (name, passage) in [
+            ("outer_door", self.openings.outer_door),
+            ("inner_door", self.openings.inner_door),
+            ("barricade", self.openings.barricade),
+            ("window", self.openings.window),
+            ("archway", self.openings.archway),
+            ("stair", self.openings.stair),
+        ] {
+            let Passage {
+                sight,
+                sound,
+                gas,
+                heat,
+            } = passage;
+            if [sight, sound, gas, heat].iter().any(|it| *it > 1_000) {
+                return Err(Fault::new(
+                    format!("openings.{name}"),
+                    "sight, sound, gas and heat must be <= 1000",
+                ));
             }
         }
         for (name, wall) in &self.walls {

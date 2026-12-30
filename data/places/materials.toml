@@ -282,3 +282,45 @@ south = 10457
 west = 10442
 ridge_ns = 10440
 ridge_ew = 10456
+
+# --- Openings (6) ---
+#
+# What gets through an opening of a building, in permille, while it is shut: of sight, sound, gas
+# (smoke) and heat. Through an open door or window all of it does, and through a barricade half of
+# what its table says, for as long as it stands. A stair is never shut.
+
+[openings.outer_door]
+sight = 0
+sound = 50
+gas = 20
+heat = 714
+
+[openings.inner_door]
+sight = 0
+sound = 200
+gas = 50
+heat = 833
+
+[openings.barricade]
+sight = 100
+sound = 300
+gas = 200
+heat = 800
+
+[openings.window]
+sight = 1000
+sound = 800
+gas = 800
+heat = 909
+
+[openings.archway]
+sight = 1000
+sound = 1000
+gas = 1000
+heat = 1000
+
+[openings.stair]
+sight = 600
+sound = 850
+gas = 800
+heat = 800

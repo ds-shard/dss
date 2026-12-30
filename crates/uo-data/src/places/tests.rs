@@ -747,3 +747,25 @@ fn rafdonia_city_landscape_matches_chart_and_city_characters() -> Tested {
     assert_eq!(city.ways.len(), 127);
     Ok(())
 }
+
+#[test]
+fn materials_refuse_openings_past_the_whole_or_left_out() -> Tested {
+    let source = include_str!("../../../../data/places/materials.toml");
+    Materials::from_toml("materials.toml", source)?;
+
+    let (before, window) = source
+        .split_once("[openings.window]")
+        .ok_or("a window in the table")?;
+    let (_, after) = window.split_once("[openings.").ok_or("a table after it")?;
+    let left_out = format!("{before}[openings.{after}");
+    assert!(Materials::from_toml("materials.toml", &left_out).is_err());
+
+    let past = format!(
+        "{before}[openings.window]{}",
+        window.replacen("1000", "1001", 1)
+    );
+    let refused = Materials::from_toml("materials.toml", &past).err();
+    let refused = refused.ok_or("1001 per mille went through")?.to_string();
+    assert!(refused.contains("openings.window"), "{refused}");
+    Ok(())
+}
