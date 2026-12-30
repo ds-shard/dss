@@ -24,7 +24,7 @@
 use uo_ecsr::{Creature, FIXED_WEIGHT, GameCommand, MobileSnapshot, PortalKind, RuleKey};
 use uo_types::{Facet, Point3D, Serial};
 
-use crate::catalog::{Place, catalog};
+use crate::catalog::{Catalog, Place};
 use crate::creatures::{self, CreatureSpawn};
 use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
 use crate::items::ItemType;
@@ -88,8 +88,8 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
 }
 
 /// The citadel's creatures on `facet`, as the catalog has them: the knights and the guardian.
-pub(crate) fn citadel_rules(facet: Facet) -> Vec<CreatureSpawn> {
-    catalog()
+pub(crate) fn citadel_rules(catalog: &Catalog, facet: Facet) -> Vec<CreatureSpawn> {
+    catalog
         .creatures_of(1, Place::Citadel)
         .map(|creature| creature.spawn_at(facet, CITADEL))
         .collect()
@@ -234,7 +234,7 @@ impl ShardState {
         let (risen, _) = creatures::spawn_commands(
             &self.world,
             terrain.as_deref(),
-            &citadel_rules(facet),
+            &citadel_rules(&self.config.content.catalog, facet),
             self.tick,
         );
         for command in risen {
@@ -255,7 +255,7 @@ impl ShardState {
         if !of_the_citadel(creature) || !guardian {
             return;
         }
-        if let Some(kind) = catalog().essence(GUARDIAN_ESSENCE) {
+        if let Some(kind) = self.config.content.catalog.essence(GUARDIAN_ESSENCE) {
             if self.world.prefab_definition(GUARDIAN_ESSENCE).is_none() {
                 let _ = self.apply_command(kind.define());
             }

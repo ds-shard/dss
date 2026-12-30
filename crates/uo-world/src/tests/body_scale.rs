@@ -335,6 +335,7 @@ async fn set_body_scale_clamps_and_replays_through_oplog() -> Result<(), String>
         terrain: None,
         spawn: shard.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, replayed) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");
@@ -426,7 +427,8 @@ async fn essences_make_their_holder_grow_and_shrink() {
             "Você encolheu: seu tamanho agora é médio.",
         ),
     ] {
-        let define = crate::catalog::catalog()
+        let define = crate::Content::test_embedded()
+            .catalog
             .essence(kind)
             .expect(kind)
             .define();
@@ -480,7 +482,13 @@ async fn a_long_arm_does_not_go_through_a_wall() {
     for (foe, reached) in [(behind, false), (beside, true)] {
         shard.world.set_combatant(titan, Some(foe)).expect("a foe");
         let mut combat = crate::combat::Combat::default();
-        let actions = combat.due(&shard.world, Some(&terrain), 10, |_| false);
+        let actions = combat.due(
+            crate::Content::test_embedded(),
+            &shard.world,
+            Some(&terrain),
+            10,
+            |_| false,
+        );
         assert_eq!(!actions.is_empty(), reached, "{foe}");
     }
 }

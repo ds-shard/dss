@@ -185,6 +185,7 @@ async fn a_tax_half_paid_outlives_a_restart() -> Result<(), String> {
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, _) = replay(&source.ok_or("a checkpoint")?, rules)?;
     assert_eq!(report.divergence, None, "{report}");

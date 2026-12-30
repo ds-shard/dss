@@ -773,7 +773,12 @@ impl ShardState {
                 if let Some(min) = taming::min_skill(it.body)
                     && self.world.controlled_by(serial).is_none()
                     && !taming::no_chance(
-                        gains::effective(&self.world, own, taming::ANIMAL_TAMING),
+                        gains::effective(
+                            &self.config.content.skills,
+                            &self.world,
+                            own,
+                            taming::ANIMAL_TAMING,
+                        ),
                         min,
                     )
                 {

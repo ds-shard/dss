@@ -14,7 +14,7 @@ use uo_types::{Facet, Point3D, Serial};
 
 use super::guide::POISONS;
 use super::{Grid, Page, color_name, hundreds, item_name, skill_name, skill_points, time};
-use crate::catalog::{CatalogCreature, EssenceKind, Place, SOURCE, catalog};
+use crate::catalog::{CatalogCreature, EssenceKind, Place, SOURCE};
 use crate::creature_casts::{self, When};
 use crate::essences::ESSENCE_CAST_WINDUP_TICKS;
 use crate::floor1::{self, ESSENCE_FADE_TICKS, VEINS, drop_chance};
@@ -224,7 +224,8 @@ fn power_said(done: &EssenceCastOutcome, stamina: u16) -> String {
 
 /// Who leaves `essence`.
 fn left_by(essence: &EssenceKind) -> Option<&'static CatalogCreature> {
-    let mut creatures = catalog().creatures.iter();
+    let content = crate::Content::default_embedded();
+    let mut creatures = content.catalog.creatures.iter();
     creatures.find(|creature| creature.essence.as_deref() == Some(essence.id.as_str()))
 }
 
@@ -265,7 +266,8 @@ fn essences(names: &Names) -> Result<String, String> {
     ]);
     let mut powers = Grid::new(&["Essência", "O poder faz", "Alma por uso"]);
     let mut mastery = None;
-    for kind in &catalog().essences {
+    let content = crate::Content::default_embedded();
+    for kind in &content.catalog.essences {
         let trial = try_out(kind).map_err(|why| format!("{}: {why}", kind.id))?;
         let creature = left_by(kind).map_or(kind.id.as_str(), CatalogCreature::key);
         let whose = names.of(creature).to_string();
@@ -351,10 +353,11 @@ fn creatures(names: &Names) -> Result<String, String> {
         "De novo em",
         "Feri-la interrompe",
     ]);
-    let first = catalog().creatures.iter().filter(|c| c.floor == 1);
+    let content = crate::Content::default_embedded();
+    let first = content.catalog.creatures.iter().filter(|c| c.floor == 1);
     for creature in first {
         let essence = creature.essence.as_deref();
-        let Some(kind) = essence.and_then(|id| catalog().essence(id)) else {
+        let Some(kind) = essence.and_then(|id| content.catalog.essence(id)) else {
             continue;
         };
         let Some(power) = creature_casts::of_kind(kind) else {
@@ -400,7 +403,8 @@ fn creatures(names: &Names) -> Result<String, String> {
     out.push_str(
         "\n## Veneno\n\nMetade dos golpes que acertam envenena, quando a criatura tem veneno:\n\n",
     );
-    for creature in &catalog().creatures {
+    let content = crate::Content::default_embedded();
+    for creature in &content.catalog.creatures {
         let rule = creature.spawn_at(Facet::Felucca, Point3D::new(0, 0, 0));
         let level = rule.poison.map(usize::from);
         if let Some(level) = level.and_then(|level| POISONS.get(level)) {
@@ -436,7 +440,8 @@ fn creatures(names: &Names) -> Result<String, String> {
         floor1::ECHO_MOST
     ));
 
-    let citadel = catalog().creatures_of(1, Place::Citadel);
+    let content = crate::Content::default_embedded();
+    let citadel = content.catalog.creatures_of(1, Place::Citadel);
     let citadel = citadel.map(|c| format!("{} ({})", plain(names.of(c.key())), c.count()));
     out.push_str(&format!(
         "\n## A Cidadela Sangrenta\n\nAbre com uma oferenda de {} pedras mágicas no monumento do 1º andar. Lá \
@@ -532,7 +537,8 @@ fn metals(names: &Names) -> String {
 
     out.push_str("\n## Minério no saque\n\n");
     let mut grid = Grid::new(&["Criatura", "Minério", "Chance", "Quanto"]);
-    for creature in &catalog().creatures {
+    let content = crate::Content::default_embedded();
+    for creature in &content.catalog.creatures {
         for loot in creature.loot() {
             if !is_ore(&loot.item_type) {
                 continue;

@@ -43,6 +43,7 @@ impl ShardState {
             terrain: self.config.terrain.as_deref(),
             spawn: self.config.spawn,
             tick,
+            content: &self.config.content,
         };
         let world = &self.world;
         let commands = self.mind_scheduler.dispatch_due(

@@ -184,6 +184,7 @@ async fn a_pack_horse_waits_in_the_stable_over_a_restart() -> Result<(), String>
         terrain: None,
         spawn: yard.state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source.ok_or("a checkpoint")?, rules)?;
     assert_eq!(report.divergence, None, "{report}");

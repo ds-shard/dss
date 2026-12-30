@@ -22,7 +22,7 @@ use super::expedition::*;
 use super::floor1_shape::replays;
 use super::*;
 use crate::armor::WornArmor;
-use crate::catalog::{Place, catalog};
+use crate::catalog::Place;
 use crate::floor1::MAGIC_STONE;
 use crate::{cavern, weight, wilds};
 
@@ -285,7 +285,9 @@ impl Expedition {
     /// Goes to the nearest nest of the second floor until it sees somebody.
     async fn look_for_a_fight(&mut self) -> Result<(), String> {
         let (_, here) = self.place()?;
-        let species = catalog().creatures_of(2, Place::Floor);
+        let species = crate::Content::test_embedded()
+            .catalog
+            .creatures_of(2, Place::Floor);
         let nests = species.filter_map(|species| species.nest.as_deref());
         let nests = nests.flat_map(wilds::nests).map(|nest| nest.middle);
         let nearest = nests.min_by_key(|nest| nest.chebyshev_distance(here));

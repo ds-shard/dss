@@ -404,6 +404,7 @@ async fn perform_action_replays_deterministically_through_oplog() -> Result<(), 
         terrain: None,
         spawn: shard.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, replayed) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");
@@ -565,6 +566,7 @@ async fn shove_validates_eligibility_before_terrain_and_emits_single_position_fa
         terrain: shard.config.terrain.as_deref(),
         spawn: shard.config.spawn,
         tick: 1,
+        content: crate::Content::test_embedded(),
     };
     crate::command::execute(
         &mut shard.world,

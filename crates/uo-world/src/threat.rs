@@ -43,12 +43,12 @@ const GRUDGE_UNIT: u32 = 100;
 /// - the damage of [`THREAT_CASTS`] casts of its best essence, while its soul power pays for one,
 ///   or of a creature's own power over [`THREAT_WINDOW`];
 /// - its max hits and its armor.
-pub(crate) fn threat_of(world: &EcsrWorld, mobile: Serial) -> u16 {
+pub(crate) fn threat_of(content: &crate::Content, world: &EcsrWorld, mobile: Serial) -> u16 {
     let Ok(vitals) = world.vitals_of(mobile) else {
         return 0;
     };
     let weapon = weapons::wielded(world, mobile);
-    let (least, most) = status_damage(world, mobile);
+    let (least, most) = status_damage(&content.skills, world, mobile);
     let mut blow = u64::from(least) + u64::from(most);
     if world.creature(mobile).is_some() {
         blow /= 2;
@@ -60,7 +60,7 @@ pub(crate) fn threat_of(world: &EcsrWorld, mobile: Serial) -> u16 {
     // `blow` is twice the average; a skill of 0 lands half of its blows, one of 50 all of them.
     let blows = blow * THREAT_WINDOW * (skill + 500)
         / (2 * 1_000 * swing_ticks(vitals.stam_max, weapon.speed).max(1));
-    let magic = match innate(world, mobile) {
+    let magic = match innate(&content.catalog, world, mobile) {
         Some(power) => power.damage_over(THREAT_WINDOW),
         None => strike_of(world, mobile) * THREAT_CASTS,
     };
@@ -148,6 +148,8 @@ pub(crate) struct Senses<'a> {
     pub is_player: &'a dyn Fn(Serial) -> bool,
     /// Whether nothing stands between two mobiles.
     pub sees: &'a dyn Fn(Serial, Serial) -> bool,
+    /// Validated world content (RFC-0055 step 1a).
+    pub content: &'a crate::Content,
 }
 
 /// What the creatures make of whoever they fight. Never saved.
@@ -204,11 +206,17 @@ fn is_prey(world: &EcsrWorld, mobile: Serial) -> bool {
 
 impl Threats {
     /// [`threat_of`] `mobile`, reckoned again once every [`THREAT_FRESH`] ticks.
-    pub(crate) fn stat(&mut self, world: &EcsrWorld, mobile: Serial, tick: u64) -> u16 {
+    pub(crate) fn stat(
+        &mut self,
+        content: &crate::Content,
+        world: &EcsrWorld,
+        mobile: Serial,
+        tick: u64,
+    ) -> u16 {
         match self.reckoned.get(&mobile) {
             Some(&(threat, until)) if tick < until => threat,
             _ => {
-                let threat = threat_of(world, mobile);
+                let threat = threat_of(content, world, mobile);
                 self.reckoned.insert(mobile, (threat, tick + THREAT_FRESH));
                 threat
             }
@@ -480,7 +488,7 @@ impl Threats {
             });
             let others = crowds.get(&other).copied().unwrap_or(0);
             let foe = Foe {
-                threat: self.stat(world, other, tick),
+                threat: self.stat(senses.content, world, other, tick),
                 grudge,
                 distance,
                 caster: self
@@ -592,6 +600,7 @@ impl ShardState {
         let senses = Senses {
             is_player: &|serial| serial_to_session.contains_key(&serial),
             sees: &|a, b| in_sight(world, terrain, a, b).is_ok(),
+            content: &config.content,
         };
         ask(threats, world, *tick, &senses)
     }
@@ -618,6 +627,7 @@ mod tests {
             terrain: None,
             spawn: (Facet::Felucca, at),
             tick: 0,
+            content: crate::Content::test_embedded(),
         };
         let spawn = GameCommand::SpawnCreature {
             name: "a beast".to_string(),
@@ -653,6 +663,7 @@ mod tests {
         let senses = Senses {
             is_player: &|serial| people.contains(&serial),
             sees: &|_, _| true,
+            content: crate::Content::test_embedded(),
         };
         (1_000..1_000 + THINK_PERIOD)
             .flat_map(|tick| threats.turns(world, tick, &senses))
@@ -691,7 +702,7 @@ mod tests {
     fn a_weapon_and_plate_make_someone_more_of_a_threat() {
         let mut world = EcsrWorld::new();
         let ann = person(&mut world, "Ann", 100);
-        let bare = threat_of(&world, ann);
+        let bare = threat_of(crate::Content::test_embedded(), &world, ann);
         assert!((10..=25).contains(&bare), "someone new: {bare}");
         let wear = |world: &mut EcsrWorld, layer, graphic| {
             world
@@ -699,12 +710,15 @@ mod tests {
                 .expect("worn");
         };
         wear(&mut world, Layer::InnerTorso, 0x1415);
-        let plated = threat_of(&world, ann);
+        let plated = threat_of(crate::Content::test_embedded(), &world, ann);
         wear(&mut world, Layer::TwoHanded, 0x143E);
-        let armed = threat_of(&world, ann);
+        let armed = threat_of(crate::Content::test_embedded(), &world, ann);
         assert!(bare < plated && plated < armed, "{bare} {plated} {armed}");
         let beast = beast(&mut world, 101, Temper::Aggressive, 15);
-        assert!(threat_of(&world, beast) > 0, "an enemy has one too");
+        assert!(
+            threat_of(crate::Content::test_embedded(), &world, beast) > 0,
+            "an enemy has one too"
+        );
     }
 
     #[test]
@@ -803,6 +817,7 @@ mod tests {
             let senses = Senses {
                 is_player: &|serial| [ann, bob].contains(&serial),
                 sees: &|_, _| true,
+                content: crate::Content::test_embedded(),
             };
             for tick in 0..THINK_PERIOD {
                 for (wolf, foe) in threats.turns(&world, round * 100 + tick, &senses) {
@@ -835,6 +850,7 @@ mod tests {
         let everyone = Senses {
             is_player: &|serial| serial == bob,
             sees: &|_, _| true,
+            content: crate::Content::test_embedded(),
         };
         assert_eq!(
             threats.turns(&world, 1_010, &everyone),
@@ -844,6 +860,7 @@ mod tests {
         let senses = Senses {
             is_player: &|serial| serial == bob,
             sees: &|_, _| false,
+            content: crate::Content::test_embedded(),
         };
         assert_eq!(threats.first_foe(&world, wolf, 1_000, &senses), None);
     }

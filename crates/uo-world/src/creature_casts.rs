@@ -13,7 +13,7 @@
 use uo_ecsr::{EcsrWorld, EssenceColor, essence_strike_damage};
 use uo_types::Serial;
 
-use crate::catalog::{EssenceKind, catalog};
+use crate::catalog::{Catalog, EssenceKind};
 use crate::essences::{PendingCast, Power};
 use crate::fight_numbers::*;
 use crate::physical_verbs::in_sight;
@@ -63,13 +63,13 @@ impl Innate {
 
 /// The power `creature` strikes with, if its kind has one: by the essence that kind leaves on the
 /// first floor or in its citadel. A namesake elsewhere has none.
-pub(crate) fn innate(world: &EcsrWorld, creature: Serial) -> Option<Innate> {
+pub(crate) fn innate(catalog: &Catalog, world: &EcsrWorld, creature: Serial) -> Option<Innate> {
     world.creature(creature)?;
     let snapshot = world.mobile_snapshot(creature).ok()?;
     if Some(snapshot.facet) != uo_ecsr::floor_facet(1) {
         return None;
     }
-    of_kind(catalog().essence_of(1, snapshot.rule_key.as_ref()?)?)
+    of_kind(catalog.essence_of(1, snapshot.rule_key.as_ref()?)?)
 }
 
 /// The power of the kind whose essence is `essence`, on the first floor.

@@ -164,7 +164,8 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
         .map(|stack| stack.amount)
         .sum();
     // The catalog's mithril line for the Castellan (2 to 4, Clara's).
-    let line = crate::catalog::catalog()
+    let line = crate::Content::test_embedded()
+        .catalog
         .creatures_of(1, crate::catalog::Place::Citadel)
         .find(|creature| creature.key() == GUARDIAN)
         .and_then(|guardian| {
@@ -308,6 +309,7 @@ fn replays(state: &ShardState) -> Result<(), String> {
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source.ok_or("a checkpoint")?, rules)?;
     assert_eq!(report.divergence, None, "{report}");

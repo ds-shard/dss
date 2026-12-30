@@ -82,7 +82,12 @@ impl Regen {
     /// full period later. A ghost, an explorer knocked out, an offline character or a mobile
     /// that is gone stops being watched (resurrection, waking and logging in watch it again),
     /// and so does one whose pools are all full.
-    pub(crate) fn due(&mut self, world: &EcsrWorld, tick: u64) -> Vec<Gain> {
+    pub(crate) fn due(
+        &mut self,
+        skills: &crate::skills_catalog::SkillCatalog,
+        world: &EcsrWorld,
+        tick: u64,
+    ) -> Vec<Gain> {
         if !self.found {
             self.found = true;
             for mobile in world.wearied() {
@@ -115,7 +120,7 @@ impl Regen {
                 tick,
             );
             let mana_period = if vitals.mana < vitals.mana_max {
-                mana_period(world, mobile)
+                mana_period(skills, world, mobile)
             } else {
                 MANA_PERIOD_MAX
             };
@@ -176,14 +181,18 @@ fn pool(clock: &mut Option<u64>, now: u16, max: u16, period: u64, tick: u64) -> 
 /// Ticks between two points of mana regained for `mobile`: ModernUO's formula before Age of
 /// Shadows, on half of Intelligence plus Meditation. It runs from 7 s with neither down to
 /// 1 s at 100 points and 0.75 s at 120 or more. Armor and meditating come with their fronts.
-fn mana_period(world: &EcsrWorld, mobile: Serial) -> u64 {
+fn mana_period(
+    skills: &crate::skills_catalog::SkillCatalog,
+    world: &EcsrWorld,
+    mobile: Serial,
+) -> u64 {
     let int = world
         .stats_of(mobile)
         .ok()
         .flatten()
         .unwrap_or_default()
         .int_val;
-    let meditation = crate::gains::effective(world, mobile, MEDITATION);
+    let meditation = crate::gains::effective(skills, world, mobile, MEDITATION);
     // Meditation is in tenths of a point.
     let points = (f64::from(int) + f64::from(meditation) / 10.0) * 0.5;
     let seconds = if points <= 0.0 {
@@ -207,7 +216,9 @@ impl ShardState {
     /// commands, and shows them: `0xA1` to everyone who sees a mobile whose hits rose, `0xA3`
     /// and `0xA2` to its own player and its party for stamina and mana.
     pub(crate) async fn run_regen(&mut self) {
-        let gains = self.regen.due(&self.world, self.tick);
+        let gains = self
+            .regen
+            .due(&self.config.content.skills, &self.world, self.tick);
         for gain in gains {
             let Gain {
                 mobile,
@@ -289,10 +300,18 @@ mod tests {
     fn a_full_mobile_is_never_watched() {
         let (world, mobile) = world_with_one();
         let mut regen = Regen::default();
-        assert!(regen.due(&world, 0).is_empty());
+        assert!(
+            regen
+                .due(&crate::Content::test_embedded().skills, &world, 0)
+                .is_empty()
+        );
         assert_eq!(regen.watching(), 0, "nothing below max at boot");
         regen.watch(mobile);
-        assert!(regen.due(&world, 1).is_empty());
+        assert!(
+            regen
+                .due(&crate::Content::test_embedded().skills, &world, 1)
+                .is_empty()
+        );
         assert_eq!(regen.watching(), 0, "a full mobile leaves at once");
     }
 
@@ -302,11 +321,15 @@ mod tests {
         hurt(&mut world, mobile, 98, 99, 100);
         let mut regen = Regen::default();
         // The first call finds the hurt mobile and starts its clocks.
-        assert!(regen.due(&world, 0).is_empty());
+        assert!(
+            regen
+                .due(&crate::Content::test_embedded().skills, &world, 0)
+                .is_empty()
+        );
         let mut hits_at = Vec::new();
         let mut stam_at = Vec::new();
         for tick in 1..=HITS_PERIOD * 3 {
-            let gains = regen.due(&world, tick);
+            let gains = regen.due(&crate::Content::test_embedded().skills, &world, tick);
             for gain in &gains {
                 if gain.hits > 0 {
                     hits_at.push(tick);
@@ -329,13 +352,34 @@ mod tests {
     fn a_watched_pool_starts_its_clock_when_it_drops() {
         let (mut world, mobile) = world_with_one();
         let mut regen = Regen::default();
-        assert!(regen.due(&world, 0).is_empty());
+        assert!(
+            regen
+                .due(&crate::Content::test_embedded().skills, &world, 0)
+                .is_empty()
+        );
         world.set_hits(mobile, 50).expect("hurt");
         regen.watch(mobile);
-        assert!(regen.due(&world, 1000).is_empty(), "the clock starts now");
-        assert!(regen.due(&world, 1000 + HITS_PERIOD - 1).is_empty());
+        assert!(
+            regen
+                .due(&crate::Content::test_embedded().skills, &world, 1000)
+                .is_empty(),
+            "the clock starts now"
+        );
+        assert!(
+            regen
+                .due(
+                    &crate::Content::test_embedded().skills,
+                    &world,
+                    1000 + HITS_PERIOD - 1
+                )
+                .is_empty()
+        );
         assert_eq!(
-            regen.due(&world, 1000 + HITS_PERIOD),
+            regen.due(
+                &crate::Content::test_embedded().skills,
+                &world,
+                1000 + HITS_PERIOD
+            ),
             [Gain {
                 mobile,
                 hits: 1,
@@ -350,10 +394,18 @@ mod tests {
         let (mut world, mobile) = world_with_one();
         world.set_hits(mobile, 1).expect("hurt");
         let mut regen = Regen::default();
-        assert!(regen.due(&world, 0).is_empty());
+        assert!(
+            regen
+                .due(&crate::Content::test_embedded().skills, &world, 0)
+                .is_empty()
+        );
         assert_eq!(regen.watching(), 1);
         world.kill(mobile).expect("kill");
-        assert!(regen.due(&world, HITS_PERIOD).is_empty());
+        assert!(
+            regen
+                .due(&crate::Content::test_embedded().skills, &world, HITS_PERIOD)
+                .is_empty()
+        );
         assert_eq!(regen.watching(), 0, "a ghost leaves");
         assert!(
             world.regenerate(mobile, 1, 0, 0).is_err(),
@@ -374,7 +426,8 @@ mod tests {
                 },
             )
             .expect("stats");
-        assert_eq!(mana_period(&world, mobile), MANA_PERIOD_MAX);
+        let skills = &crate::Content::test_embedded().skills;
+        assert_eq!(mana_period(skills, &world, mobile), MANA_PERIOD_MAX);
         world
             .set_stats(
                 mobile,
@@ -386,12 +439,18 @@ mod tests {
             )
             .expect("stats");
         // Half of 100 Intelligence is 50 points: about 3 s.
-        assert_eq!(mana_period(&world, mobile), 60);
+        assert_eq!(
+            mana_period(&crate::Content::test_embedded().skills, &world, mobile),
+            60
+        );
         let mut skills = Skills::default();
         skills.set_base(MEDITATION, 1000);
         world.set_skills(mobile, skills).expect("skills");
         // (100 + 100) / 2 is 100 points: 1 s.
-        assert_eq!(mana_period(&world, mobile), 20);
+        assert_eq!(
+            mana_period(&crate::Content::test_embedded().skills, &world, mobile),
+            20
+        );
         world
             .set_stats(
                 mobile,
@@ -402,7 +461,11 @@ mod tests {
                 },
             )
             .expect("stats");
-        assert_eq!(mana_period(&world, mobile), 15, "0.75 s at 120 points");
+        assert_eq!(
+            mana_period(&crate::Content::test_embedded().skills, &world, mobile),
+            15,
+            "0.75 s at 120 points"
+        );
     }
 
     #[test]

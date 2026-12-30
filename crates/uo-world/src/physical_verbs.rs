@@ -807,7 +807,7 @@ impl ShardState {
                 {
                     self.tell_mobile(actor, &report.format_message()).await;
                     if target.is_mobile() {
-                        let threat = threat_of(&self.world, target);
+                        let threat = threat_of(&self.config.content, &self.world, target);
                         self.tell_mobile(actor, &format!("Threat: {threat}.")).await;
                     }
                 }

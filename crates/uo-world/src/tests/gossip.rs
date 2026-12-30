@@ -175,6 +175,7 @@ async fn a_baker_who_saw_a_murder_tells_it_and_nobodys_colour_changes() -> Resul
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

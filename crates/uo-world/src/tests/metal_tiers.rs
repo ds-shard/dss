@@ -414,7 +414,7 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
         lyth_sword.max_damage,
         base_broadsword.max_damage + expected_bonus
     );
-    let (smin, smax) = combat::status_damage(&state.world, smith);
+    let (smin, smax) = combat::status_damage(&state.config.content.skills, &state.world, smith);
     assert!(smin > 0 && smax > smin);
 
     // Compare AR of LythiniumPlateChest vs plain iron PlateChest on the dummy.
@@ -785,6 +785,7 @@ async fn a_weapon_worn_to_nothing_leaves_every_screen_and_replays() -> Result<()
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = crate::replay::replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");

@@ -14,6 +14,7 @@ use uo_types::{Facet, Point3D};
 
 use crate::DEFAULT_SPAWN_POS;
 use crate::accounts::SeedAccount;
+use crate::content::Content;
 use crate::creatures::CreatureSpawn;
 use crate::history::TimelineStart;
 use crate::items::{ItemPlacement, ItemType};
@@ -58,6 +59,8 @@ pub struct ShardConfig {
     /// otherwise (`live_map.rs`, RFC-0009 §8). Each then keeps a copy of its maps for this
     /// shard, made the first time it enters. Needs [`Self::terrain`]. `false` by default.
     pub live_map: bool,
+    /// Validated world content (RFC-0055 step 1a).
+    pub content: Arc<Content>,
     /// Where the shard keeps its atlas (`atlas.rs`): pictures of the city, the island and the
     /// Labyrinth's floors and a page that shows them, drawn as it opens and as each cycle digs
     /// the first floor anew. Needs [`Self::terrain`] and [`Self::rafdonia`]. `None` by default:
@@ -218,6 +221,7 @@ impl Default for ShardConfig {
             terrain: None,
             rafdonia: None,
             live_map: false,
+            content: Content::default_embedded(),
             atlas: None,
             db_path: None,
             autosave_interval: Duration::from_secs(300),

@@ -190,6 +190,7 @@ async fn an_explorer_learns_dies_and_leaves_what_it_knew_to_the_next() -> Result
         terrain: None,
         spawn: state.config.spawn,
         tick: 0,
+        content: crate::Content::test_embedded(),
     };
     let (report, world) = replay(&source.ok_or("a checkpoint")?, rules)?;
     assert_eq!(report.divergence, None, "{report}");

@@ -10,7 +10,7 @@ use uo_protocol::ServerPacket;
 use uo_types::{BODY_SCALE_DEFAULT, BODY_SCALE_MAX, Capabilities, Serial};
 
 use crate::appearance::racial_size;
-use crate::catalog::catalog;
+use crate::catalog::Catalog;
 use crate::state::ShardState;
 
 /// Authoritative melee reach (Chebyshev tiles) for `attacker`, by its size category.
@@ -20,7 +20,7 @@ pub(crate) fn melee_reach_of(world: &EcsrWorld, attacker: Serial) -> u16 {
 
 /// The size `mobile` is for good, as a percentage: its race's, and what the essences it holds
 /// add or take, within what a body can be.
-fn lasting_size(world: &EcsrWorld, mobile: Serial) -> u16 {
+fn lasting_size(catalog: &Catalog, world: &EcsrWorld, mobile: Serial) -> u16 {
     let body = match world.dead(mobile) {
         Some(dead) => dead.body,
         None => match world.mobile_snapshot(mobile) {
@@ -33,7 +33,7 @@ fn lasting_size(world: &EcsrWorld, mobile: Serial) -> u16 {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|(essence, _)| world.essence_kind(essence))
-        .filter_map(|kind| catalog().essence(&kind))
+        .filter_map(|kind| catalog.essence(&kind))
         .map(|kind| i32::from(kind.size))
         .sum();
     let size = i32::from(racial_size(body)) + essences;
@@ -85,7 +85,7 @@ impl ShardState {
     /// ([`lasting_size`], a logged `SetBodyScale`), if it has another. The packets that show it
     /// as it enters say its size.
     pub(crate) fn settle_size(&mut self, mobile: Serial) {
-        let scale_pct = lasting_size(&self.world, mobile);
+        let scale_pct = lasting_size(&self.config.content.catalog, &self.world, mobile);
         if scale_pct != self.world.body_scale(mobile).pct() {
             let resize = GameCommand::SetBodyScale { mobile, scale_pct };
             if let Err(rejection) = self.apply_command(resize) {

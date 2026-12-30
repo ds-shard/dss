@@ -88,7 +88,7 @@ impl ShardState {
         let Ok(me) = self.world.mobile_snapshot(own) else {
             return SHORT_DELAY_TICKS;
         };
-        let base = gains::effective(&self.world, own, HIDING);
+        let base = gains::effective(&self.config.content.skills, &self.world, own, HIDING);
         let range = hide_range(base);
         let near = |other: Serial| {
             self.world.mobile_snapshot(other).is_ok_and(|them| {

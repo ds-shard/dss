@@ -83,10 +83,12 @@ impl ShardState {
         fallen: &MobileSnapshot,
         corpse: Serial,
     ) {
-        let citadel = crate::rift::citadel_rules(fallen.facet);
+        let catalog = &self.config.content.catalog;
+        let citadel = crate::rift::citadel_rules(catalog, fallen.facet);
+        let echo = floor1::echo_rules(catalog);
         let Some(rule) = loot::rule_of(&self.config.creatures, creature, fallen)
             .or_else(|| loot::rule_of(&citadel, creature, fallen))
-            .or_else(|| loot::rule_of(floor1::echo_rules(), creature, fallen))
+            .or_else(|| loot::rule_of(&echo, creature, fallen))
         else {
             return;
         };
