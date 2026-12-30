@@ -26,9 +26,10 @@ use crate::food::{self, Potion};
 use crate::healing::{self, Outcome};
 use crate::interactions::{UseTarget, UseTargetHandler, UseTargetHandlers};
 use crate::items::ItemType;
+use crate::recipes::{Draught, Recipes};
 use crate::status::has_paperdoll;
 use crate::targeting::{Picked, Purpose};
-use crate::{alchemy, crafting, gains, harvest, smelting, state::ShardState, weapons};
+use crate::{crafting, gains, harvest, smelting, state::ShardState, weapons};
 
 /// How far, in tiles, an item on the ground may be from the player who uses it (ModernUO
 /// `Bandage.Range` before Age of Shadows).
@@ -51,7 +52,7 @@ pub(crate) enum ItemUse {
     /// A potion to drink.
     Potion(Potion),
     /// An alchemy draught (RFC-0033 §7 front 15).
-    Alchemy(alchemy::AlchemyKind),
+    Alchemy(Draught),
     /// Food that fills this much.
     Food(u8),
     /// A tool that gathers a resource (RFC-0028 §1).
@@ -65,7 +66,7 @@ pub(crate) enum ItemUse {
 }
 
 /// What an item of `graphic` and type `item_type` does when used, if anything.
-pub(crate) fn use_of(graphic: u16, item_type: &str) -> Option<ItemUse> {
+pub(crate) fn use_of(recipes: &Recipes, graphic: u16, item_type: &str) -> Option<ItemUse> {
     match graphic {
         // Clean bandages, both ways round.
         0x0E21 | 0x0EE9 => Some(ItemUse::Bandage),
@@ -76,15 +77,15 @@ pub(crate) fn use_of(graphic: u16, item_type: &str) -> Option<ItemUse> {
         _ if smelting::is_ingot(graphic) => Some(ItemUse::Ingots),
         _ => match harvest::tool_of(graphic) {
             Some(resource) => Some(ItemUse::Harvest(resource)),
-            None => other_use_of(graphic, item_type),
+            None => other_use_of(recipes, graphic, item_type),
         },
     }
 }
 
 /// What an alchemy draught, potion or food of `graphic` and type `item_type` does.
-fn other_use_of(graphic: u16, item_type: &str) -> Option<ItemUse> {
-    if let Some(kind) = alchemy::alchemy_of(item_type) {
-        return Some(ItemUse::Alchemy(kind));
+fn other_use_of(recipes: &Recipes, graphic: u16, item_type: &str) -> Option<ItemUse> {
+    if let Some(draught) = recipes.draught(item_type) {
+        return Some(ItemUse::Alchemy(draught));
     }
     match food::potion_of(graphic, item_type) {
         Some(potion) => Some(ItemUse::Potion(potion)),
@@ -158,7 +159,7 @@ impl ShardState {
         };
         let used = self.world.item_stack(item).ok().and_then(|stack| {
             let item_type = stack.item_type.unwrap_or_default();
-            use_of(stack.graphic, &item_type)
+            use_of(&self.config.content.recipes, stack.graphic, &item_type)
         });
         let Some(used) = used else {
             return false;
@@ -189,7 +190,7 @@ impl ShardState {
                 .await;
             }
             ItemUse::Potion(potion) => self.drink(session, own, item, potion).await,
-            ItemUse::Alchemy(kind) => self.drink_alchemy(session, own, item, kind).await,
+            ItemUse::Alchemy(draught) => self.drink_alchemy(session, own, item, draught).await,
             ItemUse::Food(fill) => self.eat(session, own, item, fill).await,
             ItemUse::Harvest(resource) => {
                 self.use_harvest_tool(session, own, item, resource).await;
@@ -441,7 +442,7 @@ impl ShardState {
         }
         if self
             .usable_graphic(healer, bandage)
-            .and_then(|graphic| use_of(graphic, ""))
+            .and_then(|graphic| use_of(&self.config.content.recipes, graphic, ""))
             .is_none()
         {
             self.tell(session, "You are too far away to do that.").await;
@@ -862,9 +863,13 @@ mod tests {
 
     #[test]
     fn bandages_are_used_both_ways_round() {
-        assert_eq!(use_of(0x0E21, ""), Some(ItemUse::Bandage));
-        assert_eq!(use_of(0x0EE9, ""), Some(ItemUse::Bandage));
-        assert_eq!(use_of(containers::BACKPACK, ""), None);
-        assert_eq!(use_of(bandage_type().graphic, ""), Some(ItemUse::Bandage));
+        let recipes = &crate::Content::test_embedded().recipes;
+        assert_eq!(use_of(recipes, 0x0E21, ""), Some(ItemUse::Bandage));
+        assert_eq!(use_of(recipes, 0x0EE9, ""), Some(ItemUse::Bandage));
+        assert_eq!(use_of(recipes, containers::BACKPACK, ""), None);
+        assert_eq!(
+            use_of(recipes, bandage_type().graphic, ""),
+            Some(ItemUse::Bandage)
+        );
     }
 }

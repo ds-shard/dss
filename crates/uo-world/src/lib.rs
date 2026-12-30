@@ -102,6 +102,7 @@ mod plaza_file;
 mod poison;
 mod portals;
 mod rafdonia_structures;
+mod recipes;
 pub mod reference;
 mod regen;
 mod repairs;
@@ -167,7 +168,7 @@ pub use creatures::CreatureSpawn;
 pub use headless::HeadlessShard;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 pub use item_file::ItemTypeFile;
-pub use items::{ItemPlacement, ItemType, is_shards_own_type};
+pub use items::{ItemPlacement, ItemType};
 pub use law::GuardedArea;
 pub use loot::{GOLD, Loot, gold_coin};
 pub use metal_tiers::{

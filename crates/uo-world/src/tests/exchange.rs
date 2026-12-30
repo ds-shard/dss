@@ -5,15 +5,16 @@ use uo_data::{BlockPos, RafdoniaTerrain};
 use uo_ecsr::{ExplorerProgress, MagicStone, SnapshotComponent};
 
 use super::*;
-use crate::alchemy::{
-    self, ALCHEMY_RECIPES, AlchemyKind, MAGIC_WATER_GRAPHIC, MIASMA_ANTIDOTE_DURATION_TICKS,
-};
 use crate::exchange::{self, EXCHANGE_RANGE};
 use crate::metal_tiers::{self, ALL_METAL_TIERS, MetalTier};
 use crate::miasma::{MIASMA_GREY_THRESHOLD, MIASMA_LIGHT};
+use crate::recipes::Draught;
 use crate::replay::replay_op_log_from;
 use crate::state::SessionState;
 use crate::{smelting, weight};
+
+/// How long an antidote lasts: five minutes.
+const ANTIDOTE_TICKS: u64 = 5 * 60 * 20;
 
 fn broker_npc(facet: Facet, home: Point3D) -> NpcSpawn {
     NpcSpawn {
@@ -291,17 +292,18 @@ fn metal_tiers_progress_monotonically_with_distinct_material_props() -> Result<(
 async fn magic_water_caps_soul_power_and_antidote_shields_miasma_until_expiry() -> Result<(), String>
 {
     // Pure recipe & soul power clamping checks.
-    assert_eq!(ALCHEMY_RECIPES.len(), 2);
+    let recipes = &crate::Content::test_embedded().recipes;
     assert_eq!(
-        alchemy::alchemy_of("MagicWater"),
-        Some(AlchemyKind::MagicWater)
+        recipes.draught("MagicWater"),
+        Some(Draught::RestoresSoul(10))
     );
     assert_eq!(
-        alchemy::alchemy_of("MiasmaAntidote"),
-        Some(AlchemyKind::MiasmaAntidote)
+        recipes.draught("MiasmaAntidote"),
+        Some(Draught::ShieldsFromMiasma(ANTIDOTE_TICKS))
     );
-    assert_eq!(alchemy::alchemy_of("BlueBottle"), None);
-    assert_eq!(alchemy::alchemy_of("HealPotion"), None);
+    assert_eq!(recipes.draught("BlueBottle"), None);
+    assert_eq!(recipes.draught("HealPotion"), None);
+    assert_eq!(recipes.draught("Stool"), None);
 
     let (width, height) = Facet::Felucca.dimensions();
     let island = Arc::new(RafdoniaTerrain::new(0x5EED, width, height).map_err(|e| e.to_string())?);
@@ -478,7 +480,7 @@ async fn magic_water_caps_soul_power_and_antidote_shields_miasma_until_expiry() 
 
     // Drinking MiasmaAntidote consumes it via op-log and shields while tick < until_tick.
     let drink_tick = state.tick;
-    let until_tick = drink_tick + MIASMA_ANTIDOTE_DURATION_TICKS;
+    let until_tick = drink_tick + ANTIDOTE_TICKS;
     assert!(state.use_item(session, antidote).await);
     assert!(!state.world.contains(antidote), "antidote consumed");
     assert!(crate::alchemy::is_shielded(&state.world, ann, drink_tick));
@@ -551,7 +553,7 @@ async fn magic_water_restore_soul_power_replays_from_boot() -> Result<(), String
         .apply_command(GameCommand::DefineItemType {
             item_type: "MagicWater".to_string(),
             name: "magic water".to_string(),
-            graphic: MAGIC_WATER_GRAPHIC,
+            graphic: 0x0F09,
             hue: 0x0481,
             weight: 1,
         })

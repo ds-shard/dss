@@ -7,11 +7,13 @@ use uo_data::{BlockPos, RafdoniaTerrain};
 use uo_ecsr::PhysicalAction;
 
 use super::*;
-use crate::alchemy::MIASMA_ANTIDOTE_DURATION_TICKS;
 use crate::miasma::{MIASMA_GREY_THRESHOLD, MIASMA_LIGHT};
 use crate::replay::replay_op_log_from;
 use crate::sky::{DAY_LIGHT, LIGHT_CHECK_TICKS};
 use crate::state::SessionState;
+
+/// How long an antidote lasts: five minutes.
+const ANTIDOTE_TICKS: u64 = 5 * 60 * 20;
 
 /// The first grey cell east of the island's centre, on the centre's row of cells: the tile
 /// just west of it is clear, the cell itself is grey.
@@ -370,7 +372,7 @@ async fn an_antidote_lifts_the_grey_until_it_runs_out() -> Result<(), String> {
 
         assert!(state.use_item(ANN, antidote).await);
         assert_eq!(told(&mut rx), hears(false), "the antidote starts");
-        let ends = state.tick + MIASMA_ANTIDOTE_DURATION_TICKS;
+        let ends = state.tick + ANTIDOTE_TICKS;
         state.tick = ends - 1;
         state.run_sky().await;
         assert_eq!(told(&mut rx), Vec::<bool>::new(), "its last tick");
@@ -449,7 +451,7 @@ async fn an_antidote_still_works_after_a_restart() -> Result<(), String> {
     let (mut state, _) = boot(&cfg, &path)?;
     let (ann, bottles) = drinker(&mut state, 2, 1)?;
     played_by(&mut state, ann, Capabilities::MIASMA_GREY);
-    let ends = state.tick + MIASMA_ANTIDOTE_DURATION_TICKS;
+    let ends = state.tick + ANTIDOTE_TICKS;
     assert!(state.use_item(ANN, bottles).await);
     assert!(!state.world.contains(bottles), "the bottle is empty");
     state.run_tick(0.05).await;
@@ -500,15 +502,11 @@ async fn an_antidote_runs_on_whatever_becomes_of_its_drinker() -> Result<(), Str
             .map_err(|e| format!("{e:?}"))
     };
     assert!(state.use_item(ANN, bottles).await);
-    assert!(shielded_until(
-        &state,
-        cy,
-        state.tick + MIASMA_ANTIDOTE_DURATION_TICKS
-    ));
+    assert!(shielded_until(&state, cy, state.tick + ANTIDOTE_TICKS));
 
     // The second does not add its five minutes to what was left of the first.
     state.tick += 1_000;
-    let ends = state.tick + MIASMA_ANTIDOTE_DURATION_TICKS;
+    let ends = state.tick + ANTIDOTE_TICKS;
     assert!(state.use_item(ANN, bottles).await);
     assert_eq!(left(&state), Ok(2));
     assert!(shielded_until(&state, cy, ends), "a second dose");
@@ -540,7 +538,7 @@ async fn an_antidote_runs_on_whatever_becomes_of_its_drinker() -> Result<(), Str
     // A ghost keeps it too.
     let (dee, one) = drinker(&mut state, 4, 1)?;
     played_by(&mut state, dee, Capabilities::NONE);
-    let ends = state.tick + MIASMA_ANTIDOTE_DURATION_TICKS;
+    let ends = state.tick + ANTIDOTE_TICKS;
     assert!(state.use_item(ANN, one).await);
     state.world.kill(dee).map_err(|e| e.to_string())?;
     assert!(shielded_until(&state, dee, ends), "a ghost");

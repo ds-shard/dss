@@ -368,6 +368,12 @@ fn a_cycle_keeps_its_plan_when_another_branch_opens_one_of_the_same_number() -> 
     db.switch_branch(one.id)?;
     assert_eq!(plan(&db, 7, 70)?.as_deref(), Some("newest"));
     assert_eq!(plan(&db, 2, 30)?.as_deref(), Some("new"));
+    // They saved nothing but floor 1: any other row under the bare number is the main timeline's.
+    db.switch_branch(0)?;
+    db.bind_cycle_place(7, 101, 2)?;
+    assert!(db.load_cycle_place(7, 70, 101)?.is_some());
+    db.switch_branch(one.id)?;
+    assert_eq!(db.load_cycle_place(7, 70, 101)?, None);
     db.switch_branch(0)?;
     assert_eq!(plan(&db, 2, 20)?.as_deref(), Some("old"));
     Ok(())

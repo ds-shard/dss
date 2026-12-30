@@ -69,6 +69,7 @@ mod plans;
 mod plaza;
 mod plaza_file;
 mod portals;
+mod recipes;
 mod reference;
 mod repairs;
 mod requests;

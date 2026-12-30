@@ -11,7 +11,6 @@ use uo_net::SessionId;
 use uo_protocol::TargetFlags;
 use uo_types::Serial;
 
-use crate::crafting;
 use crate::gains;
 use crate::metal_tiers::{MetalTier, spec_for};
 use crate::smelting::{self, INGOT, SMELTING};
@@ -92,7 +91,7 @@ impl ShardState {
             self.tell(session, TOO_GREEN).await;
             return;
         }
-        let logs = self.resource_piles(own, crafting::LOGS.item_type);
+        let logs = self.resource_piles(own, "Log");
         let wood: u32 = logs.iter().map(|&(_, amount, _)| u32::from(amount)).sum();
         let steel = steel_of(pile.amount, u16::try_from(wood).unwrap_or(u16::MAX));
         if steel == 0 {

@@ -14,6 +14,7 @@ use uo_types::{Facet, Point3D};
 use crate::catalog::EssenceKind;
 use crate::command::{self, CommandRules};
 use crate::harvest::{builtin_command, builtin_matter};
+use crate::recipes::Recipes;
 use crate::state::ShardState;
 use crate::{creatures, tick};
 
@@ -21,19 +22,22 @@ use crate::{creatures, tick};
 /// grade of a magic stone, the grade and colour of an essence, the matter of a metal, of a fallen
 /// rock or of a wall, or what a new world already has, like an oak chest. A shard that defined it
 /// from a table first would drop stones that nobody takes, drop no essence, and make gear and
-/// walls that never wear; one that already has it would refuse the table for ever.
-#[must_use]
-pub fn is_shards_own_type(item_type: &str) -> bool {
+/// walls that never wear; one that already has it would refuse the table for ever. What a smith
+/// forges of each metal is in `recipes`; `new_world` is one that nothing was added to.
+pub(crate) fn is_shards_own_type(
+    new_world: &EcsrWorld,
+    recipes: &Recipes,
+    item_type: &str,
+) -> bool {
     item_type == crate::floor1::MAGIC_STONE
         || item_type.starts_with("Essence_")
-        || builtin_matter(item_type).is_some()
-        || is_born_with_the_world(item_type)
+        || builtin_matter(recipes, item_type).is_some()
+        || is_born_with_the_world(new_world, item_type)
 }
 
-/// Whether a new world already has the prefab `name`, and it is more than an item's look.
-fn is_born_with_the_world(name: &str) -> bool {
-    let world = EcsrWorld::new();
-    world.prefab_definition(name).is_some() && !world.is_item_type(name)
+/// Whether `new_world` already has the prefab `name`, and it is more than an item's look.
+fn is_born_with_the_world(new_world: &EcsrWorld, name: &str) -> bool {
+    new_world.prefab_definition(name).is_some() && !new_world.is_item_type(name)
 }
 
 /// An item type: what every item of the type shares until it sets its own (RFC-0021).
@@ -124,7 +128,8 @@ fn redefine_commands(
     let ours = saved.filter(|it| !configured.iter().any(|t| t.item_type == it.name));
     let differing = ours.filter_map(|it| {
         let essence = catalog.essence(&it.name).map(EssenceKind::define);
-        let define = essence.or_else(|| builtin_command(catalog, &it.name))?;
+        let define =
+            essence.or_else(|| builtin_command(catalog, &rules.content.recipes, &it.name))?;
         command::execute(&mut fresh, rules, &define).ok()?;
         let now = fresh.prefab_definition(&it.name)?;
         (now != it.components).then_some(define)
