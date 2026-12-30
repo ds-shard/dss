@@ -6,7 +6,8 @@
 //! - `cargo xtask check [--skip-smoke]` — full local === CI parity gate
 //! - `cargo xtask swarm route|record|calibrate` — confidence-gated worker routing (RFC-0011)
 //! - `cargo xtask perf --base <rev> [--head <rev>] [--scenario <name>]...` — compare two revisions under load (RFC-0022)
-//! - `cargo xtask docs` — every generated page of `docs/`: `tables`, the code described by itself (`docs/reference/code/`) and the game by itself (`docs/reference/guide/`, `docs/reference/secrets/`; RFC-0056)
+//! - `cargo xtask docs` — every generated page of `docs/`: `tables`, the code described by itself (`docs/reference/code/`), the roadmap matrix (`docs/reference/roadmap/`) and the game by itself (`docs/reference/guide/`, `docs/reference/secrets/`; RFC-0056)
+//! - `cargo xtask roadmap` — the shard maturity matrix generated from `docs/roadmap.toml` (`docs/reference/roadmap/`)
 //! - `cargo xtask tables` — the catalogs of `data/` as Markdown tables (`docs/design/catalogs/`)
 //! - `cargo xtask wiki` — the pages of `docs/` as a site with a menu and a search box, in `target/wiki/book/` (RFC-0056)
 //! - `cargo xtask fuzz [target]... [--time <secs>] [--build-only]` — libFuzzer targets for the wire layers (`fuzz/`)
@@ -16,6 +17,7 @@ mod code_docs;
 mod fuzz;
 mod perf;
 mod rfcs;
+mod roadmap;
 mod swarm;
 mod tables;
 mod wiki;
@@ -50,10 +52,11 @@ fn main() -> ExitCode {
         "perf" => perf::run_perf(&root, &args[1..]),
         "fuzz" => fuzz::run_fuzz(&root, &args[1..]),
         "docs" => run_docs(&root),
+        "roadmap" => roadmap::run(&root),
         "tables" => tables::run(&root),
         "wiki" => wiki::run(&root),
         other => Err(format!(
-            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf | fuzz | docs | tables | wiki"
+            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf | fuzz | docs | roadmap | tables | wiki"
         )),
     };
 
@@ -82,6 +85,7 @@ fn workspace_root() -> Result<PathBuf, String> {
 fn run_docs(root: &Path) -> Result<(), String> {
     tables::run(root)?;
     code_docs::run(root)?;
+    roadmap::run(root)?;
     let game = "run -q -p uo-world --example reference -- docs/reference";
     let game: Vec<&str> = game.split(' ').collect();
     run_cmd(root, "cargo", &game, &[])
@@ -104,7 +108,7 @@ fn run_check(root: &Path, skip_smoke: bool) -> Result<(), String> {
         ],
         &[],
     )?;
-    run_cmd(root, "cargo", &["test", "--workspace"], &[])?;
+    run_workspace_tests(root)?;
     run_cmd(
         root,
         "cargo",
@@ -117,6 +121,28 @@ fn run_check(root: &Path, skip_smoke: bool) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Runs workspace unit/integration tests via `cargo-nextest` when available (faster, parallel
+/// per-process execution), plus doctests (which nextest does not run). Falls back to
+/// `cargo test --workspace` when `cargo-nextest` is not installed.
+fn run_workspace_tests(root: &Path) -> Result<(), String> {
+    let has_nextest = Command::new("cargo")
+        .args(["nextest", "--version"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if has_nextest {
+        println!("[xtask] Running workspace tests via cargo-nextest (+ doctests)...");
+        run_cmd(
+            root,
+            "cargo",
+            &["nextest", "run", "--workspace", "--no-tests=pass"],
+            &[],
+        )?;
+        run_cmd(root, "cargo", &["test", "--workspace", "--doc"], &[])
+    } else {
+        run_cmd(root, "cargo", &["test", "--workspace"], &[])
+    }
 }
 
 /// Holds the dependencies to `deny.toml`: their licenses, where they come from, no wildcard
@@ -167,6 +193,7 @@ fn run_guards(root: &Path) -> Result<(), String> {
     rfcs::guard_rfc_index(root)?;
     tables::guard_catalog_tables(root)?;
     code_docs::guard_code_reference(root)?;
+    roadmap::guard_roadmap(root)?;
     wiki::guard_wiki(root)?;
     bim::guard_blueprints(root)?;
     guard_catalog_sync(root)?;
@@ -697,7 +724,6 @@ fn guard_catalog_sync(root: &Path) -> Result<(), String> {
 fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
     let allowed: BTreeMap<&str, &[&str]> = BTreeMap::from([
         ("uo-types", &[][..]),
-        ("dss-bim-compiler", &[][..]),
         ("uo-crypto", &["uo-types"][..]),
         ("uo-data", &["uo-types"][..]),
         ("uo-db", &["uo-types", "uo-ecsr"][..]),
@@ -715,7 +741,6 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
                 "uo-mind",
                 "uo-data",
                 "uo-db",
-                "dss-bim-compiler",
             ][..],
         ),
         ("uo-server", &["uo-types", "uo-net", "uo-world"][..]),
@@ -730,7 +755,6 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
                 "uo-protocol",
                 "uo-smoke",
                 "uo-world",
-                "dss-bim-compiler",
                 "uo-ecsr",
                 "uo-data",
             ][..],
@@ -739,7 +763,6 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
 
     let forbidden_external: BTreeMap<&str, &[&str]> = BTreeMap::from([
         ("uo-types", &["tokio", "flecs_ecs"][..]),
-        ("dss-bim-compiler", &["tokio", "flecs_ecs"][..]),
         ("uo-crypto", &["tokio", "flecs_ecs"][..]),
         ("uo-data", &["tokio", "flecs_ecs"][..]),
         ("uo-db", &["tokio", "flecs_ecs"][..]),

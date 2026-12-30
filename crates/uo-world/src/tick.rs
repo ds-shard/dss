@@ -8,7 +8,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
 use uo_db::{CommandRecord, LogEntry};
-use uo_ecsr::{CommandRejection, Fact, GameCommand};
+use uo_ecsr::{CombatCmd, CommandRejection, Fact, GameCommand};
 use uo_types::Serial;
 
 use crate::boot::compact;
@@ -280,6 +280,10 @@ impl ShardState {
         self.world.progress(self.tick.saturating_add(1), dt_secs);
         self.metrics.lap("progress", &mut lap);
         self.run_planned().await;
+        self.tick_fire_warnings().await;
+        self.tick_fire_collapses().await;
+        self.tick_collapses().await;
+        self.tick_wake_sleep();
         self.sync_bim_sessions().await;
         self.metrics.lap("planned", &mut lap);
         self.run_filling().await;
@@ -326,7 +330,7 @@ impl ShardState {
                 _ => false,
             };
             let woken = match &command {
-                GameCommand::ReviveDowned { mobile, .. } => Some(*mobile),
+                GameCommand::Combat(CombatCmd::ReviveDowned { mobile, .. }) => Some(*mobile),
                 _ => None,
             };
             if self.apply_command(command).is_ok() {

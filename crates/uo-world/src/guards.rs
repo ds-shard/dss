@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use tracing::warn;
 use uo_ecsr::MobileSnapshot;
-use uo_ecsr::{EcsrWorld, GameCommand, Temper};
+use uo_ecsr::{CombatCmd, EcsrWorld, GameCommand, Temper};
 use uo_types::{Facet, Layer, Point3D, Serial};
 
 use crate::combat::MELEE_REACH;
@@ -224,10 +224,10 @@ impl ShardState {
         }
         self.guards.arrived(guard);
         self.announce_arrival(guard).await;
-        if let Err(rejection) = self.apply_command(GameCommand::Attack {
+        if let Err(rejection) = self.apply_command(GameCommand::Combat(CombatCmd::Attack {
             mobile: guard,
             target: Some(target),
-        }) {
+        })) {
             warn!(%guard, %target, ?rejection, "guard did not attack");
         }
     }

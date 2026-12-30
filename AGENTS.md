@@ -33,7 +33,6 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 | Crate | Responsibility | Allowed Internal Deps |
 | :--- | :--- | :--- |
 | `uo-types` | Zero-dep UO primitives (`Serial`, `Point3D`, `Direction`, `ClientVersion`, single packet length table) | *(none)* |
-| `dss-bim-compiler` | Compiles building blueprints (`blueprints/`, TOML) into cells, walls and portals: `.dssbim` snapshot, SVG plan, the eight blueprint guards (RFC-0065) | *(none)* |
 | `uo-crypto` | UO wire Huffman (`S -> C` compress & test decompress), Login XOR encryption, Twofish+MD5 game stream cipher | `uo-types` |
 | `uo-data` | Read-only client data (UOP/MUL maps, statics, tiledata) with walk Z (slopes, stairs, headroom, diagonal corners) and 3D LOS | `uo-types` |
 | `uo-db` | Relational-graph SQLite (WAL) persistence: versioned migrations, accounts, lossless `WorldSnapshot` save/reload | `uo-types`, `uo-ecsr` |
@@ -41,10 +40,10 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 | `uo-net` | Async TCP listener, `NetState` protocol state machine, seed detection, framing, backpressure, Huffman hook | `uo-types`, `uo-crypto`, `uo-protocol` |
 | `uo-ecsr` | Flecs v4 world, components, Entity-Entity relationships, `Serial <-> Entity` index, movement & AOI queries | `uo-types` |
 | `uo-mind` | Tokio broker beside the shard: asks decision models which of a mind's options to take, under hard budgets and deadlines (RFC-0018 §4) | `uo-types`, `uo-ecsr` |
-| `uo-world` | Deterministic shard loop bridging `NetEvent` <-> ECSR world <-> `NetCommand` (auth, login, terrain-resolved movement, speech, persistence) | `uo-types`, `uo-protocol`, `uo-net`, `uo-ecsr`, `uo-mind`, `uo-data`, `uo-db`, `dss-bim-compiler` |
+| `uo-world` | Deterministic shard loop bridging `NetEvent` <-> ECSR world <-> `NetCommand` (auth, login, terrain-resolved movement, speech, persistence) | `uo-types`, `uo-protocol`, `uo-net`, `uo-ecsr`, `uo-mind`, `uo-data`, `uo-db` |
 | `uo-server` | Thin CLI binary wiring config, tracing, `uo-net`, and `uo-world` | `uo-types`, `uo-net`, `uo-world` |
 | `uo-smoke` | Headless wire-protocol smoke client used in local checks and `smoke.yml`; its `WireClient` library is shared with `uo-bench` | `uo-types`, `uo-crypto`, `uo-protocol`, `uo-net`, `uo-world` |
-| `uo-bench` | Load bots, `/proc` sampling and run/compare reports for the performance pipeline (`cargo xtask perf`, `perf.yml`) | `uo-types`, `uo-protocol`, `uo-smoke`, `uo-world`, `dss-bim-compiler`, `uo-ecsr`, `uo-data` |
+| `uo-bench` | Load bots, `/proc` sampling and run/compare reports for the performance pipeline (`cargo xtask perf`, `perf.yml`) | `uo-types`, `uo-protocol`, `uo-smoke`, `uo-world`, `uo-ecsr`, `uo-data` |
 
 ---
 

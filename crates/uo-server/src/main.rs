@@ -333,14 +333,14 @@ impl GroundItems {
     }
 }
 
-/// One `[[structures]]` table: a building placed on the map at boot (RFC-0065 §4).
+/// One `[[structures]]` table: a building placed on the map at boot (RFC-0067 §7).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StructureFile {
-    /// Blueprint TOML (`blueprints/buildings/<id>.toml`), compiled with its default parameters.
-    blueprint: Option<PathBuf>,
-    /// Compiled `.dssbim` bytes, instead of `blueprint`.
-    file: Option<PathBuf>,
+    /// Embedded `data/places/` building document id (RFC-0067 §3).
+    place: Option<String>,
+    /// Path to a `data/places/` building TOML file, relative to this config file.
+    place_file: Option<PathBuf>,
     /// Map id (`0` Felucca to `5` Ter Mur).
     #[serde(default)]
     facet: u8,
@@ -352,9 +352,6 @@ struct StructureFile {
     /// Quarter turns clockwise about the origin (`0..=3`).
     #[serde(default)]
     rotation: u8,
-    /// Seed for a blueprint's derived parameters (default `0`).
-    #[serde(default)]
-    seed: u64,
 }
 
 impl StructureFile {
@@ -362,26 +359,6 @@ impl StructureFile {
         self,
         base_dir: &Path,
     ) -> Result<(StructurePlacement, String, TileRect), String> {
-        let (source, bytes) = match (self.blueprint, self.file) {
-            (Some(path), None) => {
-                let path = base_dir.join(path);
-                let bytes = uo_world::compile_blueprint(&path, self.seed)
-                    .map_err(|err| format!("structures: {err}"))?;
-                (path, bytes)
-            }
-            (None, Some(path)) => {
-                let path = base_dir.join(path);
-                let bytes = fs::read(&path)
-                    .map_err(|err| format!("structures: {}: {err}", path.display()))?;
-                (path, bytes)
-            }
-            (Some(_), Some(_)) => {
-                return Err("structures: give either `blueprint` or `file`, not both".to_owned());
-            }
-            (None, None) => {
-                return Err("structures: give a `blueprint` TOML or a compiled `file`".to_owned());
-            }
-        };
         let facet = Facet::from_id(self.facet)
             .ok_or_else(|| format!("structures: unknown facet {}", self.facet))?;
         if self.rotation > 3 {
@@ -390,15 +367,27 @@ impl StructureFile {
                 self.rotation
             ));
         }
-        let name = uo_world::structure_name(&bytes).unwrap_or_else(|| source.display().to_string());
         let origin = Point3D::new(self.x, self.y, self.z);
-        let footprint =
-            uo_world::structure_footprint(&bytes, origin, self.rotation).map_err(|err| {
-                format!(
-                    "structures: {name} at ({}, {}) on {facet:?} does not fit: {err}",
-                    self.x, self.y
-                )
-            })?;
+        let plan = match (self.place, self.place_file) {
+            (Some(id), None) => {
+                uo_world::compile_place(&id).map_err(|err| format!("structures: {err}"))?
+            }
+            (None, Some(path)) => {
+                let path = base_dir.join(path);
+                uo_world::compile_place_file(&path).map_err(|err| format!("structures: {err}"))?
+            }
+            _ => {
+                return Err("structures: give exactly one of `place` or `place_file`".to_owned());
+            }
+        };
+        let name = plan.blueprint.clone();
+        let footprint = uo_world::plan_footprint(&plan, origin, self.rotation).map_err(|err| {
+            format!(
+                "structures: {name} at ({}, {}) on {facet:?} does not fit: {err}",
+                self.x, self.y
+            )
+        })?;
+        let placement = StructurePlacement::from_plan(plan, facet, origin, self.rotation);
         let (width, height) = facet.dimensions();
         if footprint.max_x >= width || footprint.max_y >= height {
             return Err(format!(
@@ -407,7 +396,6 @@ impl StructureFile {
                 self.x, self.y, footprint.min_x, footprint.min_y, footprint.max_x, footprint.max_y
             ));
         }
-        let placement = StructurePlacement::from_bytes(bytes, facet, origin, self.rotation);
         Ok((placement, name, footprint))
     }
 }

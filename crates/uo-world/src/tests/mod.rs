@@ -4,10 +4,10 @@
 mod alchemy;
 mod alloys;
 mod bearings;
-mod bim_map;
 mod body_scale;
 mod breaches;
 mod chemistry;
+mod collapse;
 mod combat;
 mod context_menu;
 mod crafting;
@@ -23,6 +23,7 @@ mod expulsion;
 mod feats;
 mod field_of_view;
 mod filling;
+mod fire;
 mod floor1;
 mod floor1_fights;
 mod floor1_shape;
@@ -37,6 +38,7 @@ mod guide;
 mod healing;
 mod hurry;
 mod inn_temple;
+mod interactions;
 mod items;
 mod knockout;
 mod labyrinth;
@@ -69,6 +71,7 @@ mod senses;
 mod session;
 mod skills_ext;
 mod sky;
+mod spatial_contract;
 mod speech;
 mod stables;
 mod status;
@@ -81,6 +84,7 @@ mod tooltips;
 mod townsfolk;
 mod trade;
 mod veins;
+mod wake_sleep;
 mod whole_game;
 mod windows;
 mod witness;
@@ -95,7 +99,9 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 use uo_data::{ClientData, TileFlags};
 use uo_db::{CommandRecord, WorldDb};
-use uo_ecsr::{CommandRejection, CreatureStats, DamageRange, EcsrWorld, Fact, GameCommand, Stats};
+use uo_ecsr::{
+    CombatCmd, CommandRejection, CreatureStats, DamageRange, EcsrWorld, Fact, GameCommand, Stats,
+};
 use uo_net::{NetCommand, NetEvent, SessionId};
 use uo_protocol::{
     CharacterCreation, CharacterSlot, ClientPacket, DeleteCharacterRefusal, GroundItem,

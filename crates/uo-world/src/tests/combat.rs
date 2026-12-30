@@ -198,11 +198,11 @@ async fn a_healer_resurrects_a_ghost_nearby() -> Result<(), String> {
     let bob = *state.session_to_serial.get(&bob_session).ok_or("Bob")?;
     let hits = state.world.vitals_of(bob).map_err(|e| e.to_string())?.hits;
     state
-        .apply_command(GameCommand::Strike {
+        .apply_command(GameCommand::Combat(CombatCmd::Strike {
             attacker: ann,
             defender: bob,
             damage: hits,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     state.resurrect_near_ankh(bob).await;
     assert!(
@@ -303,11 +303,11 @@ async fn a_corpse_wears_what_its_mobile_wore() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let hits = state.world.vitals_of(bob).map_err(|e| e.to_string())?.hits;
     let corpse = state
-        .apply_command(GameCommand::Strike {
+        .apply_command(GameCommand::Combat(CombatCmd::Strike {
             attacker: ann,
             defender: bob,
             damage: hits,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?
         .ok_or("Bob died")?;
     assert_eq!(

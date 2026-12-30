@@ -323,7 +323,7 @@ async fn a_bandage_cures_poison_with_enough_healing_and_anatomy() -> Result<(), 
         .filter(|logged| {
             matches!(
                 logged.record.command,
-                GameCommand::CurePoison { actor, mobile } if actor == medic && mobile == medic
+                GameCommand::Combat(CombatCmd::CurePoison { actor, mobile }) if actor == medic && mobile == medic
             )
         })
         .count();
@@ -667,8 +667,17 @@ async fn poison_bites_in_pulses_until_cured_or_worn_off() -> Result<(), String> 
         .map(|logged| logged.record.command)
         .collect();
     let count = |kind: fn(&GameCommand) -> bool| logged.iter().filter(|c| kind(c)).count();
-    assert_eq!(count(|c| matches!(c, GameCommand::Poison { .. })), 2);
-    assert_eq!(count(|c| matches!(c, GameCommand::PoisonDamage { .. })), 13);
-    assert_eq!(count(|c| matches!(c, GameCommand::CurePoison { .. })), 2);
+    assert_eq!(
+        count(|c| matches!(c, GameCommand::Combat(CombatCmd::Poison { .. }))),
+        2
+    );
+    assert_eq!(
+        count(|c| matches!(c, GameCommand::Combat(CombatCmd::PoisonDamage { .. }))),
+        13
+    );
+    assert_eq!(
+        count(|c| matches!(c, GameCommand::Combat(CombatCmd::CurePoison { .. }))),
+        2
+    );
     Ok(())
 }

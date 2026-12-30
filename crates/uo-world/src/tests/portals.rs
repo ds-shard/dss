@@ -271,17 +271,17 @@ async fn the_expulsion_ends_the_fights_of_the_floor() -> Result<(), String> {
     for (mobile, target) in [(ann, bob), (bob, ann)] {
         run(
             &mut state,
-            GameCommand::SetWarMode {
+            GameCommand::Combat(CombatCmd::SetWarMode {
                 mobile,
                 war_mode: true,
-            },
+            }),
         )?;
         run(
             &mut state,
-            GameCommand::Attack {
+            GameCommand::Combat(CombatCmd::Attack {
                 mobile,
                 target: Some(target),
-            },
+            }),
         )?;
     }
     assert_eq!(state.world.combatants().len(), 2);
@@ -813,11 +813,11 @@ async fn an_essence_a_kill_leaves_is_shown() -> Result<(), String> {
         .ok_or("a goblin")?;
         let fallen = state.world.mobile_snapshot(goblin);
         let fallen = fallen.map_err(|e| e.to_string())?;
-        let strike = GameCommand::Strike {
+        let strike = GameCommand::Combat(CombatCmd::Strike {
             attacker: ann,
             defender: goblin,
             damage: 10_000,
-        };
+        });
         let corpse = run(&mut state, strike)?.ok_or("a corpse")?;
         sent(&mut rx);
         state.floor_kill(&[ann], &fallen, corpse).await;
@@ -912,10 +912,10 @@ async fn following_pets_go_through_the_portal_and_come_back() -> Result<(), Stri
             to: blue_at,
         })
         .map_err(|e| format!("{e:?}"))?;
-    let foe = GameCommand::Attack {
+    let foe = GameCommand::Combat(CombatCmd::Attack {
         mobile: dusk,
         target: Some(stays),
-    };
+    });
     run(&mut state, foe)?;
     let on_portal = state
         .world
@@ -1004,7 +1004,10 @@ async fn a_closing_floor_casts_out_the_pets_left_on_it() -> Result<(), String> {
     let bobs = pet_left_at(&mut state, bob, floor, far(31))?;
     for (mobile, target) in [(anns, bobs), (bobs, anns)] {
         let target = Some(target);
-        run(&mut state, GameCommand::Attack { mobile, target })?;
+        run(
+            &mut state,
+            GameCommand::Combat(CombatCmd::Attack { mobile, target }),
+        )?;
     }
     state.handle_disconnect(BOB).await;
     expel(&mut state).await?;

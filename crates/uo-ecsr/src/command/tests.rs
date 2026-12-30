@@ -53,31 +53,34 @@ fn actor_is_the_mobile_that_acts() {
         Some(mobile)
     );
     assert_eq!(
-        GameCommand::SetWarMode {
+        GameCommand::Combat(CombatCmd::SetWarMode {
             mobile,
             war_mode: true
-        }
+        })
         .actor(),
         Some(mobile)
     );
     assert_eq!(
-        GameCommand::Attack {
+        GameCommand::Combat(CombatCmd::Attack {
             mobile,
             target: None
-        }
+        })
         .actor(),
         Some(mobile)
     );
     assert_eq!(
-        GameCommand::Strike {
+        GameCommand::Combat(CombatCmd::Strike {
             attacker: mobile,
             defender: Serial::new(8),
             damage: 3
-        }
+        })
         .actor(),
         Some(mobile)
     );
-    assert_eq!(GameCommand::Resurrect { mobile }.actor(), Some(mobile));
+    assert_eq!(
+        GameCommand::Combat(CombatCmd::Resurrect { mobile }).actor(),
+        Some(mobile)
+    );
     assert_eq!(
         GameCommand::Regenerate {
             mobile,
@@ -122,33 +125,33 @@ fn actor_is_the_mobile_that_acts() {
     let biter = Serial::new(9);
     for (command, actor) in [
         (
-            GameCommand::KnockoutMobile {
+            GameCommand::Combat(CombatCmd::KnockoutMobile {
                 mobile,
                 attacker: Some(biter),
                 wake_tick: 900,
-            },
+            }),
             mobile,
         ),
         (
-            GameCommand::ReviveDowned {
+            GameCommand::Combat(CombatCmd::ReviveDowned {
                 mobile,
                 rescuer: biter,
-            },
+            }),
             biter,
         ),
         (
-            GameCommand::ExecuteDowned {
+            GameCommand::Combat(CombatCmd::ExecuteDowned {
                 attacker: biter,
                 victim: mobile,
-            },
+            }),
             biter,
         ),
         (
-            GameCommand::RecoverKnockoutCharge {
+            GameCommand::Combat(CombatCmd::RecoverKnockoutCharge {
                 mobile,
                 cost_stones: 0,
                 paid: Vec::new(),
-            },
+            }),
             mobile,
         ),
         (
@@ -304,36 +307,36 @@ fn actor_is_the_mobile_that_acts() {
             facet: Facet::Trammel,
             plan: crate::FloorPlan::default(),
         },
-        GameCommand::RaiseStructure {
+        GameCommand::Structure(StructureCmd::RaiseStructure {
             facet: Facet::Trammel,
             origin: Point3D::new(1, 1, 0),
             rotation: 0,
             plan: crate::StructurePlan::default(),
-        },
-        GameCommand::SetWallPortal {
+        }),
+        GameCommand::Structure(StructureCmd::SetWallPortal {
             portal: biter,
             state: crate::WallPortalState::Open,
-        },
-        GameCommand::StrikeWall {
+        }),
+        GameCommand::Structure(StructureCmd::StrikeWall {
             wall: biter,
             damage: 1,
-        },
-        GameCommand::SettleAir,
-        GameCommand::RepairWall {
+        }),
+        GameCommand::Structure(StructureCmd::SettleAir),
+        GameCommand::Structure(StructureCmd::RepairWall {
             wall: biter,
             amount: 1,
-        },
-        GameCommand::DemolishStructure { structure: biter },
-        GameCommand::InjectCellAtmosphere {
+        }),
+        GameCommand::Structure(StructureCmd::DemolishStructure { structure: biter }),
+        GameCommand::Structure(StructureCmd::InjectCellAtmosphere {
             cell: biter,
             smoke_delta: 500,
             heat_delta_milli_c: 100_000,
-        },
-        GameCommand::StepStructureAtmosphere,
-        GameCommand::ApplyAtmosphereHazard {
+        }),
+        GameCommand::Structure(StructureCmd::StepStructureAtmosphere),
+        GameCommand::Structure(StructureCmd::ApplyAtmosphereHazard {
             mobile: biter,
             damage: 4,
-        },
+        }),
         GameCommand::ExpelFloor {
             facet: Facet::Trammel,
             to_facet: Facet::Felucca,
@@ -352,28 +355,28 @@ fn actor_is_the_mobile_that_acts() {
         assert_eq!(command.actor(), None, "the shard's clock: {command:?}");
     }
     assert_eq!(
-        GameCommand::Poison {
+        GameCommand::Combat(CombatCmd::Poison {
             actor: biter,
             mobile,
             level: 1
-        }
+        })
         .actor(),
         Some(biter)
     );
     assert_eq!(
-        GameCommand::PoisonDamage {
+        GameCommand::Combat(CombatCmd::PoisonDamage {
             mobile,
             damage: 4,
             source: Some(biter)
-        }
+        })
         .actor(),
         Some(mobile)
     );
     assert_eq!(
-        GameCommand::CurePoison {
+        GameCommand::Combat(CombatCmd::CurePoison {
             actor: biter,
             mobile
-        }
+        })
         .actor(),
         Some(biter)
     );
@@ -499,4 +502,24 @@ fn rejection_codes_round_trip() {
         assert_eq!(CommandRejection::parse(rejection.as_str()), Some(rejection));
     }
     assert_eq!(CommandRejection::parse("ok"), None);
+}
+
+/// Commands of a domain with an enum of its own ([`StructureCmd`]) are written, stored and applied
+/// in that domain's files. How many are still outside any only goes down: a new command goes into
+/// its domain's enum, or starts one.
+#[test]
+fn commands_outside_a_domain_only_get_fewer() {
+    const MOST: usize = 112;
+    let source = include_str!("../command.rs");
+    let variants = source
+        .split_once("pub enum GameCommand {\n")
+        .and_then(|(_, rest)| rest.split_once("\n}\n"))
+        .map_or("", |(variants, _)| variants);
+    let of_no_domain = variants
+        .lines()
+        .filter_map(|line| line.strip_prefix("    "))
+        .filter(|line| line.starts_with(|first: char| first.is_ascii_uppercase()))
+        .filter(|line| !line.contains('('))
+        .count();
+    assert_eq!(of_no_domain, MOST, "lower MOST when it goes down");
 }

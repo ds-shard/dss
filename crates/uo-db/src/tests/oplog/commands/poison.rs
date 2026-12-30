@@ -1,6 +1,6 @@
 //! Op-log cases: Poison.
 
-use uo_ecsr::{CommandRejection, GameCommand};
+use uo_ecsr::{CombatCmd, CommandRejection, GameCommand};
 use uo_types::Serial;
 
 use super::{Case, record};
@@ -10,11 +10,11 @@ pub(super) fn cases() -> Vec<Case> {
     vec![
         Case {
             record: record(
-                GameCommand::Poison {
+                GameCommand::Combat(CombatCmd::Poison {
                     actor: Serial::new(0x24),
                     mobile,
                     level: 2,
-                },
+                }),
                 Ok(()),
             ),
             kind: 270,
@@ -22,11 +22,11 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::PoisonDamage {
+                GameCommand::Combat(CombatCmd::PoisonDamage {
                     mobile,
                     damage: 6,
                     source: None,
-                },
+                }),
                 Ok(()),
             ),
             kind: 271,
@@ -34,11 +34,11 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::PoisonDamage {
+                GameCommand::Combat(CombatCmd::PoisonDamage {
                     mobile,
                     damage: 6,
                     source: Some(Serial::new(0x24)),
-                },
+                }),
                 Ok(()),
             ),
             kind: 271,
@@ -46,10 +46,10 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::CurePoison {
+                GameCommand::Combat(CombatCmd::CurePoison {
                     actor: mobile,
                     mobile,
-                },
+                }),
                 Err(CommandRejection::Failed),
             ),
             kind: 272,

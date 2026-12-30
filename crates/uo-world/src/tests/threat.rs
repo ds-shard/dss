@@ -57,10 +57,10 @@ async fn a_wolf_turns_on_whoever_hurts_it_and_then_on_who_is_left() -> Result<()
     let target = Some(ann);
     run(
         &mut state,
-        GameCommand::Attack {
+        GameCommand::Combat(CombatCmd::Attack {
             mobile: wolf,
             target,
-        },
+        }),
     )?;
     ticks(&mut state, 60).await;
     assert_eq!(
@@ -74,11 +74,11 @@ async fn a_wolf_turns_on_whoever_hurts_it_and_then_on_who_is_left() -> Result<()
     assert_eq!(state.world.combatant(wolf), Some(bob), "off Ann");
 
     let hits = state.world.vitals_of(bob).map_err(|e| e.to_string())?.hits;
-    let blow = GameCommand::Strike {
+    let blow = GameCommand::Combat(CombatCmd::Strike {
         attacker: wolf,
         defender: bob,
         damage: hits,
-    };
+    });
     run(&mut state, blow)?;
     assert!(state.world.downed(bob).is_some());
     assert_eq!(
@@ -100,10 +100,10 @@ async fn a_taunt_holds_for_a_while() -> Result<(), String> {
     let target = Some(bob);
     run(
         &mut state,
-        GameCommand::Attack {
+        GameCommand::Combat(CombatCmd::Attack {
             mobile: wolf,
             target,
-        },
+        }),
     )?;
     ticks(&mut state, 1).await;
     asks(&mut state, &mut rx, "taunt", Pick::Thing(wolf)).await;

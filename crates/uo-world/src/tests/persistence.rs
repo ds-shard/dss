@@ -241,10 +241,10 @@ async fn commands_are_logged_with_the_facts_they_caused() -> Result<(), String> 
     state
         .apply_command(guard_turn.clone())
         .map_err(|e| format!("{e:?}"))?;
-    let ghost = GameCommand::SetWarMode {
+    let ghost = GameCommand::Combat(CombatCmd::SetWarMode {
         mobile: Serial::new(0x0000_7777),
         war_mode: true,
-    };
+    });
     assert_eq!(
         state.apply_command(ghost.clone()),
         Err(CommandRejection::Failed)
@@ -278,10 +278,10 @@ async fn commands_are_logged_with_the_facts_they_caused() -> Result<(), String> 
                 direction: Direction::East,
                 running: false,
             }),
-            ok(GameCommand::SetWarMode {
+            ok(GameCommand::Combat(CombatCmd::SetWarMode {
                 mobile: player,
                 war_mode: true,
-            }),
+            })),
             ok(GameCommand::LeaveWorld { mobile: player }),
             ok(guard_turn),
             CommandRecord {

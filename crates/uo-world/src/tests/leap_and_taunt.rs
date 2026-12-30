@@ -203,10 +203,10 @@ async fn a_taunt_turns_a_creature_on_the_taunter() -> Result<(), String> {
     let (_, spawn) = state.config.spawn;
     let near = |dy| Point3D::new(spawn.x, spawn.y + dy, spawn.z);
     let wolf = creature(&mut state, near(2), Temper::Aggressive)?;
-    let fight = GameCommand::Attack {
+    let fight = GameCommand::Combat(CombatCmd::Attack {
         mobile: wolf,
         target: Some(bob),
-    };
+    });
     run(&mut state, fight)?;
     let before = stamina(&state, ann);
     asks(&mut state, &mut rx, "taunt", Pick::Thing(wolf)).await;

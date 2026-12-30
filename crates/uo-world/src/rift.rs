@@ -19,7 +19,7 @@
 //! its essence's grade 7 and its mithril: those and the rest of the citadel's creatures and
 //! essence are in the Labyrinth's catalog, `data/labyrinth/floors_1_2.toml`
 //! ([`crate::catalog`]), which marks what is still a placeholder. The citadel's hall is
-//! `data/floors/bloody_citadel.toml`, laid by `floor1::map`.
+//! `data/places/bloody_citadel.toml`, laid by `floor1::map`.
 
 use uo_ecsr::{Creature, FIXED_WEIGHT, GameCommand, MobileSnapshot, PortalKind, RuleKey};
 use uo_types::{Facet, Point3D, Serial};

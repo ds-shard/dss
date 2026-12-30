@@ -25,6 +25,7 @@ mod catalog;
 mod cavern;
 mod chemistry;
 pub mod chronicler;
+mod collapse;
 mod combat;
 mod command;
 mod config;
@@ -65,6 +66,7 @@ mod hiding;
 mod history;
 mod hurry;
 mod inn_temple;
+mod interactions;
 mod items;
 mod knockout;
 mod law;
@@ -106,6 +108,7 @@ pub mod skills_catalog;
 mod skills_ext;
 mod sky;
 mod smelting;
+mod spatial;
 mod speech;
 mod stables;
 mod stacks;
@@ -130,6 +133,7 @@ mod uses;
 mod veins;
 mod vendors;
 mod view;
+mod wake_sleep;
 mod weapons;
 mod weather;
 mod weight;
@@ -143,6 +147,9 @@ pub use boot::ShardHandle;
 pub use boot::spawn_shard;
 pub use boot::{lay_map_edits, open_rafdonia};
 pub use chronicler::{CausalAudit, ChroniclerSidecar, verify_causal_record};
+pub use collapse::{
+    BlastReport, COLLAPSE_WARNING_TICKS, DEBRIS_DAMAGE, FALL_DAMAGE_PER_STOREY, blast_damage_at,
+};
 pub use command::MAX_MIND_STALENESS_TICKS;
 pub use config::{LabyrinthPlaza, Landing, ShardConfig, StructurePlacement};
 pub use content::Content;
@@ -179,7 +186,7 @@ pub use skills_catalog::{
 };
 pub use sky::{Season, SkyConfig};
 pub use stand_in::stand_in_rafdonia;
-pub use structures::{compile_blueprint, raise_building, structure_footprint, structure_name};
+pub use structures::{compile_place, compile_place_file, place_to_structure_plan, plan_footprint};
 pub use tester_box::TESTER_BOX_POS;
 pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{
@@ -187,6 +194,9 @@ pub use uo_ecsr::{
 };
 pub use uo_mind::Simulated;
 pub use vendors::{MAX_WARES, Purchase, Ware};
+pub use wake_sleep::{
+    FIRE_WARNING_COOLDOWN_TICKS, OutdoorPlume, SLEEP_IDLE_TICKS, SleepingBuilding,
+};
 
 /// Where characters are born on flat ground. On Rafdonia it is the plaza.
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);

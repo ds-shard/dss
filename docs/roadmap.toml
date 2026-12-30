@@ -1,0 +1,985 @@
+# Matriz de Maturidade do Shard (fonte única de verdade).
+#
+# Gera `docs/reference/roadmap/*.md` (via `cargo xtask docs` e na wiki)
+# e alimenta a aba interativa `Roadmap` em `scripts/agent/board ui`.
+#
+# Estados válidos:
+# - done        → Pronto na main (exige `evidence` existente no disco; não pode citar RFC Suggested)
+# - in_progress → Parcial na main ou com issue/PR/worktree ativa
+# - specced     → Especificado em RFC Accepted/Proposed, pronto para implementar
+# - paper       → Só no papel (RFC Suggested ou design ainda em aberto)
+# - idea        → Ideia/futuro ainda sem RFC
+#
+# Status das RFCs vem de `docs/rfcs/README.md` (não duplicar aqui).
+# Status de issues/PRs vem do GitHub (não duplicar aqui).
+
+# ─── Estágios de maturidade progressiva ───────────────────────────────────────
+
+[[stages]]
+id = "pt1"
+short = "PT1"
+name = "Playtest 1"
+goal = "Vertical slice jogável em Rafdonia + andares 1 e 2 do Labirinto"
+
+[[stages]]
+id = "pt2"
+short = "PT2"
+name = "Playtest 2"
+goal = "Polimento jogável: UX, inventário, BIM na cidade, combate e visão"
+
+[[stages]]
+id = "pt3"
+short = "PT3"
+name = "Playtest 3"
+goal = "Dados fora do binário (RFC-0055), mundo declarativo e 1ª onda de skills"
+
+[[stages]]
+id = "alpha1"
+short = "A1"
+name = "Alpha 1"
+goal = "Cânone D&S base: 3 pilares, 6 raças, 6 patamares materiais e 4ª queda"
+
+[[stages]]
+id = "alpha2"
+short = "A2"
+name = "Alpha 2"
+goal = "Cânone D&S progressão: essências graus 9–0, magia/tradições e profissões"
+
+[[stages]]
+id = "alpha3"
+short = "A3"
+name = "Alpha 3"
+goal = "Labirinto expandido: andares 3–10 + B1, fendas, peças ocultas e conquistas"
+
+[[stages]]
+id = "beta1"
+short = "B1"
+name = "Beta 1"
+goal = "Rafdonia viva: 14 distritos, economia graduada, facções, nobreza e política"
+
+[[stages]]
+id = "beta2"
+short = "B2"
+name = "Beta 2"
+goal = "Mentes e emergência: uo-mind em escala, cronista, fofoca e coletivos"
+
+[[stages]]
+id = "beta3"
+short = "B3"
+name = "Beta 3"
+goal = "Escala e produção: 100+ jogadores, crash-sim, UOHD/anima-client e hardening"
+
+# ─── Grupos visuais ───────────────────────────────────────────────────────────
+
+[[groups]]
+id = "core"
+name = "Núcleo, Rede & Cliente"
+
+[[groups]]
+id = "world"
+name = "Mundo, Espaço & Edificações"
+
+[[groups]]
+id = "combat"
+name = "Corpo, Combate & Sobrevivência"
+
+[[groups]]
+id = "character"
+name = "Personagem & Progressão"
+
+[[groups]]
+id = "economy"
+name = "Itens, Crafting & Economia"
+
+[[groups]]
+id = "labyrinth-social"
+name = "Labirinto, Mentes & Mundo Social"
+
+[[groups]]
+id = "ops"
+name = "Persistência, Qualidade & Operação"
+
+# ─── 1. Núcleo, Rede & Cliente ────────────────────────────────────────────────
+
+[[subsystems]]
+id = "network-protocol"
+group = "core"
+name = "Rede & Protocolo UO"
+owner_crates = ["uo-types", "uo-crypto", "uo-protocol", "uo-net", "uo-smoke"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Handshake, framing, tabela única de pacotes, cripto e Huffman S→C"
+state = "done"
+rfcs = [2, 4, 36]
+evidence = [
+  "crates/uo-types/src/packet_table.rs",
+  "crates/uo-crypto/src/huffman.rs",
+  "crates/uo-net/src/state.rs",
+  "crates/uo-net/src/server.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Recusas do servidor marcadas para o cliente exibir perto do jogador"
+state = "specced"
+rfcs = [4, 42]
+issues = [536]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Streaming de fixtures distantes (0xBF 0x0089) e política UOHD (0xBF 0x0086)"
+state = "specced"
+rfcs = [4, 42]
+issues = [490, 491]
+
+[[subsystems.slices]]
+stage = "beta3"
+title = "Provas Kani para invariantes de wire-safety e limite de rajadas em áreas cheias"
+state = "specced"
+rfcs = [2, 4]
+issues = [154, 317]
+
+[[subsystems]]
+id = "accounts-sessions"
+group = "core"
+name = "Contas, Personagens & Sessões"
+owner_crates = ["uo-world", "uo-db"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Contas com senha, login guard, slots, criação, exclusão e sessão persistente"
+state = "done"
+rfcs = [12, 13, 14, 16]
+evidence = [
+  "crates/uo-world/src/accounts.rs",
+  "crates/uo-world/src/login_guard.rs",
+  "crates/uo-world/src/session.rs",
+  "crates/uo-db/src/accounts.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Localização completa em pt-BR (interface, NPCs, nomes e falas)"
+state = "in_progress"
+rfcs = [53]
+issues = [438]
+
+[[subsystems.slices]]
+stage = "pt3"
+title = "RuleKey separando regras de nomes exibíveis"
+state = "in_progress"
+rfcs = [53]
+evidence = [
+  "crates/uo-world/src/rule_keys.rs",
+  "crates/uo-db/src/mapping/rule_keys.rs",
+]
+
+[[subsystems.slices]]
+stage = "beta3"
+title = "Hardening de limites de fila, timeout de sessão e recuperação de queda para 100+ players"
+state = "idea"
+rfcs = [2]
+notes = "Dimensionar backpressure e timeouts sob carga sintética"
+
+[[subsystems]]
+id = "client-ui"
+group = "core"
+name = "Cliente (dss-client) & UI do Servidor"
+owner_crates = ["uo-protocol", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Apenas dss-client suportado, capacidades e árvore UI dirigida pelo servidor"
+state = "done"
+rfcs = [10, 17, 42]
+evidence = [
+  "crates/uo-types/src/capabilities.rs",
+  "crates/uo-protocol/src/ui_tree.rs",
+  "crates/uo-world/src/windows.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Um pedido, uma regra (fala, menu de contexto e janela) e duração de efeitos/swings"
+state = "in_progress"
+rfcs = [52]
+issues = [478, 479]
+evidence = [
+  "crates/uo-world/src/requests.rs",
+  "crates/uo-world/src/context_menu.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Janela forense da FragmentStone sobre ui_tree"
+state = "specced"
+rfcs = [10, 33]
+issues = [467]
+
+[[subsystems.slices]]
+stage = "beta3"
+title = "Core headless em Rust (anima-client) e renderer UODynamapper"
+state = "specced"
+rfcs = [47]
+notes = "Avaliação sem descarte do dss-client"
+
+# ─── 2. Mundo, Espaço & Edificações ───────────────────────────────────────────
+
+[[subsystems]]
+id = "world-data"
+group = "world"
+name = "Dados Declarativos do Mundo"
+owner_crates = ["uo-data", "uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Leitura UOP/MUL, catálogo inicial de Rafdonia e andares 1–2 em TOML"
+state = "done"
+rfcs = [1, 6, 34, 40]
+evidence = [
+  "crates/uo-data/src/uop.rs",
+  "data/rafdonia/chart.toml",
+  "data/labyrinth/floors_1_2.toml",
+]
+
+[[subsystems.slices]]
+stage = "pt3"
+title = "Tirar dados do mundo do binário (arquivos TOML/data/places)"
+state = "in_progress"
+rfcs = [55, 67]
+evidence = [
+  "crates/uo-data/src/places/mod.rs",
+  "data/places/rafdonia_island.toml",
+]
+
+[[subsystems.slices]]
+stage = "alpha3"
+title = "Facets além do índice 5 (mapas dinâmicos no dss-client)"
+state = "specced"
+rfcs = [40, 42]
+issues = [319]
+
+[[subsystems]]
+id = "terrain-climate"
+group = "world"
+name = "Terreno, Biomas, Luz & Clima"
+owner_crates = ["uo-data", "uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Células espaciais, biomas, marcas no terreno, céu e clima"
+state = "done"
+rfcs = [9, 24, 35]
+evidence = [
+  "crates/uo-ecsr/src/spatial.rs",
+  "crates/uo-world/src/sky.rs",
+  "crates/uo-world/src/weather.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Relógio e luz próprios do Labirinto"
+state = "specced"
+rfcs = [24, 33]
+issues = [437]
+
+[[subsystems.slices]]
+stage = "alpha3"
+title = "Regeneração orgânica contínua em Rafdonia e andares 6+ (WitchMiasma, clareiras, ecologia)"
+state = "specced"
+rfcs = [9, 40]
+issues = [205]
+
+[[subsystems]]
+id = "buildings-bim"
+group = "world"
+name = "Edificações BIM-Lite & Lugares"
+owner_crates = ["uo-data", "uo-protocol", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Compilador BIM-Lite (blueprints TOML → .dssbim, SVG e 8 guards)"
+state = "done"
+rfcs = [65]
+evidence = [
+  "crates/uo-data/src/places/project.rs",
+  "data/places/blacksmith.toml",
+  "crates/uo-protocol/src/bim_structures.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Linguagem unificada para prédios, andares e paisagem + portas e arcos inteiros"
+state = "in_progress"
+rfcs = [65, 67]
+issues = [523]
+evidence = [
+  "crates/uo-world/src/structures.rs",
+  "crates/uo-world/src/doors.rs",
+]
+
+[[subsystems.slices]]
+stage = "alpha2"
+title = "Colapso estrutural top-down, dano de explosão e edificações de cidade via data/places"
+state = "in_progress"
+rfcs = [67]
+notes = "PRs #532, #533, #534 e #535 em revisão"
+
+[[subsystems]]
+id = "movement-pathfinding"
+group = "world"
+name = "Movimento, Física & Pathfinding"
+owner_crates = ["uo-data", "uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Física de caminhada (rampas, escadas, headroom, diagonais), passos e A* básico"
+state = "done"
+rfcs = [24, 33]
+evidence = [
+  "crates/uo-data/src/physics.rs",
+  "crates/uo-data/src/path.rs",
+  "crates/uo-world/src/movement.rs",
+]
+
+[[subsystems.slices]]
+stage = "beta3"
+title = "Movimento fino sub-tile, passos determinísticos e pilha de pathfinding (UOHD)"
+state = "paper"
+rfcs = [31]
+issues = [489]
+
+[[subsystems]]
+id = "senses-fov"
+group = "world"
+name = "Sentidos, Silhuetas & Campo de Visão"
+owner_crates = ["uo-data", "uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "LOS 3D, ruído, rastros/silhuetas básicas e projeção de visão"
+state = "done"
+rfcs = [41]
+evidence = [
+  "crates/uo-data/src/los.rs",
+  "crates/uo-world/src/senses.rs",
+  "crates/uo-world/src/noise.rs",
+  "crates/uo-world/src/view.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Sentidos autoritativos (R_max vs R_sharp), NoiseImpulse e debuffs sensoriais"
+state = "in_progress"
+rfcs = [41]
+issues = [208, 430]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Campo de visão direcional (só se vê para onde se olha)"
+state = "in_progress"
+rfcs = [66]
+evidence = [
+  "crates/uo-world/src/field_of_view.rs",
+]
+
+# ─── 3. Corpo, Combate & Sobrevivência ────────────────────────────────────────
+
+[[subsystems]]
+id = "combat-tactile"
+group = "combat"
+name = "Combate Tátil & Verbos Físicos"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Swings, armas, armaduras, escala corporal, agarrar, verbos físicos e ameaça"
+state = "done"
+rfcs = [23, 41, 51]
+evidence = [
+  "crates/uo-world/src/combat.rs",
+  "crates/uo-world/src/weapons.rs",
+  "crates/uo-world/src/armor.rs",
+  "crates/uo-world/src/grapple.rs",
+  "crates/uo-world/src/physical_verbs.rs",
+  "crates/uo-world/src/threat.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Refinamento de postura, footwork, empurrões e feedback tátil completo"
+state = "specced"
+rfcs = [41, 51]
+issues = [241]
+
+[[subsystems]]
+id = "death-falls"
+group = "combat"
+name = "Morte, Quedas, Resgate & Templo"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "3 cargas de desmaio (Downed), resgate, Templo, corpos e morte permanente"
+state = "done"
+rfcs = [23, 33, 43]
+evidence = [
+  "crates/uo-world/src/knockout.rs",
+  "crates/uo-world/src/death.rs",
+  "crates/uo-world/src/inn_temple.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Corrigir bloqueio de portal desmaiado, crime em corpo e reparo sem confirmar"
+state = "specced"
+rfcs = [43]
+issues = [452]
+
+[[subsystems.slices]]
+stage = "alpha1"
+title = "Contagem regressiva (Countdown) e Lucidez Terminal na 4ª queda"
+state = "paper"
+rfcs = [57, 58]
+
+[[subsystems]]
+id = "status-effects"
+group = "combat"
+name = "Veneno, Condições, Cura & Sobrevivência"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Veneno, cura, regeneração, comida e descanso na estalagem"
+state = "done"
+rfcs = [29, 33]
+evidence = [
+  "crates/uo-world/src/poison.rs",
+  "crates/uo-world/src/healing.rs",
+  "crates/uo-world/src/regen.rs",
+  "crates/uo-world/src/food.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Acampamento seguro para logout em andares 4+"
+state = "specced"
+rfcs = [41]
+issues = [335]
+
+[[subsystems.slices]]
+stage = "alpha2"
+title = "Paralisia e condições mágicas (aguardando sistema de magia)"
+state = "specced"
+rfcs = [29, 61]
+
+# ─── 4. Personagem & Progressão ───────────────────────────────────────────────
+
+[[subsystems]]
+id = "attributes-pillars"
+group = "character"
+name = "Atributos & Subatributos"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Stats clássicos (STR/DEX/INT), vitals, status bar e ganhos por uso"
+state = "done"
+rfcs = [15, 16]
+evidence = [
+  "crates/uo-world/src/status.rs",
+  "crates/uo-world/src/gains.rs",
+]
+
+[[subsystems.slices]]
+stage = "alpha1"
+title = "Três pilares (Physical/Mental/Supernatural), subatributos com coeficientes e valores negativos"
+state = "paper"
+rfcs = [57, 58]
+
+[[subsystems]]
+id = "races-growth"
+group = "character"
+name = "Raças & Crescimento Divergente"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Base de personagem e silhuetas/tamanhos corporais"
+state = "done"
+rfcs = [13, 41]
+evidence = [
+  "crates/uo-world/src/body_scale.rs",
+  "crates/uo-types/src/body_size.rs",
+]
+
+[[subsystems.slices]]
+stage = "alpha1"
+title = "6 raças de Rafdonia com sistemas próprios (Aura, Marcas, Feras, Floração, Bênção, Dragão)"
+state = "paper"
+rfcs = [57, 60]
+
+[[subsystems]]
+id = "essences-grades"
+group = "character"
+name = "Essências & Grau de Explorador"
+owner_crates = ["uo-ecsr", "uo-world", "uo-db"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Absorção, extração no Templo e persistência básica de essências"
+state = "done"
+rfcs = [33, 43]
+evidence = [
+  "crates/uo-world/src/essences.rs",
+  "crates/uo-ecsr/src/world/essences.rs",
+  "crates/uo-db/src/mapping/essences.rs",
+]
+
+[[subsystems.slices]]
+stage = "alpha2"
+title = "Sistema pleno de essências (graus 9–0, cores, guardiões, senhores, síntese e grau de explorador)"
+state = "paper"
+rfcs = [57, 59]
+
+[[subsystems]]
+id = "skills-catalog"
+group = "character"
+name = "Catálogo de Skills (262)"
+owner_crates = ["uo-types", "uo-protocol", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Janela de skills, locks, ganhos e catálogo declarativo de 262 skills em data/skills.toml"
+state = "done"
+rfcs = [15, 46]
+evidence = [
+  "data/skills.toml",
+  "crates/uo-world/src/skills_catalog.rs",
+  "crates/uo-world/src/skills_ext.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt3"
+title = "Primeira onda de skills não-legado (antidotos_miasma e adjacentes)"
+state = "specced"
+rfcs = [46]
+issues = [466]
+
+[[subsystems]]
+id = "magic-abilities"
+group = "character"
+name = "Magia, Tradições & Ativas"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Ativas de essência e conjuração de criaturas sobre a base de habilidades"
+state = "done"
+rfcs = [33]
+evidence = [
+  "crates/uo-world/src/creature_casts.rs",
+  "crates/uo-world/src/feats.rs",
+]
+
+[[subsystems.slices]]
+stage = "alpha2"
+title = "Feitiços como perícias, tradições mágicas e magia de distorção"
+state = "paper"
+rfcs = [57, 61]
+
+# ─── 5. Itens, Crafting & Economia ────────────────────────────────────────────
+
+[[subsystems]]
+id = "items-containers"
+group = "economy"
+name = "Itens, Containers & Equipamento"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Itens no chão, stacks, peso, containers, arrastar/soltar e tooltips"
+state = "done"
+rfcs = [21, 25]
+evidence = [
+  "crates/uo-world/src/items.rs",
+  "crates/uo-world/src/containers.rs",
+  "crates/uo-world/src/drag_drop.rs",
+  "crates/uo-world/src/weight.rs",
+  "crates/uo-world/src/tooltips.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "'Pegar tudo' em corpo/container e troca automática ao equipar sobre outro item"
+state = "specced"
+rfcs = [21]
+issues = [477, 524]
+
+[[subsystems.slices]]
+stage = "alpha1"
+title = "Itens Numerados, talismãs, bolsas espaciais e ressonância de conjuntos"
+state = "paper"
+rfcs = [57, 62]
+
+[[subsystems]]
+id = "materials-chemistry"
+group = "economy"
+name = "Materiais, Química & Estímulos"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Propriedades materiais, estados, estímulos químicos e ligas iniciais"
+state = "done"
+rfcs = [6, 44]
+evidence = [
+  "crates/uo-ecsr/src/chemistry.rs",
+  "crates/uo-world/src/chemistry.rs",
+  "crates/uo-world/src/metal_tiers.rs",
+  "crates/uo-world/src/alloys.rs",
+]
+
+[[subsystems.slices]]
+stage = "alpha1"
+title = "6 patamares materiais completos (cânone D&S) e ItemLevel"
+state = "paper"
+rfcs = [57, 62]
+
+[[subsystems]]
+id = "gathering"
+group = "economy"
+name = "Coleta & Recursos do Labirinto"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Coleta, veios de minério por tier, fundição e recursos em corpos"
+state = "done"
+rfcs = [28, 44]
+evidence = [
+  "crates/uo-world/src/harvest.rs",
+  "crates/uo-world/src/veins.rs",
+  "crates/uo-world/src/lodes.rs",
+  "crates/uo-world/src/smelting.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt3"
+title = "Catálogos declarativos de coleta e regeneração de recursos por andar"
+state = "idea"
+rfcs = [44, 55]
+
+[[subsystems]]
+id = "crafting-professions"
+group = "economy"
+name = "Crafting, Reparos & Profissões"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Ferraria, alquimia, reparos no ferreiro e receitas iniciais"
+state = "done"
+rfcs = [28, 43]
+evidence = [
+  "crates/uo-world/src/crafting.rs",
+  "crates/uo-world/src/blacksmithy.rs",
+  "crates/uo-world/src/alchemy.rs",
+  "crates/uo-world/src/repairs.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Janelas de crafting com listas, abas e busca"
+state = "specced"
+rfcs = [10, 28]
+issues = [479]
+
+[[subsystems.slices]]
+stage = "alpha2"
+title = "Profissões de criação e especialização econômica"
+state = "paper"
+rfcs = [57, 61]
+
+[[subsystems]]
+id = "economy-trade"
+group = "economy"
+name = "Economia, Moeda, Banco & Trocas"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Pedras Mágicas/ouro, banco, vendedores, troca segura, câmbio e impostos"
+state = "done"
+rfcs = [25, 26, 30, 33]
+evidence = [
+  "crates/uo-world/src/bank.rs",
+  "crates/uo-world/src/vendors.rs",
+  "crates/uo-world/src/trade.rs",
+  "crates/uo-world/src/exchange.rs",
+  "crates/uo-world/src/taxes.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Leilão de saque do grupo com janela ui_tree e contagem regressiva"
+state = "specced"
+rfcs = [10, 30, 33]
+issues = [468]
+
+[[subsystems.slices]]
+stage = "beta1"
+title = "Economia de pedras graduadas nos 14 distritos de Rafdonia"
+state = "paper"
+rfcs = [57, 64]
+
+[[subsystems]]
+id = "mounts-taming"
+group = "economy"
+name = "Doma, Pets, Montarias & Estábulos"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Doma, pets, montarias, estábulos e carga básica"
+state = "done"
+rfcs = [32]
+evidence = [
+  "crates/uo-world/src/taming.rs",
+  "crates/uo-world/src/pets.rs",
+  "crates/uo-world/src/mounts.rs",
+  "crates/uo-world/src/stables.rs",
+]
+
+[[subsystems.slices]]
+stage = "alpha1"
+title = "Contrato de Fera Espiritual separado da doma comum (Homens-Fera)"
+state = "paper"
+rfcs = [60]
+
+# ─── 6. Labirinto, Mentes & Mundo Social ──────────────────────────────────────
+
+[[subsystems]]
+id = "creatures-spawns"
+group = "labyrinth-social"
+name = "Criaturas, Spawns & Reflexos"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Bestiário, spawns em ninhos, fauna, perambulação, reflexos e saque"
+state = "done"
+rfcs = [19, 20, 45, 51]
+evidence = [
+  "crates/uo-world/src/creatures.rs",
+  "crates/uo-world/src/bestiary.rs",
+  "crates/uo-world/src/fauna.rs",
+  "crates/uo-world/src/loot.rs",
+]
+
+[[subsystems.slices]]
+stage = "alpha3"
+title = "Categorias canônicas de monstros (boss, riftBoss, elite, layerLord, deity)"
+state = "paper"
+rfcs = [57, 63]
+
+[[subsystems]]
+id = "labyrinth-floors"
+group = "labyrinth-social"
+name = "Labirinto, Andares & Portais"
+owner_crates = ["uo-data", "uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Andares 1 e 2 declarativos, portais Azul/Vermelho, ninhos e saída da cidadela"
+state = "done"
+rfcs = [33, 40, 43, 45]
+evidence = [
+  "crates/uo-world/src/floor1.rs",
+  "crates/uo-world/src/floor2.rs",
+  "crates/uo-world/src/portals.rs",
+  "data/places/crystal_cavern.toml",
+  "data/places/open_lands.toml",
+]
+
+[[subsystems.slices]]
+stage = "alpha3"
+title = "Labirinto em 10 andares (+ B1) e efeitos de campo"
+state = "paper"
+rfcs = [57, 63]
+
+[[subsystems]]
+id = "cracks-secrets"
+group = "labyrinth-social"
+name = "Fendas, Peças Ocultas & Conquistas"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Base de fenda/rift e brechas iniciais no ciclo do Labirinto"
+state = "done"
+rfcs = [33, 45]
+evidence = [
+  "crates/uo-world/src/rift.rs",
+  "crates/uo-world/src/breaches.rs",
+]
+
+[[subsystems.slices]]
+stage = "alpha3"
+title = "25 fendas, 31 peças ocultas/gatilhos e 63 conquistas permanentes"
+state = "paper"
+rfcs = [57, 63]
+
+[[subsystems]]
+id = "minds-ai"
+group = "labyrinth-social"
+name = "Mentes (AI), Broker & Cronista"
+owner_crates = ["uo-mind", "uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Broker assíncrono em uo-mind fora do tick, tiers e rotinas de cidadãos"
+state = "done"
+rfcs = [18]
+evidence = [
+  "crates/uo-mind/src/broker.rs",
+  "crates/uo-mind/src/provider.rs",
+  "crates/uo-world/src/minds.rs",
+  "crates/uo-world/src/townsfolk.rs",
+]
+
+[[subsystems.slices]]
+stage = "beta2"
+title = "Promoção/demoção de tiers em escala e arquivo de respostas (borrowed minds)"
+state = "specced"
+rfcs = [18, 37]
+issues = [212]
+
+[[subsystems.slices]]
+stage = "beta2"
+title = "Story sifting incremental para o Cronista (--stories)"
+state = "in_progress"
+rfcs = [48]
+issues = [465]
+evidence = [
+  "crates/uo-world/src/chronicler.rs",
+]
+
+[[subsystems]]
+id = "social-polities"
+group = "labyrinth-social"
+name = "Social, Grupos, Fofoca & Política"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Parties, fala unicode, conhecimento, fofoca e relatos iniciais"
+state = "done"
+rfcs = [30]
+evidence = [
+  "crates/uo-world/src/party.rs",
+  "crates/uo-world/src/speech.rs",
+  "crates/uo-world/src/gossip.rs",
+  "crates/uo-world/src/hearsay.rs",
+]
+
+[[subsystems.slices]]
+stage = "beta1"
+title = "14 distritos de Rafdonia, nobreza, facções e consequências de relatos"
+state = "paper"
+rfcs = [38, 57, 64]
+issues = [423, 427]
+
+[[subsystems.slices]]
+stage = "beta2"
+title = "Medida de emergência coletiva (laços, esforço e --emergence)"
+state = "specced"
+rfcs = [50]
+issues = [463, 243]
+
+[[subsystems]]
+id = "law-notoriety"
+group = "labyrinth-social"
+name = "Notoriedade, Lei & Guardas"
+owner_crates = ["uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Notoriedade, guardas em Rafdonia, testemunhos e base legal"
+state = "done"
+rfcs = [27, 33]
+evidence = [
+  "crates/uo-world/src/guards.rs",
+  "crates/uo-world/src/law.rs",
+  "crates/uo-world/src/testimony.rs",
+]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Follow-ups de evidência de crime testemunhado e ajustes de revisão"
+state = "specced"
+rfcs = [27, 38]
+issues = [261, 403]
+
+# ─── 7. Persistência, Qualidade & Operação ────────────────────────────────────
+
+[[subsystems]]
+id = "persistence-oplog"
+group = "ops"
+name = "Persistência, Op-Log & Replay"
+owner_crates = ["uo-db", "uo-ecsr", "uo-world"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "SQLite WAL, snapshot sem perdas, op-log com ticks, checkpoints e replay"
+state = "done"
+rfcs = [8]
+evidence = [
+  "crates/uo-db/src/oplog.rs",
+  "crates/uo-db/src/world.rs",
+  "crates/uo-world/src/replay.rs",
+  "crates/uo-world/src/history.rs",
+]
+
+[[subsystems.slices]]
+stage = "beta3"
+title = "Quedas simuladas com semente (crash-sim) para o op-log e check noturno"
+state = "specced"
+rfcs = [49]
+issues = [464]
+
+[[subsystems]]
+id = "observability-perf"
+group = "ops"
+name = "Observabilidade, Perf, Docs & Governança"
+owner_crates = ["uo-bench", "uo-server", "xtask"]
+
+[[subsystems.slices]]
+stage = "pt1"
+title = "Pipeline de perf (RFC-0022), governança CI/land, swarm, auditoria e docs/wiki automáticas"
+state = "done"
+rfcs = [3, 5, 7, 11, 22, 39, 54, 56]
+evidence = [
+  "crates/uo-bench/src/compare.rs",
+  "xtask/src/perf.rs",
+  "xtask/src/swarm.rs",
+  "xtask/src/code_docs.rs",
+  "xtask/src/wiki.rs",
+  "scripts/agent/board",
+  "scripts/agent/audit",
+]
+
+[[subsystems.slices]]
+stage = "pt2"
+title = "Cenários de benchmark para uo-mind e persistência/compactação"
+state = "specced"
+rfcs = [22]
+issues = [469, 244]
+
+[[subsystems.slices]]
+stage = "pt3"
+title = "Governança de licenças (AGPL-3.0), review-waived e revisão de RFCs Proposed"
+state = "in_progress"
+rfcs = [3, 5, 11]
+issues = [84, 85, 88, 28, 29]

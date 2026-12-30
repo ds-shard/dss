@@ -2,7 +2,7 @@
 //! ghosts brought back to life.
 
 use tracing::warn;
-use uo_ecsr::{Creature, GameCommand, MobileSnapshot, Temper};
+use uo_ecsr::{CombatCmd, Creature, GameCommand, MobileSnapshot, Temper};
 use uo_protocol::ServerPacket;
 use uo_types::{Layer, Serial};
 
@@ -216,7 +216,7 @@ impl ShardState {
             self.npc_say(healer, npcs::HEALER_LINE).await;
         }
         if self
-            .apply_command(GameCommand::Resurrect { mobile })
+            .apply_command(GameCommand::Combat(CombatCmd::Resurrect { mobile }))
             .is_err()
         {
             return;

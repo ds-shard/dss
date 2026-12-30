@@ -2,7 +2,7 @@
 
 use uo_ecsr::{
     BoundarySegment, CommandRejection, Enclosure, GameCommand, Permeability, PlannedCell,
-    PlannedPortal, PlannedWall, SpaceCell, StructurePlan, WallPortal, WallPortalKind,
+    PlannedPortal, PlannedWall, SpaceCell, StructureCmd, StructurePlan, WallPortal, WallPortalKind,
     WallPortalState,
 };
 use uo_types::{Facet, Point3D, Serial};
@@ -77,12 +77,12 @@ pub(super) fn cases() -> Vec<Case> {
     vec![
         Case {
             record: record(
-                GameCommand::RaiseStructure {
+                GameCommand::Structure(StructureCmd::RaiseStructure {
                     facet: Facet::Trammel,
                     origin: Point3D::new(10, 20, -5),
                     rotation: 3,
                     plan: hut(),
-                },
+                }),
                 Ok(()),
             ),
             kind: 380,
@@ -90,10 +90,10 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::SetWallPortal {
+                GameCommand::Structure(StructureCmd::SetWallPortal {
                     portal: Serial::new(0x8000_0001),
                     state: WallPortalState::Barricaded,
-                },
+                }),
                 Ok(()),
             ),
             kind: 381,
@@ -101,26 +101,29 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::StrikeWall {
+                GameCommand::Structure(StructureCmd::StrikeWall {
                     wall: Serial::new(0x8000_0002),
                     damage: 40,
-                },
+                }),
                 Ok(()),
             ),
             kind: 382,
             payload: r#"{"wall":"0x80000002","damage":40,"result":"ok"}"#,
         },
         Case {
-            record: record(GameCommand::SettleAir, Err(CommandRejection::Failed)),
+            record: record(
+                GameCommand::Structure(StructureCmd::SettleAir),
+                Err(CommandRejection::Failed),
+            ),
             kind: 383,
             payload: r#"{"result":"failed"}"#,
         },
         Case {
             record: record(
-                GameCommand::RepairWall {
+                GameCommand::Structure(StructureCmd::RepairWall {
                     wall: Serial::new(0x8000_0002),
                     amount: 40,
-                },
+                }),
                 Ok(()),
             ),
             kind: 384,
@@ -128,9 +131,9 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::DemolishStructure {
+                GameCommand::Structure(StructureCmd::DemolishStructure {
                     structure: Serial::new(0x8000_0003),
-                },
+                }),
                 Ok(()),
             ),
             kind: 385,
@@ -138,11 +141,11 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::InjectCellAtmosphere {
+                GameCommand::Structure(StructureCmd::InjectCellAtmosphere {
                     cell: Serial::new(0x8000_0004),
                     smoke_delta: 2_500,
                     heat_delta_milli_c: 150_000,
-                },
+                }),
                 Ok(()),
             ),
             kind: 386,
@@ -150,7 +153,7 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::StepStructureAtmosphere,
+                GameCommand::Structure(StructureCmd::StepStructureAtmosphere),
                 Err(CommandRejection::Failed),
             ),
             kind: 387,
@@ -158,10 +161,10 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
-                GameCommand::ApplyAtmosphereHazard {
+                GameCommand::Structure(StructureCmd::ApplyAtmosphereHazard {
                     mobile: Serial::new(0x0000_0042),
                     damage: 7,
-                },
+                }),
                 Ok(()),
             ),
             kind: 388,

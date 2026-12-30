@@ -139,7 +139,10 @@ async fn a_run_is_heard_only_by_whoever_would_go() -> Result<(), String> {
     state.wander = crate::creatures::Wander::default();
 
     let (mobile, target) = (open, Some(near));
-    run(&mut state, GameCommand::Attack { mobile, target })?;
+    run(
+        &mut state,
+        GameCommand::Combat(CombatCmd::Attack { mobile, target }),
+    )?;
     assert_eq!(heard(&mut state), [near], "the other is busy");
     // Lured this far, it goes no further from its den.
     let (mobile, facet) = (near, HERE);

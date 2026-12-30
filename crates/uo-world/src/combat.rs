@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use uo_data::ClientData;
-use uo_ecsr::{EcsrWorld, GameCommand, MobileSnapshot, Temper};
+use uo_ecsr::{CombatCmd, EcsrWorld, GameCommand, MobileSnapshot, Temper};
 use uo_types::{Direction, Facet, Point3D, Serial};
 
 use crate::armor::WornArmor;
@@ -385,10 +385,10 @@ pub(crate) fn retaliation(
 ) -> Option<GameCommand> {
     let creature = world.creature(defender)?;
     (creature.temper != Temper::Timid && world.combatant(defender).is_none()).then_some(
-        GameCommand::Attack {
+        GameCommand::Combat(CombatCmd::Attack {
             mobile: defender,
             target: Some(attacker),
-        },
+        }),
     )
 }
 
@@ -576,10 +576,10 @@ impl ShardState {
         };
         self.reveal(mobile).await;
         let accepted = self
-            .apply_command(GameCommand::Attack {
+            .apply_command(GameCommand::Combat(CombatCmd::Attack {
                 mobile,
                 target: Some(target),
-            })
+            }))
             .is_ok();
         let combatant = if accepted { target } else { Serial::ZERO };
         self.send_packet(session, ServerPacket::ChangeCombatant { combatant })
@@ -601,10 +601,10 @@ impl ShardState {
             let wanted = self.with_threats(|threats, world, tick, senses| {
                 threats.first_foe(world, mobile, tick, senses)
             });
-            let attack = GameCommand::Attack {
+            let attack = GameCommand::Combat(CombatCmd::Attack {
                 mobile,
                 target: wanted,
-            };
+            });
             if let Some(foe) = wanted
                 && self.apply_command(attack).is_ok()
             {
@@ -656,17 +656,17 @@ impl ShardState {
                     if let Some(foe) = self.world.combatant(mobile) {
                         self.threats.shun(mobile, foe, tick);
                     }
-                    let _ = self.apply_command(GameCommand::Attack {
+                    let _ = self.apply_command(GameCommand::Combat(CombatCmd::Attack {
                         mobile,
                         target: None,
-                    });
+                    }));
                 }
                 Action::GiveUp(mobile) => {
                     self.look_for_the_hidden(mobile);
-                    let _ = self.apply_command(GameCommand::Attack {
+                    let _ = self.apply_command(GameCommand::Combat(CombatCmd::Attack {
                         mobile,
                         target: None,
-                    });
+                    }));
                 }
             }
         }
@@ -784,11 +784,11 @@ impl ShardState {
             .zip(self.world.mount_of(defender));
         let hit_armor = WornArmor::of(&self.world, defender)
             .item_at_place(mix(swing_seed(attacker, self.tick) ^ 1));
-        let Ok(corpse) = self.apply_command(GameCommand::Strike {
+        let Ok(corpse) = self.apply_command(GameCommand::Combat(CombatCmd::Strike {
             attacker,
             defender,
             damage,
-        }) else {
+        })) else {
             return;
         };
         self.wounded(defender, attacker, damage);
@@ -945,10 +945,10 @@ impl ShardState {
         {
             let saw: BTreeSet<SessionId> = self.sessions_seeing(&before).into_iter().collect();
             if self
-                .apply_command(GameCommand::SetWarMode {
+                .apply_command(GameCommand::Combat(CombatCmd::SetWarMode {
                     mobile: serial,
                     war_mode,
-                })
+                }))
                 .is_ok()
                 && let Ok(after) = self.world.mobile_snapshot(serial)
             {
@@ -1284,17 +1284,17 @@ mod tests {
         let fierce = rabbit(&mut world, Point3D::new(99, 101, 0), Temper::Aggressive);
         assert_eq!(
             retaliation(&world, player, calm),
-            Some(GameCommand::Attack {
+            Some(GameCommand::Combat(CombatCmd::Attack {
                 mobile: calm,
                 target: Some(player)
-            })
+            }))
         );
         assert_eq!(
             retaliation(&world, player, fierce),
-            Some(GameCommand::Attack {
+            Some(GameCommand::Combat(CombatCmd::Attack {
                 mobile: fierce,
                 target: Some(player)
-            })
+            }))
         );
         assert_eq!(retaliation(&world, player, timid), None);
         assert_eq!(

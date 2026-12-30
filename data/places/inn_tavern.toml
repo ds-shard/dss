@@ -1,0 +1,43 @@
+# A building (RFC-0067 §3), redesigned in tiles from `blueprints/buildings/inn_tavern_v2.toml`.
+
+[document]
+format = 1
+kind = "building"
+id = "inn_tavern"
+name = "Inn and Tavern"
+
+[building]
+use = "inn"
+walls = "fieldstone"
+inner_walls = "dark_wood"
+roof = "shingle"
+
+[[storeys]]
+spaces = { 1 = "hall", 2 = "kitchen" }
+plan = """
+###==#######=##
+#f........#o.g#
+#..t...t..#...#
+#..q...q..+..2#
+#..1......#...#
+#n........#..x#
+#.........#..s#
+#..>>>>...#...#
+#.........#...#
+###+###==###=##
+"""
+
+[[storeys]]
+spaces = { 1 = "hall", 2 = "bedroom", 3 = "bedroom" }
+plan = """
+###==#####==###
+#b...a#b.....d#
+#.....#.......#
+#..2..#...3...#
+#d...u#......a#
+###+######+####
+#k.........c.u#
+#...:::...1...#
+#n............#
+###==#####==###
+"""

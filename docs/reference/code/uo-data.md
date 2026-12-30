@@ -36,17 +36,21 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 | [`path.rs`](../../../crates/uo-data/src/path.rs) | Path finding: the walk a mobile can take from one tile to another, by the same rules as a single step (`ClientData::resolve_step`). |
 | [`physics.rs`](../../../crates/uo-data/src/physics.rs) | Movement physics: the Z a mobile lands on when it steps, and whether it fits there. |
 | [`places/building.rs`](../../../crates/uo-data/src/places/building.rs) | Building documents ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §3): a drawing a storey, a letter a tile. |
+| [`places/drainage.rs`](../../../crates/uo-data/src/places/drainage.rs) | Deterministic integer D8 surface drainage run offline when generating landscapes ([RFC-0067](../../rfcs/0067-one-language-for-places.md) Emenda 1 §4). |
 | [`places/floor.rs`](../../../crates/uo-data/src/places/floor.rs) | Floor documents ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §5): the spaces of a floor of the labyrinth that stay where they are, and the ways between them. |
 | [`places/landscape.rs`](../../../crates/uo-data/src/places/landscape.rs) | Landscape documents ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §6): hills, waters, grounds, ways, regions and the buildings put there, each a line some tiles wide or an outline. The coast, the woods and the rocks are the seed's. |
+| [`places/materials.rs`](../../../crates/uo-data/src/places/materials.rs) | Single table of building materials (`data/places/materials.toml`, [RFC-0067](../../rfcs/0067-one-language-for-places.md) §4). |
 | [`places/meaning.rs`](../../../crates/uo-data/src/places/meaning.rs) | The hash of what a document says, whatever way it is written ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §8). |
 | [`places/mod.rs`](../../../crates/uo-data/src/places/mod.rs) | One language for buildings, dungeon floors and landscape, and the one reader of it ([RFC-0067](../../rfcs/0067-one-language-for-places.md)). |
+| [`places/project.rs`](../../../crates/uo-data/src/places/project.rs) | Projection of a `data/places/` building document into classic UO statics, door leaves, room graph and stair links ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §7). |
+| [`places/spans.rs`](../../../crates/uo-data/src/places/spans.rs) | Static multi-span vertical columns for open dungeons and landscapes (`CompactHeightfield` style, [RFC-0067](../../rfcs/0067-one-language-for-places.md) Emenda 1 §1). |
 | [`procgen.rs`](../../../crates/uo-data/src/procgen.rs) | Reference procedural generator: seeded fractal value noise turned into UO land and statics. |
 | [`rafdonia/bridges.rs`](../../../crates/uo-data/src/rafdonia/bridges.rs) | Bridge planning: where each deck crosses the water, decided once when the generator is built. |
 | [`rafdonia/chart.rs`](../../../crates/uo-data/src/rafdonia/chart.rs) | `data/rafdonia/chart.toml`: the ground plan of the city, traced over the plan of Recife of 1906 ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4), and the grid it is worked out into. |
 | [`rafdonia/city/art.rs`](../../../crates/uo-data/src/rafdonia/city/art.rs) | The classic client art the city is built of: walls, roofs, floors and furniture, by what they are for. A wall piece stands on the south or the east edge of its tile, as the art is drawn, so the walls of a room's north and west sides stand on the tiles just outside it. |
 | [`rafdonia/city/building.rs`](../../../crates/uo-data/src/rafdonia/city/building.rs) | Buildings: what each kind is for, how its rooms are laid out and what stands in them. |
 | [`rafdonia/city/canvas.rs`](../../../crates/uo-data/src/rafdonia/city/canvas.rs) | What a district is drawn on: its ground, its rooms and what stands on every tile. |
-| [`rafdonia/city/drawn.rs`](../../../crates/uo-data/src/rafdonia/city/drawn.rs) | Buildings drawn by hand in `city.toml` ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4), a letter a tile: where each room is, each door, each piece of furniture and the stairs. |
+| [`rafdonia/city/drawn.rs`](../../../crates/uo-data/src/rafdonia/city/drawn.rs) | Buildings drawn by hand from `data/places/` documents ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §3), a letter a tile: where each room is, each door, each piece of furniture and the stairs. |
 | [`rafdonia/city/layout.rs`](../../../crates/uo-data/src/rafdonia/city/layout.rs) | From a district's land to its streets, its blocks and the buildings on them ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4). |
 | [`rafdonia/city/manifest.rs`](../../../crates/uo-data/src/rafdonia/city/manifest.rs) | `data/rafdonia/city.toml`: what each district is for and what it is built of ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4). |
 | [`rafdonia/city/mod.rs`](../../../crates/uo-data/src/rafdonia/city/mod.rs) | The city inside the walls ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4): streets, houses, shops, public buildings, squares and gardens, grown from the island's seed and `data/rafdonia/city.toml` on the ground plan of `data/rafdonia/chart.toml`. |
@@ -58,7 +62,7 @@ Pure-Rust Ultima Online client data readers (UOP, MUL map, statics, tiledata) pl
 | [`rafdonia/core.rs`](../../../crates/uo-data/src/rafdonia/core.rs) | The walled core: thirteen districts on islands cut by rivers and canals, after the plan of Recife of 1906 (a flat city of rivers, canals and bridges). |
 | [`rafdonia/mod.rs`](../../../crates/uo-data/src/rafdonia/mod.rs) | Rafdonia ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1): the island facet, generated block by block. |
 | [`rafdonia/palette.rs`](../../../crates/uo-data/src/rafdonia/palette.rs) | Tile ids Rafdonia is painted with: classic client art. The walk-relevant flags in the comments were checked against the 7.0.x `tiledata.mul` (`tests/real_assets.rs` checks them again whenever `UO_DATA_DIR` is set); the unit tests build a tiledata with the same flags. |
-| [`rafdonia/wilds.rs`](../../../crates/uo-data/src/rafdonia/wilds.rs) | `data/rafdonia/wilds.toml`: the hills, rivers, mangroves and roads outside the walls, after the land round Recife ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §4). |
+| [`rafdonia/wilds.rs`](../../../crates/uo-data/src/rafdonia/wilds.rs) | The hills, rivers, mangroves and roads outside the walls, read from `data/places/rafdonia_island.toml` ([RFC-0067](../../rfcs/0067-one-language-for-places.md) §6). |
 | [`statics.rs`](../../../crates/uo-data/src/statics.rs) | Static blocks: the `staidx*.mul` / `statics*.mul` records of the items baked into the map. |
 | [`terrain.rs`](../../../crates/uo-data/src/terrain.rs) | The block-granular terrain seam: anything that can produce land and static blocks. |
 | [`testdata.rs`](../../../crates/uo-data/src/testdata.rs) | Builders for synthetic client-data images used by the unit tests. |
@@ -226,6 +230,13 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `WALK_SURFACE` | `2` | The object can be stood on at full height. |
 | `WALK_BRIDGE` | `4` | The object can be stood on at half its height (stairs, raised floors). |
 
+### `places/drainage.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `D8_OFFSETS` | `[ (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), ]` | Eight neighbor offsets `(dx, dy)` in clockwise order starting north (N, NE, E, SE, S, SW, W, NW). |
+| `D8_WEIGHTS` | `[10, 7, 10, 7, 10, 7, 10, 7]` | Integer slope weight per direction: `10` for cardinals, `7` for diagonals (approx. `10 / sqrt(2)`). |
+
 ### `places/landscape.rs`
 
 | Number | Value | What it is |
@@ -238,6 +249,15 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `FORMAT` | `1` | The format of the documents this reader knows. |
+
+### `places/project.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `STAIR_RISE` | `(STOREY as i32) / 4` | Elevation rise per stair step (`STOREY / 4 = 5` Z). |
+| `STAIR_STEPS` | `4` | Number of steps per flight. |
+| `SIGN_STATIC_ID` | `0x0B95` | Classic wooden wall sign static id emitted for `S` tiles. |
+| `MAX_MAP_Z` | `127` | Maximum Z coordinate a classic UO map can hold. |
 
 ### `procgen.rs`
 

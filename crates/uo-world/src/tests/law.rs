@@ -235,10 +235,10 @@ async fn floor1_pvp_murder_and_looting_leave_perpetrator_and_looter_blue_in_rafd
 
     // Bob attacks Ann, knocks her down, drains her charges, and executes her to permadeath.
     state
-        .apply_command(GameCommand::SetWarMode {
+        .apply_command(GameCommand::Combat(CombatCmd::SetWarMode {
             mobile: bob,
             war_mode: true,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     state.handle_attack_request(SessionId(2), ann).await;
     assert_eq!(state.notoriety_for(Some(carl), bob), Notoriety::Innocent);
@@ -259,10 +259,10 @@ async fn floor1_pvp_murder_and_looting_leave_perpetrator_and_looter_blue_in_rafd
         }
     }
     state
-        .apply_command(GameCommand::Attack {
+        .apply_command(GameCommand::Combat(CombatCmd::Attack {
             mobile: bob,
             target: Some(ann),
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     for _ in 0..=EXECUTE_CAST_TICKS {
         state.run_tick(0.05).await;
@@ -364,16 +364,16 @@ async fn rafdonia_attack_and_execution_still_flag_criminal_and_call_guards() -> 
         .knock_out(ann, None, 1, 2_000)
         .map_err(|e| e.to_string())?;
     state
-        .apply_command(GameCommand::SetWarMode {
+        .apply_command(GameCommand::Combat(CombatCmd::SetWarMode {
             mobile: bob,
             war_mode: true,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     state
-        .apply_command(GameCommand::Attack {
+        .apply_command(GameCommand::Combat(CombatCmd::Attack {
             mobile: bob,
             target: Some(ann),
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     for _ in 0..=EXECUTE_CAST_TICKS {
         state.run_tick(0.05).await;
@@ -411,10 +411,10 @@ async fn a_lethal_execution_in_rafdonia_is_one_murder() -> Result<(), String> {
         }
     }
     state
-        .apply_command(GameCommand::SetWarMode {
+        .apply_command(GameCommand::Combat(CombatCmd::SetWarMode {
             mobile: bob,
             war_mode: true,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     state.handle_attack_request(SessionId(2), ann).await;
     for _ in 0..=EXECUTE_CAST_TICKS {
@@ -801,10 +801,10 @@ async fn the_charged_are_called_on_in_town_alone_and_told_so() -> Result<(), Str
     assert!(said(&drain_packets(&mut rx, SessionId(2)), cannot));
 
     // Whoever saw a murderer kill can still call guards on it, so it is not told otherwise.
-    let count = GameCommand::CountMurder {
+    let count = GameCommand::Combat(CombatCmd::CountMurder {
         murderer: bob,
         victim: ann,
-    };
+    });
     state.apply_command(count).map_err(|e| format!("{e:?}"))?;
     state.law.charge(bob, CrimeClaimKind::Criminal, state.tick);
     state.tick += CRIMINAL_TICKS;
@@ -821,10 +821,10 @@ async fn guards_do_not_answer_in_the_labyrinth() -> Result<(), String> {
     let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
     let bob = spawn_player(&mut state, 2, "Bob", SessionId(2))?;
     let floor1 = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    let count = GameCommand::CountMurder {
+    let count = GameCommand::Combat(CombatCmd::CountMurder {
         murderer: bob,
         victim: ann,
-    };
+    });
     state.apply_command(count).map_err(|e| format!("{e:?}"))?;
     let knows = SocialRelation::KnownMurders(1);
     let ann_knows = state.world.set_social_relation(ann, bob, knows);

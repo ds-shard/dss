@@ -9,6 +9,12 @@ pub(super) fn decode_command(
     payload: &[u8],
     context: OpContext,
 ) -> Result<CommandRecord, DbError> {
+    if let Some(kind) = StructureKind::from_code(kind) {
+        return structures::decode(kind, payload, context);
+    }
+    if let Some(kind) = CombatKind::from_code(kind) {
+        return combat::decode(kind, payload, context);
+    }
     let kind = CommandKind::from_code(kind)
         .ok_or_else(|| context.error(format_args!("unknown op kind {kind}")))?;
     let serial =
@@ -45,46 +51,6 @@ pub(super) fn decode_command(
                 result: result(&json.result)?,
             }
         }
-        CommandKind::SetWarMode => {
-            let json: SetWarModeJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::SetWarMode {
-                    mobile: serial(&json.mobile)?,
-                    war_mode: json.war_mode,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::Attack => {
-            let json: AttackJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::Attack {
-                    mobile: serial(&json.mobile)?,
-                    target: json.target.as_deref().map(serial).transpose()?,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::Strike => {
-            let json: StrikeJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::Strike {
-                    attacker: serial(&json.attacker)?,
-                    defender: serial(&json.defender)?,
-                    damage: json.damage,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::Resurrect => {
-            let json: ResurrectJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::Resurrect {
-                    mobile: serial(&json.mobile)?,
-                },
-                result: result(&json.result)?,
-            }
-        }
         CommandKind::Teleport => {
             let json: TeleportJson = parse_payload(payload, context)?;
             let facet = Facet::from_id(json.facet)
@@ -107,16 +73,6 @@ pub(super) fn decode_command(
                     at: json.at.into(),
                     amount: json.amount,
                     hue: json.hue,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::CountMurder => {
-            let json: CountMurderJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::CountMurder {
-                    murderer: serial(&json.murderer)?,
-                    victim: serial(&json.victim)?,
                 },
                 result: result(&json.result)?,
             }
@@ -961,17 +917,10 @@ pub(super) fn decode_command(
         kind @ (CommandKind::ConsumeItem | CommandKind::Eat | CommandKind::DrinkMiasmaAntidote) => {
             consumption::decode(kind, payload, context)?
         }
-        kind @ (CommandKind::Poison | CommandKind::PoisonDamage | CommandKind::CurePoison) => {
-            poison::decode(kind, payload, context)?
-        }
         kind @ (CommandKind::StablePet | CommandKind::ClaimPet | CommandKind::RenamePet) => {
             stables::decode(kind, payload, context)?
         }
-        kind @ (CommandKind::KnockoutMobile
-        | CommandKind::ReviveDowned
-        | CommandKind::ExecuteDowned
-        | CommandKind::RecoverKnockoutCharge
-        | CommandKind::RecordFirstKill
+        kind @ (CommandKind::RecordFirstKill
         | CommandKind::CountSpeciesKill
         | CommandKind::AwardAchievement
         | CommandKind::EnlistExplorer
@@ -1014,15 +963,6 @@ pub(super) fn decode_command(
         | CommandKind::ClearAway
         | CommandKind::SetFloorPlan => body_scale::decode(kind, payload, context)?,
         CommandKind::SetRuleKey => rule_keys::decode(kind, payload, context)?,
-        CommandKind::RaiseStructure
-        | CommandKind::SetWallPortal
-        | CommandKind::StrikeWall
-        | CommandKind::SettleAir
-        | CommandKind::RepairWall
-        | CommandKind::DemolishStructure
-        | CommandKind::InjectCellAtmosphere
-        | CommandKind::StepStructureAtmosphere
-        | CommandKind::ApplyAtmosphereHazard => structures::decode(kind, payload, context)?,
         CommandKind::Tell => tales::decode(kind, payload, context)?,
         CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })

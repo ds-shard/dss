@@ -30,7 +30,7 @@ use std::collections::BTreeSet;
 use uo_ecsr::{CommandRejection, GameCommand};
 
 use crate::CommandRecord;
-use crate::oplog::CommandKind;
+use crate::oplog::{CombatKind, CommandKind, StructureKind};
 
 /// A command record, its op code and its pinned payload.
 pub(super) struct Case {
@@ -85,8 +85,19 @@ fn every_command_code_has_a_case() {
         .map(|case| case.kind)
         .chain(super::claim_and_drag_kinds())
         .collect();
+    // Each domain keeps its own codes: no two may read the same one.
+    let readers = |code| {
+        usize::from(CommandKind::from_code(code).is_some())
+            + usize::from(StructureKind::from_code(code).is_some())
+            + usize::from(CombatKind::from_code(code).is_some())
+    };
+    let shared: Vec<i64> = (0..1_000).filter(|&code| readers(code) > 1).collect();
+    assert!(
+        shared.is_empty(),
+        "op-log command codes of two domains: {shared:?}"
+    );
     let missing: Vec<i64> = (0..1_000)
-        .filter(|&code| CommandKind::from_code(code).is_some() && !covered.contains(&code))
+        .filter(|&code| readers(code) > 0 && !covered.contains(&code))
         .collect();
     assert!(
         missing.is_empty(),

@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use uo_data::rafdonia::{Beyond, Building, BuildingKind, Filling, STOREY, Wall, WallSide};
 use uo_ecsr::{
     BoundarySegment, Enclosure, GameCommand, Permeability, PlannedCell, PlannedPortal,
-    PlannedStair, PlannedWall, SpaceCell, StructurePlan, TILE_Q, VerticalLink, WallPortal,
-    WallPortalKind, WallPortalState,
+    PlannedStair, PlannedWall, SpaceCell, StructureCmd, StructurePlan, TILE_Q, VerticalLink,
+    WallPortal, WallPortalKind, WallPortalState,
 };
 use uo_types::{Facet, Point3D};
 
@@ -26,7 +26,7 @@ const ASM_INT_TIMBER_PARTITION: u16 = 2;
 pub struct RafdoniaStructure {
     /// North-west tile origin of the building's bounding box on the facet.
     pub origin: Point3D,
-    /// Deterministic BIM-lite structure plan ready for `GameCommand::RaiseStructure`.
+    /// Deterministic BIM-lite structure plan ready for `StructureCmd::RaiseStructure`.
     pub plan: StructurePlan,
 }
 
@@ -472,12 +472,12 @@ pub fn raise_rafdonia_structures(
             report.skipped += 1;
             continue;
         };
-        let cmd = GameCommand::RaiseStructure {
+        let cmd = GameCommand::Structure(StructureCmd::RaiseStructure {
             facet,
             origin: converted.origin,
             rotation: 0,
             plan: converted.plan,
-        };
+        });
         match shard.apply_command(cmd) {
             Ok(Some(serial)) => {
                 report.raised += 1;

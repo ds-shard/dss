@@ -8,15 +8,14 @@
 
 use std::sync::LazyLock;
 
-use uo_data::dungeon::{DungeonManifest, ManifestError, SpaceSpec};
+use uo_data::dungeon::{DungeonManifest, SpaceSpec};
+use uo_data::places::{Body, FloorPlan, Place, Places as PlaceDocs};
 use uo_types::{Point3D, Serial};
 
 use crate::creatures::mix;
 use crate::floor1::FLOOR1_HOME;
 use crate::portals::ARRIVAL_SPREAD;
 
-/// The floor's plan (RFC-0045 §1).
-const PLAN: &str = include_str!("../../../data/floors/floor1_crystal_cavern.toml");
 /// How far from a chamber's walls whatever is put in it stays, in tiles.
 const MARGIN: u16 = 4;
 /// How far explorers arrive from any nest, more than, in tiles (RFC-0045, invariant 2).
@@ -104,12 +103,42 @@ impl Places {
     }
 }
 
-/// The floor's plan.
+/// Parses a `data/places/` floor document TOML string into a rock [`DungeonManifest`].
 ///
 /// # Errors
-/// The file does not parse or breaks a rule of the format.
-pub(crate) fn plan() -> Result<DungeonManifest, ManifestError> {
-    DungeonManifest::from_toml(PLAN)
+/// Returns a message if the document fails validation or is not a rock floor.
+pub(crate) fn plan_from_place_source(source: &str) -> Result<DungeonManifest, String> {
+    let place = Place::read("crystal_cavern.toml", source).map_err(|err| err.to_string())?;
+    let Body::Floor(floor) = place.body() else {
+        return Err("crystal_cavern is not a floor document".to_owned());
+    };
+    let FloorPlan::Rock(manifest) = &floor.plan else {
+        return Err("crystal_cavern is not a rock floor".to_owned());
+    };
+    Ok(manifest.clone())
+}
+
+/// Meaning hash and raw TOML source for the embedded `crystal_cavern` floor document.
+pub(crate) fn embedded_place_record() -> Option<(u64, &'static str)> {
+    let places = PlaceDocs::embedded().ok()?;
+    let meaning = places.get("crystal_cavern")?.meaning();
+    let source = PlaceDocs::raw_source("crystal_cavern")?;
+    Some((meaning, source))
+}
+
+/// The floor's plan, loaded from `data/places/crystal_cavern.toml` (RFC-0067 §5).
+///
+/// # Errors
+/// The document does not parse or is not a rock floor.
+pub(crate) fn plan() -> Result<DungeonManifest, String> {
+    let places = PlaceDocs::embedded().map_err(|err| err.to_string())?;
+    let Some(Body::Floor(floor)) = places.get("crystal_cavern").map(Place::body) else {
+        return Err("crystal_cavern missing from data/places".to_owned());
+    };
+    let FloorPlan::Rock(manifest) = &floor.plan else {
+        return Err("crystal_cavern is not a rock floor".to_owned());
+    };
+    Ok(manifest.clone())
 }
 
 /// The nests of the species the plan calls `owner`.

@@ -12,7 +12,9 @@ Entity-Component-System-Relationship ("Not-a-Tree") RPG world backed by Flecs v4
 | --- | --- |
 | [`chemistry.rs`](../../../crates/uo-ecsr/src/chemistry.rs) | Multiplicative material physics & forensic terrain marks ([RFC-0006](../../rfcs/0006-design-pillars.md) Pillar B1, [RFC-0009](../../rfcs/0009-terrain-cells-biomes.md)). |
 | [`command.rs`](../../../crates/uo-ecsr/src/command.rs) | Commands: the world-changing intents the shard loop applies at tick boundaries ([RFC-0008](../../rfcs/0008-op-log-ledger.md)). |
+| [`command/combat.rs`](../../../crates/uo-ecsr/src/command/combat.rs) | The commands of fighting ([RFC-0023](../../rfcs/0023-combat-and-death.md)), poison ([RFC-0029](../../rfcs/0029-poison-and-paralysis.md)) and lying knocked out ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §6). |
 | [`command/physical.rs`](../../../crates/uo-ecsr/src/command/physical.rs) | What `GameCommand::PerformAction` does: the physical verbs ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §3). |
+| [`command/structure.rs`](../../../crates/uo-ecsr/src/command/structure.rs) | The commands on buildings of rooms ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4), and the first domain of `GameCommand` with an enum of its own: what `uo-db` stores of them is in its `oplog/structures.rs`, and what they do to the world in `uo-world`'s `structures.rs`. |
 | [`components.rs`](../../../crates/uo-ecsr/src/components.rs) | Flecs v4 components and Entity-Entity relationship markers for `dss`. |
 | [`components/floor_plan.rs`](../../../crates/uo-ecsr/src/components/floor_plan.rs) | The plan of a floor ([RFC-0040](../../rfcs/0040-declarative-dungeons-and-procedural-regeneration.md) §1): chambers and the openings between them. Each is a non-wire entity with a `Name` and an `(InFacet, _)` pair, and `(Space, ConnectedVia, Opening)` is the graph. |
 | [`components/structures.rs`](../../../crates/uo-ecsr/src/components/structures.rs) | A building of rooms, alive in the world ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) §4). The building, its cells, its walls and its portals are non-wire entities: `(cell \| wall \| portal, PartOfStructure, building)`, `(cell, BoundedBy, wall)`, `(portal, HostedIn, wall)` and `(portal, Connects, cell)` are the graph that sound, smoke and steps travel. |
@@ -111,7 +113,10 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `AMBIENT_HEAT_MILLI_C` | `20_000` | Ambient indoor air temperature in millidegrees Celsius (`20.000 °C`). |
 | `IGNITION_HEAT_MILLI_C` | `250_000` | Room temperature at which flammable walls begin to char and burn (`250.000 °C`). |
 | `SMOKE_HAZARD_THRESHOLD` | `5_000` | Smoke concentration at or above which living mobiles suffer suffocation damage ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) Cycle 9). |
+| `SMOKE_WARNING_THRESHOLD` | `1_000` | Smoke concentration at or above which occupants are warned to flee ([RFC-0067](../../rfcs/0067-one-language-for-places.md) Cycle 22). |
 | `HEAT_HAZARD_MILLI_C` | `65_000` | Room temperature (`65.0 °C`) at or above which living mobiles suffer heat damage ([RFC-0065](../../rfcs/0065-parametric-bim-lite-buildings.md) Cycle 9). |
+| `HEAT_WARNING_MILLI_C` | `45_000` | Room temperature (`45.0 °C`) at or above which occupants are warned to flee ([RFC-0067](../../rfcs/0067-one-language-for-places.md) Cycle 22). |
+| `ATMOSPHERE_HAZARD_INTERVAL_TICKS` | `20` | Ticks between smoke/heat hazard damage ticks (1 s at 20 TPS, [RFC-0067](../../rfcs/0067-one-language-for-places.md) Cycle 22). |
 | `PASSABLE` | `(4, 1_800)` | The narrowest and the lowest way through that a person fits. |
 
 ### `snapshot.rs`

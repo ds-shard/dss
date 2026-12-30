@@ -57,11 +57,11 @@ fn leave_behind(
             },
         )?;
     }
-    let blow = GameCommand::Strike {
+    let blow = GameCommand::Combat(CombatCmd::Strike {
         attacker: killer,
         defender: ann,
         damage: 10_000,
-    };
+    });
     let corpse = run(state, blow)?.ok_or("a corpse")?;
     // It would outlast the cycle, were it not for the floor's end.
     state.combat.corpse_fell(corpse, state.tick + 1_000_000);

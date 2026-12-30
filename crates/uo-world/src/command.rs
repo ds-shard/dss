@@ -20,6 +20,8 @@ use crate::body_scale::melee_reach_of;
 use crate::content::Content;
 use crate::minds::thinkers;
 
+mod combat;
+
 /// Maximum age (in simulation ticks) of an `ObservationDigest` before a [`GameCommand::MindAct`]
 /// is rejected as [`CommandRejection::StaleMindCommand`].
 pub const MAX_MIND_STALENESS_TICKS: u64 = 50;
@@ -111,6 +113,7 @@ pub(crate) fn execute(
         awake(world, doer).map_err(|err| failed(command, &err))?;
     }
     match command {
+        GameCommand::Combat(change) => combat::execute(world, rules, command, change),
         GameCommand::EnterWorld { name } => {
             let (facet, pos) = rules.spawn_point();
             world
@@ -414,10 +417,6 @@ pub(crate) fn execute(
         GameCommand::Craft { mobile, used, made } => world
             .craft(*mobile, used, made.as_ref())
             .map_err(|err| failed(command, &err)),
-        GameCommand::SetWarMode { mobile, war_mode } => world
-            .set_war_mode(*mobile, *war_mode)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
         GameCommand::SetRuleKey { entity, key } => world
             .set_rule_key(*entity, key.clone())
             .map(|()| None)
@@ -450,50 +449,9 @@ pub(crate) fn execute(
             .set_floor_plan(*facet, plan)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
-        GameCommand::RaiseStructure {
-            facet,
-            origin,
-            rotation,
-            plan,
-        } => world
-            .raise_structure(*facet, *origin, *rotation, plan)
-            .map(Some)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::SetWallPortal { portal, state } => world
-            .set_wall_portal(*portal, *state)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::StrikeWall { wall, damage } => world
-            .strike_wall(*wall, *damage)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::SettleAir => world
-            .settle_air()
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::RepairWall { wall, amount } => world
-            .repair_wall(*wall, *amount)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::DemolishStructure { structure } => world
-            .demolish_structure(*structure)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::InjectCellAtmosphere {
-            cell,
-            smoke_delta,
-            heat_delta_milli_c,
-        } => world
-            .inject_cell_atmosphere(*cell, *smoke_delta, *heat_delta_milli_c)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::StepStructureAtmosphere => world
-            .step_structure_atmosphere()
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::ApplyAtmosphereHazard { mobile, damage } => world
-            .apply_atmosphere_hazard_damage(*mobile, *damage)
-            .map(|_| None)
-            .map_err(|err| failed(command, &err)),
+        GameCommand::Structure(change) => {
+            crate::structures::execute(world, change).map_err(|err| failed(command, &err))
+        }
         GameCommand::Tell {
             teller,
             hearers,
@@ -516,25 +474,12 @@ pub(crate) fn execute(
             crate::physical_verbs::execute_perform_action(world, rules, *actor, *action)
                 .map(|()| None)
         }
-        GameCommand::Attack { mobile, target } => world
-            .set_combatant(*mobile, *target)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::Strike {
-            attacker,
-            defender,
-            damage,
-        } => strike(world, *attacker, *defender, *damage, rules.tick)
-            .map_err(|err| failed(command, &err)),
         GameCommand::Teleport { mobile, facet, to } => {
             world
                 .set_mobile_position(*mobile, *facet, *to)
                 .map_err(|err| failed(command, &err))?;
             Ok(None)
         }
-        GameCommand::Resurrect { mobile } => resurrect(world, *mobile)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
         GameCommand::Regenerate {
             mobile,
             hits,
@@ -640,10 +585,6 @@ pub(crate) fn execute(
             .decay_corpse(*item)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
-        GameCommand::CountMurder { murderer, .. } => world
-            .count_murder(*murderer)
-            .map(|_| None)
-            .map_err(|err| failed(command, &err)),
         GameCommand::DespawnCreature { mobile } => world
             .despawn_creature(*mobile)
             .map(|()| None)
@@ -686,27 +627,6 @@ pub(crate) fn execute(
             .rename_pet(*master, *pet, name)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
-        GameCommand::Poison { mobile, level, .. } => {
-            poison(world, *mobile, *level).map_err(|err| failed(command, &err))?;
-            Ok(None)
-        }
-        GameCommand::PoisonDamage {
-            mobile,
-            damage,
-            source,
-        } => poison_damage(world, *mobile, *damage, *source, rules.tick)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::CurePoison { actor, mobile } => {
-            // Poison that wears off is logged as `mobile` curing itself, which it does lying
-            // down too.
-            let able = if actor == mobile { living } else { standing };
-            able(world, *actor).map_err(|err| failed(command, &err))?;
-            match world.cure(*mobile) {
-                Ok(true) => Ok(None),
-                Ok(false) => Err(failed(command, &"not poisoned")),
-                Err(err) => Err(failed(command, &err)),
-            }
-        }
         GameCommand::EnlistExplorer { mobile } => world
             .enlist_explorer(*mobile)
             .map(|()| None)
@@ -723,30 +643,6 @@ pub(crate) fn execute(
             };
             done.map(|()| None).map_err(|err| failed(command, &err))
         }
-        GameCommand::KnockoutMobile {
-            mobile,
-            attacker,
-            wake_tick,
-        } => world
-            .knock_out(*mobile, *attacker, rules.tick, *wake_tick)
-            .map(|_| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::ReviveDowned { mobile, rescuer } => world
-            .revive_downed(*mobile, *rescuer, rules.tick)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
-        GameCommand::ExecuteDowned { attacker, victim } => {
-            execute_downed(world, *attacker, *victim, rules.tick)
-                .map_err(|err| failed(command, &err))
-        }
-        GameCommand::RecoverKnockoutCharge {
-            mobile,
-            cost_stones,
-            paid,
-        } => world
-            .recover_knockout_charge(*mobile, *cost_stones, paid)
-            .map(|_| None)
-            .map_err(|err| failed(command, &err)),
         GameCommand::RecordFirstKill {
             explorer,
             species_prefab,
@@ -1442,134 +1338,6 @@ fn give_worn_item(
         return Err(uo_ecsr::EcsrError::LayerOccupied { mobile, layer });
     }
     world.spawn_worn(mobile, format!("{layer:?}"), layer, graphic, hue)
-}
-
-/// One melee blow (RFC-0023 §2): `defender` loses `damage` hits. Refused when either is gone, a
-/// ghost or knocked out (only an execution reaches the fallen, RFC-0033 §6.1), `attacker` has no
-/// hits left, they are on different facets or further apart than [`MELEE_REACH`], or `defender`
-/// has none left. A blow that leaves no hits kills the defender (§6) and returns its corpse.
-fn strike(
-    world: &mut EcsrWorld,
-    attacker: Serial,
-    defender: Serial,
-    damage: u16,
-    tick: u64,
-) -> Result<Option<Serial>, uo_ecsr::EcsrError> {
-    let from = world.mobile_snapshot(attacker)?;
-    let to = world.mobile_snapshot(defender)?;
-    standing(world, attacker)?;
-    standing(world, defender)?;
-    if world.vitals_of(attacker)?.hits == 0 {
-        return Err(uo_ecsr::EcsrError::NoHitsLeft(attacker));
-    }
-    if from.facet != to.facet
-        || from.pos.chebyshev_distance(to.pos) > melee_reach_of(world, attacker)
-    {
-        return Err(uo_ecsr::EcsrError::OutOfReach { attacker, defender });
-    }
-    if to.notoriety == Notoriety::Invulnerable {
-        return Err(uo_ecsr::EcsrError::Invulnerable(defender));
-    }
-    let hits = world.vitals_of(defender)?.hits;
-    if hits == 0 {
-        return Err(uo_ecsr::EcsrError::NoHitsLeft(defender));
-    }
-    let left = hits.saturating_sub(damage);
-    world.set_hits(defender, left)?;
-    if left > 0 {
-        return Ok(None);
-    }
-    if world.is_explorer(defender) {
-        return fall(world, defender, Some(attacker), tick);
-    }
-    world.kill(defender).map(Some)
-}
-
-/// `attacker` executes the downed `victim` (RFC-0033 §6.1): one charge drained and the
-/// cooldown set; a victim with none left dies for good and leaves its corpse, as a fourth fall.
-fn execute_downed(
-    world: &mut EcsrWorld,
-    attacker: Serial,
-    victim: Serial,
-    tick: u64,
-) -> Result<Option<Serial>, uo_ecsr::EcsrError> {
-    let cooldown_until = tick.saturating_add(uo_ecsr::EXECUTE_COOLDOWN_TICKS);
-    match world.execute_downed(attacker, victim, tick, cooldown_until)? {
-        uo_ecsr::KnockoutOutcome::Downed { .. } => Ok(None),
-        uo_ecsr::KnockoutOutcome::Permadead => world.kill(victim).map(Some),
-    }
-}
-
-/// An explorer left with no hits, by a blow or by poison (RFC-0033 §6.1, §6.3, RFC-0043 §3):
-/// with a knockout charge left it lies `Downed` for [`uo_ecsr::DOWNED_TICKS`] and no corpse
-/// falls; with none it dies for good, `cause` being who did it, if known, and its corpse and
-/// gear stay where it fell (`kill` makes them; the ghost never rises again).
-fn fall(
-    world: &mut EcsrWorld,
-    explorer: Serial,
-    cause: Option<Serial>,
-    tick: u64,
-) -> Result<Option<Serial>, uo_ecsr::EcsrError> {
-    let wake_tick = tick.saturating_add(uo_ecsr::DOWNED_TICKS);
-    match world.knock_out(explorer, cause, tick, wake_tick)? {
-        uo_ecsr::KnockoutOutcome::Downed { .. } => Ok(None),
-        uo_ecsr::KnockoutOutcome::Permadead => world.kill(explorer).map(Some),
-    }
-}
-
-/// Poisons a living `mobile` at `level` (RFC-0029 §1). Refused past
-/// [`uo_ecsr::POISON_LEVEL_MAX`], when a poison as strong or stronger is already in it, or when
-/// it lies knocked out (RFC-0043 §3).
-fn poison(world: &mut EcsrWorld, mobile: Serial, level: u8) -> Result<(), String> {
-    standing(world, mobile).map_err(|err| err.to_string())?;
-    if level > uo_ecsr::POISON_LEVEL_MAX {
-        return Err(format!("poison level {level} is out of range"));
-    }
-    if world
-        .poison_of(mobile)
-        .is_some_and(|current| current >= level)
-    {
-        return Err("a poison as strong is already active".to_string());
-    }
-    world.poison(mobile, level).map_err(|err| err.to_string())?;
-    Ok(())
-}
-
-/// One pulse of poison (RFC-0029 §2): a poisoned `mobile` on its feet loses `damage` hits. A pulse
-/// that leaves no hits kills it and returns its corpse; an explorer falls as it would to a blow
-/// of `source`, who poisoned it (RFC-0043 §3).
-fn poison_damage(
-    world: &mut EcsrWorld,
-    mobile: Serial,
-    damage: u16,
-    source: Option<Serial>,
-    tick: u64,
-) -> Result<Option<Serial>, String> {
-    standing(world, mobile).map_err(|err| err.to_string())?;
-    if world.poison_of(mobile).is_none() {
-        return Err("not poisoned".to_string());
-    }
-    let hits = world.vitals_of(mobile).map_err(|err| err.to_string())?.hits;
-    if hits == 0 {
-        return Err("no hits left".to_string());
-    }
-    let left = hits.saturating_sub(damage);
-    world
-        .set_hits(mobile, left)
-        .map_err(|err| err.to_string())?;
-    if left > 0 {
-        return Ok(None);
-    }
-    if world.is_explorer(mobile) {
-        return fall(world, mobile, source, tick).map_err(|err| err.to_string());
-    }
-    world.kill(mobile).map(Some).map_err(|err| err.to_string())
-}
-
-/// Brings a ghost back with a tenth of its maximum hits (RFC-0023 §6).
-fn resurrect(world: &mut EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
-    let hits_max = world.vitals_of(mobile)?.hits_max;
-    world.resurrect(mobile, hits_max / 10)
 }
 
 /// Refuses a mobile that is unknown or a ghost: only the living use items and heal.

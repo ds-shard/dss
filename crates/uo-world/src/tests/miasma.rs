@@ -526,11 +526,11 @@ async fn an_antidote_runs_on_whatever_becomes_of_its_drinker() -> Result<(), Str
     let wake_tick = state.tick + 1_200;
     apply(
         &mut state,
-        GameCommand::KnockoutMobile {
+        GameCommand::Combat(CombatCmd::KnockoutMobile {
             mobile: cy,
             attacker: None,
             wake_tick,
-        },
+        }),
     )?;
     assert!(shielded_until(&state, cy, ends), "knocked out");
     assert!(state.use_item(ANN, bottles).await);

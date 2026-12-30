@@ -18,9 +18,10 @@ use super::labyrinth::floor_facet;
 use super::observers::Facets;
 use super::structures::SharedStructureIndex;
 use super::*;
-use crate::command::GameCommand;
+use crate::command::{CombatCmd, GameCommand, StructureCmd};
 use crate::components::{
-    AirtightDirty, CellAtmosphere, Downed, FLOOR1_EXPULSION_TICKS, PortalGate, PortalKind,
+    ATMOSPHERE_HAZARD_INTERVAL_TICKS, AirtightDirty, CellAtmosphere, Downed,
+    FLOOR1_EXPULSION_TICKS, PortalGate, PortalKind,
 };
 
 /// Commands the systems queued during one `progress`, each with the serial of the entity it
@@ -70,10 +71,10 @@ pub(super) fn register(
             if clock.get() >= downed.wake_tick {
                 pending.push(
                     serial.0,
-                    GameCommand::ReviveDowned {
+                    GameCommand::Combat(CombatCmd::ReviveDowned {
                         mobile: serial.0,
                         rescuer: serial.0,
-                    },
+                    }),
                 );
             }
         });
@@ -141,7 +142,10 @@ pub(super) fn register(
             let now = clock.get();
             if last_air_tick.get() != Some(now) {
                 last_air_tick.set(Some(now));
-                pending.push(Serial::ZERO, GameCommand::SettleAir);
+                pending.push(
+                    Serial::ZERO,
+                    GameCommand::Structure(StructureCmd::SettleAir),
+                );
             }
         });
 
@@ -156,16 +160,27 @@ pub(super) fn register(
             let now = clock.get();
             if last_atmo_tick.get() != Some(now) {
                 last_atmo_tick.set(Some(now));
-                pending.push(Serial::ZERO, GameCommand::StepStructureAtmosphere);
+                pending.push(
+                    Serial::ZERO,
+                    GameCommand::Structure(StructureCmd::StepStructureAtmosphere),
+                );
             }
         });
 
-    // Hazardous smoke/heat rooms plan ApplyAtmosphereHazard for their O(1) tracked occupants.
-    let (pending, index) = (systems.pending.clone(), structure_index.share());
+    // Hazardous smoke/heat rooms plan ApplyAtmosphereHazard for their O(1) tracked occupants
+    // once per ATMOSPHERE_HAZARD_INTERVAL_TICKS so occupants have time to flee (RFC-0067 Cycle 22).
+    let (clock, pending, index) = (
+        Rc::clone(&systems.clock),
+        systems.pending.clone(),
+        structure_index.share(),
+    );
     world
         .system_named::<(&SerialComponent, &CellAtmosphere)>("PlanAtmosphereHazards")
         .kind(id::<flecs::pipeline::PostUpdate>())
         .each(move |(cell, atmo)| {
+            if clock.get() % ATMOSPHERE_HAZARD_INTERVAL_TICKS != 1 {
+                return;
+            }
             let damage = EcsrWorld::atmosphere_hazard_damage(*atmo);
             if damage == 0 {
                 return;
@@ -173,7 +188,7 @@ pub(super) fn register(
             for mobile in index.mobiles_in_cell(cell.0) {
                 pending.push(
                     mobile,
-                    GameCommand::ApplyAtmosphereHazard { mobile, damage },
+                    GameCommand::Structure(StructureCmd::ApplyAtmosphereHazard { mobile, damage }),
                 );
             }
         });
@@ -250,14 +265,14 @@ mod tests {
         assert_eq!(
             queued,
             vec![
-                GameCommand::ReviveDowned {
+                GameCommand::Combat(CombatCmd::ReviveDowned {
                     mobile: ann,
                     rescuer: ann
-                },
-                GameCommand::ReviveDowned {
+                }),
+                GameCommand::Combat(CombatCmd::ReviveDowned {
                     mobile: bob,
                     rescuer: bob
-                },
+                }),
                 GameCommand::SetPortalState {
                     portal: blue,
                     open: false

@@ -15,12 +15,13 @@ mod floor_plan;
 pub use floor_plan::{ConnectedVia, FloorPlan, Opening, Space};
 mod structures;
 pub use structures::{
-    AMBIENT_HEAT_MILLI_C, AirtightDirty, BlueprintKey, BoundarySegment, BoundedBy, CellAtmosphere,
-    Connects, Enclosure, HEAT_HAZARD_MILLI_C, HostedIn, IGNITION_HEAT_MILLI_C, PartOfStructure,
-    Permeability, PlannedCell, PlannedPortal, PlannedStair, PlannedWall, SMOKE_HAZARD_THRESHOLD,
-    SpaceCell, Structure, StructureCell, StructurePlan, StructurePortal, StructureRoot,
-    StructureStair, StructureWall, Supports, TILE_Q, VerticalLink, WallPortal, WallPortalKind,
-    WallPortalState,
+    AMBIENT_HEAT_MILLI_C, ATMOSPHERE_HAZARD_INTERVAL_TICKS, AirtightDirty, BlueprintKey,
+    BoundarySegment, BoundedBy, CellAtmosphere, Connects, Enclosure, HEAT_HAZARD_MILLI_C,
+    HEAT_WARNING_MILLI_C, HostedIn, IGNITION_HEAT_MILLI_C, PartOfStructure, Permeability,
+    PlannedCell, PlannedPortal, PlannedStair, PlannedWall, SMOKE_HAZARD_THRESHOLD,
+    SMOKE_WARNING_THRESHOLD, SpaceCell, Structure, StructureCell, StructurePlan, StructurePortal,
+    StructureRoot, StructureStair, StructureWall, Supports, TILE_Q, VerticalLink, WallPortal,
+    WallPortalKind, WallPortalState,
 };
 
 /// Per-mobile visual and physical scale percentage (`50..=250`, default `100`; RFC-0041 §1).

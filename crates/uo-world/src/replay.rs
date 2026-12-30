@@ -511,7 +511,7 @@ mod tests {
     use std::net::{Ipv4Addr, SocketAddr};
 
     use tokio::sync::mpsc;
-    use uo_ecsr::{GameCommand, RuleKey};
+    use uo_ecsr::{CombatCmd, GameCommand, RuleKey};
     use uo_net::SessionId;
     use uo_types::{Direction, Facet, Layer, Point3D, Serial};
 
@@ -603,10 +603,10 @@ mod tests {
             .world
             .place_item_on_ground(lantern, Facet::Felucca, Point3D::new(1496, 1629, 10))
             .map_err(|e| e.to_string())?;
-        let ghost = GameCommand::SetWarMode {
+        let ghost = GameCommand::Combat(CombatCmd::SetWarMode {
             mobile: Serial::new(0x0000_7777),
             war_mode: true,
-        };
+        });
         if state.apply_command(ghost) != Err(CommandRejection::Failed) {
             return Err("a command about a missing mobile must fail".to_string());
         }
@@ -894,10 +894,13 @@ mod tests {
                 .count()
         };
         assert!(
-            logged(|c| matches!(c, GameCommand::Strike { .. })) > 1,
+            logged(|c| matches!(c, GameCommand::Combat(CombatCmd::Strike { .. }))) > 1,
             "Bob landed blows"
         );
-        assert_eq!(logged(|c| matches!(c, GameCommand::Resurrect { .. })), 1);
+        assert_eq!(
+            logged(|c| matches!(c, GameCommand::Combat(CombatCmd::Resurrect { .. }))),
+            1
+        );
         assert_eq!(logged(|c| matches!(c, GameCommand::DecayCorpse { .. })), 1);
         assert!(
             logged(|c| matches!(c, GameCommand::Regenerate { hits: 1, .. }))
@@ -937,14 +940,14 @@ mod tests {
         for command in [
             GameCommand::LogIn { mobile: ann },
             GameCommand::LogIn { mobile: bob },
-            GameCommand::SetWarMode {
+            GameCommand::Combat(CombatCmd::SetWarMode {
                 mobile: bob,
                 war_mode: true,
-            },
-            GameCommand::Attack {
+            }),
+            GameCommand::Combat(CombatCmd::Attack {
                 mobile: bob,
                 target: Some(ann),
-            },
+            }),
         ] {
             state.apply_command(command).map_err(|e| format!("{e:?}"))?;
         }

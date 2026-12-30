@@ -84,47 +84,47 @@ async fn knockouts_executions_and_first_kills_replay_without_divergence() -> Res
     )?;
     apply(
         &mut state,
-        GameCommand::KnockoutMobile {
+        GameCommand::Combat(CombatCmd::KnockoutMobile {
             mobile: ann,
             attacker: Some(rook),
             wake_tick: now + uo_ecsr::DOWNED_TICKS,
-        },
+        }),
     )?;
     apply(
         &mut state,
-        GameCommand::ExecuteDowned {
+        GameCommand::Combat(CombatCmd::ExecuteDowned {
             attacker: rook,
             victim: ann,
-        },
+        }),
     )?;
-    let twice = GameCommand::ExecuteDowned {
+    let twice = GameCommand::Combat(CombatCmd::ExecuteDowned {
         attacker: rook,
         victim: ann,
-    };
+    });
     assert_eq!(
         state.apply_command(twice),
         Err(CommandRejection::Failed),
         "the cooldown guards the body"
     );
-    let early = GameCommand::ReviveDowned {
+    let early = GameCommand::Combat(CombatCmd::ReviveDowned {
         mobile: ann,
         rescuer: ann,
-    };
+    });
     assert_eq!(state.apply_command(early), Err(CommandRejection::Failed));
     apply(
         &mut state,
-        GameCommand::ReviveDowned {
+        GameCommand::Combat(CombatCmd::ReviveDowned {
             mobile: ann,
             rescuer: rook,
-        },
+        }),
     )?;
     apply(
         &mut state,
-        GameCommand::RecoverKnockoutCharge {
+        GameCommand::Combat(CombatCmd::RecoverKnockoutCharge {
             mobile: ann,
             cost_stones: 0,
             paid: Vec::new(),
-        },
+        }),
     )?;
     state.run_tick(0.05).await;
 

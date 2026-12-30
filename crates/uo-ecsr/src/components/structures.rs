@@ -19,8 +19,17 @@ pub const IGNITION_HEAT_MILLI_C: i32 = 250_000;
 /// Smoke concentration at or above which living mobiles suffer suffocation damage (RFC-0065 Cycle 9).
 pub const SMOKE_HAZARD_THRESHOLD: u32 = 5_000;
 
+/// Smoke concentration at or above which occupants are warned to flee (RFC-0067 Cycle 22).
+pub const SMOKE_WARNING_THRESHOLD: u32 = 1_000;
+
 /// Room temperature (`65.0 °C`) at or above which living mobiles suffer heat damage (RFC-0065 Cycle 9).
 pub const HEAT_HAZARD_MILLI_C: i32 = 65_000;
+
+/// Room temperature (`45.0 °C`) at or above which occupants are warned to flee (RFC-0067 Cycle 22).
+pub const HEAT_WARNING_MILLI_C: i32 = 45_000;
+
+/// Ticks between smoke/heat hazard damage ticks (1 s at 20 TPS, RFC-0067 Cycle 22).
+pub const ATMOSPHERE_HAZARD_INTERVAL_TICKS: u64 = 20;
 /// The narrowest and the lowest way through that a person fits.
 const PASSABLE: (u16, u16) = (4, 1_800);
 

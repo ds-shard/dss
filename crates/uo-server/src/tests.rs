@@ -315,21 +315,16 @@ fn the_example_config_parses() -> Result<(), String> {
     Ok(())
 }
 
-/// Cycle 17: `[[structures]]` compiles a blueprint and positions it, and refuses with a clear
-/// reason what does not fit or overlaps.
+/// Cycle 17: `[[structures]]` compiles `data/places/` documents and positions them, and refuses
+/// with a clear reason what does not fit or overlaps.
 #[test]
 fn structures_are_placed_from_blueprints_and_refused_when_they_do_not_fit() -> Result<(), String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let tavern = root.join("blueprints/buildings/inn_tavern_v2.toml");
-    let cottage = root.join("blueprints/buildings/stone_cottage_v1.toml");
     let config = |cottage_x: u16, tavern_x: u16| {
         format!(
-            "[[structures]]\nblueprint = \"{c}\"\nfacet = 0\nx = {cottage_x}\ny = 1000\nz = 0\n\
+            "[[structures]]\nplace = \"stone_cottage\"\nfacet = 0\nx = {cottage_x}\ny = 1000\nz = 0\n\
              rotation = 0\n\
-             [[structures]]\nblueprint = \"{t}\"\nfacet = 0\nx = {tavern_x}\ny = 1000\nz = 0\n\
-             rotation = 0\n",
-            c = cottage.display(),
-            t = tavern.display()
+             [[structures]]\nplace = \"inn_tavern\"\nfacet = 0\nx = {tavern_x}\ny = 1000\nz = 0\n\
+             rotation = 0\n"
         )
     };
     let file = FileConfig::parse(&config(1000, 1020), Path::new("."))?;
@@ -338,12 +333,12 @@ fn structures_are_placed_from_blueprints_and_refused_when_they_do_not_fit() -> R
     assert_eq!(opts.structures[0].origin, Point3D::new(1000, 1000, 0));
     assert_eq!(opts.structures[1].origin, Point3D::new(1020, 1000, 0));
 
-    // A building whose footprint runs past the map is refused with the blueprint, place and size.
+    // A building whose footprint runs past the map is refused with the place id and size.
     let why = FileConfig::parse(&config(7164, 1000), Path::new("."))
         .err()
         .unwrap_or_default();
     assert!(
-        why.contains("stone_cottage_v1") && why.contains("does not fit"),
+        why.contains("stone_cottage") && why.contains("does not fit"),
         "{why}"
     );
     // Two configured buildings may not share tiles.
@@ -351,32 +346,25 @@ fn structures_are_placed_from_blueprints_and_refused_when_they_do_not_fit() -> R
         .err()
         .unwrap_or_default();
     assert!(why.contains("overlaps"), "{why}");
-    // A rotation outside 0..=3, an unknown facet and giving both sources are refused.
+    // A rotation outside 0..=3, an unknown facet and giving both/no sources are refused.
     for (text, expected) in [
         (
-            format!(
-                "[[structures]]\nblueprint = \"{}\"\nx = 1000\ny = 1000\nrotation = 4\n",
-                cottage.display()
-            ),
+            "[[structures]]\nplace = \"stone_cottage\"\nx = 1000\ny = 1000\nrotation = 4\n"
+                .to_owned(),
             "rotation 4",
         ),
         (
-            format!(
-                "[[structures]]\nblueprint = \"{}\"\nfacet = 9\nx = 1000\ny = 1000\n",
-                cottage.display()
-            ),
+            "[[structures]]\nplace = \"stone_cottage\"\nfacet = 9\nx = 1000\ny = 1000\n".to_owned(),
             "unknown facet 9",
         ),
         (
             "[[structures]]\nx = 1000\ny = 1000\n".to_owned(),
-            "give a `blueprint`",
+            "give exactly one of",
         ),
         (
-            format!(
-                "[[structures]]\nblueprint = \"{c}\"\nfile = \"{c}\"\nx = 1000\ny = 1000\n",
-                c = cottage.display()
-            ),
-            "not both",
+            "[[structures]]\nplace = \"stone_cottage\"\nplace_file = \"x.toml\"\nx = 1000\ny = 1000\n"
+                .to_owned(),
+            "give exactly one of",
         ),
     ] {
         let why = FileConfig::parse(&text, Path::new("."))
@@ -389,16 +377,9 @@ fn structures_are_placed_from_blueprints_and_refused_when_they_do_not_fit() -> R
 
 #[tokio::test]
 async fn structures_from_the_config_file_raise_on_a_shard() -> Result<(), String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let cottage = root.join("blueprints/buildings/stone_cottage_v1.toml");
-    let tavern = root.join("blueprints/buildings/inn_tavern_v2.toml");
-    let text = format!(
-        "[[structures]]\nblueprint = \"{}\"\nx = 1000\ny = 1000\n\
-         [[structures]]\nblueprint = \"{}\"\nx = 1020\ny = 1000\n",
-        cottage.display(),
-        tavern.display()
-    );
-    let opts = resolve(args(&[])?, FileConfig::parse(&text, Path::new("."))?);
+    let text = "[[structures]]\nplace = \"stone_cottage\"\nx = 1000\ny = 1000\n\
+                [[structures]]\nplace = \"inn_tavern\"\nx = 1020\ny = 1000\n";
+    let opts = resolve(args(&[])?, FileConfig::parse(text, Path::new("."))?);
     let config = ShardConfig {
         structures: opts.structures,
         ..ShardConfig::default()
@@ -412,7 +393,50 @@ async fn structures_from_the_config_file_raise_on_a_shard() -> Result<(), String
         .map(|structure| structure.blueprint)
         .collect();
     names.sort();
-    assert_eq!(names, ["inn_tavern_v2", "stone_cottage_v1"]);
+    assert_eq!(names, ["inn_tavern", "stone_cottage"]);
+    Ok(())
+}
+
+/// Converged Cycle 17 (RFC-0067 §3, §7): `[[structures]]` accepts `place` and `place_file`,
+/// validates conflicts, unknown ids, bounds and overlaps, and raises them on a shard.
+#[test]
+fn structures_are_placed_from_places_documents_and_validated() -> Result<(), String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tavern_file = root.join("data/places/inn_tavern.toml");
+    let config = format!(
+        "[[structures]]\nplace = \"stone_cottage\"\nfacet = 0\nx = 1000\ny = 1000\nz = 0\n\
+         [[structures]]\nplace_file = \"{}\"\nfacet = 0\nx = 1020\ny = 1000\nz = 0\n",
+        tavern_file.display()
+    );
+    let opts = resolve(args(&[])?, FileConfig::parse(&config, Path::new("."))?);
+    assert_eq!(opts.structures.len(), 2);
+
+    for (text, expected) in [
+        (
+            "[[structures]]\nplace = \"no_such_building\"\nx = 1000\ny = 1000\n".to_owned(),
+            "unknown place document",
+        ),
+        (
+            "[[structures]]\nplace = \"stone_cottage\"\nplace_file = \"x.toml\"\nx = 1000\ny = 1000\n"
+                .to_owned(),
+            "give exactly one of",
+        ),
+        (
+            "[[structures]]\nplace = \"stone_cottage\"\nx = 7164\ny = 1000\n".to_owned(),
+            "does not fit",
+        ),
+        (
+            "[[structures]]\nplace = \"stone_cottage\"\nx = 1000\ny = 1000\n\
+             [[structures]]\nplace = \"blacksmith\"\nx = 1004\ny = 1000\n"
+                .to_owned(),
+            "overlaps",
+        ),
+    ] {
+        let why = FileConfig::parse(&text, Path::new("."))
+            .err()
+            .unwrap_or_default();
+        assert!(why.contains(expected), "{expected:?}: {why}");
+    }
     Ok(())
 }
 

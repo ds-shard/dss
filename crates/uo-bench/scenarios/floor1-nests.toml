@@ -18,9 +18,9 @@ running = true
 speech_interval_ms = 15000
 
 # Where uo-server stands the Blue portal on the default island: three tiles west of the plaza's
-# middle, (3579, 2060).
+# middle, (3793, 2012).
 [hunt]
-portal = [3576, 2060]
+portal = [3790, 2012]
 min_fighting = 30
 
 [server]

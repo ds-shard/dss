@@ -2,7 +2,10 @@
 
 use uo_ecsr::GameCommand;
 
-/// The stored code of each [`GameCommand`] variant in `ops.kind`.
+use super::{CombatKind, StructureKind};
+
+/// The stored code of each [`GameCommand`] variant in `ops.kind`, but for the domains that keep
+/// their own beside their JSON ([`StructureKind`]).
 ///
 /// Codes are part of the on-disk format: never renumber one. Command codes start at
 /// [`FIRST_COMMAND_KIND`](super::FIRST_COMMAND_KIND). RFC-0033 (Dungeon and Stone) owns
@@ -13,7 +16,6 @@ pub(crate) enum CommandKind {
     EnterWorld = 100,
     LeaveWorld = 101,
     Move = 102,
-    SetWarMode = 103,
     CreateCharacter = 104,
     LogIn = 105,
     LogOut = 106,
@@ -23,9 +25,6 @@ pub(crate) enum CommandKind {
     DefineItemType = 110,
     SpawnItem = 111,
     GiveWornItem = 112,
-    Attack = 113,
-    Strike = 114,
-    Resurrect = 115,
     DecayCorpse = 116,
     SpawnItemIn = 117,
     Regenerate = 118,
@@ -70,7 +69,6 @@ pub(crate) enum CommandKind {
     Hide = 184,
     Reveal = 185,
     DrinkMiasmaAntidote = 186,
-    CountMurder = 200,
     DespawnCreature = 201,
     Tame = 220,
     OrderPet = 221,
@@ -87,13 +85,6 @@ pub(crate) enum CommandKind {
     Gather = 240,
     Craft = 241,
     Trade = 250,
-    Poison = 270,
-    PoisonDamage = 271,
-    CurePoison = 272,
-    KnockoutMobile = 300,
-    ReviveDowned = 301,
-    ExecuteDowned = 302,
-    RecoverKnockoutCharge = 303,
     RecordFirstKill = 304,
     CountSpeciesKill = 305,
     AwardAchievement = 306,
@@ -134,31 +125,20 @@ pub(crate) enum CommandKind {
     ClearAway = 357,
     Tell = 360,
     SetRuleKey = 370,
-    RaiseStructure = 380,
-    SetWallPortal = 381,
-    StrikeWall = 382,
-    SettleAir = 383,
-    RepairWall = 384,
-    DemolishStructure = 385,
-    InjectCellAtmosphere = 386,
-    StepStructureAtmosphere = 387,
-    ApplyAtmosphereHazard = 388,
 }
 
 impl CommandKind {
-    pub(super) const fn of(command: &GameCommand) -> Self {
-        match command {
+    /// The stored code of `command`.
+    pub(super) const fn code_of(command: &GameCommand) -> i64 {
+        let kind = match command {
+            GameCommand::Combat(command) => return CombatKind::of(command) as i64,
+            GameCommand::Structure(command) => return StructureKind::of(command) as i64,
             GameCommand::EnterWorld { .. } => Self::EnterWorld,
             GameCommand::LeaveWorld { .. } => Self::LeaveWorld,
             GameCommand::Move { .. } => Self::Move,
-            GameCommand::SetWarMode { .. } => Self::SetWarMode,
-            GameCommand::Attack { .. } => Self::Attack,
-            GameCommand::Strike { .. } => Self::Strike,
-            GameCommand::Resurrect { .. } => Self::Resurrect,
             GameCommand::DecayCorpse { .. } => Self::DecayCorpse,
             GameCommand::SpawnItemIn { .. } => Self::SpawnItemIn,
             GameCommand::Regenerate { .. } => Self::Regenerate,
-            GameCommand::CountMurder { .. } => Self::CountMurder,
             GameCommand::DespawnCreature { .. } => Self::DespawnCreature,
             GameCommand::Tame { .. } => Self::Tame,
             GameCommand::OrderPet { .. } => Self::OrderPet,
@@ -168,13 +148,6 @@ impl CommandKind {
             GameCommand::StablePet { .. } => Self::StablePet,
             GameCommand::ClaimPet { .. } => Self::ClaimPet,
             GameCommand::RenamePet { .. } => Self::RenamePet,
-            GameCommand::Poison { .. } => Self::Poison,
-            GameCommand::PoisonDamage { .. } => Self::PoisonDamage,
-            GameCommand::CurePoison { .. } => Self::CurePoison,
-            GameCommand::KnockoutMobile { .. } => Self::KnockoutMobile,
-            GameCommand::ReviveDowned { .. } => Self::ReviveDowned,
-            GameCommand::ExecuteDowned { .. } => Self::ExecuteDowned,
-            GameCommand::RecoverKnockoutCharge { .. } => Self::RecoverKnockoutCharge,
             GameCommand::RecordFirstKill { .. } => Self::RecordFirstKill,
             GameCommand::CountSpeciesKill { .. } => Self::CountSpeciesKill,
             GameCommand::AwardAchievement { .. } => Self::AwardAchievement,
@@ -273,21 +246,9 @@ impl CommandKind {
             GameCommand::ClearAway { .. } => Self::ClearAway,
             GameCommand::Tell { .. } => Self::Tell,
             GameCommand::SetRuleKey { .. } => Self::SetRuleKey,
-            GameCommand::RaiseStructure { .. } => Self::RaiseStructure,
-            GameCommand::SetWallPortal { .. } => Self::SetWallPortal,
-            GameCommand::StrikeWall { .. } => Self::StrikeWall,
-            GameCommand::SettleAir => Self::SettleAir,
-            GameCommand::RepairWall { .. } => Self::RepairWall,
-            GameCommand::DemolishStructure { .. } => Self::DemolishStructure,
-            GameCommand::InjectCellAtmosphere { .. } => Self::InjectCellAtmosphere,
-            GameCommand::StepStructureAtmosphere => Self::StepStructureAtmosphere,
-            GameCommand::ApplyAtmosphereHazard { .. } => Self::ApplyAtmosphereHazard,
             GameCommand::PerformAction { .. } => Self::PerformAction,
-        }
-    }
-
-    pub(super) const fn code(self) -> i64 {
-        self as i64
+        };
+        kind as i64
     }
 
     pub(crate) const fn from_code(code: i64) -> Option<Self> {
@@ -295,7 +256,6 @@ impl CommandKind {
             100 => Self::EnterWorld,
             101 => Self::LeaveWorld,
             102 => Self::Move,
-            103 => Self::SetWarMode,
             104 => Self::CreateCharacter,
             105 => Self::LogIn,
             106 => Self::LogOut,
@@ -305,9 +265,6 @@ impl CommandKind {
             110 => Self::DefineItemType,
             111 => Self::SpawnItem,
             112 => Self::GiveWornItem,
-            113 => Self::Attack,
-            114 => Self::Strike,
-            115 => Self::Resurrect,
             116 => Self::DecayCorpse,
             117 => Self::SpawnItemIn,
             118 => Self::Regenerate,
@@ -352,7 +309,6 @@ impl CommandKind {
             184 => Self::Hide,
             185 => Self::Reveal,
             186 => Self::DrinkMiasmaAntidote,
-            200 => Self::CountMurder,
             201 => Self::DespawnCreature,
             220 => Self::Tame,
             221 => Self::OrderPet,
@@ -369,13 +325,6 @@ impl CommandKind {
             240 => Self::Gather,
             241 => Self::Craft,
             250 => Self::Trade,
-            270 => Self::Poison,
-            271 => Self::PoisonDamage,
-            272 => Self::CurePoison,
-            300 => Self::KnockoutMobile,
-            301 => Self::ReviveDowned,
-            302 => Self::ExecuteDowned,
-            303 => Self::RecoverKnockoutCharge,
             304 => Self::RecordFirstKill,
             305 => Self::CountSpeciesKill,
             306 => Self::AwardAchievement,
@@ -416,15 +365,6 @@ impl CommandKind {
             357 => Self::ClearAway,
             360 => Self::Tell,
             370 => Self::SetRuleKey,
-            380 => Self::RaiseStructure,
-            381 => Self::SetWallPortal,
-            382 => Self::StrikeWall,
-            383 => Self::SettleAir,
-            384 => Self::RepairWall,
-            385 => Self::DemolishStructure,
-            386 => Self::InjectCellAtmosphere,
-            387 => Self::StepStructureAtmosphere,
-            388 => Self::ApplyAtmosphereHazard,
             _ => return None,
         })
     }

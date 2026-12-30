@@ -20,7 +20,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use uo_ecsr::{Creature, EcsrWorld, GameCommand, Temper, essence_strike_damage};
+use uo_ecsr::{CombatCmd, Creature, EcsrWorld, GameCommand, Temper, essence_strike_damage};
 use uo_types::{Notoriety, Serial};
 
 use crate::armor::WornArmor;
@@ -568,7 +568,7 @@ impl ShardState {
             self.with_threats(|threats, world, tick, senses| threats.turns(world, tick, senses));
         for (mobile, target) in turns {
             let idle = self.world.combatant(mobile).is_none();
-            let attack = GameCommand::Attack { mobile, target };
+            let attack = GameCommand::Combat(CombatCmd::Attack { mobile, target });
             if self.apply_command(attack).is_err() {
                 continue;
             }

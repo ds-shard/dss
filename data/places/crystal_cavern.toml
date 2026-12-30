@@ -1,0 +1,698 @@
+# Caverna de Cristal, a floor (RFC-0067 §5). Converted from floor1_crystal_cavern.toml.
+
+[document]
+format = 1
+kind = "floor"
+id = "crystal_cavern"
+name = "Caverna de Cristal"
+
+[floor]
+size = [2048, 2048]
+ground = "rock"
+renews = "cycle"
+
+[spaces.nw_landing]
+at = [64, 72]
+size = [144, 136]
+z = 0
+stamp = "landing_v1"
+light = 12
+sound_permille = 700
+miasma = 0
+
+[spaces.goblin_watch]
+at = [528, 56]
+size = [160, 128]
+z = 0
+stamp = "goblin_warren_v1"
+light = 16
+sound_permille = 600
+miasma = 10
+owner = "goblin_pack"
+
+[spaces.north_goblins]
+at = [928, 48]
+size = [192, 176]
+z = 0
+stamp = "goblin_warren_v1"
+light = 16
+sound_permille = 600
+miasma = 15
+owner = "goblin_pack"
+
+[spaces.goblin_middens]
+at = [1376, 72]
+size = [144, 152]
+z = 0
+stamp = "goblin_warren_v1"
+light = 18
+sound_permille = 550
+miasma = 25
+owner = "goblin_pack"
+
+[spaces.ne_landing]
+at = [1840, 64]
+size = [136, 144]
+z = 0
+stamp = "landing_v1"
+light = 12
+sound_permille = 700
+miasma = 0
+
+[spaces.gnome_gardens]
+at = [56, 520]
+size = [152, 168]
+z = -2
+stamp = "gnome_hollow_v1"
+light = 12
+sound_permille = 400
+miasma = 20
+owner = "gnome_conclave"
+
+[spaces.nw_crystal_gallery]
+at = [536, 544]
+size = [176, 144]
+z = 0
+stamp = "crystal_gallery_v1"
+light = 6
+sound_permille = 850
+miasma = 0
+
+[spaces.goblin_gate]
+at = [952, 520]
+size = [144, 136]
+z = 0
+stamp = "goblin_warren_v1"
+light = 14
+sound_permille = 650
+miasma = 10
+owner = "goblin_pack"
+
+[spaces.ne_crystal_gallery]
+at = [1352, 536]
+size = [168, 160]
+z = 0
+stamp = "crystal_gallery_v1"
+light = 6
+sound_permille = 850
+miasma = 0
+
+[spaces.bladewolf_ridge]
+at = [1824, 528]
+size = [160, 176]
+z = 0
+stamp = "bladewolf_den_v1"
+light = 18
+sound_permille = 750
+miasma = 15
+owner = "bladewolf_pack"
+
+[spaces.west_gnomes]
+at = [48, 928]
+size = [184, 192]
+z = -2
+stamp = "gnome_hollow_v1"
+light = 14
+sound_permille = 350
+miasma = 35
+owner = "gnome_conclave"
+
+[spaces.gnome_gate]
+at = [512, 960]
+size = [136, 144]
+z = -2
+stamp = "gnome_hollow_v1"
+light = 14
+sound_permille = 400
+miasma = 25
+owner = "gnome_conclave"
+
+[spaces.monument_hall]
+at = [960, 960]
+size = [128, 128]
+z = 0
+stamp = "monument_v1"
+light = 8
+sound_permille = 800
+miasma = 0
+owner = "crown_wardens"
+
+[spaces.bladewolf_gate]
+at = [1384, 952]
+size = [144, 136]
+z = 0
+stamp = "bladewolf_den_v1"
+light = 18
+sound_permille = 700
+miasma = 15
+owner = "bladewolf_pack"
+
+[spaces.east_bladewolves]
+at = [1808, 920]
+size = [192, 184]
+z = 0
+stamp = "bladewolf_den_v1"
+light = 18
+sound_permille = 750
+miasma = 20
+owner = "bladewolf_pack"
+
+[spaces.gnome_workings]
+at = [72, 1360]
+size = [144, 136]
+z = -2
+stamp = "gnome_hollow_v1"
+light = 18
+sound_permille = 300
+miasma = 45
+owner = "gnome_conclave"
+
+[spaces.sw_crystal_lake]
+at = [520, 1344]
+size = [184, 168]
+z = -2
+stamp = "crystal_lake_v1"
+light = 8
+sound_permille = 900
+miasma = 30
+
+[spaces.ghoul_gate]
+at = [968, 1376]
+size = [136, 144]
+z = -2
+stamp = "ghoul_crypt_v1"
+light = 20
+sound_permille = 500
+miasma = 45
+owner = "ghoul_brood"
+
+[spaces.se_crystal_lake]
+at = [1360, 1352]
+size = [176, 176]
+z = -2
+stamp = "crystal_lake_v1"
+light = 8
+sound_permille = 900
+miasma = 30
+
+[spaces.bladewolf_run]
+at = [1840, 1368]
+size = [144, 160]
+z = 0
+stamp = "bladewolf_den_v1"
+light = 20
+sound_permille = 700
+miasma = 25
+owner = "bladewolf_pack"
+
+[spaces.sw_landing]
+at = [64, 1848]
+size = [136, 136]
+z = -2
+stamp = "landing_v1"
+light = 12
+sound_permille = 700
+miasma = 10
+
+[spaces.ghoul_ossuary]
+at = [536, 1816]
+size = [152, 160]
+z = -2
+stamp = "ghoul_crypt_v1"
+light = 22
+sound_permille = 450
+miasma = 60
+owner = "ghoul_brood"
+
+[spaces.south_ghouls]
+at = [936, 1808]
+size = [184, 184]
+z = -2
+stamp = "ghoul_crypt_v1"
+light = 22
+sound_permille = 450
+miasma = 70
+owner = "ghoul_brood"
+
+[spaces.ghoul_pits]
+at = [1368, 1832]
+size = [160, 152]
+z = -2
+stamp = "ghoul_crypt_v1"
+light = 24
+sound_permille = 450
+miasma = 80
+owner = "ghoul_brood"
+
+[spaces.se_landing]
+at = [1832, 1840]
+size = [144, 144]
+z = -2
+stamp = "landing_v1"
+light = 12
+sound_permille = 700
+miasma = 10
+
+[[passages]]
+id = "west_shortcut"
+from = "monument_hall"
+to = "gnome_gate"
+kind = "tunnel"
+material = "stone"
+width = 2
+sound_permille = 250
+states = ["open", "collapsed", "flooded_miasma"]
+
+[[passages]]
+id = "north_gallery"
+from = "monument_hall"
+to = "goblin_gate"
+kind = "tunnel"
+material = "stone"
+width = 6
+sound_permille = 500
+states = ["open", "flooded_miasma"]
+
+[[passages]]
+id = "east_grate_run"
+from = "monument_hall"
+to = "bladewolf_gate"
+kind = "grate"
+material = "iron"
+width = 6
+sound_permille = 900
+states = ["open", "collapsed"]
+
+[[passages]]
+id = "south_crypt_door"
+from = "monument_hall"
+to = "ghoul_gate"
+kind = "door"
+material = "wood"
+width = 4
+sound_permille = 400
+states = ["open", "collapsed", "flooded_miasma"]
+
+[[passages]]
+id = "goblin_throat"
+from = "goblin_gate"
+to = "north_goblins"
+kind = "tunnel"
+material = "stone"
+width = 5
+sound_permille = 550
+states = ["open", "collapsed"]
+
+[[passages]]
+id = "bladewolf_throat"
+from = "bladewolf_gate"
+to = "east_bladewolves"
+kind = "tunnel"
+material = "stone"
+width = 6
+sound_permille = 650
+states = ["open", "collapsed"]
+
+[[passages]]
+id = "ghoul_throat"
+from = "ghoul_gate"
+to = "south_ghouls"
+kind = "tunnel"
+material = "stone"
+width = 4
+sound_permille = 400
+states = ["open", "flooded_miasma"]
+
+[[passages]]
+id = "gnome_throat"
+from = "gnome_gate"
+to = "west_gnomes"
+kind = "door"
+material = "wood"
+width = 4
+sound_permille = 300
+states = ["open", "collapsed"]
+
+[[passages]]
+id = "ring_nnw"
+from = "nw_crystal_gallery"
+to = "goblin_gate"
+kind = "tunnel"
+material = "stone"
+width = 8
+sound_permille = 800
+states = ["open"]
+
+[[passages]]
+id = "ring_nne"
+from = "goblin_gate"
+to = "ne_crystal_gallery"
+kind = "tunnel"
+material = "stone"
+width = 8
+sound_permille = 800
+states = ["open"]
+
+[[passages]]
+id = "ring_ene"
+from = "ne_crystal_gallery"
+to = "bladewolf_gate"
+kind = "tunnel"
+material = "stone"
+width = 8
+sound_permille = 800
+states = ["open"]
+
+[[passages]]
+id = "ring_ese"
+from = "bladewolf_gate"
+to = "se_crystal_lake"
+kind = "tunnel"
+material = "stone"
+width = 8
+sound_permille = 800
+states = ["open", "flooded_miasma"]
+
+[[passages]]
+id = "ring_sse"
+from = "se_crystal_lake"
+to = "ghoul_gate"
+kind = "tunnel"
+material = "stone"
+width = 8
+sound_permille = 800
+states = ["open", "flooded_miasma"]
+
+[[passages]]
+id = "ring_ssw"
+from = "ghoul_gate"
+to = "sw_crystal_lake"
+kind = "tunnel"
+material = "stone"
+width = 8
+sound_permille = 800
+states = ["open", "flooded_miasma"]
+
+[[passages]]
+id = "ring_wsw"
+from = "sw_crystal_lake"
+to = "gnome_gate"
+kind = "tunnel"
+material = "stone"
+width = 8
+sound_permille = 800
+states = ["open", "flooded_miasma"]
+
+[[passages]]
+id = "ring_wnw"
+from = "gnome_gate"
+to = "nw_crystal_gallery"
+kind = "tunnel"
+material = "stone"
+width = 8
+sound_permille = 800
+states = ["open"]
+
+[[passages]]
+id = "rim_nw_north"
+from = "nw_landing"
+to = "goblin_watch"
+kind = "tunnel"
+material = "stone"
+width = 5
+sound_permille = 550
+states = ["open", "collapsed"]
+
+[[passages]]
+id = "goblin_west_run"
+from = "goblin_watch"
+to = "north_goblins"
+kind = "tunnel"
+material = "stone"
+width = 4
+sound_permille = 500
+states = ["open"]
+
+[[passages]]
+id = "goblin_east_run"
+from = "north_goblins"
+to = "goblin_middens"
+kind = "tunnel"
+material = "stone"
+width = 4
+sound_permille = 500
+states = ["open", "flooded_miasma"]
+
+[[passages]]
+id = "rim_ne_north"
+from = "goblin_middens"
+to = "ne_landing"
+kind = "breakable_wall"
+material = "stone"
+width = 3
+sound_permille = 200
+states = ["open", "collapsed"]
+
+[[passages]]
+id = "rim_ne_east"
+from = "ne_landing"
+to = "bladewolf_ridge"
+kind = "tunnel"
+material = "stone"
+width = 5
+sound_permille = 600
+states = ["open", "collapsed"]
+
+[[passages]]
+id = "bladewolf_north_run"
+from = "bladewolf_ridge"
+to = "east_bladewolves"
+kind = "tunnel"
+material = "stone"
+width = 6
+sound_permille = 650
+states = ["open"]
+
+[[passages]]
+id = "bladewolf_south_run"
+from = "east_bladewolves"
+to = "bladewolf_run"
+kind = "tunnel"
+material = "stone"
+width = 6
+sound_permille = 650
+states = ["open"]
+
+[[passages]]
+id = "rim_se_east"
+from = "bladewolf_run"
+to = "se_landing"
+kind = "grate"
+material = "iron"
+width = 4
+sound_permille = 850
+states = ["open", "collapsed"]
+
+[[passages]]
+id = "rim_se_south"
+from = "se_landing"
+to = "ghoul_pits"
+kind = "tunnel"
+material = "stone"
+width = 4
+sound_permille = 450
+states = ["open", "collapsed", "flooded_miasma"]
+
+[[passages]]
+id = "bone_crawl_east"
+from = "ghoul_pits"
+to = "south_ghouls"
+kind = "tunnel"
+material = "stone"
+width = 2
+sound_permille = 350
+states = ["open", "flooded_miasma"]
+
+[[passages]]
+id = "bone_crawl_west"
+from = "south_ghouls"
+to = "ghoul_ossuary"
+kind = "tunnel"
+material = "stone"
+width = 2
+sound_permille = 350
+states = ["open", "flooded_miasma"]
+
+[[passages]]
+id = "rim_sw_south"
+from = "ghoul_ossuary"
+to = "sw_landing"
+kind = "door"
+material = "wood"
+width = 3
+sound_permille = 400
+states = ["open", "collapsed", "flooded_miasma"]
+
+[[passages]]
+id = "miasma_drain"
+from = "sw_landing"
+to = "gnome_workings"
+kind = "grate"
+material = "iron"
+width = 1
+sound_permille = 850
+states = ["open", "collapsed", "flooded_miasma"]
+
+[[passages]]
+id = "gnome_south_dig"
+from = "gnome_workings"
+to = "west_gnomes"
+kind = "tunnel"
+material = "stone"
+width = 3
+sound_permille = 300
+states = ["open", "collapsed"]
+
+[[passages]]
+id = "gnome_north_dig"
+from = "west_gnomes"
+to = "gnome_gardens"
+kind = "tunnel"
+material = "stone"
+width = 3
+sound_permille = 300
+states = ["open"]
+
+[[passages]]
+id = "rim_nw_west"
+from = "gnome_gardens"
+to = "nw_landing"
+kind = "tunnel"
+material = "stone"
+width = 4
+sound_permille = 400
+states = ["open", "collapsed"]
+
+[[passages]]
+id = "watch_descent"
+from = "goblin_watch"
+to = "nw_crystal_gallery"
+kind = "tunnel"
+material = "stone"
+width = 5
+sound_permille = 650
+states = ["open", "collapsed"]
+
+[[passages]]
+id = "midden_descent"
+from = "goblin_middens"
+to = "ne_crystal_gallery"
+kind = "tunnel"
+material = "stone"
+width = 5
+sound_permille = 650
+states = ["open", "collapsed"]
+
+[[passages]]
+id = "ridge_descent"
+from = "bladewolf_ridge"
+to = "ne_crystal_gallery"
+kind = "tunnel"
+material = "stone"
+width = 6
+sound_permille = 700
+states = ["open"]
+
+[[passages]]
+id = "run_descent"
+from = "bladewolf_run"
+to = "se_crystal_lake"
+kind = "tunnel"
+material = "stone"
+width = 6
+sound_permille = 700
+states = ["open"]
+
+[[passages]]
+id = "pit_climb"
+from = "ghoul_pits"
+to = "se_crystal_lake"
+kind = "tunnel"
+material = "stone"
+width = 4
+sound_permille = 450
+states = ["open", "flooded_miasma"]
+
+[[passages]]
+id = "ossuary_climb"
+from = "ghoul_ossuary"
+to = "sw_crystal_lake"
+kind = "tunnel"
+material = "stone"
+width = 4
+sound_permille = 450
+states = ["open", "flooded_miasma"]
+
+[[passages]]
+id = "workings_adit"
+from = "gnome_workings"
+to = "sw_crystal_lake"
+kind = "tunnel"
+material = "stone"
+width = 5
+sound_permille = 400
+states = ["open"]
+
+[[passages]]
+id = "garden_adit"
+from = "gnome_gardens"
+to = "nw_crystal_gallery"
+kind = "tunnel"
+material = "stone"
+width = 5
+sound_permille = 400
+states = ["open"]
+
+[[portals]]
+space = "nw_landing"
+points = [[100, 106, 0], [172, 106, 0], [100, 174, 0], [172, 174, 0]]
+
+[[portals]]
+space = "ne_landing"
+points = [[1874, 100, 0], [1942, 100, 0], [1874, 172, 0], [1942, 172, 0]]
+
+[[portals]]
+space = "sw_landing"
+points = [[98, 1882, -2], [166, 1882, -2], [98, 1950, -2], [166, 1950, -2]]
+
+[[portals]]
+space = "se_landing"
+points = [[1868, 1876, -2], [1940, 1876, -2], [1868, 1948, -2], [1940, 1948, -2]]
+
+[[portals]]
+space = "monument_hall"
+points = [[992, 992, 0], [1056, 992, 0], [992, 1056, 0], [1056, 1056, 0]]
+
+[[portals]]
+space = "north_goblins"
+points = [[976, 92, 0], [1072, 92, 0], [976, 180, 0], [1072, 180, 0]]
+
+[[portals]]
+space = "east_bladewolves"
+points = [[1856, 966, 0], [1952, 966, 0], [1856, 1058, 0], [1952, 1058, 0]]
+
+[[portals]]
+space = "south_ghouls"
+points = [[982, 1854, -2], [1074, 1854, -2], [982, 1946, -2], [1074, 1946, -2]]
+
+[[portals]]
+space = "west_gnomes"
+points = [[94, 976, -2], [186, 976, -2], [94, 1072, -2], [186, 1072, -2]]
+
+[tunnels]
+branching_permille = 650
+width = [3, 5]
+narrow_width = 2
+narrow_permille = 250
+shortcuts = 12
+traps_permille = 150

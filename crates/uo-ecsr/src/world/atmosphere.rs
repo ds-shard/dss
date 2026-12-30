@@ -26,6 +26,26 @@ impl EcsrWorld {
         self.queries.active_atmospheres.is_true()
     }
 
+    /// Sorted serials of buildings that currently hold at least one active [`CellAtmosphere`].
+    #[must_use]
+    pub fn structures_with_active_atmosphere(&self) -> Vec<Serial> {
+        let mut active = Vec::new();
+        self.queries
+            .active_atmospheres
+            .each(|serial| active.push(serial.0));
+        active.sort_unstable();
+        let mut buildings = BTreeSet::new();
+        for serial in active {
+            let Ok(id) = self.lookup_id(serial) else {
+                continue;
+            };
+            let view = self.world.entity_from_id(id);
+            let building = view.target(PartOfStructure::id(), 0).map(|it| it.id());
+            buildings.extend(building.and_then(|building| self.serial_of(building)));
+        }
+        buildings.into_iter().collect()
+    }
+
     /// Injects `smoke_delta` and `heat_delta_milli_c` into the [`SpaceCell`] `cell`, attaching
     /// [`CellAtmosphere`] when the result departs from clear ambient air and removing it if it
     /// returns to ambient.
@@ -71,20 +91,9 @@ impl EcsrWorld {
     /// # Errors
     /// [`EcsrError::Structure`] when no room has active smoke or heat.
     pub fn step_structure_atmosphere(&mut self) -> Result<(), EcsrError> {
-        let mut active = Vec::new();
-        self.queries
-            .active_atmospheres
-            .each(|serial| active.push(serial.0));
-        if active.is_empty() {
+        let buildings = self.structures_with_active_atmosphere();
+        if buildings.is_empty() {
             return Err(refused("no room has active smoke or heat".to_owned()));
-        }
-        active.sort_unstable();
-        let mut buildings = BTreeSet::new();
-        for serial in active {
-            let id = self.lookup_id(serial)?;
-            let view = self.world.entity_from_id(id);
-            let building = view.target(PartOfStructure::id(), 0).map(|it| it.id());
-            buildings.extend(building.and_then(|building| self.serial_of(building)));
         }
 
         for building_serial in buildings {

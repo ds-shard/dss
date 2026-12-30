@@ -2,18 +2,63 @@
 
 use serde::{Deserialize, Serialize};
 use uo_ecsr::{
-    GameCommand, PlannedCell, PlannedPortal, PlannedStair, PlannedWall, StructurePlan,
-    WallPortalState,
+    GameCommand, PlannedCell, PlannedPortal, PlannedStair, PlannedWall, StructureCmd,
+    StructurePlan, WallPortalState,
 };
 use uo_types::{Facet, Point3D};
 
-use super::{CommandKind, CommandRecord, OpContext, kind::parse_result, parse_payload};
+use super::{CommandRecord, OpContext, kind::parse_result, parse_payload};
 use crate::error::DbError;
 use crate::mapping::structures::{
     BoundarySegmentJson, SpaceCellJson, VerticalLinkJson, WallPortalJson, code, hash_text,
     key_text, parse_hash, parse_key,
 };
 use crate::mapping::{ComponentJson, parse_serial};
+
+/// The stored code of each [`StructureCmd`] in `ops.kind`: on-disk format, never renumbered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StructureKind {
+    RaiseStructure = 380,
+    SetWallPortal = 381,
+    StrikeWall = 382,
+    SettleAir = 383,
+    RepairWall = 384,
+    DemolishStructure = 385,
+    InjectCellAtmosphere = 386,
+    StepStructureAtmosphere = 387,
+    ApplyAtmosphereHazard = 388,
+}
+
+impl StructureKind {
+    pub(super) const fn of(command: &StructureCmd) -> Self {
+        match command {
+            StructureCmd::RaiseStructure { .. } => Self::RaiseStructure,
+            StructureCmd::SetWallPortal { .. } => Self::SetWallPortal,
+            StructureCmd::StrikeWall { .. } => Self::StrikeWall,
+            StructureCmd::SettleAir => Self::SettleAir,
+            StructureCmd::RepairWall { .. } => Self::RepairWall,
+            StructureCmd::DemolishStructure { .. } => Self::DemolishStructure,
+            StructureCmd::InjectCellAtmosphere { .. } => Self::InjectCellAtmosphere,
+            StructureCmd::StepStructureAtmosphere => Self::StepStructureAtmosphere,
+            StructureCmd::ApplyAtmosphereHazard { .. } => Self::ApplyAtmosphereHazard,
+        }
+    }
+
+    pub(crate) const fn from_code(code: i64) -> Option<Self> {
+        Some(match code {
+            380 => Self::RaiseStructure,
+            381 => Self::SetWallPortal,
+            382 => Self::StrikeWall,
+            383 => Self::SettleAir,
+            384 => Self::RepairWall,
+            385 => Self::DemolishStructure,
+            386 => Self::InjectCellAtmosphere,
+            387 => Self::StepStructureAtmosphere,
+            388 => Self::ApplyAtmosphereHazard,
+            _ => return None,
+        })
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -135,9 +180,9 @@ struct ApplyAtmosphereHazardJson {
     result: String,
 }
 
-pub(super) fn encode(command: &GameCommand, result: String) -> Result<Vec<u8>, serde_json::Error> {
+pub(super) fn encode(command: &StructureCmd, result: String) -> Result<Vec<u8>, serde_json::Error> {
     match command {
-        GameCommand::RaiseStructure {
+        StructureCmd::RaiseStructure {
             facet,
             origin,
             rotation,
@@ -179,29 +224,29 @@ pub(super) fn encode(command: &GameCommand, result: String) -> Result<Vec<u8>, s
                 result,
             })
         }
-        GameCommand::SetWallPortal { portal, state } => serde_json::to_vec(&SetWallPortalJson {
+        StructureCmd::SetWallPortal { portal, state } => serde_json::to_vec(&SetWallPortalJson {
             portal: portal.to_string(),
             state: state.as_str().to_owned(),
             result,
         }),
-        GameCommand::StrikeWall { wall, damage } => serde_json::to_vec(&StrikeWallJson {
+        StructureCmd::StrikeWall { wall, damage } => serde_json::to_vec(&StrikeWallJson {
             wall: wall.to_string(),
             damage: *damage,
             result,
         }),
-        GameCommand::SettleAir => serde_json::to_vec(&SettleAirJson { result }),
-        GameCommand::RepairWall { wall, amount } => serde_json::to_vec(&RepairWallJson {
+        StructureCmd::SettleAir => serde_json::to_vec(&SettleAirJson { result }),
+        StructureCmd::RepairWall { wall, amount } => serde_json::to_vec(&RepairWallJson {
             wall: wall.to_string(),
             amount: *amount,
             result,
         }),
-        GameCommand::DemolishStructure { structure } => {
+        StructureCmd::DemolishStructure { structure } => {
             serde_json::to_vec(&DemolishStructureJson {
                 structure: structure.to_string(),
                 result,
             })
         }
-        GameCommand::InjectCellAtmosphere {
+        StructureCmd::InjectCellAtmosphere {
             cell,
             smoke_delta,
             heat_delta_milli_c,
@@ -211,34 +256,33 @@ pub(super) fn encode(command: &GameCommand, result: String) -> Result<Vec<u8>, s
             heat_delta_milli_c: *heat_delta_milli_c,
             result,
         }),
-        GameCommand::StepStructureAtmosphere => {
+        StructureCmd::StepStructureAtmosphere => {
             serde_json::to_vec(&StepStructureAtmosphereJson { result })
         }
-        GameCommand::ApplyAtmosphereHazard { mobile, damage } => {
+        StructureCmd::ApplyAtmosphereHazard { mobile, damage } => {
             serde_json::to_vec(&ApplyAtmosphereHazardJson {
                 mobile: mobile.to_string(),
                 damage: *damage,
                 result,
             })
         }
-        _ => Err(serde::ser::Error::custom("not a command on a building")),
     }
 }
 
 pub(super) fn decode(
-    kind: CommandKind,
+    kind: StructureKind,
     payload: &[u8],
     context: OpContext,
 ) -> Result<CommandRecord, DbError> {
     let place = context.to_string();
     let (command, result) = match kind {
-        CommandKind::RaiseStructure => {
+        StructureKind::RaiseStructure => {
             let mut json: RaiseStructureJson = parse_payload(payload, context)?;
             let plan = plan(&mut json, &place).map_err(|err| context.wrap(err))?;
             let facet = Facet::from_id(json.facet)
                 .ok_or_else(|| context.error(format_args!("no facet {}", json.facet)))?;
             let (x, y, z) = json.origin;
-            let command = GameCommand::RaiseStructure {
+            let command = StructureCmd::RaiseStructure {
                 facet,
                 origin: Point3D::new(x, y, z),
                 rotation: json.rotation,
@@ -246,46 +290,46 @@ pub(super) fn decode(
             };
             (command, json.result)
         }
-        CommandKind::SetWallPortal => {
+        StructureKind::SetWallPortal => {
             let json: SetWallPortalJson = parse_payload(payload, context)?;
             let portal = parse_serial(&json.portal, &place).map_err(|err| context.wrap(err))?;
             let state = WallPortalState::parse(&json.state);
             let state = code("state of a portal", &json.state, state, &place)
                 .map_err(|err| context.wrap(err))?;
-            (GameCommand::SetWallPortal { portal, state }, json.result)
+            (StructureCmd::SetWallPortal { portal, state }, json.result)
         }
-        CommandKind::StrikeWall => {
+        StructureKind::StrikeWall => {
             let json: StrikeWallJson = parse_payload(payload, context)?;
             let wall = parse_serial(&json.wall, &place).map_err(|err| context.wrap(err))?;
             let damage = json.damage;
-            (GameCommand::StrikeWall { wall, damage }, json.result)
+            (StructureCmd::StrikeWall { wall, damage }, json.result)
         }
-        CommandKind::SettleAir => {
+        StructureKind::SettleAir => {
             let json: SettleAirJson = parse_payload(payload, context)?;
-            (GameCommand::SettleAir, json.result)
+            (StructureCmd::SettleAir, json.result)
         }
-        CommandKind::RepairWall => {
+        StructureKind::RepairWall => {
             let json: RepairWallJson = parse_payload(payload, context)?;
             let wall = parse_serial(&json.wall, &place).map_err(|err| context.wrap(err))?;
             (
-                GameCommand::RepairWall {
+                StructureCmd::RepairWall {
                     wall,
                     amount: json.amount,
                 },
                 json.result,
             )
         }
-        CommandKind::DemolishStructure => {
+        StructureKind::DemolishStructure => {
             let json: DemolishStructureJson = parse_payload(payload, context)?;
             let structure =
                 parse_serial(&json.structure, &place).map_err(|err| context.wrap(err))?;
-            (GameCommand::DemolishStructure { structure }, json.result)
+            (StructureCmd::DemolishStructure { structure }, json.result)
         }
-        CommandKind::InjectCellAtmosphere => {
+        StructureKind::InjectCellAtmosphere => {
             let json: InjectCellAtmosphereJson = parse_payload(payload, context)?;
             let cell = parse_serial(&json.cell, &place).map_err(|err| context.wrap(err))?;
             (
-                GameCommand::InjectCellAtmosphere {
+                StructureCmd::InjectCellAtmosphere {
                     cell,
                     smoke_delta: json.smoke_delta,
                     heat_delta_milli_c: json.heat_delta_milli_c,
@@ -293,26 +337,23 @@ pub(super) fn decode(
                 json.result,
             )
         }
-        CommandKind::StepStructureAtmosphere => {
+        StructureKind::StepStructureAtmosphere => {
             let json: StepStructureAtmosphereJson = parse_payload(payload, context)?;
-            (GameCommand::StepStructureAtmosphere, json.result)
+            (StructureCmd::StepStructureAtmosphere, json.result)
         }
-        CommandKind::ApplyAtmosphereHazard => {
+        StructureKind::ApplyAtmosphereHazard => {
             let json: ApplyAtmosphereHazardJson = parse_payload(payload, context)?;
             (
-                GameCommand::ApplyAtmosphereHazard {
+                StructureCmd::ApplyAtmosphereHazard {
                     mobile: parse_serial(&json.mobile, &place).map_err(|err| context.wrap(err))?,
                     damage: json.damage,
                 },
                 json.result,
             )
         }
-        other => {
-            return Err(context.error(format_args!("{other:?} is not a command on a building")));
-        }
     };
     Ok(CommandRecord {
-        command,
+        command: GameCommand::Structure(command),
         result: parse_result(&result, context)?,
     })
 }

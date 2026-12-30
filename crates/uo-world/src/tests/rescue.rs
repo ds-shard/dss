@@ -287,10 +287,10 @@ async fn two_companions_clear_a_corpse_and_come_back_together() -> Result<(), St
     }
     let db = state.db.as_ref().ok_or("a database")?;
     let logged = db.commands_after(0).map_err(|e| e.to_string())?;
-    let rescue = GameCommand::ReviveDowned {
+    let rescue = GameCommand::Combat(CombatCmd::ReviveDowned {
         mobile: ann,
         rescuer: bob,
-    };
+    });
     assert!(logged.iter().any(|op| op.record.command == rescue));
     replays(&state)
 }
@@ -335,14 +335,16 @@ async fn a_rescue_settles_every_race() -> Result<(), String> {
         }
         bandage(&mut state, BOB, stack, ann).await;
         assert!(state.bandaging.work_of(bob).is_some(), "{race:?}");
-        let revive = |rescuer| GameCommand::ReviveDowned {
-            mobile: ann,
-            rescuer,
+        let revive = |rescuer| {
+            GameCommand::Combat(CombatCmd::ReviveDowned {
+                mobile: ann,
+                rescuer,
+            })
         };
-        let execute = GameCommand::ExecuteDowned {
+        let execute = GameCommand::Combat(CombatCmd::ExecuteDowned {
             attacker: cid,
             victim: ann,
-        };
+        });
         ticks(&mut state, 20).await;
         let takes = work(&state, bob);
         match race {
@@ -422,7 +424,10 @@ async fn raise_and_fall(
     mobile: Serial,
     rescuer: Serial,
 ) -> Result<(), String> {
-    run(state, GameCommand::ReviveDowned { mobile, rescuer })?;
+    run(
+        state,
+        GameCommand::Combat(CombatCmd::ReviveDowned { mobile, rescuer }),
+    )?;
     ticks(state, 1).await;
     falls(state, mobile).await
 }
@@ -512,11 +517,11 @@ async fn a_party_loots_whoever_lets_it() -> Result<(), String> {
         },
     )?
     .ok_or("a rabbit")?;
-    let strike = GameCommand::Strike {
+    let strike = GameCommand::Combat(CombatCmd::Strike {
         attacker: ann,
         defender: prey,
         damage: 10_000,
-    };
+    });
     let corpse = run(&mut state, strike)?.ok_or("a corpse")?;
     state.law.corpse_fell(&state.world, ann, corpse, state.tick);
     let bread = trade::put_in(&mut state, corpse, "Bread", 0x103B, 9)?;

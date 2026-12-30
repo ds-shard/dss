@@ -99,11 +99,11 @@ async fn an_explorer_falls_three_times_and_the_execution_is_for_good() -> Result
     let (ann, bob) = ann_and_bob(&mut state)?;
     state.enlist_explorer(ann);
     assert!(state.world.is_explorer(ann), "the shard enlists her");
-    let blow = GameCommand::Strike {
+    let blow = GameCommand::Combat(CombatCmd::Strike {
         attacker: bob,
         defender: ann,
         damage: 10_000,
-    };
+    });
     for left in [2u8, 1, 0] {
         assert_eq!(state.apply_command(blow.clone()), Ok(None), "no corpse");
         assert!(state.world.downed(ann).is_some());
@@ -121,25 +121,25 @@ async fn an_explorer_falls_three_times_and_the_execution_is_for_good() -> Result
         );
         if left > 0 {
             state
-                .apply_command(GameCommand::ReviveDowned {
+                .apply_command(GameCommand::Combat(CombatCmd::ReviveDowned {
                     mobile: ann,
                     rescuer: bob,
-                })
+                }))
                 .map_err(|e| format!("{e:?}"))?;
             state.run_tick(0.05).await;
         }
     }
     let corpse = state
-        .apply_command(GameCommand::ExecuteDowned {
+        .apply_command(GameCommand::Combat(CombatCmd::ExecuteDowned {
             attacker: bob,
             victim: ann,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     assert!(corpse.is_some(), "her corpse and gear stay where she fell");
     assert!(state.world.permadead(ann).is_some());
     assert!(state.world.dead(ann).is_some(), "her ghost");
     assert_eq!(
-        state.apply_command(GameCommand::Resurrect { mobile: ann }),
+        state.apply_command(GameCommand::Combat(CombatCmd::Resurrect { mobile: ann })),
         Err(CommandRejection::Failed),
         "dead for good"
     );
@@ -171,11 +171,11 @@ async fn without_explorers_a_lethal_blow_still_kills() -> Result<(), String> {
     state.enlist_explorer(ann);
     assert!(!state.world.is_explorer(ann), "the shard enlists nobody");
     let corpse = state
-        .apply_command(GameCommand::Strike {
+        .apply_command(GameCommand::Combat(CombatCmd::Strike {
             attacker: bob,
             defender: ann,
             damage: 10_000,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     assert!(corpse.is_some());
     Ok(())
@@ -200,19 +200,19 @@ async fn bob_over_downed_ann(state: &mut ShardState) -> Result<(Serial, Serial),
     state.enlist_explorer(ann);
     state.serial_to_session.insert(bob, SessionId(9));
     for command in [
-        GameCommand::SetWarMode {
+        GameCommand::Combat(CombatCmd::SetWarMode {
             mobile: bob,
             war_mode: true,
-        },
-        GameCommand::Strike {
+        }),
+        GameCommand::Combat(CombatCmd::Strike {
             attacker: bob,
             defender: ann,
             damage: 10_000,
-        },
-        GameCommand::Attack {
+        }),
+        GameCommand::Combat(CombatCmd::Attack {
             mobile: bob,
             target: Some(ann),
-        },
+        }),
     ] {
         state
             .apply_command(command.clone())
@@ -253,10 +253,10 @@ async fn leaving_war_mode_interrupts_the_execution() -> Result<(), String> {
         state.run_tick(0.05).await;
     }
     state
-        .apply_command(GameCommand::SetWarMode {
+        .apply_command(GameCommand::Combat(CombatCmd::SetWarMode {
             mobile: bob,
             war_mode: false,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     for _ in 0..2 * crate::knockout::EXECUTE_CAST_TICKS {
         state.run_tick(0.05).await;
@@ -280,11 +280,11 @@ async fn explorers_count_floor_one_kills_and_the_curve_lays_essences() -> Result
             .mobile_snapshot(goblin)
             .map_err(|e| e.to_string())?;
         let corpse = state
-            .apply_command(GameCommand::Strike {
+            .apply_command(GameCommand::Combat(CombatCmd::Strike {
                 attacker: ann,
                 defender: goblin,
                 damage: 10_000,
-            })
+            }))
             .map_err(|e| format!("{e:?}"))?
             .ok_or("a corpse")?;
         state.floor_kill(&[ann], &fallen, corpse).await;
@@ -357,11 +357,11 @@ async fn floor_one_creatures_leave_magic_stones() -> Result<(), String> {
         .set_mobile_position(ann, rule.facet, rule.home)
         .map_err(|e| e.to_string())?;
     let corpse = state
-        .apply_command(GameCommand::Strike {
+        .apply_command(GameCommand::Combat(CombatCmd::Strike {
             attacker: ann,
             defender: goblin,
             damage: 10_000,
-        })
+        }))
         .map_err(|e| format!("strike {e:?}"))?
         .ok_or("a corpse")?;
     assert!(!state.world.is_item_type(crate::floor1::MAGIC_STONE));
@@ -433,11 +433,11 @@ async fn poison_knocks_an_explorer_out_and_ends_there() -> Result<(), String> {
         // Down to one hit, so that the first pulse takes the last.
         if hits > 1 {
             state
-                .apply_command(GameCommand::Strike {
+                .apply_command(GameCommand::Combat(CombatCmd::Strike {
                     attacker: bob,
                     defender: ann,
                     damage: hits - 1,
-                })
+                }))
                 .map_err(|e| format!("{e:?}"))?;
         }
         assert!(
@@ -476,10 +476,10 @@ async fn poison_knocks_an_explorer_out_and_ends_there() -> Result<(), String> {
             "no poison takes in the fallen"
         );
         state
-            .apply_command(GameCommand::ReviveDowned {
+            .apply_command(GameCommand::Combat(CombatCmd::ReviveDowned {
                 mobile: ann,
                 rescuer: bob,
-            })
+            }))
             .map_err(|e| format!("{e:?}"))?;
     }
     let end = state.world.permadead(ann).ok_or("the last fall")?;
@@ -515,11 +515,11 @@ fn fell_with_hits(
     hits: u16,
 ) -> Result<(), String> {
     state
-        .apply_command(GameCommand::Strike {
+        .apply_command(GameCommand::Combat(CombatCmd::Strike {
             attacker: by,
             defender: explorer,
             damage: 10_000,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     assert!(state.world.downed(explorer).is_some());
     state
@@ -564,10 +564,12 @@ async fn nothing_but_an_execution_reaches_the_fallen() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     fell_with_hits(&mut state, ann, bob, 5)?;
 
-    let blow = |attacker, defender, damage| GameCommand::Strike {
-        attacker,
-        defender,
-        damage,
+    let blow = |attacker, defender, damage| {
+        GameCommand::Combat(CombatCmd::Strike {
+            attacker,
+            defender,
+            damage,
+        })
     };
     let heal = |actor, patient| GameCommand::Restore {
         actor,
@@ -584,10 +586,10 @@ async fn nothing_but_an_execution_reaches_the_fallen() -> Result<(), String> {
         heal(ann, ann),
         heal(ann, bob),
         heal(bob, ann),
-        GameCommand::CurePoison {
+        GameCommand::Combat(CombatCmd::CurePoison {
             actor: ann,
             mobile: bob,
-        },
+        }),
         GameCommand::Regenerate {
             mobile: ann,
             hits: 1,
@@ -614,10 +616,10 @@ async fn nothing_but_an_execution_reaches_the_fallen() -> Result<(), String> {
     }
 
     state
-        .apply_command(GameCommand::ReviveDowned {
+        .apply_command(GameCommand::Combat(CombatCmd::ReviveDowned {
             mobile: ann,
             rescuer: bob,
-        })
+        }))
         .map_err(|e| format!("{e:?}"))?;
     for command in [heal(ann, ann), heal(bob, ann), blow(bob, ann, 3)] {
         state
@@ -777,14 +779,14 @@ async fn a_swing_at_someone_who_just_fell_is_no_attack() -> Result<(), String> {
     state.world.set_hits(ann, 1).map_err(|e| e.to_string())?;
     for mobile in [bob, cy] {
         for command in [
-            GameCommand::SetWarMode {
+            GameCommand::Combat(CombatCmd::SetWarMode {
                 mobile,
                 war_mode: true,
-            },
-            GameCommand::Attack {
+            }),
+            GameCommand::Combat(CombatCmd::Attack {
                 mobile,
                 target: Some(ann),
-            },
+            }),
         ] {
             state.apply_command(command).map_err(|e| format!("{e:?}"))?;
         }
@@ -802,25 +804,28 @@ async fn a_swing_at_someone_who_just_fell_is_no_attack() -> Result<(), String> {
 fn floor(state: &mut ShardState, mobile: Serial) -> Result<(), String> {
     portals::run(
         state,
-        GameCommand::KnockoutMobile {
+        GameCommand::Combat(CombatCmd::KnockoutMobile {
             mobile,
             attacker: None,
             wake_tick: state.tick + 10 * uo_ecsr::FLOOR1_EXPULSION_TICKS,
-        },
+        }),
     )?;
     Ok(())
 }
 
 /// Gets `mobile` up again with every charge it had, so a test can knock it out many times.
 fn raise(state: &mut ShardState, mobile: Serial, rescuer: Serial) -> Result<(), String> {
-    portals::run(state, GameCommand::ReviveDowned { mobile, rescuer })?;
     portals::run(
         state,
-        GameCommand::RecoverKnockoutCharge {
+        GameCommand::Combat(CombatCmd::ReviveDowned { mobile, rescuer }),
+    )?;
+    portals::run(
+        state,
+        GameCommand::Combat(CombatCmd::RecoverKnockoutCharge {
             mobile,
             cost_stones: 0,
             paid: Vec::new(),
-        },
+        }),
     )?;
     Ok(())
 }
@@ -1391,19 +1396,19 @@ async fn what_the_fallen_holds_is_neither_lost_nor_doubled() -> Result<(), Strin
             let charges = state.world.explorer_progress(ann);
             for _ in 1..charges.map_err(|e| e.to_string())?.knockout_charges {
                 floor(&mut state, ann)?;
-                let revive = GameCommand::ReviveDowned {
+                let revive = GameCommand::Combat(CombatCmd::ReviveDowned {
                     mobile: ann,
                     rescuer: bob,
-                };
+                });
                 portals::run(&mut state, revive)?;
             }
         }
         floor(&mut state, ann)?;
         assert_eq!(state.world.held_item(ann), Some(bread), "{end:?}: in hand");
-        let execute = GameCommand::ExecuteDowned {
+        let execute = GameCommand::Combat(CombatCmd::ExecuteDowned {
             attacker: bob,
             victim: ann,
-        };
+        });
         let holder = match end {
             End::Rescued => {
                 raise(&mut state, ann, bob)?;

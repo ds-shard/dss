@@ -7,7 +7,7 @@
 
 use uo_data::ClientData;
 use uo_data::rafdonia::{Leaf, RafdoniaTerrain, STOREY};
-use uo_ecsr::{Door, EcsrError, EcsrWorld, GameCommand, WallPortalState};
+use uo_ecsr::{Door, EcsrError, EcsrWorld, GameCommand};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::{Direction, Facet, Point3D, Serial};
@@ -15,6 +15,8 @@ use uo_types::{Direction, Facet, Point3D, Serial};
 use crate::DEFAULT_AOI_RANGE;
 use crate::bodies::BodyKind;
 use crate::creatures::{mix, snapped};
+use crate::interactions::{AheadAction, AheadActionHandler, UseTarget, UseTargetHandler};
+use crate::spatial::SpatialQuery;
 use crate::state::ShardState;
 
 /// The type of every leaf: wood.
@@ -27,7 +29,7 @@ pub(crate) const DOOR: u16 = 0x06A5;
 /// Ticks a door stands open: 20 seconds, as in the classic game.
 const STANDS_OPEN: u64 = 200;
 /// How near a door one opens it from.
-const REACH: u16 = 2;
+pub(crate) const REACH: u16 = 2;
 /// The sounds of a wooden door.
 const OPENS: u16 = 0x00EA;
 const SHUTS: u16 = 0x00F1;
@@ -81,14 +83,18 @@ fn before(world: &EcsrWorld, mobile: Serial, way: Direction) -> Option<Serial> {
 }
 
 /// The shut BIM-lite door portal that keeps `mobile` from a step to `way`, if it can open it.
-fn before_wall_portal(world: &EcsrWorld, mobile: Serial, way: Direction) -> Option<Serial> {
+pub(crate) fn before_wall_portal(
+    world: &EcsrWorld,
+    mobile: Serial,
+    way: Direction,
+) -> Option<Serial> {
     if !opens_doors(world, mobile) {
         return None;
     }
     let me = world.mobile_snapshot(mobile).ok()?;
     let (width, height) = me.facet.dimensions();
     let at = me.pos.stepped(way, width, height);
-    world.structure_closed_door_between(me.facet, me.pos, at)
+    world.closed_door_between(me.facet, me.pos, at)
 }
 
 /// Whether `mobile` can take a step to `way`, if need be through a door it opens.
@@ -103,6 +109,39 @@ pub(crate) fn bars(world: &EcsrWorld, facet: Facet, at: Point3D, opens: bool) ->
     match world.grid().bar_at(facet, at) {
         Some(bar) => !opens || world.door(bar).is_none(),
         None => false,
+    }
+}
+
+/// A door of the city: the living open it or shut it.
+pub(crate) struct UseCityDoor;
+
+impl UseTargetHandler for UseCityDoor {
+    async fn use_target(shard: &mut ShardState, it: UseTarget) -> bool {
+        if shard.world.door(it.target).is_none() {
+            return false;
+        }
+        if shard.world.dead(it.own).is_none() && !shard.refuse_the_fallen(it.session).await {
+            shard.use_door(it.session, it.own, it.target).await;
+        }
+        true
+    }
+}
+
+/// The shut door of the city that keeps a mobile from its step.
+pub(crate) struct OpenCityDoorAhead;
+
+impl AheadActionHandler for OpenCityDoorAhead {
+    async fn act_ahead(shard: &mut ShardState, it: AheadAction) -> bool {
+        let Some(leaf) = before(&shard.world, it.actor, it.way) else {
+            return false;
+        };
+        if let Some(session) = it.session
+            && shard.refuse_the_fallen(session).await
+        {
+            return true;
+        }
+        shard.swing_door(leaf, true).await;
+        true
     }
 }
 
@@ -175,17 +214,6 @@ impl ShardState {
         true
     }
 
-    /// Opens the door before `mobile`, which is about to step to `way`, if there is one it can
-    /// open.
-    pub(crate) async fn open_the_way(&mut self, mobile: Serial, way: Direction) {
-        if let Some(leaf) = before(&self.world, mobile, way) {
-            self.swing_door(leaf, true).await;
-        } else if let Some(portal) = before_wall_portal(&self.world, mobile, way) {
-            self.toggle_wall_portal(None, mobile, portal, WallPortalState::Closed)
-                .await;
-        }
-    }
-
     /// `own` opens the door `leaf`, or shuts it.
     pub(crate) async fn use_door(&mut self, session: SessionId, own: Serial, leaf: Serial) {
         let (Some(door), Ok((facet, _))) = (self.world.door(leaf), self.world.entity_tile(leaf))
@@ -205,34 +233,6 @@ impl ShardState {
         if !self.swing_door(leaf, open).await && !open {
             self.tell(session, "Something is in the way.").await;
         }
-    }
-
-    /// The client's own command to open a door (`0x12`): the one `session`'s player looks at,
-    /// whether a city door item or a BIM-lite wall portal with a leaf.
-    pub(crate) async fn open_the_door_ahead(&mut self, session: SessionId) {
-        let Some(&own) = self.session_to_serial.get(&session) else {
-            return;
-        };
-        let Ok(me) = self.world.mobile_snapshot(own) else {
-            return;
-        };
-        if let Some(leaf) = before(&self.world, own, me.direction) {
-            if !self.refuse_the_fallen(session).await {
-                self.swing_door(leaf, true).await;
-            }
-            return;
-        }
-        let (width, height) = me.facet.dimensions();
-        let ahead = me.pos.stepped(me.direction, width, height);
-        if let Some(portal) = self.world.structure_portal_between(me.facet, me.pos, ahead)
-            && portal.portal.kind.has_leaf()
-            && !self.refuse_the_fallen(session).await
-        {
-            self.toggle_wall_portal(Some(session), own, portal.serial, portal.portal.state)
-                .await;
-            return;
-        }
-        let _ = self.use_stair_ahead(session).await;
     }
 
     /// Shuts the doors that stood open long enough, but the ones somebody stands in. Hangs them all
@@ -273,10 +273,10 @@ pub(crate) fn way_round(
             if bar.is_some_and(|bar| !opens || world.door(bar).is_none()) {
                 return true;
             }
-            world.structure_blocks_step(facet, step_from, step_to, ghost)
+            world.blocks_step(facet, step_from, step_to, ghost)
                 && (!opens
                     || world
-                        .structure_closed_door_between(facet, step_from, step_to)
+                        .closed_door_between(facet, step_from, step_to)
                         .is_none())
         };
         terrain.find_path_around_steps(facet, from, to, nodes, barred)

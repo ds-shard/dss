@@ -5,9 +5,17 @@ use super::*;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn floor1() -> Result<DungeonManifest, ManifestError> {
-    let plan = include_str!("../../../../data/floors/floor1_crystal_cavern.toml");
-    DungeonManifest::from_toml(plan)
+fn floor1() -> Result<DungeonManifest, Box<dyn std::error::Error>> {
+    let places = crate::places::Places::embedded()?;
+    let Some(crate::places::Body::Floor(floor)) =
+        places.get("crystal_cavern").map(crate::places::Place::body)
+    else {
+        return Err("crystal_cavern missing from data/places".into());
+    };
+    let crate::places::FloorPlan::Rock(manifest) = &floor.plan else {
+        return Err("crystal_cavern is not a rock floor".into());
+    };
+    Ok(manifest.clone())
 }
 
 /// A dug floor as a client gets it: how high each tile is that something can stand on,

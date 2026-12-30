@@ -3,7 +3,7 @@
 //! for the building and in `rafdonia/wilds.rs` for the island.
 
 use super::*;
-use crate::dungeon::{CycleEchoSummary, DungeonManifest, OpeningKind, TunnelState, synthesize};
+use crate::dungeon::{CycleEchoSummary, OpeningKind, ResetMode, TunnelState, synthesize};
 
 type Tested = Result<(), Box<dyn std::error::Error>>;
 
@@ -161,8 +161,16 @@ fn one_reader_reads_a_real_document_of_each_kind() -> Tested {
     let all: Vec<(&str, &str)> = places.iter().map(|it| (it.id(), it.name())).collect();
     let known = [
         ("aurora_house", "Sobrado da Aurora"),
+        ("blacksmith", "Blacksmith"),
         ("bloody_citadel", "Cidadela Sangrenta"),
+        ("crystal_cavern", "Caverna de Cristal"),
+        ("inn_tavern", "Inn and Tavern"),
+        ("open_lands", "Terras Abertas"),
+        ("rafdonia_city", "Cidade de Rafdonia"),
         ("rafdonia_island", "Ilha de Rafdonia"),
+        ("stone_cottage", "Stone Cottage"),
+        ("temple", "Temple"),
+        ("watchtower_gatehouse", "Watchtower Gatehouse"),
     ];
     assert_eq!(all, known);
     let body = |id: &str| places.get(id).map(Place::body);
@@ -178,20 +186,33 @@ fn one_reader_reads_a_real_document_of_each_kind() -> Tested {
     Ok(())
 }
 
-/// The document of the citadel is the manifest the game reads today, to the hash its cycles are
-/// drawn from. When the game takes it from there, the older file and this test go.
+/// The embedded floor documents all parse cleanly into their generator manifests, and the
+/// `never` and `instance` renewal modes map to [`ResetMode::Persistent`] and
+/// [`ResetMode::Instanced`].
 #[test]
 fn the_document_of_a_floor_is_the_same_floor() -> Tested {
-    let today = include_str!("../../../../data/floors/bloody_citadel.toml");
-    let today = DungeonManifest::from_toml(today)?;
-    let Body::Floor(floor) = Place::read("citadel", CITADEL)?.body else {
-        return Err("the citadel is no floor".into());
+    let places = Places::embedded()?;
+    for id in ["bloody_citadel", "crystal_cavern"] {
+        let Some(Body::Floor(floor)) = places.get(id).map(Place::body) else {
+            return Err(format!("{id} is no floor").into());
+        };
+        assert!(matches!(floor.plan, FloorPlan::Rock(_)), "{id}");
+    }
+    let Some(Body::Floor(open)) = places.get("open_lands").map(Place::body) else {
+        return Err("open_lands is no floor".into());
     };
-    let FloorPlan::Rock(same) = floor.plan else {
-        return Err("the citadel is not dug in rock".into());
-    };
-    assert_eq!(same, today);
-    assert_eq!(same.manifest_hash(), today.manifest_hash());
+    assert!(matches!(open.plan, FloorPlan::Open(_)));
+
+    for (mode, expected) in [
+        ("never", ResetMode::Persistent),
+        ("instance", ResetMode::Instanced),
+    ] {
+        let src = CITADEL.replace("renews = \"cycle\"", &format!("renews = \"{mode}\""));
+        let Body::Floor(floor) = Place::read(mode, &src)?.body else {
+            return Err("expected floor".into());
+        };
+        assert_eq!(floor.renews, expected);
+    }
     Ok(())
 }
 
@@ -318,9 +339,9 @@ fn a_building_that_makes_no_sense_is_refused() {
             "nothing is built of cheese",
         ),
         (
-            ("use = \"house\"", "use = \"temple\""),
+            ("use = \"house\"", "use = \"bank\""),
             drawing,
-            "only a home or a shop",
+            "building use Bank cannot be drawn",
         ),
         (
             (
@@ -600,5 +621,129 @@ fn only_what_a_document_says_changes_its_hash() -> Tested {
         0x6afe_263a_5d47_6ad6,
     ];
     assert_eq!(pinned, known, "{pinned:#x?}");
+    Ok(())
+}
+
+#[test]
+fn building_supports_locked_barricade_and_sign_letters() -> Tested {
+    let src = r#"
+[document]
+format = 1
+kind = "building"
+id = "guarded_shop"
+name = "Guarded Shop"
+
+[building]
+use = "house"
+walls = "fieldstone"
+roof = "shingle"
+
+[[storeys]]
+spaces = { 1 = "hall", 2 = "bedroom" }
+plan = """
+##S######
+#..1.#.2#
+#....#..#
+#....X..#
+#..t.L..#
+#....#..#
+###+#####
+"""
+"#;
+    let place = Place::read("guarded_shop.toml", src)?;
+    let materials = Materials::embedded()?;
+    let projected = place.project_building(&materials, 0)?;
+    assert!(
+        projected
+            .walls
+            .iter()
+            .any(|w| w.opening == Some(WallOpeningKind::LockedDoor)),
+        "expected LockedDoor from `L`"
+    );
+    assert!(
+        projected
+            .walls
+            .iter()
+            .any(|w| w.opening == Some(WallOpeningKind::Barricade)),
+        "expected Barricade from `X`"
+    );
+    assert!(
+        projected
+            .walls
+            .iter()
+            .any(|w| w.opening == Some(WallOpeningKind::Sign)),
+        "expected Sign from `S`"
+    );
+    assert!(
+        projected.statics.iter().any(|s| s.id == 0x0B95),
+        "expected hung sign static 0x0B95"
+    );
+    Ok(())
+}
+
+#[test]
+fn landscape_validates_region_fills() -> Tested {
+    let valid = r#"
+[document]
+format = 1
+kind = "landscape"
+id = "mini_city"
+name = "Mini City"
+
+[landscape]
+size = [64, 64]
+
+[fills.market]
+block = [12, 16]
+walls = ["fieldstone", "plaster"]
+roofs = ["tile", "shingle"]
+weights = { house = 5, bakery = 2 }
+
+[[regions]]
+name = "square"
+fill = "market"
+outline = [[4, 4], [40, 4], [40, 40], [4, 40]]
+"#;
+    let Body::Landscape(land) = Place::read("mini_city.toml", valid)?.body else {
+        return Err("expected landscape".into());
+    };
+    assert!(land.fills.contains_key("market"));
+    assert_eq!(land.regions[0].fill.as_deref(), Some("market"));
+
+    let bad = valid.replace("fill = \"market\"", "fill = \"missing\"");
+    let Err(err) = Place::read("mini_city.toml", &bad) else {
+        return Err("expected missing fill error".into());
+    };
+    assert!(err.to_string().contains("no fill `missing`"), "{err}");
+    Ok(())
+}
+
+#[test]
+fn rafdonia_city_landscape_matches_chart_and_city_characters() -> Tested {
+    let places = Places::embedded()?;
+    let Some(Body::Landscape(city)) = places.get("rafdonia_city").map(Place::body) else {
+        return Err("rafdonia_city is no landscape".into());
+    };
+    assert_eq!(city.size, [1200, 1200]);
+    assert_eq!(city.regions.len(), 13);
+    assert_eq!(city.fills.len(), 7);
+    assert!(city.regions.iter().all(|r| {
+        r.fill
+            .as_deref()
+            .is_some_and(|f| city.fills.contains_key(f))
+    }));
+    let canals = city
+        .waters
+        .iter()
+        .filter(|w| w.kind == WaterKind::Canal)
+        .count();
+    let ponds = city
+        .waters
+        .iter()
+        .filter(|w| w.kind == WaterKind::Pond)
+        .count();
+    assert_eq!(canals, 12);
+    assert_eq!(city.grounds.len() + ponds, 17);
+    assert_eq!(city.ways.len(), 127);
     Ok(())
 }

@@ -1,14 +1,13 @@
 //! The shard's configuration: every knob `uo-server` reads from its TOML.
 
-use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use uo_data::{ClientData, RafdoniaTerrain};
 use uo_db::Retention;
-use uo_ecsr::Door;
+use uo_ecsr::{Door, StructurePlan};
 use uo_net::NetConfig;
 use uo_types::{Facet, Point3D};
 
@@ -147,7 +146,14 @@ pub struct ShardConfig {
     pub labyrinth_landing: Option<Landing>,
 }
 
-/// A compiled BIM-lite building (`.dssbim`) placed on a facet at shard boot (RFC-0065 §4).
+/// Source of a configured building raised at shard boot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StructureSource {
+    /// Ready `StructurePlan` produced from a `data/places/` building document (RFC-0067 §3, §7).
+    Plan(StructurePlan),
+}
+
+/// A configured building placed on a facet at shard boot (RFC-0067 §7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StructurePlacement {
     /// Facet where the building stands.
@@ -156,15 +162,16 @@ pub struct StructurePlacement {
     pub origin: Point3D,
     /// Quarter turns clockwise about `origin` (`0..=3`).
     pub rotation: u8,
-    /// Compiled `.dssbim` bytes.
-    pub compiled: Vec<u8>,
+    /// Where the building's geometry comes from.
+    pub(crate) source: StructureSource,
 }
 
 impl StructurePlacement {
-    /// Creates a placement from compiled `.dssbim` bytes already in memory.
+    /// Creates a placement from a [`StructurePlan`] already produced from a `data/places/`
+    /// building document.
     #[must_use]
-    pub const fn from_bytes(
-        compiled: Vec<u8>,
+    pub const fn from_plan(
+        plan: StructurePlan,
         facet: Facet,
         origin: Point3D,
         rotation: u8,
@@ -173,17 +180,8 @@ impl StructurePlacement {
             facet,
             origin,
             rotation,
-            compiled,
+            source: StructureSource::Plan(plan),
         }
-    }
-
-    /// Reads a compiled `.dssbim` file from disk for raising at shard boot.
-    ///
-    /// # Errors
-    /// Propagates any [`io::Error`] reading `path`.
-    pub fn from_file(path: &Path, facet: Facet, origin: Point3D, rotation: u8) -> io::Result<Self> {
-        let compiled = std::fs::read(path)?;
-        Ok(Self::from_bytes(compiled, facet, origin, rotation))
     }
 }
 
