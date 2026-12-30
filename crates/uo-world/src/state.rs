@@ -401,7 +401,12 @@ impl ShardState {
             world.set_fact_recording(true);
         }
         let opened_land = config.terrain.clone();
-        match crate::floor1::land_of_with_db(&world, opened_land.as_deref(), db.as_ref()) {
+        match crate::floor1::land_of_with_db(
+            &world,
+            &config.content.plans,
+            opened_land.as_deref(),
+            db.as_ref(),
+        ) {
             Ok(Some(land)) => {
                 if !config.live_map {
                     warn!(
@@ -419,10 +424,10 @@ impl ShardState {
             // rise with each cycle (RFC-0043 §5).
             config
                 .creatures
-                .extend(crate::floor1::creatures(&config.content.catalog));
+                .extend(crate::floor1::creatures(&config.content));
             config
                 .creatures
-                .extend(crate::floor2::creatures(&config.content.catalog));
+                .extend(crate::floor2::creatures(&config.content));
         }
         for area in &config.guarded {
             if law::is_labyrinth_facet(&world, area.facet) {

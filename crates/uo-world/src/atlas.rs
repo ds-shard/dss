@@ -19,9 +19,10 @@ use uo_data::{ClientData, RafdoniaTerrain};
 use uo_types::Facet;
 
 use crate::boot::invalid_data;
-use crate::cavern::{self, Chamber};
+use crate::cavern::Chamber;
 use crate::config::ShardConfig;
-use crate::wilds;
+use crate::content::Content;
+use crate::plans::Plans;
 
 /// The page, with a hole where what it shows goes.
 const PAGE: &str = include_str!("atlas.html");
@@ -153,8 +154,8 @@ pub(crate) enum Part {
     FirstFloor,
 }
 
-/// Every sheet of the atlas, the city's first.
-fn sheets(island: &RafdoniaTerrain) -> Vec<Sheet> {
+/// Every sheet of the atlas, the city's first; the floors' chambers are those of `floors`.
+fn sheets(island: &RafdoniaTerrain, floors: &Plans) -> Vec<Sheet> {
     let (west, north) = island.origin();
     let into = (ISLAND_SIDE - CORE_SIDE) / 2;
     let city = Frame {
@@ -205,21 +206,16 @@ fn sheets(island: &RafdoniaTerrain) -> Vec<Sheet> {
         floor((2176, 1600)),
         2,
     );
-    first.places = cavern::plan().map(|plan| plan.spaces).map_or_else(
-        |_| Vec::new(),
-        |spaces| {
-            let spaces = spaces.iter();
-            spaces
-                .map(|(name, it)| {
-                    let middle = Chamber::of(it).middle;
-                    chamber_pin(name, it.owner_tag.as_deref(), (middle.x, middle.y))
-                })
-                .collect()
-        },
-    );
-    second.places = wilds::places()
-        .into_iter()
-        .map(|(name, owner, middle)| chamber_pin(&name, owner.as_deref(), middle))
+    let spaces = floors.cavern.plan().spaces.iter();
+    first.places = spaces
+        .map(|(name, it)| {
+            let middle = Chamber::of(it).middle;
+            chamber_pin(name, it.owner_tag.as_deref(), (middle.x, middle.y))
+        })
+        .collect();
+    let places = floors.wilds.places();
+    second.places = places
+        .map(|(name, owner, middle)| chamber_pin(name, owner, middle))
         .collect();
     vec![roofs, rooms, upstairs, coast, first, second]
 }
@@ -330,10 +326,11 @@ fn draw(
     dir: &Path,
     land: &ClientData,
     island: &RafdoniaTerrain,
+    floors: &Plans,
     part: Part,
 ) -> io::Result<Vec<PathBuf>> {
     fs::create_dir_all(dir)?;
-    let sheets = sheets(island);
+    let sheets = sheets(island, floors);
     let mut files = Vec::new();
     for sheet in &sheets {
         if part == Part::Whole || sheet.facet == Facet::Trammel {
@@ -368,7 +365,8 @@ pub fn write_atlas(
     land: &ClientData,
     island: &RafdoniaTerrain,
 ) -> io::Result<Vec<PathBuf>> {
-    draw(dir, land, island, Part::Whole)
+    let content = Content::default_embedded();
+    draw(dir, land, island, &content.plans, Part::Whole)
 }
 
 /// Held while an atlas is drawn: a floor that changes while the last is still being drawn waits
@@ -382,9 +380,10 @@ pub(crate) fn redraw(config: &ShardConfig, part: Part) {
         return;
     };
     let (dir, land, island) = (dir.clone(), Arc::clone(land), Arc::clone(island));
+    let content = Arc::clone(&config.content);
     let work = move || {
         let _turn = DRAWING.lock().unwrap_or_else(PoisonError::into_inner);
-        match draw(&dir, &land, &island, part) {
+        match draw(&dir, &land, &island, &content.plans, part) {
             Ok(files) => info!(dir = %dir.display(), files = files.len(), "atlas drawn"),
             Err(err) => warn!(dir = %dir.display(), %err, "the atlas could not be drawn"),
         }
@@ -454,7 +453,13 @@ mod tests {
 
         // A cycle draws its floor again and leaves the rest alone.
         fs::remove_file(dir.join("cidade.png"))?;
-        let again = draw(&dir, &land, &island, Part::FirstFloor)?;
+        let again = draw(
+            &dir,
+            &land,
+            &island,
+            &Content::test_embedded().plans,
+            Part::FirstFloor,
+        )?;
         assert_eq!(again, [dir.join("andar-1.png"), dir.join(INDEX)]);
         assert!(!dir.join("cidade.png").exists());
         fs::remove_dir_all(&dir)?;

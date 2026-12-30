@@ -48,9 +48,9 @@ pub(super) fn raise_falls(state: &mut ShardState, seed: u64) -> Result<(), Strin
         state,
         GameCommand::Labyrinth(LabyrinthCmd::ClearFloor { facet: floor }),
     )?;
-    let plan = crate::cavern::plan().map_err(|e| e.to_string())?;
+    let plan = crate::cavern::embedded().plan();
     let echo = uo_data::dungeon::CycleEchoSummary::default();
-    let dungeon = uo_data::dungeon::synthesize(&plan, seed, &echo);
+    let dungeon = uo_data::dungeon::synthesize(plan, seed, &echo);
     let dungeon = dungeon.map_err(|e| e.to_string())?;
     let heaps = crate::rubble::heaps(&dungeon, (0, 0)).collect();
     state.raise_heaps(floor, heaps);

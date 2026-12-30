@@ -328,10 +328,11 @@ async fn the_world_has_the_plan_of_each_floor() -> Result<(), String> {
         while let Some(at) = next.pop() {
             next.extend(ways[&at].iter().filter(|&&way| reached.insert(way)));
         }
-        let chambers: Vec<String> = crate::cavern::plan()
-            .map_err(|e| e.to_string())?
+        let chambers: Vec<String> = crate::cavern::embedded()
+            .plan()
             .spaces
-            .into_keys()
+            .keys()
+            .cloned()
             .collect();
         for chamber in chambers {
             let there = reached.iter().any(|at| names.get(at) == Some(&chamber));

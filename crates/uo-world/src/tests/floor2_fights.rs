@@ -31,11 +31,11 @@ async fn harm(rules: &[CreatureSpawn], name: &str) -> Result<u64, String> {
 #[tokio::test]
 async fn every_region_has_a_danger_and_a_greater_one() -> Result<(), String> {
     let ghoul = harm(
-        &floor1::creatures(&crate::Content::test_embedded().catalog),
+        &floor1::creatures(crate::Content::test_embedded()),
         "a ghoul",
     )
     .await?;
-    let rules = floor2::creatures(&crate::Content::test_embedded().catalog);
+    let rules = floor2::creatures(crate::Content::test_embedded());
     for (lesser, greater) in REGIONS {
         let (less, more) = (harm(&rules, lesser).await?, harm(&rules, greater).await?);
         assert!(less > ghoul, "{lesser}: {less}, a ghoul {ghoul}");

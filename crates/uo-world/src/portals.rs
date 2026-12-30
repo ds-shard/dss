@@ -11,14 +11,13 @@ use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::{Facet, Point3D, Serial};
 
-use crate::cavern;
+use crate::atlas;
 use crate::config::Landing;
 use crate::creatures::mix;
 use crate::doors::way_round;
 use crate::floor1::FLOOR1_HOME;
 use crate::rift::{CITADEL, CITADEL_SPREAD};
 use crate::state::ShardState;
-use crate::{atlas, wilds};
 
 /// How far from the landing drawn for it a player arrives (`random_arrival`), in tiles.
 pub(crate) const ARRIVAL_SPREAD: u16 = 8;
@@ -79,9 +78,8 @@ impl ShardState {
                 floor1_seed: floor.seed,
             }));
         if opened.is_ok() {
-            if let (Some(db), Some((meaning_hash, source))) =
-                (self.db.as_ref(), crate::cavern::embedded_place_record())
-            {
+            if let Some(db) = &self.db {
+                let (meaning_hash, source) = self.config.content.plans.cavern.place_record();
                 let _ = db.save_place_document(meaning_hash, "floor", "crystal_cavern", source);
                 let _ = db.bind_cycle_place(next, 1, meaning_hash);
             }
@@ -152,7 +150,8 @@ impl ShardState {
         } else if way_out {
             FLOOR1_HOME
         } else if down {
-            let Some(home) = wilds::landing(snapshot.pos, start_tick, leader) else {
+            let wilds = &self.config.content.plans.wilds;
+            let Some(home) = wilds.landing(snapshot.pos, start_tick, leader) else {
                 return false;
             };
             self.arrival(serial, gate.target_facet, home, ARRIVAL_SPREAD)
@@ -229,22 +228,23 @@ impl ShardState {
     }
 
     /// The tile of the first floor the party `leader` stands for arrives around, or `leader`
-    /// alone, in the cycle that started at `start_tick` ([`cavern::landing`]), or the one the
-    /// config asks for ([`crate::ShardConfig::labyrinth_landing`]).
+    /// alone, in the cycle that started at `start_tick` ([`crate::cavern::Cavern::landing`]), or
+    /// the one the config asks for ([`crate::ShardConfig::labyrinth_landing`]).
     pub(crate) fn landing(&self, start_tick: u64, leader: Serial) -> Point3D {
+        let cavern = &self.config.content.plans.cavern;
         let floor = uo_ecsr::floor_facet(1);
         let ground = |x, y| match floor {
             Some(floor) => self.free_ground(floor, Point3D::new(x, y, FLOOR1_HOME.z)),
             None => Some(FLOOR1_HOME.z),
         };
         let asked = match self.config.labyrinth_landing {
-            Some(Landing::Tile(x, y)) if cavern::is_on_the_plan(x, y) => {
+            Some(Landing::Tile(x, y)) if cavern.is_on_the_plan(x, y) => {
                 ground(x, y).map(|z| Point3D::new(x, y, z))
             }
-            Some(Landing::Nests) => cavern::landing_in_a_nest(start_tick, leader, ground),
+            Some(Landing::Nests) => cavern.landing_in_a_nest(start_tick, leader, ground),
             Some(Landing::Tile(..)) | None => None,
         };
-        asked.unwrap_or_else(|| cavern::landing(start_tick, leader, ground))
+        asked.unwrap_or_else(|| cavern.landing(start_tick, leader, ground))
     }
 
     /// The height somebody put near `at` stands at on its tile: `None` where the land has no

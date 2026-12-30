@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::floor1::{boot, replays, ticks};
 use super::portals::{ANN, both_below, plaza, run, sent};
 use super::*;
-use crate::cavern::lode_chamber;
+use crate::cavern;
 use crate::death::Cause;
 use crate::floor1::{FLOOR1_HOME, VEIN_ORE, VEINS};
 use crate::harvest::{HARVEST_DELAY_TICKS, MINING, MINING_DEFINITION};
@@ -152,7 +152,8 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
     let laid = veins(&state);
     assert_eq!(counted(&laid), full(), "the cycle laid its veins");
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
-    let chambers = (0..u64::from(VEINS)).filter_map(|nth| lode_chamber(cycle.start_tick, nth));
+    let chambers = (0..u64::from(VEINS))
+        .filter_map(|nth| cavern::embedded().lode_chamber(cycle.start_tick, nth));
     for chamber in chambers {
         let mut veins = laid.values();
         let inside = |(_, at, _): &(_, Point3D, _)| {
@@ -546,7 +547,9 @@ fn veins_lie_within_a_walk(
     let mut slowest = Duration::ZERO;
     for seed in seeds {
         let started = std::time::Instant::now();
-        let chamber = lode_chamber(seed / 20, seed % 20).ok_or("a chamber")?;
+        let chamber = cavern::embedded()
+            .lode_chamber(seed / 20, seed % 20)
+            .ok_or("a chamber")?;
         let site = state.vein_site(floor, chamber, creatures::mix(seed));
         slowest = slowest.max(started.elapsed());
         let at = site.ok_or_else(|| format!("no tile for the vein of seed {seed}"))?;
