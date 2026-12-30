@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use uo_ecsr::{
-    BoundarySegment, EcsrError, EcsrWorld, Enclosure, GameCommand, Permeability, PlannedCell,
-    PlannedPortal, PlannedStair, PlannedWall, SpaceCell, Structure, StructureCmd, StructurePlan,
-    StructurePortal, TILE_Q, VerticalLink, WallPortal, WallPortalKind, WallPortalState,
+    BoundarySegment, CombatCmd, EcsrError, EcsrWorld, Enclosure, GameCommand, Permeability,
+    PlannedCell, PlannedPortal, PlannedStair, PlannedWall, SpaceCell, Structure, StructureCmd,
+    StructurePlan, StructurePortal, TILE_Q, VerticalLink, WallPortal, WallPortalKind,
+    WallPortalState,
 };
 use uo_net::SessionId;
 use uo_protocol::{
@@ -1146,9 +1147,8 @@ impl ShardState {
                 StructureCmd::StepStructureAtmosphere,
             ));
             for (mobile, damage) in self.world.structure_atmosphere_hazards() {
-                let _ = self.apply_command(GameCommand::Structure(
-                    StructureCmd::ApplyAtmosphereHazard { mobile, damage },
-                ));
+                let hurt = GameCommand::Combat(CombatCmd::Hurt { mobile, damage });
+                let _ = self.apply_command(hurt);
             }
         }
         if self.world.air_is_unsettled() {

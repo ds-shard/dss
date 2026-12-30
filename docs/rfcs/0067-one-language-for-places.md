@@ -319,6 +319,15 @@ Até aqui só um teste acordava um prédio. Agora o que queima no mundo (a quím
 
 O que ainda falta: nada no jogo acende o primeiro fogo, e qual coisa pode fazê-lo é decisão do dono. A folha da porta fica de pé numa parede que queimou, e o piso fica quando as paredes do pavimento caem. Um buraco aberto com ferramenta não deixa a fumaça sair.
 
+### Emenda 3 (2026-12-30) — Fumaça, calor e queda acabam como um golpe
+
+Até aqui a fumaça, o calor e a queda de um pavimento só baixavam os pontos de vida: quem chegava a zero ficava de pé, sem desmaiar nem morrer, e o jogador não era avisado de nada (issue #637).
+
+1. **Quem perde o último ponto cai como cairia por um golpe ou por veneno:** o explorador desmaia e gasta uma carga, ou morre de vez se não tem nenhuma (RFC-0033 §6, RFC-0043 §3). Os outros morrem e deixam o corpo. Ninguém leva a culpa nem o mérito.
+2. **Quem está desmaiado não perde mais nada na fumaça**, como já é com golpes. Mas acordar ou ser levantado ali dentro é voltar a respirar a mesma fumaça, com um ponto de vida, e cair outra vez gasta outra carga. Resgatar é tirar a pessoa de lá.
+3. **Quem cai de um pavimento chega ao chão antes do dano**, então o corpo fica embaixo, e o jogador se vê lá.
+4. **O comando é `Hurt` (273).** O `ApplyAtmosphereHazard` (388) fica para os logs antigos, que se repetem como foram.
+
 ## Follow-ups
 
 - Tranca, barricada e placa de prédio desenhado ainda não têm letra. Entram no ciclo 23.

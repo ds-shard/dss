@@ -1251,7 +1251,7 @@ async fn atmosphere_hazard_damage_replays_cleanly_from_oplog() -> Result<(), Str
         .hits;
     assert!(hits_after < hits_before);
 
-    // Full op-log replay (including ApplyAtmosphereHazard CommandKind 388) matches live world.
+    // Full op-log replay (including the hits it took) matches live world.
     let commands = floor1::replays(&shard.state)?;
     assert!(commands >= 4, "{commands}");
     drop(shard);

@@ -337,6 +337,10 @@ fn actor_is_the_mobile_that_acts() {
             mobile: biter,
             damage: 4,
         }),
+        GameCommand::Combat(CombatCmd::Hurt {
+            mobile: biter,
+            damage: 4,
+        }),
         GameCommand::Labyrinth(LabyrinthCmd::ExpelFloor {
             facet: Facet::Trammel,
             to_facet: Facet::Felucca,
