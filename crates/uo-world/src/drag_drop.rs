@@ -229,6 +229,10 @@ impl ShardState {
     /// refusal came, or an item that burned or that a ghost let go of. A `0x27` then would take
     /// off the client's cursor whatever the player has lifted since, which the shard holds.
     pub(crate) async fn show_where_it_is(&mut self, session: SessionId, item: Serial) {
+        if let Some(flame) = self.fire_sight.on_screen(session, item) {
+            self.send_packet(session, flame).await;
+            return;
+        }
         // What another player offers in a trade window stays where it is.
         if self.trades.offered_by(item).is_some() {
             return;

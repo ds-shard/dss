@@ -147,7 +147,7 @@ impl Filling {
     }
 
     /// Whether `session` may be sent one more item in this tick; if so, it is counted.
-    fn take_room(&mut self, session: SessionId) -> bool {
+    pub(crate) fn take_room(&mut self, session: SessionId) -> bool {
         let gap = self.0.entry(session).or_default();
         let room = gap.room() > 0;
         gap.sent += usize::from(room);

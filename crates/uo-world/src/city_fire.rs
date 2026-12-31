@@ -12,9 +12,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use uo_data::rafdonia::{RafdoniaTerrain, STOREY};
-use uo_ecsr::{EcsrWorld, GameCommand, Structure, StructureCmd, WallPortalState};
-use uo_types::{Point3D, Serial};
+use uo_data::rafdonia::{Beyond, Filling, RafdoniaTerrain, STOREY, Wall};
+use uo_ecsr::{
+    EcsrWorld, GameCommand, SMOKE_WARNING_THRESHOLD, Structure, StructureCmd, WallPortalState,
+};
+use uo_types::{Facet, Point3D, Serial};
 
 use crate::breaches::{CITY, MENDED_AFTER};
 use crate::rafdonia_structures::{
@@ -133,6 +135,38 @@ impl BurntHouse {
     }
 }
 
+impl BurntHouse {
+    /// Adds to `outlets` where the outside `wall` of `storey` lets smoke through.
+    fn leaks(&self, world: &EcsrWorld, storey: usize, wall: &Wall, outlets: &mut Vec<Point3D>) {
+        let floor = i8::try_from(storey).ok();
+        let Some(floor) = floor.and_then(|it| it.checked_mul(STOREY)) else {
+            return;
+        };
+        let tiles = WallTiles {
+            from: wall.from,
+            to: wall.to,
+            floor,
+        };
+        let mut fallen = self.down.iter().filter_map(|&nth| self.walls.get(nth));
+        if fallen.any(|&it| it == tiles) {
+            let tiles: Vec<Point3D> = tiles.tiles().collect();
+            outlets.extend(tiles.get(tiles.len() / 2));
+            return;
+        }
+        for opening in &wall.openings {
+            let at = Point3D::new(opening.from.0, opening.from.1, floor);
+            let open = match opening.filling {
+                Filling::Nothing => true,
+                Filling::Door => stands(world, at) == WallPortalState::Open,
+                Filling::Window => false,
+            };
+            if open {
+                outlets.push(at);
+            }
+        }
+    }
+}
+
 /// How the door that hangs at `at` stands: a leaf that is gone leaves the doorway open.
 fn stands(world: &EcsrWorld, at: Point3D) -> WallPortalState {
     match world.shut_door_at(CITY, at) {
@@ -162,6 +196,33 @@ impl ShardState {
     pub(crate) fn houses_wait_for_heat(&self) -> bool {
         let mut known = self.burnt_houses.iter();
         known.any(|it| !it.waiting.is_empty())
+    }
+
+    /// Where smoke comes out into the open air: the open doorways, and the holes where a wall fell,
+    /// of the rooms whose smoke is thick enough to warn of. What gets out by a window is too thin.
+    pub(crate) fn smoke_outlets(&self) -> Vec<(Facet, Point3D)> {
+        let known = self.burnt_houses.iter();
+        let mut houses = known.flat_map(|it| it.houses.values()).peekable();
+        let (Some(_), Some(island)) = (houses.peek(), self.city_that_burns()) else {
+            return Vec::new();
+        };
+        let smoky = self.world.active_atmospheres().into_iter();
+        let smoky = smoky.filter(|(_, air)| air.smoke >= SMOKE_WARNING_THRESHOLD);
+        let smoky: BTreeSet<Serial> = smoky.map(|(cell, _)| cell).collect();
+        let mut outlets = Vec::new();
+        for house in houses {
+            let building = island.buildings().get(house.nth);
+            for (storey, plan) in building.iter().flat_map(|it| it.storeys()).enumerate() {
+                let outside = plan.walls.iter().filter(|it| it.beyond == Beyond::Outdoors);
+                for wall in outside {
+                    let room = house.rooms.get(&room_name(storey, wall.room));
+                    if room.is_some_and(|(cell, _)| smoky.contains(cell)) {
+                        house.leaks(&self.world, storey, wall, &mut outlets);
+                    }
+                }
+            }
+        }
+        outlets.into_iter().map(|at| (CITY, at)).collect()
     }
 
     /// Hands the heat and the smoke of whatever burns in the city to the rooms it reaches.

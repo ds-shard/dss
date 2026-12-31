@@ -51,6 +51,7 @@ mod feats;
 mod field_of_view;
 mod fight_numbers;
 mod filling;
+mod fire_sight;
 mod floor1;
 mod floor2;
 mod food;

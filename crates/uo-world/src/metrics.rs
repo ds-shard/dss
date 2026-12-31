@@ -346,6 +346,14 @@ pub struct ShardMetrics {
     pub oplog_entries: u64,
     /// Times a cycle of the Labyrinth could not open because its plan was not saved.
     pub cycles_unbound: u64,
+    /// Flames put on a screen.
+    pub flames_shown: u64,
+    /// Flames taken off a screen.
+    pub flames_taken_away: u64,
+    /// Puffs of smoke shown.
+    pub smoke_puffs: u64,
+    /// Lines of sight drawn from a player to a flame or a puff.
+    pub fire_sight_lines: u64,
     /// Autosaves run.
     pub autosaves: u64,
     /// Duration of each autosave (checkpoint and history compaction); the loop is stopped
@@ -380,6 +388,10 @@ impl Default for ShardMetrics {
             steps_refused: 0,
             oplog_entries: 0,
             cycles_unbound: 0,
+            flames_shown: 0,
+            flames_taken_away: 0,
+            smoke_puffs: 0,
+            fire_sight_lines: 0,
             autosaves: 0,
             autosave_us: Histogram::default(),
             minds: MindMetrics::default(),
@@ -473,6 +485,14 @@ impl ShardMetrics {
             steps_refused: self.steps_refused.saturating_sub(earlier.steps_refused),
             oplog_entries: self.oplog_entries.saturating_sub(earlier.oplog_entries),
             cycles_unbound: self.cycles_unbound.saturating_sub(earlier.cycles_unbound),
+            flames_shown: self.flames_shown.saturating_sub(earlier.flames_shown),
+            flames_taken_away: self
+                .flames_taken_away
+                .saturating_sub(earlier.flames_taken_away),
+            smoke_puffs: self.smoke_puffs.saturating_sub(earlier.smoke_puffs),
+            fire_sight_lines: self
+                .fire_sight_lines
+                .saturating_sub(earlier.fire_sight_lines),
             autosaves: self.autosaves.saturating_sub(earlier.autosaves),
             autosave_us: self.autosave_us.since(&earlier.autosave_us),
             minds: self.minds.since(&earlier.minds),

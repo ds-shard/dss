@@ -58,6 +58,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`field_of_view.rs`](../../../crates/uo-world/src/field_of_view.rs) | Whom a player sees by where it looks and by what stands between ([RFC-0066](../../rfcs/0066-field-of-view.md)). |
 | [`fight_numbers.rs`](../../../crates/uo-world/src/fight_numbers.rs) | The numbers of how creatures fight ([RFC-0051](../../rfcs/0051-threat-and-how-creatures-fight.md)), all in this one file. |
 | [`filling.rs`](../../../crates/uo-world/src/filling.rs) | Views being filled ([RFC-0021](../../rfcs/0021-items-on-the-ground.md) §5). What lies on the ground around a player goes to its client at most `ITEMS_PER_TICK` items a tick, nearest first: `uo-net` cuts a client with more packets waiting than its queue holds, and nothing limits how many items lie in one place. Never saved or logged. |
+| [`fire_sight.rs`](../../../crates/uo-world/src/fire_sight.rs) | What a player sees of a fire ([RFC-0067](../../rfcs/0067-one-language-for-places.md), amendment 7): a flame on each tile where something burns, and smoke at the open doorways and the holes of a house whose air is bad. |
 | [`floor1.rs`](../../../crates/uo-world/src/floor1.rs) | The Labyrinth's first floor ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2–3, §7): its creatures, the essence kind each leaves, the magic stones in their corpses, and the resonance drop curve `P(n) = p0 × (1 + n / K)`. |
 | [`floor2.rs`](../../../crates/uo-world/src/floor2.rs) | The Labyrinth's second floor ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §2.2): the first floor's ways down, the floor's creatures, and its own expulsion three hours into the cycle, an hour after the first floor's. Its land and its places are in `wilds.rs` ([RFC-0045](../../rfcs/0045-labyrinth-floor-size-nests-and-exits.md) §2). |
 | [`food.rs`](../../../crates/uo-world/src/food.rs) | Food and potions (basic parity front 8): what each one does, decided without the world. |
@@ -458,6 +459,22 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `ITEMS_PER_TICK` | `128` | Ground items one client is shown or relieved of in a tick; an item is one packet, a dressed corpse three. At 20 ticks a second plain items are some 60 KB/s, which a slow line still carries, and 5000 of them take two seconds. |
+
+### `fire_sight.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `FLAME_SERIALS` | `0x7D00_0000` | The first serial of a flame. The world hands out item serials upward from `0x4000_0000` and never gets here; the boxes of trades begin where the flames end. |
+| `FLAMES` | `0x0100_0000` | How many serials flames have, before they are used again. |
+| `FLAME_GRAPHIC` | `0x398C` | The art of a flame, the fire field: it gives light, and one walks through it. |
+| `SMOKE_GRAPHIC` | `0x3728` | The art of a puff of smoke. |
+| `PUFF_FRAMES` | `20` | How long a puff lasts, in frames of 50 ms. |
+| `LISTED_EVERY` | `5` | Ticks between two looks at what burns. |
+| `ROUND` | `20` | Ticks between two looks of the same player: 1 s. More while others wait for their turn, fewer when something new catches fire. |
+| `PUFF_EVERY` | `2 * ROUND` | Ticks between two puffs from the same doorway, on one screen. |
+| `LINES_PER_TICK` | `64` | How many places all players together look at in a tick. |
+| `FLAMES_ON_SCREEN` | `32` | How many flames one screen has, the nearest. |
+| `PUFFS_AT_ONCE` | `8` | How many puffs one screen gets at once, the nearest. |
 
 ### `floor1.rs`
 
