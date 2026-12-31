@@ -530,9 +530,11 @@ impl EcsrWorld {
     /// The portals in `wall`, by serial.
     fn hosted_in(&self, building: Entity, wall: Entity) -> Vec<(Serial, Entity, WallPortal)> {
         let mut hosted = Vec::new();
-        self.queries.portals_of.each(building, |(serial, portal)| {
-            hosted.push((serial.0, *portal))
-        });
+        self.queries
+            .portals_of
+            .each(&self.world, building, |(serial, portal)| {
+                hosted.push((serial.0, *portal))
+            });
         hosted.sort_unstable_by_key(|&(serial, _)| serial);
         let find = |(serial, portal)| {
             let id = self.lookup_id(serial).ok()?;
@@ -548,7 +550,7 @@ impl EcsrWorld {
         let mut cells = Vec::new();
         self.queries
             .cells_of
-            .each(building, |(serial, _)| cells.push(serial.0));
+            .each(&self.world, building, |(serial, _)| cells.push(serial.0));
         cells.sort_unstable();
         let find = |serial| {
             let id = self.lookup_id(serial).ok()?;
@@ -995,9 +997,11 @@ impl EcsrWorld {
     pub fn structure_walls(&self, building: Serial) -> Vec<(Serial, BoundarySegment)> {
         let mut walls = Vec::new();
         if let Ok(id) = self.lookup_id(building) {
-            self.queries.walls_of.each(id, |(serial, wall)| {
-                walls.push((serial.0, *wall));
-            });
+            self.queries
+                .walls_of
+                .each(&self.world, id, |(serial, wall)| {
+                    walls.push((serial.0, *wall));
+                });
         }
         walls.sort_unstable_by_key(|&(serial, _)| serial);
         walls
@@ -1035,9 +1039,11 @@ impl EcsrWorld {
         let name = |serial| self.entity_name(serial).unwrap_or_default();
 
         let mut cells = Vec::new();
-        self.queries.cells_of.each(id, |(serial, cell)| {
-            cells.push((serial.0, *cell));
-        });
+        self.queries
+            .cells_of
+            .each(&self.world, id, |(serial, cell)| {
+                cells.push((serial.0, *cell));
+            });
         cells.sort_unstable_by_key(|&(serial, _)| serial);
         let mut bounds: BTreeMap<Serial, Vec<Serial>> = BTreeMap::new();
         for &(cell, _) in &cells {
@@ -1066,19 +1072,23 @@ impl EcsrWorld {
         let cells = cells.collect();
 
         let mut walls = Vec::new();
-        self.queries.walls_of.each(id, |(serial, wall)| {
-            walls.push(StructureWall {
-                serial: serial.0,
-                wall: *wall,
-                cells: bounds.remove(&serial.0).unwrap_or_default(),
+        self.queries
+            .walls_of
+            .each(&self.world, id, |(serial, wall)| {
+                walls.push(StructureWall {
+                    serial: serial.0,
+                    wall: *wall,
+                    cells: bounds.remove(&serial.0).unwrap_or_default(),
+                });
             });
-        });
         walls.sort_unstable_by_key(|it| it.serial);
 
         let mut portals = Vec::new();
-        self.queries.portals_of.each(id, |(serial, portal)| {
-            portals.push((serial.0, *portal));
-        });
+        self.queries
+            .portals_of
+            .each(&self.world, id, |(serial, portal)| {
+                portals.push((serial.0, *portal));
+            });
         portals.sort_unstable_by_key(|&(serial, _)| serial);
         let portals = portals.into_iter().filter_map(|(serial, portal)| {
             Some(StructurePortal {
@@ -1092,9 +1102,11 @@ impl EcsrWorld {
         let portals = portals.collect();
 
         let mut stairs = Vec::new();
-        self.queries.stairs_of.each(id, |(serial, link)| {
-            stairs.push((serial.0, *link));
-        });
+        self.queries
+            .stairs_of
+            .each(&self.world, id, |(serial, link)| {
+                stairs.push((serial.0, *link));
+            });
         stairs.sort_unstable_by_key(|&(serial, _)| serial);
         let stairs = stairs
             .into_iter()

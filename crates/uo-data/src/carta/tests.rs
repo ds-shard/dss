@@ -359,7 +359,7 @@ fn walked(data: &ClientData) -> Result<Vec<(Option<i8>, u8, u64)>, DataError> {
             .fold(0, |bits, it| bits << 1 | u8::from(it.is_some()));
         let hidden = (-20..44).try_fold(0, |bits, z| {
             Ok::<_, DataError>(
-                bits << 1 | u64::from(data.sight_blocked_at(facet, x, y, z, &mut None)?),
+                bits << 1 | u64::from(data.sight_blocked_at(facet, x, y, z, &mut None, None)?),
             )
         })?;
         all.push((top, steps, hidden));

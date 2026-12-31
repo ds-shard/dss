@@ -30,7 +30,9 @@ impl EcsrWorld {
     pub fn held_item(&self, mobile: Serial) -> Option<Serial> {
         let mobile_id = self.by_serial.get(&mobile).copied()?;
         let mut held = None;
-        self.queries.held_by.each(mobile_id, |s| held = Some(s.0));
+        self.queries
+            .held_by
+            .each(&self.world, mobile_id, |s| held = Some(s.0));
         held
     }
 

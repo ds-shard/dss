@@ -10,9 +10,9 @@
 //!
 //! [`ShardConfig::field_of_view`]: crate::ShardConfig::field_of_view
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use uo_data::ClientData;
+use uo_data::{ClientData, SeenBlocks};
 use uo_ecsr::{EcsrWorld, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
@@ -64,18 +64,80 @@ fn looks_at(from: Point3D, facing: Direction, to: Point3D, kept: bool) -> bool {
 /// and no wall of a building that stands in the world (RFC-0065), which hides only while it
 /// stands. What lets some sight through, such as a window, hides nobody here: `senses.rs` makes a
 /// shape of whoever is too far behind it. Smoke will be one more factor of the same kind.
+///
+/// It is one answer for both ends: whoever is hidden from me by a wall, I am hidden from by it.
 fn open_between(
     world: &EcsrWorld,
     terrain: Option<&ClientData>,
+    seen: &mut SeenBlocks,
     facet: Facet,
-    from: Point3D,
-    to: Point3D,
+    (from, to): (Point3D, Point3D),
 ) -> bool {
+    let (from, to) = ends_of(from, to);
     // A tile the map cannot be read at hides nobody: better too many shown than a foe lost.
-    let past_the_map = |terrain: &ClientData| terrain.mobiles_see(facet, from, to).unwrap_or(true);
-    !world.barrier_between(facet, from, to)
+    let past_the_map = |terrain: &ClientData| {
+        let see = terrain.mobiles_see_among(seen, facet, from, to);
+        see.unwrap_or(true)
+    };
+    // The map first: its walls stop most lines, and early, while the others are asked all along.
+    terrain.is_none_or(past_the_map)
+        && !world.barrier_between(facet, from, to)
         && !world.blocks_sight(facet, from, to)
-        && terrain.is_none_or(past_the_map)
+}
+
+/// The two ends of the line between `a` and `b`, in the same order whichever is named first.
+fn ends_of(a: Point3D, b: Point3D) -> (Point3D, Point3D) {
+    let order = |at: Point3D| (at.x, at.y, at.z);
+    if order(a) <= order(b) { (a, b) } else { (b, a) }
+}
+
+/// A line of [`open_between`], by its facet and its ends in order.
+type Line = (u8, (u16, u16, i8), (u16, u16, i8));
+
+/// The lines looked along while one move or one door is shown, and whether each is open.
+///
+/// In a crowd the line is most of what sight costs (issue #621). A step asks each one twice, whether
+/// the others see who took it and whether it sees them, and all of them meet at its feet. Nothing
+/// that stands changes while it is shown, and only so long is anything kept: from [`Self::keep`] to
+/// [`Self::forget`].
+#[derive(Debug, Default)]
+pub(crate) struct Lines {
+    kept: bool,
+    known: BTreeMap<Line, bool>,
+    blocks: SeenBlocks,
+}
+
+impl Lines {
+    /// From now on the lines are kept.
+    pub(crate) fn keep(&mut self) {
+        self.forget();
+        self.kept = true;
+    }
+
+    /// Forgets them all and keeps none.
+    pub(crate) fn forget(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Whether the line between `a` and `b` is [`open_between`] them.
+    fn open(
+        &mut self,
+        world: &EcsrWorld,
+        terrain: Option<&ClientData>,
+        facet: Facet,
+        (a, b): (Point3D, Point3D),
+    ) -> bool {
+        if !self.kept {
+            return open_between(world, terrain, &mut SeenBlocks::default(), facet, (a, b));
+        }
+        let (a, b) = ends_of(a, b);
+        let line = (facet.id(), (a.x, a.y, a.z), (b.x, b.y, b.z));
+        let blocks = &mut self.blocks;
+        *self
+            .known
+            .entry(line)
+            .or_insert_with(|| open_between(world, terrain, blocks, facet, (a, b)))
+    }
 }
 
 /// What became of somebody in a player's view, by what its client was shown.
@@ -129,17 +191,13 @@ impl ShardState {
     /// Whether `eyes` see `target`, which stands at `at` and is on their client's screen when
     /// `kept`. One always sees oneself, one's party and one's pets, and a ghost sees everyone
     /// (RFC-0023 §6).
-    fn has_in_sight(&self, eyes: &Eyes, target: Serial, at: Point3D, kept: bool) -> bool {
+    fn has_in_sight(&mut self, eyes: &Eyes, target: Serial, at: Point3D, kept: bool) -> bool {
         // The line is the dear part, so it comes last.
-        let looked_at = || {
+        let (world, terrain) = (&self.world, self.config.terrain.as_deref());
+        let lines = &mut self.lines;
+        let mut looked_at = || {
             looks_at(eyes.pos, eyes.facing, at, kept)
-                && open_between(
-                    &self.world,
-                    self.config.terrain.as_deref(),
-                    eyes.facet,
-                    eyes.pos,
-                    at,
-                )
+                && lines.open(world, terrain, eyes.facet, (eyes.pos, at))
         };
         eyes.viewer == target
             || eyes.dead
@@ -267,9 +325,11 @@ impl ShardState {
         if !self.config.field_of_view {
             return;
         }
+        self.lines.keep();
         for viewer in self.world.mobiles_in_range(facet, at, DEFAULT_AOI_RANGE) {
             self.look_around(viewer).await;
         }
+        self.lines.forget();
     }
 
     /// The player `viewer`, if it is one, looks again at everyone in its view.

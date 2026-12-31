@@ -41,7 +41,7 @@ pub use client::{ClientData, DEFAULT_BLOCK_CACHE_SIZE, FacetImages, FacetTerrain
 pub use edits::MapEdits;
 pub use error::DataError;
 pub use live::LiveBlock;
-pub use los::{EYE_HEIGHT, MAX_LOS_RANGE, SightPoint};
+pub use los::{EYE_HEIGHT, MAX_LOS_RANGE, SeenBlocks, SightPoint};
 pub use map::{LAND_BLOCK_BYTES, LAND_BLOCK_SIDE, LAND_CELLS, LandBlock, LandCell};
 pub use overlay::{Layered, TerrainOverlay};
 pub use path::DEFAULT_PATH_NODES;

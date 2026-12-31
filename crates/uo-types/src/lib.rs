@@ -129,7 +129,7 @@ impl Point3D {
         let sx = if x < tx { 1 } else { -1 };
         let sy = if y < ty { 1 } else { -1 };
         let mut err = dx + dy;
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(dx.max(-dy) as usize + 1);
         loop {
             // Between two tiles, so within their range.
             out.push((x as u16, y as u16));

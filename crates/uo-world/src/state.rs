@@ -21,6 +21,7 @@ use crate::breaches::Breaches;
 use crate::config::ShardConfig;
 use crate::content::Content;
 use crate::creatures::{Wander, is_awake, places_of};
+use crate::field_of_view::Lines;
 use crate::floor1::KeptFloor;
 use crate::fragment::{Reading, Readings};
 use crate::login_guard::LoginGuard;
@@ -351,6 +352,11 @@ pub(crate) struct ShardState {
     pub(crate) next_tester_box_check: u64,
     /// The tick at which the shard next looks at every player's light (RFC-0024 §2).
     pub(crate) next_light_check: u64,
+    /// The players who are still to look again at whoever is in view, since the last such check
+    /// (`sky.rs`).
+    pub(crate) to_look: VecDeque<SessionId>,
+    /// The lines of sight of the move being shown (`field_of_view.rs`).
+    pub(crate) lines: Lines,
     /// The tick at which the shard next looks at every player's weather (RFC-0024 §3).
     pub(crate) next_weather_check: u64,
     /// What the shard measures about itself (RFC-0022). Write-only: the simulation never
@@ -532,6 +538,8 @@ impl ShardState {
             intrusions: Intrusions::default(),
             next_tester_box_check: 0,
             next_light_check: 0,
+            to_look: VecDeque::new(),
+            lines: Lines::default(),
             next_weather_check: 0,
             metrics,
             mind_scheduler: MindScheduler::new(),

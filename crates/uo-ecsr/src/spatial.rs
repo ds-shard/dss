@@ -75,7 +75,20 @@ pub struct GridEntry {
 
 /// What bars each barred tile of a facet, by its column and row, and the Z each lies at.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Bars(BTreeMap<(u16, u16), BTreeMap<Serial, i8>>);
+pub struct Bars {
+    tiles: BTreeMap<(u16, u16), BTreeMap<Serial, i8>>,
+    /// How many barred tiles each square of [`BARS_SQUARE`] by as many has. In a city most lines
+    /// of sight go by no door, and learn so a square at a time (issue #621).
+    squares: BTreeMap<(u16, u16), u16>,
+}
+
+/// The side of a square of [`Bars::squares`], in tiles.
+const BARS_SQUARE: u16 = 8;
+
+/// The square of [`Bars::squares`] the tile `(x, y)` lies in.
+const fn square_of((x, y): (u16, u16)) -> (u16, u16) {
+    (x / BARS_SQUARE, y / BARS_SQUARE)
+}
 
 /// How high a body stands. Two things that far apart on a tile are on two storeys: a door bars
 /// nobody on the one above it.
@@ -85,7 +98,54 @@ impl Bars {
     /// Whether nothing is barred on this facet.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.tiles.is_empty()
+    }
+
+    /// Those of `tiles` that something bars, whatever its Z.
+    pub fn barred_among(
+        &self,
+        tiles: impl IntoIterator<Item = (u16, u16)>,
+    ) -> impl Iterator<Item = (u16, u16)> {
+        let mut here = None;
+        tiles.into_iter().filter(move |&tile| {
+            let square = square_of(tile);
+            let any = match here {
+                Some((known, any)) if known == square => any,
+                _ => self.squares.contains_key(&square),
+            };
+            here = Some((square, any));
+            any && self.tiles.contains_key(&tile)
+        })
+    }
+
+    /// `serial` bars the tile of `at` from now on.
+    fn add(&mut self, serial: Serial, at: Point3D) {
+        let tile = (at.x, at.y);
+        let here = self.tiles.entry(tile).or_default();
+        if here.is_empty() {
+            *self.squares.entry(square_of(tile)).or_default() += 1;
+        }
+        here.insert(serial, at.z);
+    }
+
+    /// `serial` bars the tile of `at` no longer.
+    fn remove(&mut self, serial: Serial, at: Point3D) {
+        let tile = (at.x, at.y);
+        let Some(here) = self.tiles.get_mut(&tile) else {
+            return;
+        };
+        here.remove(&serial);
+        if !here.is_empty() {
+            return;
+        }
+        self.tiles.remove(&tile);
+        let square = square_of(tile);
+        if let Some(count) = self.squares.get_mut(&square) {
+            *count -= 1;
+            if *count == 0 {
+                self.squares.remove(&square);
+            }
+        }
     }
 
     /// What keeps a body from standing at `at`, if anything does: the lowest serial.
@@ -102,7 +162,7 @@ impl Bars {
             let near = bar.clamp(low, high);
             bar.abs_diff(near) < BODY_HEIGHT
         };
-        let mut here = self.0.get(&(at.x, at.y))?.iter();
+        let mut here = self.tiles.get(&(at.x, at.y))?.iter();
         here.find(|&(_, &bar)| bars(bar)).map(|(&bar, _)| bar)
     }
 }
@@ -199,20 +259,15 @@ impl SpatialGrid {
             return;
         }
         if let Some((facet, at)) = was
-            && let Some(Bars(bars)) = self.bars.get_mut(&facet)
-            && let Some(here) = bars.get_mut(&(at.x, at.y))
+            && let Some(bars) = self.bars.get_mut(&facet)
         {
-            here.remove(&serial);
-            if here.is_empty() {
-                bars.remove(&(at.x, at.y));
-            }
+            bars.remove(serial, at);
             if bars.is_empty() {
                 self.bars.remove(&facet);
             }
         }
         if let Some((facet, at)) = place {
-            let Bars(bars) = self.bars.entry(facet).or_default();
-            bars.entry((at.x, at.y)).or_default().insert(serial, at.z);
+            self.bars.entry(facet).or_default().add(serial, at);
         }
     }
 
@@ -225,7 +280,7 @@ impl SpatialGrid {
     /// The barred tiles of `facet`, by column, then by row.
     pub fn bars(&self, facet: Facet) -> impl Iterator<Item = (u16, u16)> + '_ {
         let here = self.bars.get(&facet.id()).into_iter();
-        here.flat_map(|bars| bars.0.keys().copied())
+        here.flat_map(|bars| bars.tiles.keys().copied())
     }
 
     /// Returns `true` if `serial` is indexed.
@@ -781,5 +836,37 @@ mod tests {
             covering_rect(Point3D::new(65535, 65535, 0), 1),
             (4095, 4095, 4095, 4095)
         );
+    }
+
+    /// Going by a square at a time finds the barred tiles that asking for each finds, however they
+    /// came and went.
+    #[test]
+    fn a_line_finds_its_bars_by_their_squares() {
+        let mut grid = SpatialGrid::default();
+        let place = |n: u32, step: u32| {
+            let along = |by: u32| ((n * by + step * 5) % 40) as u16;
+            Point3D::new(along(7), along(11), 0)
+        };
+        let line = || (0..40).flat_map(|x| (0..40).map(move |y| (x, y)));
+        for step in 0..6 {
+            for n in 0..60 {
+                // A third of them leaves, or comes back, at each step.
+                let bars = (n + step) % 3 != 0;
+                grid.bar(Serial(n + 1), bars.then(|| (F, place(n, step))));
+            }
+            let expected: Vec<_> = line()
+                .filter(|&(x, y)| {
+                    let at = |n| place(n, step);
+                    (0..60).any(|n| (n + step) % 3 != 0 && (at(n).x, at(n).y) == (x, y))
+                })
+                .collect();
+            assert!(!expected.is_empty());
+            let bars = &grid.bars[&F.id()];
+            assert_eq!(bars.barred_among(line()).collect::<Vec<_>>(), expected);
+        }
+        for n in 0..60 {
+            grid.bar(Serial(n + 1), None);
+        }
+        assert!(grid.bars.is_empty());
     }
 }

@@ -228,7 +228,7 @@ impl EcsrWorld {
         let mut results = Vec::new();
         self.queries
             .contained_in
-            .each(container_id, |s| results.push(s.0));
+            .each(&self.world, container_id, |s| results.push(s.0));
         results.sort_unstable();
         Ok(results)
     }
@@ -240,7 +240,9 @@ impl EcsrWorld {
         let mut results = Vec::new();
         self.queries
             .equipped_by
-            .each(mobile_id, |(s, slot)| results.push((s.0, slot.0)));
+            .each(&self.world, mobile_id, |(s, slot)| {
+                results.push((s.0, slot.0))
+            });
         results.sort_unstable_by_key(|&(serial, _)| serial);
         Ok(results)
     }
@@ -256,7 +258,9 @@ impl EcsrWorld {
         let mut results = Vec::new();
         self.queries
             .slots_contained_in
-            .each(corpse_id, |(s, slot)| results.push((s.0, slot.0)));
+            .each(&self.world, corpse_id, |(s, slot)| {
+                results.push((s.0, slot.0))
+            });
         results.sort_unstable_by_key(|&(serial, _)| serial);
         Ok(results)
     }
