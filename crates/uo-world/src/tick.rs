@@ -14,6 +14,7 @@ use uo_types::Serial;
 use crate::boot::compact;
 use crate::command::CommandRules;
 use crate::config::ShardConfig;
+use crate::floor1::KeptFloor;
 use crate::metrics::ShardMetrics;
 use crate::state::{Persistence, ShardEvent, ShardState, without_session_mobiles};
 use crate::{atlas, command, metrics, regen};
@@ -24,6 +25,8 @@ pub(crate) struct LoopControl {
     pub(crate) metrics_tx: watch::Sender<ShardMetrics>,
     /// The broker who asks a model for the townsfolk who think, if any (RFC-0018 §4).
     pub(crate) minds: Option<uo_mind::Link>,
+    /// The first floor of the running cycle ([`crate::boot::floor_of_the_cycle`]).
+    pub(crate) floor: KeptFloor,
 }
 
 /// What a command given after tick `tick` needs to know of a shard set as `config`.
@@ -217,6 +220,7 @@ impl ShardState {
         let start = std::time::Instant::now();
         let mut lap = start;
         self.hurry_labyrinth();
+        self.run_held_steps().await;
         while let Some((_seq, event)) = self.inbox.pop_front() {
             self.metrics.events_applied += 1;
             match event {
@@ -230,6 +234,7 @@ impl ShardState {
         self.run_trades().await;
         self.run_parties().await;
         self.run_items().await;
+        self.run_litter().await;
         self.run_doors().await;
         self.run_breaches().await;
         self.run_tester_box().await;
@@ -377,6 +382,7 @@ pub(crate) async fn run_shard_loop(
         mut shutdown_rx,
         metrics_tx,
         minds,
+        floor,
     } = control;
     let dt_secs = config.tick_interval.as_secs_f32().max(0.001);
     let tick_interval = config.tick_interval.max(Duration::from_millis(1));
@@ -386,11 +392,19 @@ pub(crate) async fn run_shard_loop(
     autosave.tick().await; // the first tick fires immediately
 
     let commands_tx = net_handle.commands_tx.clone();
-    let mut state = ShardState::new(config, local_addr, advertise_ip, commands_tx, persistence);
+    let mut state = ShardState::on(
+        floor,
+        config,
+        local_addr,
+        advertise_ip,
+        commands_tx,
+        persistence,
+    );
     state.thinkers.connect(minds);
-    atlas::redraw(&state.config, atlas::Part::Whole);
+    atlas::redraw(&state.config, &state.floor_content, atlas::Part::Whole);
     state.log_out_characters();
     state.give_rule_keys();
+    state.follow_the_content();
     state.hang_doors();
     state.raise_configured_structures();
     state.know_breaches();

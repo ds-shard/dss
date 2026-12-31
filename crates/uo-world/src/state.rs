@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 use tokio::time::Instant;
-use tracing::{error, warn};
+use tracing::warn;
 use uo_data::ClientData;
 use uo_db::{LogEntry, WorldDb};
 use uo_ecsr::{CommandRejection, EcsrWorld, Fact, GameCommand, RelationTarget, WorldSnapshot};
@@ -19,7 +19,9 @@ use crate::accounts::{PasswordCheck, PasswordDigest};
 use crate::bearings::Intrusions;
 use crate::breaches::Breaches;
 use crate::config::ShardConfig;
+use crate::content::Content;
 use crate::creatures::{Wander, is_awake, places_of};
+use crate::floor1::KeptFloor;
 use crate::fragment::{Reading, Readings};
 use crate::login_guard::LoginGuard;
 use crate::metrics::{LifeMetrics, ShardMetrics};
@@ -28,6 +30,7 @@ use crate::minds::{
     CalibratedChoiceProvider, MindBudgetConfig, MindDecision, MindProvider, MindScheduler,
     ObservationDigest, RulesProvider,
 };
+use crate::pace::Pace;
 use crate::routines::Routines;
 use crate::speech::Breath;
 use crate::windows::{Shown, Window};
@@ -104,6 +107,8 @@ pub(crate) struct SessionState {
     pub(crate) refused_character_requests: u8,
     /// Wire movement sequence tracker (`255 -> 1` wrap; resets to `0` on `0x20` or `0x21`).
     pub(crate) expected_move_seq: MoveSequence,
+    /// The steps its player may take, and those that wait for their tick (`pace.rs`).
+    pub(crate) pace: Pace,
     /// Containers this client opened (`0x24`), which get `0x25` and `0x1D` as items move.
     pub(crate) open_containers: BTreeSet<Serial>,
     /// The banker this player asked for its bank box, while the box is open (RFC-0025 §3).
@@ -153,6 +158,7 @@ impl Default for SessionState {
             login_digest: None,
             refused_character_requests: 0,
             expected_move_seq: MoveSequence::INITIAL,
+            pace: Pace::default(),
             open_containers: BTreeSet::new(),
             bank_with: None,
             announced_capabilities: None,
@@ -280,6 +286,12 @@ pub(crate) struct ShardState {
     /// The land the shard opened. [`ShardConfig::terrain`] is the one it stands on, whose first
     /// floor each cycle digs anew (`floor1::land_of`).
     pub(crate) opened_land: Option<Arc<ClientData>>,
+    /// The content every rule of the Labyrinth's floors reads its places from: the one the last
+    /// cycle opened with (RFC-0055, decision 4). What follows the build's instead (stats, loot,
+    /// skills) is in [`ShardConfig::content`].
+    pub(crate) floor_content: Arc<Content>,
+    /// Why the next cycle does not open, while its plan cannot be saved.
+    pub(crate) unbound: Option<crate::portals::Unbound>,
     /// The target cursor each session has out (basic parity front 8): never saved.
     pub(crate) targets: BTreeMap<SessionId, targeting::Pending>,
     /// Id of the last target cursor sent.
@@ -386,7 +398,32 @@ impl MindProvider for ActiveMindProvider {
 }
 
 impl ShardState {
+    /// [`Self::on`] the floor `persistence` leaves it, for tests, which report no boot.
+    #[cfg(test)]
     pub(crate) fn new(
+        config: ShardConfig,
+        local_addr: SocketAddr,
+        advertise_ip: Ipv4Addr,
+        commands_tx: mpsc::Sender<NetCommand>,
+        persistence: Persistence,
+    ) -> Self {
+        let Persistence { db, world, .. } = &persistence;
+        let kept = crate::boot::floor_of_the_cycle(&config, world, db.as_ref())
+            .unwrap_or_else(|err| panic!("{err}"));
+        Self::on(
+            kept,
+            config,
+            local_addr,
+            advertise_ip,
+            commands_tx,
+            persistence,
+        )
+    }
+
+    /// The shard with the first floor `kept` from the running cycle
+    /// ([`crate::boot::floor_of_the_cycle`]), or the one in `config`.
+    pub(crate) fn on(
+        kept: KeptFloor,
         mut config: ShardConfig,
         local_addr: SocketAddr,
         advertise_ip: Ipv4Addr,
@@ -401,33 +438,21 @@ impl ShardState {
             world.set_fact_recording(true);
         }
         let opened_land = config.terrain.clone();
-        match crate::floor1::land_of_with_db(
-            &world,
-            &config.content.plans,
-            opened_land.as_deref(),
-            db.as_ref(),
-        ) {
-            Ok(Some(land)) => {
-                if !config.live_map {
-                    warn!(
-                        "the first floor keeps the running cycle's shape, which clients that are \
-                         sent no land have otherwise, until the next cycle"
-                    );
-                }
-                config.terrain = Some(land);
+        let floor_content = kept.content.unwrap_or_else(|| Arc::clone(&config.content));
+        if let Some(land) = kept.land {
+            if !config.live_map {
+                warn!(
+                    "the first floor keeps the running cycle's shape, which clients that are \
+                     sent no land have otherwise, until the next cycle"
+                );
             }
-            Ok(None) => {}
-            Err(err) => error!(%err, "the land of the running cycle cannot be dug again"),
+            config.terrain = Some(land);
         }
         if config.explorers {
             // The Labyrinth's floors have their creatures (RFC-0033 §7, provisional), which
             // rise with each cycle (RFC-0043 §5).
-            config
-                .creatures
-                .extend(crate::floor1::creatures(&config.content));
-            config
-                .creatures
-                .extend(crate::floor2::creatures(&config.content));
+            let rules = crate::floor1::rules_of_the_floors(&floor_content);
+            config.creatures.extend(rules);
         }
         for area in &config.guarded {
             if law::is_labyrinth_facet(&world, area.facet) {
@@ -477,6 +502,8 @@ impl ShardState {
             filling: filling::Filling::default(),
             live_land: live_map::LiveLand::default(),
             opened_land,
+            floor_content,
+            unbound: None,
             targets: BTreeMap::new(),
             next_cursor: 0,
             potion_ready: BTreeMap::new(),

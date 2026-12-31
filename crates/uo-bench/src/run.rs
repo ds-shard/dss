@@ -648,7 +648,8 @@ mod tests {
             bots: 3,
             spread: 3,
             wander: 2,
-            move_interval_ms: 100,
+            move_interval_ms: 200,
+            running: true,
             ping_interval_ms: 100,
             speech_interval_ms: 150,
             ..LoadSection::default()
@@ -678,8 +679,9 @@ mod tests {
         login_interval_ms: 0,
         spread: 1,
         wander: 1,
-        move_interval_ms: 20,
-        running: false,
+        // As fast as anyone runs on foot, where a tick lasts 10 ms.
+        move_interval_ms: 40,
+        running: true,
         ping_interval_ms: 0,
         speech_interval_ms: 0,
     };
@@ -726,8 +728,7 @@ mod tests {
         let load = LoadSection {
             bots: 16,
             wander: 40,
-            move_interval_ms: 100,
-            running: true,
+            move_interval_ms: 200,
             ..QUICK_WALKERS
         };
         let window = Duration::from_secs(4);

@@ -124,10 +124,18 @@ pub(super) const BOB: SessionId = SessionId(2);
 /// open, with the Blue portal three tiles east of where they stand.
 pub(super) async fn plaza()
 -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial, Serial), String> {
+    plaza_of(crate::Content::default_embedded()).await
+}
+
+/// [`plaza`], in the world of `content`.
+pub(super) async fn plaza_of(
+    content: Arc<crate::Content>,
+) -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial, Serial), String> {
     let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
     let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
     let (tx, rx) = mpsc::channel(65_536);
     let mut config = all_in_sight();
+    config.content = content;
     let (facet, at) = config.spawn;
     config.explorers = true;
     config.labyrinth = Some(LabyrinthPlaza {

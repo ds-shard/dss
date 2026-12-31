@@ -59,7 +59,7 @@ Horses, llamas and ostards are mountable (`uo_ecsr::mount_item`, ModernUO's body
 
 A stablemaster (`role = "stablemaster"`; Hugo, on the plaza of Rafdonia) keeps pets. Its words and rules are ModernUO's `AnimalTrainer`:
 
-- **"stable"** within 4 tiles asks for a target. A living pet of the speaker's within 12 tiles of the stablemaster goes in for **2 magic stones**, however long it stays (ModernUO: 30 gold, about a stone and a half at the exchange; provisional). It is refused with something in its pack or in the middle of a fight. What someone lifted from the pack and still holds does not go back into it: it falls at their feet.
+- **"stable"** within 4 tiles names the fee and asks for a target, so putting the cursor away declines it (#651). A living pet of the speaker's within 12 tiles of the stablemaster goes in for **2 magic stones**, however long it stays (ModernUO: 30 gold, about a stone and a half at the exchange; provisional). It is refused with something in its pack or in the middle of a fight. What someone lifted from the pack and still holds does not go back into it: it falls at their feet.
 - **"claim"** takes out every stabled pet of the speaker's, and **"claim `<name>`"** those of that name, for nothing, **at the stable it was left in** (the owner, 2026-12-24). Each stands on its master's tile and follows. One that would make a sixth follower stays. Asked for an animal that is elsewhere, a stablemaster says who has it. If whoever took it in is a stablemaster no longer, renamed or moved in the shard's config, any other gives it back, or nobody ever would.
 - A master has 2 stalls, up to 5 by the sum of Animal Taming, Animal Lore and Veterinary (160, 200, 240) and one more for each of them at 100.
 

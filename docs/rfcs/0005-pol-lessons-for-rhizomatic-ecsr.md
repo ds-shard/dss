@@ -220,6 +220,6 @@ POL achieved extraordinary longevity because shards could customize almost every
 4. **`uo-ecsr`**:
    - ~~Replace linear `mobiles_in_range` with an observer-maintained `64×64` (`shift = 6`) `SpatialGrid` keyed by `(FacetEntity, cx, cy)` that works uniformly for any entity with `Position`.~~ The grid exists (#4), with 16×16 cells ([RFC-0035](0035-spatial-grid-cells.md)).
 5. **`uo-world`**:
-   - Add silent-drop-until-seq-0 after `0x21` reject and per-session `0x02` speedhack jitter pacing in `SessionState` (aligned with [RFC-0004](0004-client-gameplay-wire-couplings.md)).
+   - ~~Add silent-drop-until-seq-0 after `0x21` reject and per-session `0x02` speedhack jitter pacing in `SessionState` (aligned with [RFC-0004](0004-client-gameplay-wire-couplings.md)).~~ Done (#576): `crates/uo-world/src/pace.rs`.
    - Add a typed bidirectional packet interceptor registry keyed by `(PacketId, Option<u16>)` for shard rules/plugins.
    - Add Flecs `OnSet` dirty-component sync (enforcing normalized hits for non-self viewers: out of 25, not 1000, [RFC-0016](0016-names-paperdolls-status.md) §4).

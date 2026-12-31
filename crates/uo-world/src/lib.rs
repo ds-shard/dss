@@ -70,10 +70,12 @@ mod history;
 mod hurry;
 mod inn_temple;
 mod interactions;
+mod item_file;
 mod items;
 mod knockout;
 mod law;
 mod ledger;
+mod litter;
 mod live_map;
 mod lodes;
 mod login_guard;
@@ -85,7 +87,9 @@ pub mod minds;
 mod mounts;
 mod movement;
 mod noise;
+mod npc_file;
 mod npcs;
+mod pace;
 mod packets_in;
 mod packets_out;
 mod packs;
@@ -94,9 +98,11 @@ mod pets;
 mod physical_verbs;
 mod plans;
 mod plaza;
+mod plaza_file;
 mod poison;
 mod portals;
 mod rafdonia_structures;
+mod recipes;
 pub mod reference;
 mod regen;
 mod repairs;
@@ -161,7 +167,8 @@ pub use creature_file::CreatureFile;
 pub use creatures::CreatureSpawn;
 pub use headless::HeadlessShard;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
-pub use items::{ItemPlacement, ItemType, is_shards_own_type};
+pub use item_file::ItemTypeFile;
+pub use items::{ItemPlacement, ItemType};
 pub use law::GuardedArea;
 pub use loot::{GOLD, Loot, gold_coin};
 pub use metal_tiers::{
@@ -175,6 +182,7 @@ pub use minds::{
     MindBudgetConfig, MindDecision, MindProvider, MindScheduler, ObservationDigest, RulesProvider,
     WakeEntry, WakeMetrics, WakeReason,
 };
+pub use npc_file::NpcFile;
 pub use npcs::{NpcRole, NpcSpawn, default_outfit};
 pub use plaza::play_rafdonia_plaza;
 pub use rafdonia_structures::{

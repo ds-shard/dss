@@ -20,7 +20,9 @@ impl ShardState {
         session: SessionId,
         snapshot: &MobileSnapshot,
     ) {
-        self.sessions.entry(session).or_default().expected_move_seq = MoveSequence::INITIAL;
+        let state = self.sessions.entry(session).or_default();
+        state.pace.start_again(state.expected_move_seq);
+        state.expected_move_seq = MoveSequence::INITIAL;
         self.send_packet(
             session,
             ServerPacket::DrawGamePlayer {

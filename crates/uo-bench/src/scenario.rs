@@ -443,6 +443,14 @@ mod tests {
                         config.display()
                     );
                 }
+                // A step takes 400 ms walking and 200 ms running, and the shard holds one that
+                // comes sooner: the scenario would measure its own wait.
+                let step_ms = if s.load.running { 200 } else { 400 };
+                assert!(
+                    s.load.move_interval_ms == 0 || s.load.move_interval_ms >= step_ms,
+                    "{}: bots outrun the shard's pace",
+                    path.display()
+                );
                 seen += 1;
             }
         }

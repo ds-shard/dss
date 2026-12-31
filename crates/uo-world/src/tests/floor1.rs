@@ -467,9 +467,11 @@ async fn every_creature_rises_in_a_nest_of_its_own() -> Result<(), String> {
     Ok(())
 }
 
-/// `name` comes to `at` on `facet`, falls there until it is dead for good, and is deleted.
-async fn lose(
+/// `name` comes to `at` on `facet`, falls there to `killer` until it is dead for good, and is
+/// deleted.
+pub(super) async fn lose(
     state: &mut ShardState,
+    killer: Serial,
     (account, name): (u64, &str),
     facet: Facet,
     at: Point3D,
@@ -482,7 +484,6 @@ async fn lose(
     };
     let mobile = run(state, explorer)?.ok_or("an explorer")?;
     state.enlist_explorer(mobile);
-    let killer = named(state, "a rabbit")[0];
     for mobile in [mobile, killer] {
         let to = at;
         run(state, GameCommand::Teleport { mobile, facet, to })?;
@@ -529,12 +530,20 @@ async fn ghouls_rise_where_the_last_cycle_lost_explorers() -> Result<(), String>
     let one = *quiet.next().ok_or("a chamber nobody owns")?;
     let many = *quiet.next().ok_or("another")?;
     let beside = |at: Point3D| Point3D::new(at.x + 9, at.y - 7, at.z);
-    lose(&mut state, (1, "Ann"), floor, beside(one.middle)).await?;
+    let killer = named(&state, "a rabbit")[0];
+    lose(&mut state, killer, (1, "Ann"), floor, beside(one.middle)).await?;
     for (account, name) in [(2, "Bob"), (3, "Cid"), (4, "Dee"), (5, "Eve"), (6, "Fay")] {
-        lose(&mut state, (account, name), floor, beside(many.middle)).await?;
+        lose(
+            &mut state,
+            killer,
+            (account, name),
+            floor,
+            beside(many.middle),
+        )
+        .await?;
     }
-    lose(&mut state, (7, "Gil"), floor, crate::rift::CITADEL).await?;
-    lose(&mut state, (8, "Hal"), rafdonia.0, rafdonia.1).await?;
+    lose(&mut state, killer, (7, "Gil"), floor, crate::rift::CITADEL).await?;
+    lose(&mut state, killer, (8, "Hal"), rafdonia.0, rafdonia.1).await?;
     assert_eq!(living(&state, floor), full_but(&state, &[]), "not yet");
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
     assert_eq!(cycle.fallen.len(), 7, "all but the one above");

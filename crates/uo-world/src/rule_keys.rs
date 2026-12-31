@@ -110,7 +110,7 @@ impl ShardState {
             .creatures
             .iter()
             .chain(&citadel)
-            .chain(&self.config.content.echo_rules)
+            .chain(&self.floor_content.echo_rules)
             .collect();
         let mut found = Vec::new();
         for (serial, creature) in self.world.creatures() {

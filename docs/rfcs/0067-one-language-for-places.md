@@ -213,6 +213,8 @@ Nunca a planta inteira. Um prédio posto é uma linha: o hash do documento, o lu
 
 O hash é do **sentido** do documento: mudar um comentário ou a ordem das linhas não o muda. Para reabrir um log antigo é preciso ter o documento antigo, e é a RFC-0055 (passo 3) que o guarda no banco. **O ciclo 19 depende disso**, e um ciclo aberto termina com a planta com que começou.
 
+Esse é o hash que o op-log cita. A tabela `place_documents` guarda cada documento sob outro, o do **texto**: dois textos de mesmo sentido podem ter sintaxes diferentes, e o ciclo precisa do que o seu build sabe ler.
+
 ### 9. O que o leitor confere
 
 Recusa o documento inteiro, com o arquivo, o lugar e a razão:
@@ -319,7 +321,7 @@ Até aqui só um teste acordava um prédio. Agora o que queima no mundo (a quím
 1. **Quem lembra o estrago é o prédio.** A §7 dizia que o prédio vivo some quando o fogo acaba. Isso vale para o que saiu inteiro. O que perdeu parede, ou parte dela, fica no mundo até os pedreiros o consertarem: é ele que sabe, também depois de um restart, o que sobrou de cada parede. Com o ar calmo ele não entra em conta nenhuma do tick, e a invariante 3 continua valendo para prédio em que nada aconteceu.
 2. **Uma parede leva pelo menos 5 s para queimar inteira**, por mais quente que esteja. Sem esse piso, uma casa pequena acabava em menos de um segundo, e o ciclo 22 pede tempo de fugir.
 3. **Casas vizinhas dividem a parede do mapa**, então duas delas podem estar acordadas uma ao lado da outra. Prédio que traz as próprias paredes continua sem dividir chão com ninguém.
-4. **O trabalho tem teto por tick:** uma casa acorda e poucas paredes saem do mapa em cada um. Numa rua inteira em chamas, o resto espera a vez, e o calor de quem espera fica guardado. Com 20 casas de madeira ardendo e 19 em ruína, o tick na `metis` ficou em 2,0 ms no meio e 3,7 ms no p99, contra a meta de 5.
+4. **O trabalho tem teto por tick:** uma casa acorda e poucas paredes saem do mapa em cada um. Numa rua inteira em chamas, o resto espera a vez, e o calor de quem espera fica guardado. Guarda-se até um segundo dele, e a casa que não pode acordar, porque um prédio com paredes próprias está no lugar, perde a vez por 5 s e não segura as outras (issue #707). Com 20 casas de madeira ardendo e 19 em ruína, o tick na `metis` ficou em 2,0 ms no meio e 3,7 ms no p99, contra a meta de 5.
 5. **Só onde o cliente recebe o mapa do servidor** (`live_map`). Em outro lugar o jogador continuaria vendo a parede que caiu, então nada queima.
 
 O que ainda falta: nada no jogo acende o primeiro fogo, e qual coisa pode fazê-lo é decisão do dono. A folha da porta fica de pé numa parede que queimou, e o piso fica quando as paredes do pavimento caem. Um buraco aberto com ferramenta não deixa a fumaça sair.
@@ -332,6 +334,18 @@ Até aqui a fumaça, o calor e a queda de um pavimento só baixavam os pontos de
 2. **Quem está desmaiado não perde mais nada na fumaça**, como já é com golpes. Mas acordar ou ser levantado ali dentro é voltar a respirar a mesma fumaça, com um ponto de vida, e cair outra vez gasta outra carga. Resgatar é tirar a pessoa de lá.
 3. **Quem cai de um pavimento chega ao chão antes do dano**, então o corpo fica embaixo, e o jogador se vê lá.
 4. **O comando é `Hurt` (273).** O `ApplyAtmosphereHazard` (388) fica para os logs antigos, que se repetem como foram.
+
+### Emenda 4 (2026-12-30) — A chama fere quem está perto
+
+Até aqui o calor do que queima só chegava às coisas: dava para ficar de pé sobre um baú em chamas, na rua, sem perder nada (issue #641).
+
+1. **Uma regra para todos os corpos,** jogador ou criatura, seja de quem for o fogo. O calor chega ao corpo como chega às coisas: inteiro no mesmo tile, metade no tile ao lado, nada a dois. Não passa de um pavimento a outro, nem por parede ou porta fechada, nem para o corpo nem para as coisas (issue #679): dentro de uma casa, quem leva o fogo para cima é o ar e a parede que queima.
+2. **Cada 50 de calor tiram um ponto por segundo.** Um baú de carvalho tira 5 de quem está em cima e 2 de quem está ao lado. Vários fogos se somam até 10 por segundo, o mesmo teto do pior ar de um cômodo, para que 100 pontos durem os 10 s de fuga do ciclo 22.
+3. **Ninguém paga duas vezes.** A chama cobra no mesmo tick em que o ar do cômodo cobra, e vale só o pior dos dois.
+4. **O que se veste protege pelo material,** como um baú protege o que guarda, mas só a parte do corpo que cobre (a "regra dos nove" das queimaduras). Peça quebrada, ou sem material conhecido, não protege.
+5. **O comando é o mesmo `Hurt` (273),** e quem perde o último ponto cai como na Emenda 3.
+
+Como a cobrança é uma vez por segundo, quem atravessa um fogo pequeno correndo pode passar entre duas delas. O ar já é assim.
 
 ## Follow-ups
 

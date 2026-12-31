@@ -18,7 +18,7 @@ pub use chemistry::{
 };
 pub use command::{
     CausalRecord, CharacterLook, CombatCmd, CommandRejection, CreatureCmd, DocumentPlacement,
-    DropTarget, EconomyCmd, GameCommand, ItemMade, LabyrinthCmd, MindAction, NewStack,
+    DropTarget, EconomyCmd, GameCommand, ItemMade, LabyrinthCmd, LitterCmd, MindAction, NewStack,
     PhysicalAction, SocialRelation, StructureCmd, TradeSide, UnitsTaken, WornLook,
 };
 pub use components::{
@@ -34,10 +34,10 @@ pub use components::{
     FloorRule, FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, GrappledBy, HEAT_HAZARD_MILLI_C,
     HEAT_WARNING_MILLI_C, HUNGER_MAX, HeldBy, Hidden, HostedIn, HostileTo, Hue, Hunger,
     IGNITION_HEAT_MILLI_C, InFacet, InnRest, IssuedBy, ItemTag, KNOCKOUT_CHARGES_DEFAULT,
-    KnownMurders, Knows, LabyrinthCycle, LiftOrigin, MATERIAL_SCALE_MAX, MagicStone, MarkKind,
-    MaterialProps, MaterialState, MemberOf, MiasmaProtection, Mind, MindTier, MirrorPhase,
-    MirrorSpirit, MobileTag, Murders, Name, NarrowPassage, OPINION_MAX, OPINION_MIN, Opening,
-    Opinion, Owes, POISON_LEVEL_MAX, PartOfStructure, Permadead, Permeability, PetOrder,
+    KnownMurders, Knows, LabyrinthCycle, LiftOrigin, Litter, MATERIAL_SCALE_MAX, MagicStone,
+    MarkKind, MaterialProps, MaterialState, MemberOf, MiasmaProtection, Mind, MindTier,
+    MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, NarrowPassage, OPINION_MAX, OPINION_MIN,
+    Opening, Opinion, Owes, POISON_LEVEL_MAX, PartOfStructure, Permadead, Permeability, PetOrder,
     PlannedCell, PlannedPortal, PlannedStair, PlannedWall, PlayerCharacter, Poisoned, PortalGate,
     PortalKind, Position, RED_CLOSES_TICKS, RED_OPENS_TICKS, REPAIR_PER_STONE, RiddenBy, RuleKey,
     SMOKE_HAZARD_THRESHOLD, SMOKE_WARNING_THRESHOLD, SerialComponent, SkillValue, Skills, Space,

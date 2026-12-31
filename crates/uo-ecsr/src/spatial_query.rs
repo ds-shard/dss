@@ -28,8 +28,9 @@ pub struct SpatialPortal {
 /// Narrow read-only spatial contract shared by whoever moves, sees or hears among
 /// buildings.
 pub trait SpatialQuery {
-    /// Fast-path guard: `false` when no structures exist in the world.
-    fn has_structures(&self) -> bool;
+    /// Fast-path guard: `false` when no structure in the world has walls of its own, so that every
+    /// other answer is that of open air. One whose walls stand on the map has none.
+    fn has_walls(&self) -> bool;
 
     /// Permille of sight remaining between `from` and `to` (`1_000` clear, `0` blocked).
     fn sight_between(&self, facet: Facet, from: Point3D, to: Point3D) -> u16;
@@ -64,8 +65,8 @@ pub trait SpatialQuery {
 }
 
 impl SpatialQuery for EcsrWorld {
-    fn has_structures(&self) -> bool {
-        Self::has_structures(self)
+    fn has_walls(&self) -> bool {
+        Self::has_structure_walls(self)
     }
 
     fn sight_between(&self, facet: Facet, from: Point3D, to: Point3D) -> u16 {
@@ -130,7 +131,7 @@ mod tests {
     }
 
     impl SpatialQuery for StubRooms {
-        fn has_structures(&self) -> bool {
+        fn has_walls(&self) -> bool {
             true
         }
 

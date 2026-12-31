@@ -52,9 +52,6 @@ impl Chamber {
 #[derive(Debug)]
 pub(crate) struct Cavern {
     plan: DungeonManifest,
-    /// The document the plan was read from, and the hash of what it says (RFC-0067 §8).
-    source: String,
-    meaning: u64,
     /// Each nest with the tag of the species that owns it.
     nests: Vec<(String, Chamber)>,
     /// The greatest nest of each species.
@@ -63,14 +60,6 @@ pub(crate) struct Cavern {
     grounds: Vec<[u16; 4]>,
     /// The chambers that are neither one of the four empty corners nor the Monument Hall.
     lodes: Vec<Chamber>,
-}
-
-/// The rock plan written in `source`, a `crystal_cavern` floor document.
-///
-/// # Errors
-/// The document does not read or is not a rock floor: the file, where in it and why.
-pub(crate) fn plan_from_place_source(source: &str) -> Result<DungeonManifest, String> {
-    plans::rock(plans::CAVERN, &plans::document(plans::CAVERN, source)?)
 }
 
 /// The cavern of the embedded content.
@@ -83,10 +72,9 @@ impl Cavern {
     /// The cavern as `source`, its floor document, plans it.
     ///
     /// # Errors
-    /// As [`plan_from_place_source`].
+    /// As [`plans::rock_plan`].
     pub(crate) fn read(source: &str) -> Result<Self, String> {
-        let place = plans::document(plans::CAVERN, source)?;
-        let plan = plans::rock(plans::CAVERN, &place)?;
+        let plan = plans::rock_plan(plans::CAVERN, source)?;
         let (mut nests, mut grounds, mut lodes) = (Vec::new(), Vec::new(), Vec::new());
         let mut greatest: Vec<(&str, u32, Chamber)> = Vec::new();
         for (name, space) in &plan.spaces {
@@ -112,8 +100,6 @@ impl Cavern {
         }
         let lairs = greatest.into_iter().map(|(.., nest)| nest).collect();
         Ok(Self {
-            source: source.to_owned(),
-            meaning: place.meaning(),
             nests,
             lairs,
             grounds,
@@ -125,11 +111,6 @@ impl Cavern {
     /// The floor's plan.
     pub(crate) const fn plan(&self) -> &DungeonManifest {
         &self.plan
-    }
-
-    /// The meaning hash of the floor's document, and its text.
-    pub(crate) fn place_record(&self) -> (u64, &str) {
-        (self.meaning, &self.source)
     }
 
     /// The nests of the species the plan calls `owner`.
@@ -235,7 +216,7 @@ impl Cavern {
         &self.lodes
     }
 
-    /// The one of [`lodes`] whose middle is nearest to `at`.
+    /// The one of [`Self::lodes`] whose middle is nearest to `at`.
     pub(crate) fn nearest(&self, at: Point3D) -> Option<Chamber> {
         let chambers = self.lodes.iter().copied();
         chambers.min_by_key(|chamber| {

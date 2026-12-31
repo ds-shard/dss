@@ -963,13 +963,14 @@ async fn a_banker_keeps_the_gold_of_a_player_in_its_bank_box() -> Result<(), Str
         "{packets:?}"
     );
 
-    // 14 steps east take the player more than 12 tiles from the banker.
+    // 14 steps east take the player more than 12 tiles from the banker, at the pace of a run.
     for sequence in 0..15 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
         send(
             &mut reader,
             &ClientPacket::MoveRequest {
                 direction: Direction::East,
-                running: false,
+                running: true,
                 sequence,
                 fastwalk_key: 0,
             },

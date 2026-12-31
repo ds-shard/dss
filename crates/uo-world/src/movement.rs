@@ -29,6 +29,12 @@ impl ShardState {
         let Some(&serial) = self.session_to_serial.get(&session) else {
             return;
         };
+        if !self
+            .keeps_pace(session, serial, direction, running, sequence)
+            .await
+        {
+            return;
+        }
 
         let expected = self
             .sessions

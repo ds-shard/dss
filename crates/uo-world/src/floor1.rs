@@ -37,13 +37,13 @@ use uo_ecsr::{
 };
 use uo_types::{Facet, Notoriety, Point3D, Serial, TileRect};
 
-use crate::catalog::{Catalog, CatalogCreature, Place};
-use crate::cavern::{self, Cavern, Chamber};
+use crate::catalog::{Catalog, CatalogCreature, Place, Role};
+use crate::cavern::{Cavern, Chamber};
 use crate::config::ShardConfig;
 use crate::content::Content;
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK, mix};
 use crate::metal_tiers::MetalTier;
-use crate::plans::Plans;
+use crate::plans::{self, Plans};
 use crate::rubble::{self, Heap};
 use crate::state::ShardState;
 
@@ -61,7 +61,7 @@ pub(crate) const FLOOR1_HOME: Point3D = Point3D::new(1024, 1024, 0);
 
 /// The block of the facet the citadel's north-west corner lies on: east of the cavern, further
 /// than anyone sees.
-const CITADEL_BLOCK: BlockPos = BlockPos::new(288, 124);
+pub(crate) const CITADEL_BLOCK: BlockPos = BlockPos::new(288, 124);
 
 /// The facet the floor lies on ([`uo_ecsr::floor_facet`] of 1).
 const FLOOR1: Facet = Facet::Trammel;
@@ -172,7 +172,12 @@ pub(crate) fn map(plans: &Plans, seed: u64) -> io::Result<DungeonFacet> {
 /// # Errors
 /// As [`dig`].
 fn dug(terrain: &ClientData, plans: &Plans, seed: u64) -> io::Result<(Arc<ClientData>, Built)> {
-    let Floor { land, built } = dig(plans, seed)?;
+    laid(terrain, dig(plans, seed)?)
+}
+
+/// `terrain` with `floor` as its first floor, and what the map does not tell of it.
+fn laid(terrain: &ClientData, floor: Floor) -> io::Result<(Arc<ClientData>, Built)> {
+    let Floor { land, built } = floor;
     let land = terrain.with_land(FLOOR1, Arc::new(land));
     land.map(|land| (Arc::new(land), built))
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}")))
@@ -214,43 +219,114 @@ pub(crate) fn land_of(
     }
 }
 
-/// Like [`land_of`], but prefers the `crystal_cavern` place document bound to the latest cycle
-/// in `db` (`cycle_places` / `place_documents`) so an open cycle keeps the layout it started with
-/// (RFC-0055 step 3, RFC-0067 §8).
-pub(crate) fn land_of_with_db(
+/// Why the first floor of a cycle cannot be dug again.
+#[derive(Debug)]
+pub(crate) enum Undug {
+    /// The database cannot give the plan saved with the cycle, or it does not read.
+    Saved(String),
+    /// The plan reads, and this build digs no floor from it.
+    Dug(io::Error),
+}
+
+impl std::fmt::Display for Undug {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Saved(why) => write!(f, "floor 1, as saved with it: {why}"),
+            Self::Dug(err) => err.fmt(f),
+        }
+    }
+}
+
+/// What a restart gives the first floor back from the last cycle; nothing where the floor is as
+/// the shard opened it.
+#[derive(Default)]
+pub(crate) struct KeptFloor {
+    /// The shard's land with the floor in it.
+    pub(crate) land: Option<Arc<ClientData>>,
+    /// The content of the Labyrinth's floors, where it is not the build's.
+    pub(crate) content: Option<Arc<Content>>,
+}
+
+/// The first floor of the last cycle of `world`, on the land the shard `opened`, from the
+/// documents saved with the cycle in `db` ([`plans::FLOOR1`]): a cycle keeps the floor it started
+/// with, and the rules that say where things are on it (RFC-0055 step 3, RFC-0067 §8). A document
+/// the build that opened the cycle did not save is taken from `content`, this build's.
+///
+/// Documents that read but do not go with the rest of `content` still give the land, and the
+/// floor has the build's rules.
+///
+/// # Errors
+/// A plan cannot be had or cannot be dug: the document or the table, and why.
+pub(crate) fn kept_floor(
     world: &EcsrWorld,
-    plans: &Plans,
+    content: &Content,
     opened: Option<&ClientData>,
     db: Option<&WorldDb>,
-) -> io::Result<Option<Arc<ClientData>>> {
-    let Some(opened) = opened else {
-        return Ok(None);
-    };
-    let latest = world
-        .labyrinth_cycles()
-        .into_iter()
+) -> Result<KeptFloor, Undug> {
+    let cycles = world.labyrinth_cycles().into_iter();
+    let last = cycles
         .map(|(_, cycle)| cycle)
         .max_by_key(|cycle| cycle.cycle_id);
-    let Some(cycle) = latest else {
-        return Ok(None);
+    let (Some(opened), Some(cycle)) = (opened, last.filter(|cycle| cycle.floor1_seed != 0)) else {
+        return Ok(KeptFloor::default());
     };
-    if cycle.floor1_seed == 0 {
-        return Ok(None);
+    let mut saved = BTreeMap::new();
+    for (number, id) in plans::FLOOR1 {
+        let Some(db) = db else {
+            break;
+        };
+        let bound = db.load_cycle_place(cycle.cycle_id, cycle.start_tick, number);
+        match bound.map_err(|err| Undug::Saved(err.to_string()))? {
+            Some((_, _, text)) => {
+                let path = plans::path_of(id);
+                if content.text(&path) != Some(&text) {
+                    saved.insert(path, text);
+                }
+            }
+            None => warn!(
+                cycle = cycle.cycle_id,
+                "no {id} was saved with the last cycle: its first floor has this build's"
+            ),
+        }
     }
-    if let Some(db) = db
-        && let Ok(Some((_, _, source))) = db.load_cycle_place(cycle.cycle_id, 1)
-    {
-        let manifest = cavern::plan_from_place_source(&source).map_err(|err| {
-            let why = format!("floor 1, as saved with cycle {}: {err}", cycle.cycle_id);
-            io::Error::new(io::ErrorKind::InvalidData, why)
-        })?;
-        let Floor { land, .. } = dig_with(&manifest, &plans.citadel, cycle.floor1_seed)?;
-        let land = opened
-            .with_land(FLOOR1, Arc::new(land))
-            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}")))?;
-        return Ok(Some(Arc::new(land)));
+    let of_the_cycle = |id| {
+        let text = saved.get(&plans::path_of(id));
+        text.map(|text| plans::rock_plan(id, text).map_err(Undug::Saved))
+            .transpose()
+    };
+    let (cavern, citadel) = (of_the_cycle(plans::CAVERN)?, of_the_cycle(plans::CITADEL)?);
+    let floor = dig_with(
+        cavern.as_ref().unwrap_or(content.plans.cavern.plan()),
+        citadel.as_ref().unwrap_or(&content.plans.citadel),
+        cycle.floor1_seed,
+    );
+    let (land, _) = floor
+        .and_then(|floor| laid(opened, floor))
+        .map_err(Undug::Dug)?;
+    let mut kept = KeptFloor {
+        land: Some(land),
+        content: None,
+    };
+    if !saved.is_empty() {
+        match content.with(&saved) {
+            Ok(content) => kept.content = Some(Arc::new(content)),
+            Err(err) => warn!(
+                cycle = cycle.cycle_id,
+                %err,
+                "the last cycle's first floor does not go with this build's data: it keeps its \
+                 land and has the build's rules"
+            ),
+        }
     }
-    dug(opened, plans, cycle.floor1_seed).map(|(land, _)| Some(land))
+    Ok(kept)
+}
+
+/// The spawn rules of the creatures that rise on the Labyrinth's floors with a cycle, as
+/// `content` has them.
+pub(crate) fn rules_of_the_floors(content: &Content) -> Vec<CreatureSpawn> {
+    let mut rules = creatures(content);
+    rules.extend(crate::floor2::creatures(content));
+    rules
 }
 
 impl ShardState {
@@ -288,6 +364,20 @@ impl ShardState {
             land,
             built: opened.map_or_else(Built::default, |floor| floor.built),
         }
+    }
+
+    /// The Labyrinth's floors have the build's content from here on: a cycle opened with it. The
+    /// creatures of the last one's give way to its own.
+    pub(crate) fn renew_floor_content(&mut self) {
+        let ours = Arc::clone(&self.config.content);
+        let last = std::mem::replace(&mut self.floor_content, Arc::clone(&ours));
+        if Arc::ptr_eq(&last, &ours) || !self.config.explorers {
+            return;
+        }
+        let gone = rules_of_the_floors(&last);
+        let rules = &mut self.config.creatures;
+        rules.retain(|rule| !gone.contains(rule));
+        rules.extend(rules_of_the_floors(&ours));
     }
 
     /// The first floor is `built` like this until the next cycle: no giant goes through its narrow
@@ -387,16 +477,15 @@ fn lies_elsewhere(content: &Content, rule: &CreatureSpawn, start_tick: u64) -> b
         && !cavern.lair(start_tick).is_some_and(at_home)
 }
 
-/// The species that rises where explorers died: the floor's undead (RFC-0040 §3).
-pub(crate) const ECHO_SPECIES: &str = "ghoul";
-/// How many of it each death brings, and the most that rise in one chamber. Provisional.
+/// How many of the species that rises where explorers died ([`Role::Echo`], RFC-0040 §3) each
+/// death brings, and the most that rise in one chamber. Provisional.
 pub(crate) const ECHO_PER_DEATH: u16 = 3;
 pub(crate) const ECHO_MOST: u16 = 12;
 
 /// The rules of whatever an echo raises, wherever it was, for their loot
 /// ([`Content::echo_rules`]).
 pub(crate) fn echo_rules(catalog: &Catalog, cavern: &Cavern) -> Vec<CreatureSpawn> {
-    let species = catalog.on_a_floor(ECHO_SPECIES).into_iter();
+    let species = catalog.of_role(Role::Echo).into_iter();
     species
         .flat_map(|species| {
             let chambers = cavern.lodes().iter();
@@ -406,7 +495,7 @@ pub(crate) fn echo_rules(catalog: &Catalog, cavern: &Cavern) -> Vec<CreatureSpaw
 }
 
 /// What rises on the first floor beside its own creatures because of those who died there for
-/// good in the cycle before `cycle_id` (RFC-0040 §3): ghouls, in the chamber nearest to where
+/// good in the cycle before `cycle_id` (RFC-0040 §3): [`Role::Echo`], in the chamber nearest to where
 /// each fell. No one rises in the four empty corners, nor for a death in the citadel, which is no
 /// part of the cavern.
 fn echo(content: &Content, world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpawn> {
@@ -551,7 +640,7 @@ impl ShardState {
         let Some(since) = self.tick.saturating_add(1).checked_sub(start_tick) else {
             return;
         };
-        let content = &self.config.content;
+        let content = &self.floor_content;
         let echo = echo(content, &self.world, cycle.cycle_id);
         let rules = &self.config.creatures;
         let risen = risen_by(

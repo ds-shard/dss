@@ -33,6 +33,11 @@ const HEAT_TO_SMOKE: u32 = 4;
 /// 5 ms).
 const HOUSES_A_TICK: usize = 1;
 const WALLS_A_TICK: usize = 4;
+/// How long a house that could not go up is left alone before that is tried again: 5 s.
+const TRIED_AGAIN_AFTER: u64 = 100;
+/// The most heat kept for a room whose house waits for its turn: what one thing gives off in a
+/// second at its hottest.
+const HEAT_KEPT: u32 = 20 * 450;
 
 /// A house that burns, or did and is not mended.
 #[derive(Debug)]
@@ -49,7 +54,7 @@ pub(crate) struct BurntHouse {
     down: BTreeSet<usize>,
     /// For how many ticks its air is calm.
     calm: u64,
-    /// When masons have it whole again.
+    /// When masons have mended what did not break. What did takes as long as its rubble lies.
     until: u64,
 }
 
@@ -62,6 +67,8 @@ pub(crate) struct BurntHouses {
     extents: Vec<(u16, u16, u16, u16)>,
     /// Heat for the rooms of houses that wait for their turn to go up.
     waiting: BTreeMap<Room, u32>,
+    /// Those that could not go up, because something is in the way, and when to try again.
+    barred: BTreeMap<usize, u64>,
 }
 
 /// A room of a building of the city: which building, which storey and which room of it.
@@ -174,20 +181,28 @@ impl ShardState {
                 *rooms.entry(room).or_default() += heat;
             }
         }
-        let mut raised = BTreeSet::new();
+        let tick = self.tick;
+        known.barred.retain(|_, until| *until > tick);
+        let mut tried = BTreeSet::new();
         for (room, heat) in rooms {
             let (nth, storey, name) = room;
             let mut houses = self.burnt_houses.iter().flat_map(|it| &it.houses);
             let house = match houses.find(|(_, house)| house.nth == nth) {
                 Some((&serial, _)) => Some(serial),
-                None if raised.contains(&nth) => None,
-                None if raised.len() < HOUSES_A_TICK => {
-                    raised.insert(nth);
-                    self.wake_house(&island, nth)
+                // There is no room for its heat: it is gone, and the turn is another's.
+                None if self.is_barred(nth) => None,
+                None if tried.len() < HOUSES_A_TICK => {
+                    tried.insert(nth);
+                    let house = self.wake_house(&island, nth);
+                    if house.is_none() {
+                        let known = self.burnt_houses.get_or_insert_default();
+                        known.barred.insert(nth, tick + TRIED_AGAIN_AFTER);
+                    }
+                    house
                 }
                 None => {
                     let known = self.burnt_houses.get_or_insert_default();
-                    known.waiting.insert(room, heat);
+                    known.waiting.insert(room, heat.min(HEAT_KEPT));
                     continue;
                 }
             };
@@ -209,6 +224,21 @@ impl ShardState {
                     heat_delta_milli_c: i32::try_from(warmer).unwrap_or(i32::MAX),
                 }));
         }
+    }
+
+    /// Whether the `nth` building of the city could not go up a while ago.
+    fn is_barred(&self, nth: usize) -> bool {
+        let mut known = self.burnt_houses.iter();
+        known.any(|it| it.barred.contains_key(&nth))
+    }
+
+    /// Whether rubble, or a struck piece, lies where a wall of `house` that broke stood.
+    fn lies_in_rubble(&self, house: &BurntHouse) -> bool {
+        let broken = house.down.iter().filter_map(|&nth| house.walls.get(nth));
+        broken.flat_map(|it| it.tiles()).any(|at| {
+            let mut known = self.breaches.iter();
+            known.any(|it| it.contains_key(&(at.x, at.y, at.z)))
+        })
     }
 
     /// Raises the `nth` building of the city in the world. `None` where another building is in the
@@ -251,7 +281,9 @@ impl ShardState {
             houses: BTreeMap::new(),
             extents: buildings.map(extent).collect(),
             waiting: BTreeMap::new(),
+            barred: BTreeMap::new(),
         };
+        let burning = self.world.structures_with_active_atmosphere();
         if self.world.has_structures() {
             for serial in self.world.structures_on_map() {
                 let house = island.as_deref().and_then(|island| {
@@ -264,7 +296,15 @@ impl ShardState {
                         let plan = convert_rafdonia_building(nth, building)?;
                         (plan.plan.blueprint_hash == root.blueprint_hash).then_some((nth, plan))
                     })?;
-                    Some(BurntHouse::new(nth, plan, stands))
+                    let hits: Vec<u32> = stands.walls.iter().map(|it| it.wall.hp).collect();
+                    let mut house = BurntHouse::new(nth, plan, stands);
+                    // Where the air is calm what broke has fallen, and masons may have put it up
+                    // again since: the rubble that lies there says so, and no wall falls twice.
+                    if burning.binary_search(&serial).is_err() {
+                        let broken = hits.iter().enumerate().filter(|&(_, &hits)| hits == 0);
+                        house.down = broken.map(|(nth, _)| nth).collect();
+                    }
+                    Some(house)
                 });
                 let Some(house) = house else {
                     self.forget_house(serial);
@@ -298,7 +338,7 @@ impl ShardState {
         for (&serial, house) in &mut houses {
             let calm = burning.binary_search(&serial).is_err() && !self.is_coming_down(serial);
             if calm && house.calm >= SLEEP_IDLE_TICKS {
-                if house.until <= self.tick {
+                if house.until <= self.tick && !self.lies_in_rubble(house) {
                     forgotten.push(serial);
                 }
                 continue;
@@ -322,8 +362,10 @@ impl ShardState {
             let calm = calm && house.down.len() == broken;
             house.calm = if calm { house.calm + 1 } else { 0 };
             if house.calm >= SLEEP_IDLE_TICKS {
-                let whole = stands.iter().all(|(_, it)| it.hp == it.max_hp);
-                house.until = self.tick + if whole { 0 } else { MENDED_AFTER };
+                let cracked = stands.iter().any(|(_, it)| it.hp < it.max_hp);
+                // Masons who put walls up again mend the cracked ones too.
+                let mends = cracked && broken == 0;
+                house.until = self.tick + if mends { MENDED_AFTER } else { 0 };
             }
         }
         for serial in forgotten {

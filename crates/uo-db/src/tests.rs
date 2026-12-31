@@ -622,9 +622,9 @@ fn place_documents_bind_to_cycles_with_high_bit_hashes() -> Result<(), Box<dyn s
     );
     db.bind_cycle_place(3, 1, hash)?;
     assert_eq!(
-        db.load_cycle_place(3, 1)?,
+        db.load_cycle_place(3, 0, 1)?,
         Some((hash, "crystal_cavern".to_owned(), src.to_owned()))
     );
-    assert_eq!(db.load_cycle_place(4, 1)?, None);
+    assert_eq!(db.load_cycle_place(4, 0, 1)?, None);
     Ok(())
 }

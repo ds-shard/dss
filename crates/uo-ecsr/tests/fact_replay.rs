@@ -2486,6 +2486,34 @@ fn partial_lift_and_stack_drop_replay() {
     check_step(&mut w, &start, &mut facts, "drop_item_on_stack");
 }
 
+/// What a player left on the ground, by every way its time is carried on, and its end.
+#[test]
+fn litter_replays() {
+    let mut w = EcsrWorld::new();
+    let at = Point3D::new(100, 100, 0);
+    let ann = w
+        .spawn_mobile("Ann", Some("Human"), Facet::Felucca, at, None)
+        .expect("ann");
+    let pile = w
+        .spawn_ground_item("IronLongsword", Facet::Felucca, at, 5, None)
+        .expect("a pile");
+    let start = w.snapshot();
+    w.set_fact_recording(true);
+    let mut facts = Vec::new();
+
+    w.leave_as_litter(pile, 10).expect("left");
+    check_step(&mut w, &start, &mut facts, "leave_as_litter");
+    let (_, rest) = w.lift_part(ann, pile, Some(2)).expect("lifted");
+    let rest = rest.expect("three stay");
+    check_step(&mut w, &start, &mut facts, "lift_part of litter");
+    w.rollback_held_item(ann).expect("back");
+    check_step(&mut w, &start, &mut facts, "rollback_held_item of litter");
+    assert_eq!(replay(&start, &facts).litter_due(10, 9), [pile, rest]);
+    w.decay_litter(pile, 10).expect("its time is up");
+    check_step(&mut w, &start, &mut facts, "decay_litter");
+    assert_eq!(replay(&start, &facts).litter_due(10, 9), [rest]);
+}
+
 #[test]
 fn economy_gather_craft_trade_and_vendor_replay() {
     use uo_ecsr::{ItemMade, NewStack, TradeSide, UnitsTaken};
@@ -2833,9 +2861,10 @@ fn taxes_repairs_fragment_and_essence_removal_replay() {
     check_step(&mut w, &start, &mut facts, "pay_to_remove_essence");
 }
 
-/// Mutators this file does not call. Only those that take the marks to show or to remove belong
-/// here, because they change no world state; every new mutator joins the walk or gets a test of its own (issue #320).
-const NOT_REPLAYED_YET: [&str; 2] = ["take_gone_marks", "take_new_marks"];
+/// Mutators this file does not call. Only those that take notes of what happened (marks to show or
+/// to remove, items fallen at the feet) belong here, because they change no world state; every new
+/// mutator joins the walk or gets a test of its own (issue #320).
+const NOT_REPLAYED_YET: [&str; 3] = ["take_fallen_at_feet", "take_gone_marks", "take_new_marks"];
 
 /// The public methods of `EcsrWorld` that take it by `&mut`, read from the crate's source.
 fn mutators() -> BTreeSet<String> {

@@ -145,17 +145,20 @@ async fn a_labyrinth_cycle_replays_without_divergence() -> Result<(), String> {
 #[test]
 fn cycle_place_binding_round_trips_the_embedded_cavern_plan() -> Result<(), String> {
     let db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
-    let (hash, source) = crate::cavern::embedded().place_record();
+    let path = crate::plans::path_of("crystal_cavern");
+    let content = crate::Content::test_embedded();
+    let source = content.text(&path).ok_or("the cavern")?;
+    let hash = crate::plans::key_of(source);
     db.save_place_document(hash, "floor", "crystal_cavern", source)
         .map_err(|e| e.to_string())?;
     db.bind_cycle_place(1, 1, hash).map_err(|e| e.to_string())?;
     let (loaded_hash, id, loaded_source) = db
-        .load_cycle_place(1, 1)
+        .load_cycle_place(1, 0, 1)
         .map_err(|e| e.to_string())?
         .ok_or("cycle 1 floor 1 binding missing")?;
     assert_eq!(loaded_hash, hash);
     assert_eq!(id, "crystal_cavern");
-    let from_db = crate::cavern::plan_from_place_source(&loaded_source)?;
+    let from_db = crate::plans::rock_plan("crystal_cavern", &loaded_source)?;
     let embedded = crate::cavern::embedded().plan();
     assert_eq!(from_db.manifest_hash(), embedded.manifest_hash());
     Ok(())

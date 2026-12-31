@@ -16,6 +16,8 @@ struct StructureSpatialIndex {
     /// Building serial -> `(facet, footprint, origin_z)`.
     entries: BTreeMap<Serial, (Facet, TileRect, i8)>,
     chunks: BTreeMap<(Facet, u16, u16), BTreeSet<Serial>>,
+    /// The buildings with walls of their own, and not on the map.
+    walled: BTreeSet<Serial>,
     /// Building serial -> `(cell_serial -> SpaceCell)` cached for O(1) mobile occupancy resolution.
     structure_cells: BTreeMap<Serial, BTreeMap<Serial, SpaceCell>>,
     /// Reverse lookup `cell_serial -> building_serial`.
@@ -56,6 +58,7 @@ impl StructureSpatialIndex {
     }
 
     fn remove_structure(&mut self, serial: Serial) {
+        self.walled.remove(&serial);
         if let Some((old_facet, old_rect, _)) = self.entries.remove(&serial) {
             self.unlink_chunks(serial, old_facet, old_rect);
             if let Some(cells) = self.structure_cells.remove(&serial) {
@@ -280,6 +283,10 @@ impl SharedStructureIndex {
             .collect()
     }
 
+    pub(crate) fn has_walls(&self) -> bool {
+        !self.0.borrow().walled.is_empty()
+    }
+
     pub(crate) fn mobile_cell(&self, mobile: Serial) -> Option<(Serial, Serial)> {
         self.0.borrow().mobile_cell.get(&mobile).copied()
     }
@@ -388,11 +395,16 @@ fn sync_structure_index(
         let root = if gone == StructureGone::Root {
             None
         } else {
-            view.try_get::<&StructureRoot>(|r| (r.footprint, r.origin.z))
+            view.try_get::<&StructureRoot>(|r| (r.footprint, r.origin.z, r.walls_on_map))
         };
         let mut idx = index.0.borrow_mut();
         match (facet, root) {
-            (Some(facet), Some((footprint, origin_z))) => {
+            (Some(facet), Some((footprint, origin_z, on_map))) => {
+                if on_map {
+                    idx.walled.remove(&serial);
+                } else {
+                    idx.walled.insert(serial);
+                }
                 idx.upsert_structure(serial, facet, footprint, origin_z);
             }
             _ => idx.remove_structure(serial),

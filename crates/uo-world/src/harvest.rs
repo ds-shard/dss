@@ -26,6 +26,7 @@ use uo_types::{Facet, Layer, Point3D, SKILL_CAP, Serial};
 use crate::bodies::{self, BodyKind};
 use crate::creatures::mix;
 use crate::items::ItemType;
+use crate::recipes::Recipes;
 use crate::targeting::{Picked, Purpose};
 use crate::{alchemy, blacksmithy, containers, crafting, smelting, tester_box};
 use crate::{state::ShardState, weight};
@@ -467,17 +468,26 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
     })
 }
 
-/// The built-in type `item_type` of whichever system has one: gathering's, crafting's, smelting's,
-/// alchemy's, the tester's box's, the fragment stone, the rift's, the veins or the Labyrinth
+/// The built-in type `item_type` of whichever system has one: gathering's, crafting's, the recipes',
+/// smelting's, the tester's box's, the fragment stone, the rift's, the veins or the Labyrinth
 /// catalog's (monster parts).
 pub(crate) fn any_builtin_type(
+    catalog: &crate::catalog::Catalog,
+    recipes: &Recipes,
+    item_type: &str,
+) -> Option<ItemType> {
+    let made = recipes.builtin_type(item_type);
+    made.or_else(|| not_crafted_type(catalog, item_type))
+}
+
+/// [`any_builtin_type`] of every system but the recipes, which make none of these.
+pub(crate) fn not_crafted_type(
     catalog: &crate::catalog::Catalog,
     item_type: &str,
 ) -> Option<ItemType> {
     builtin_type(item_type)
         .or_else(|| crafting::builtin_type(item_type))
         .or_else(|| smelting::builtin_type(item_type))
-        .or_else(|| alchemy::builtin_type(item_type))
         .or_else(|| tester_box::builtin_type(item_type))
         .or_else(|| crate::fragment::builtin_type(item_type))
         .or_else(|| crate::rift::builtin_type(item_type))
@@ -486,52 +496,56 @@ pub(crate) fn any_builtin_type(
         .or_else(|| catalog.builtin_type(item_type))
 }
 
+/// The shard's own type `item_type` and what it is made of, if it is made of something: a metal's
+/// ore, ingot or gear, what bars a tunnel, or a wall of the city.
+pub(crate) fn builtin_matter(
+    recipes: &Recipes,
+    item_type: &str,
+) -> Option<(ItemType, uo_ecsr::MaterialProps)> {
+    crate::metal_tiers::material_builtin_type(recipes, item_type)
+        .or_else(|| crate::rubble::builtin_type(item_type))
+        .or_else(|| crate::breaches::builtin_wall(item_type))
+}
+
+/// The command that defines the shard's own type `item_type`: the magic stone of `catalog`, one of
+/// [`builtin_matter`], or one of [`any_builtin_type`].
+pub(crate) fn builtin_command(
+    catalog: &crate::catalog::Catalog,
+    recipes: &Recipes,
+    item_type: &str,
+) -> Option<GameCommand> {
+    if item_type == crate::floor1::MAGIC_STONE {
+        return Some(crate::floor1::magic_stone_type(catalog));
+    }
+    if let Some((t, props)) = builtin_matter(recipes, item_type) {
+        return Some(GameCommand::DefineMaterialPrefab {
+            name: t.item_type,
+            display_name: t.name,
+            graphic: t.graphic,
+            hue: t.hue,
+            weight: t.weight,
+            props,
+        });
+    }
+    any_builtin_type(catalog, recipes, item_type).map(|t| t.define())
+}
+
 /// Whether `a` stands in `facet` within `range` tiles of `pos`.
 fn near(me: &MobileSnapshot, facet: Facet, pos: Point3D, range: u16) -> bool {
     me.facet == facet && me.pos.x.abs_diff(pos.x) <= range && me.pos.y.abs_diff(pos.y) <= range
 }
 
 impl ShardState {
-    /// Defines `item_type` from [`metal_tiers::material_builtin_type`] (as a material prefab
-    /// carrying orthogonal [`uo_ecsr::MaterialProps`]), or from [`any_builtin_type`], unless the
-    /// world already has it. Returns whether the type exists now.
+    /// Defines `item_type` as [`builtin_command`] does, unless the world already has it: a type
+    /// of a saved world follows what defines it as the shard boots
+    /// ([`Self::follow_the_content`]). Returns whether the type exists now.
     pub(crate) fn ensure_builtin_type(&mut self, item_type: &str) -> bool {
         if self.world.is_spawnable_item(item_type) {
             return true;
         }
-        if item_type == crate::floor1::MAGIC_STONE {
-            return self
-                .apply_command(crate::floor1::magic_stone_type(
-                    &self.config.content.catalog,
-                ))
-                .is_ok();
-        }
-        if let Some((t, props)) = crate::metal_tiers::material_builtin_type(item_type)
-            .or_else(|| crate::rubble::builtin_type(item_type))
-            .or_else(|| crate::breaches::builtin_wall(item_type))
-        {
-            return self
-                .apply_command(GameCommand::DefineMaterialPrefab {
-                    name: t.item_type,
-                    display_name: t.name,
-                    graphic: t.graphic,
-                    hue: t.hue,
-                    weight: t.weight,
-                    props,
-                })
-                .is_ok();
-        }
-        let Some(t) = any_builtin_type(&self.config.content.catalog, item_type) else {
-            return false;
-        };
-        self.apply_command(GameCommand::DefineItemType {
-            item_type: t.item_type,
-            name: t.name,
-            graphic: t.graphic,
-            hue: t.hue,
-            weight: t.weight,
-        })
-        .is_ok()
+        let content = &self.config.content;
+        let define = builtin_command(&content.catalog, &content.recipes, item_type);
+        define.is_some_and(|define| self.apply_command(define).is_ok())
     }
 
     /// The backpack `mobile` wears, if any.

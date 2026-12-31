@@ -6,7 +6,7 @@ use crate::components::{
     AbsorbedEssence, AirtightDirty, BlueprintKey, BoundarySegment, BoundedBy, CellAtmosphere,
     ConnectedVia, Connects, CycleEntry, Downed, Epitaph, EssenceDrop, EssenceProps,
     ExecuteCooldown, ExplorerProgress, FirstKill, FloorRule, FragmentStone, HostedIn, InnRest,
-    LabyrinthCycle, MagicStone, MiasmaProtection, NarrowPassage, Opening, PartOfStructure,
+    LabyrinthCycle, Litter, MagicStone, MiasmaProtection, NarrowPassage, Opening, PartOfStructure,
     Permadead, PortalGate, Space, SpaceCell, SpeciesKills, StructureRoot, Supports, VerticalLink,
     WallPortal,
 };
@@ -112,7 +112,8 @@ impl EcsrWorld {
             .ok_or(EcsrError::UnknownSerial(Serial::ZERO))
     }
 
-    /// Removes every placement of an item: container, equipment, cursor, ground.
+    /// Removes every placement of an item: container, equipment, cursor, ground, and the time it
+    /// had left there.
     pub(super) fn detach(&mut self, item: Serial, item_id: Entity) {
         for kind in [
             RelationKind::ContainedIn,
@@ -125,6 +126,7 @@ impl EcsrWorld {
         for kind in [
             ComponentKind::EquipSlot,
             ComponentKind::LiftOrigin,
+            ComponentKind::Litter,
             ComponentKind::Position,
         ] {
             self.remove_component(item, item_id, kind);
@@ -650,6 +652,7 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
         ComponentKind::EssenceDrop => remove_owned!(EssenceDrop),
         ComponentKind::MagicStone => remove_owned!(MagicStone),
         ComponentKind::FragmentStone => remove_owned!(FragmentStone),
+        ComponentKind::Litter => remove_owned!(Litter),
         ComponentKind::BodyScale => remove_owned!(BodyScale),
         ComponentKind::NarrowPassage => remove_owned!(NarrowPassage),
         ComponentKind::Space => remove_owned!(Space),
