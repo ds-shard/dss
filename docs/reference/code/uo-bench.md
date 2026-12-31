@@ -39,7 +39,7 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `MAX_PENDING_MOVES` | `4` | Most moves a bot leaves unanswered before it waits instead of sending another, as a client's fast-walk queue does. |
-| `TRAVEL_INTERVAL_MS` | `100` | Milliseconds between moves while a bot travels to its home, before measuring starts. |
+| `TRAVEL_INTERVAL_MS` | `200` | Milliseconds between moves while a bot travels to its home, before measuring starts. It runs there, and this is as fast as the shard lets anyone run on foot. |
 | `LOGIN_RETRY_LIMIT` | `50` | How long a bot keeps retrying a refused login before giving up. |
 | `ASIDE` | `3` | Moves a hunting bot makes some other way after a refused step, to get round a wall. |
 | `IDLE_READ_TIMEOUT` | `Duration::from_secs(600)` | Longest silence from the shard a bot accepts once in the world. |

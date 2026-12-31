@@ -59,6 +59,7 @@ mod movement;
 mod noise;
 mod open_fire;
 mod openings;
+mod pace;
 mod packs;
 mod persistence;
 mod pets;

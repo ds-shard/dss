@@ -12,6 +12,7 @@ bots = 50
 spread = 1
 wander = 10
 move_interval_ms = 200
+running = true
 speech_interval_ms = 5000
 
 [server]

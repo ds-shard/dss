@@ -89,6 +89,7 @@ mod movement;
 mod noise;
 mod npc_file;
 mod npcs;
+mod pace;
 mod packets_in;
 mod packets_out;
 mod packs;

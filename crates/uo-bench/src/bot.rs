@@ -21,8 +21,9 @@ use crate::scenario::{HuntSection, LoadSection, PortalSection};
 /// Most moves a bot leaves unanswered before it waits instead of sending another, as a
 /// client's fast-walk queue does.
 pub const MAX_PENDING_MOVES: usize = 4;
-/// Milliseconds between moves while a bot travels to its home, before measuring starts.
-pub const TRAVEL_INTERVAL_MS: u64 = 100;
+/// Milliseconds between moves while a bot travels to its home, before measuring starts. It runs
+/// there, and this is as fast as the shard lets anyone run on foot.
+pub const TRAVEL_INTERVAL_MS: u64 = 200;
 /// How long a bot keeps retrying a refused login before giving up.
 const LOGIN_RETRY_LIMIT: u32 = 50;
 /// Moves a hunting bot makes some other way after a refused step, to get round a wall.
@@ -953,7 +954,7 @@ impl Bot {
         self.client
             .send_packet(&ClientPacket::MoveRequest {
                 direction,
-                running: self.load.running,
+                running: self.load.running || !self.at_home,
                 sequence,
                 fastwalk_key: 0,
             })

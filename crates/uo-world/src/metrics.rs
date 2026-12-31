@@ -338,6 +338,10 @@ pub struct ShardMetrics {
     pub events_applied: u64,
     /// Commands applied (accepted or refused).
     pub commands_applied: u64,
+    /// Steps that came faster than the player goes, and waited for their tick.
+    pub steps_held: u64,
+    /// Steps refused because more came at once than any client may leave unanswered.
+    pub steps_refused: u64,
     /// Op-log entries handed to the database.
     pub oplog_entries: u64,
     /// Times a cycle of the Labyrinth could not open because its plan was not saved.
@@ -372,6 +376,8 @@ impl Default for ShardMetrics {
             phases_us: BTreeMap::new(),
             events_applied: 0,
             commands_applied: 0,
+            steps_held: 0,
+            steps_refused: 0,
             oplog_entries: 0,
             cycles_unbound: 0,
             autosaves: 0,
@@ -463,6 +469,8 @@ impl ShardMetrics {
             commands_applied: self
                 .commands_applied
                 .saturating_sub(earlier.commands_applied),
+            steps_held: self.steps_held.saturating_sub(earlier.steps_held),
+            steps_refused: self.steps_refused.saturating_sub(earlier.steps_refused),
             oplog_entries: self.oplog_entries.saturating_sub(earlier.oplog_entries),
             cycles_unbound: self.cycles_unbound.saturating_sub(earlier.cycles_unbound),
             autosaves: self.autosaves.saturating_sub(earlier.autosaves),
@@ -585,10 +593,12 @@ mod tests {
         let earlier = m.clone();
         m.finish_tick(start);
         m.events_applied = 10;
+        (m.steps_held, m.steps_refused) = (3, 1);
         m.phases_us.insert("creatures".to_string(), 7);
         let d = m.since(&earlier);
         assert_eq!(d.ticks_run, 1);
         assert_eq!(d.events_applied, 6);
+        assert_eq!((d.steps_held, d.steps_refused), (3, 1));
         assert_eq!(d.phases_us.get("creatures"), Some(&7));
         assert_eq!(d.tick_interval_us, 50_000);
 

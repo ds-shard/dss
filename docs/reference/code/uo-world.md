@@ -101,6 +101,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`noise.rs`](../../../crates/uo-world/src/noise.rs) | What a step sounds like, and which creatures go and see ([RFC-0041](../../rfcs/0041-embodied-senses-scale-and-physical-verbs.md) §2). |
 | [`npc_file.rs`](../../../crates/uo-world/src/npc_file.rs) | The `[[npcs]]` table of a TOML file ([RFC-0026](../../rfcs/0026-people-and-vendors.md)): one person at a post, as the shard's configuration (`uo-server.example.toml`) and the plaza's file (`data/rafdonia/plaza.toml`, `crate::plaza_file`) both write it, and what makes it an `NpcSpawn`. One parser, so the two read every field the same way. |
 | [`npcs.rs`](../../../crates/uo-world/src/npcs.rs) | People the shard plays ([RFC-0026](../../rfcs/0026-people-and-vendors.md)): townsfolk with a name, a title, clothes and a trade, who stand around their post and cannot be harmed. A banker opens a player's bank box, a vendor sells its wares and a healer brings ghosts back to life. |
+| [`pace.rs`](../../../crates/uo-world/src/pace.rs) | How fast a player steps (issue #576). |
 | [`packets_in.rs`](../../../crates/uo-world/src/packets_in.rs) | Packets in: every network event and client packet, routed to the system that handles it. A new packet adds one arm here and its handler in its system's module. |
 | [`packets_out.rs`](../../../crates/uo-world/src/packets_out.rs) | Packets out: queueing packets for sessions, and finding the sessions that see a mobile or a spot. |
 | [`packs.rs`](../../../crates/uo-world/src/packs.rs) | Pack animals' packs ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §1: Rafdonia's beasts of burden; an [RFC-0032](../../rfcs/0032-taming-pets-and-mounts.md) follow-up). |
@@ -755,6 +756,17 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `BANKER_RANGE` | `12` | How far a player may be from a banker to be heard, and to keep the bank box open (ModernUO `Banker.OnSpeech`, 12 tiles). |
 | `HEALER_RANGE` | `4` | How near a ghost walks to a healer to be resurrected (ModernUO `BaseHealer.OnMovement`, 4 tiles). |
 | `BANK_BOX` | `0x09AB` | The graphic of a bank box (ModernUO `BankBox`, `0x09AB`): it opens the gump `0x4A`. |
+
+### `pace.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `WALK_TICKS` | `8` | Ticks a step takes walking on foot (400 ms), the slowest there is. |
+| `RUN_TICKS` | `4` | Ticks a step takes running on foot, or on a mount that walks (200 ms). |
+| `GALLOP_TICKS` | `2` | Ticks a step takes on a mount that runs (100 ms). |
+| `HELD_STEPS` | `5` | The most steps a session holds, and so the most a client may have unanswered: ClassicUO asks for no more (`MAX_STEP_COUNT`). One step beyond them is refused. |
+| `BURST` | `HELD_STEPS as u64 + 1` | The most steps taken at once, after the player stood or the line stalled. While the line stalls a client asks for the `HELD_STEPS` it may leave unanswered, and the first answer lets it ask for one more. Every later one has waited for its own pace since that answer. |
+| `STEP` | `WALK_TICKS` | What one step costs. Credit is counted in parts of a step, so that every pace gets a whole number of them back in a tick. |
 
 ### `packs.rs`
 
