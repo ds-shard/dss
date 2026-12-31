@@ -440,6 +440,31 @@ impl Wander {
         self.plans.insert(mobile, Plan::Resting { until: tick });
     }
 
+    /// Has `mobile` run along `steps` to `at` from `tick` on, and keep near it.
+    pub(crate) fn run_to(&mut self, mobile: Serial, at: Point3D, steps: Vec<Direction>, tick: u64) {
+        self.kept.insert(mobile, (at, 1));
+        let steps = steps.into();
+        // One already walking keeps its pace.
+        let next = match self.plans.get(&mobile) {
+            Some(Plan::Walking { next, .. }) => tick.max(*next),
+            _ => tick,
+        };
+        let plan = Plan::Walking {
+            steps,
+            next,
+            running: true,
+        };
+        self.plans.insert(mobile, plan);
+    }
+
+    /// The steps `mobile` has yet to take, if it is walking somewhere.
+    pub(crate) fn steps_left(&self, mobile: Serial) -> Option<&VecDeque<Direction>> {
+        match self.plans.get(&mobile) {
+            Some(Plan::Walking { steps, .. }) if !steps.is_empty() => Some(steps),
+            _ => None,
+        }
+    }
+
     /// Whether `mobile` is walking somewhere now.
     #[cfg(test)]
     pub(crate) fn is_walking(&self, mobile: Serial) -> bool {
@@ -921,9 +946,10 @@ impl ShardState {
         let due = {
             let world = &self.world;
             let players = places_of(world, &self.serial_to_session);
+            let on_the_run = self.on_the_run();
             self.wander
                 .due_steps(world, terrain.as_deref(), tick, |facet, pos| {
-                    is_awake(&players, facet, pos)
+                    is_awake(&players, facet, pos) || on_the_run.contains(&(facet, pos))
                 })
         };
         for step in due {

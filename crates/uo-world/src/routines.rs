@@ -187,6 +187,13 @@ pub(crate) struct Routines {
     next_look: u64,
 }
 
+impl Routines {
+    /// `npc` has something more pressing to do. Afterwards the hour says again what.
+    pub(crate) fn forget(&mut self, npc: Serial) {
+        self.doing.remove(&npc);
+    }
+}
+
 /// How far off the clock of `facet` `who` is on the day of `tick`, in minutes: up to [`LATE`]
 /// either way.
 fn late(who: Serial, tick: u64, facet: Facet) -> i32 {
@@ -274,7 +281,9 @@ impl ShardState {
             .retain(|npc, _| townsfolk.iter().any(|(who, _)| who == npc));
         let days = Routine::by_post(&self.config.routines, &self.config.npcs);
         for (npc, post) in townsfolk {
-            if let Some(day) = days[post] {
+            if let Some(day) = days[post]
+                && !self.evacuation.has_fled(npc)
+            {
                 self.go_about(npc, post, day, rush).await;
             }
         }
@@ -315,6 +324,10 @@ impl ShardState {
             at: snapped(terrain.as_deref(), facet, shift.at),
             held: None,
         });
+        if self.evacuation.threatens(facet, doing.at) {
+            // Nobody goes to where it burns. Whoever is there runs (`evacuation.rs`).
+            return;
+        }
         if let Some(was) = was
             && doing.at != was.at
         {
@@ -344,12 +357,7 @@ impl ShardState {
             self.say_aloud(npc, doing.activity.farewell()).await;
         }
         let there = me.pos.chebyshev_distance(doing.at) <= u16::from(range);
-        let sees = |pos| {
-            let near = self.world.mobiles_in_range(facet, pos, WAKE_RANGE);
-            near.iter()
-                .any(|who| self.serial_to_session.contains_key(who))
-        };
-        if !there && !sees(me.pos) && !sees(doing.at) {
+        if !there && !self.is_watched(facet, me.pos) && !self.is_watched(facet, doing.at) {
             let go = GameCommand::Teleport {
                 mobile: npc,
                 facet,
@@ -360,6 +368,13 @@ impl ShardState {
         if self.is_asleep(npc) && (self.tick / LOOK_TICKS).is_multiple_of(SNORES) {
             self.say_aloud(npc, "*dorme*").await;
         }
+    }
+
+    /// Whether a player is near enough to `pos` to see who is there.
+    pub(crate) fn is_watched(&self, facet: Facet, pos: Point3D) -> bool {
+        let near = self.world.mobiles_in_range(facet, pos, WAKE_RANGE);
+        near.iter()
+            .any(|who| self.serial_to_session.contains_key(who))
     }
 
     /// Whether a player stands by `npc`.
@@ -455,13 +470,14 @@ impl ShardState {
         let doing = self.routines.doing.get(&npc);
         let keeps = routine.map_or(Activity::Work, |routine| routine.keeps);
         let doing = doing.map_or(keeps, |doing| doing.activity);
+        let doing = if self.evacuation.has_fled(npc) {
+            "fugiu do fogo"
+        } else {
+            doing.whereabouts()
+        };
         let room = self.room_of(rule.facet, at);
         let room = room.map_or_else(String::new, |room| format!("{}, ", room.told()));
-        Some(format!(
-            "{name} {}, {room}{}.",
-            doing.whereabouts(),
-            way(from.pos, at)
-        ))
+        Some(format!("{name} {doing}, {room}{}.", way(from.pos, at)))
     }
 }
 

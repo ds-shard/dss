@@ -44,6 +44,7 @@ mod drag_drop;
 #[cfg(test)]
 mod equivalence;
 mod essences;
+mod evacuation;
 mod events;
 mod exchange;
 mod fauna;

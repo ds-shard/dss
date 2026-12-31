@@ -241,6 +241,7 @@ impl ShardState {
         self.metrics.lap("items", &mut lap);
         self.run_fading_essences().await;
         self.metrics.lap("essences", &mut lap);
+        self.run_evacuation().await;
         self.run_routines().await;
         self.run_intrusions().await;
         self.run_creatures().await;

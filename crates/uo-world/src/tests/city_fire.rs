@@ -616,13 +616,13 @@ async fn whoever_stands_in_the_flames_of_a_room_pays_once() -> Result<(), String
     Ok(())
 }
 
-/// Whoever is no explorer dies of the smoke where it stands, and nobody killed it.
+/// Whoever is no explorer runs from the smoke, and dies of it where it got to (`evacuation.rs`).
+/// Nobody killed it.
 #[tokio::test]
 async fn smoke_kills_whoever_is_no_explorer_and_nobody_is_to_blame() -> Result<(), String> {
     let mut scene = ablaze().await?;
     let cid = scene.townsman()?;
     scene.leave(cid, 4)?;
-    let at = scene.hearth;
     let ann = scene.ann;
     let earned = |state: &ShardState| state.world.explorer_progress(ann).map(|it| it.xp);
     let before = earned(&scene.state).map_err(|e| e.to_string())?;
@@ -630,13 +630,16 @@ async fn smoke_kills_whoever_is_no_explorer_and_nobody_is_to_blame() -> Result<(
     scene
         .until(|state| state.world.vitals_of(cid).is_err())
         .await?;
-    assert_eq!(scene.corpses(at), 1);
     let packets = sent(&mut scene.rx);
-    let seen = packets.iter().any(|(to, packet)| {
-        *to == ANN
-            && matches!(packet, ServerPacket::DeathAnimation { killed, .. } if *killed == cid)
+    let body = packets.iter().find_map(|(to, packet)| match packet {
+        ServerPacket::DeathAnimation { killed, corpse } if (*to, *killed) == (ANN, cid) => {
+            Some(*corpse)
+        }
+        _ => None,
     });
-    assert!(seen, "Ann sees it die");
+    let body = body.ok_or("Ann sees it die")?;
+    let (_, at) = scene.state.world.entity_placement(body).ok_or("a body")?;
+    assert_ne!((at.x, at.y), (scene.hearth.x, scene.hearth.y), "it ran");
     let after = earned(&scene.state).map_err(|e| e.to_string())?;
     assert_eq!(after, before, "no kill of hers");
     replays(&scene.state)?;
