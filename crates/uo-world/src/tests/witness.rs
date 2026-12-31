@@ -1,10 +1,10 @@
 //! A crime is known to those who saw it, and to no one else (RFC-0038 §6, §8).
 
-use super::law::{FLOOR1_POS, PLAZA, guard_count, law_shard, spawn_player};
+use super::law::{FLOOR1_POS, PLAZA, drain_packets, guard_count, law_shard, spawn_player};
 use super::*;
 use crate::command::CommandRules;
 use crate::death::Cause;
-use crate::law::{AGGRESSION_TICKS, CRIMINAL_TICKS, WITNESS_RANGE};
+use crate::law::{AGGRESSION_TICKS, CRIMINAL_TICKS, GUARD_CALL_TICKS, WITNESS_RANGE};
 use crate::replay::replay;
 
 /// How `who` see `target`, in order.
@@ -113,6 +113,48 @@ async fn nobody_knows_who_did_it_when_the_doer_is_hidden() -> Result<(), String>
         looks(&state, ann, &[ann, near]),
         [Notoriety::Criminal, Notoriety::Innocent]
     );
+    Ok(())
+}
+
+/// Whoever does a crime in town that nobody sees hears that it is a crime, and nothing of guards:
+/// nobody could call them. It hears of them with the first crime that somebody sees, and that they
+/// can no longer be called only after that.
+#[tokio::test]
+async fn a_criminal_nobody_saw_hears_nothing_of_guards() -> Result<(), String> {
+    let (mut state, mut rx) = law_shard(None, false)?;
+    let who = people(&mut state, 2)?;
+    let &[ann, bob] = who.as_slice() else {
+        return Err("two people".to_string());
+    };
+    let hears = |line: &str, rx: &mut mpsc::Receiver<NetCommand>| {
+        let packets = drain_packets(rx, SessionId(1));
+        let told = said(&packets, line);
+        (told, said(&packets, "You've committed a criminal act!!"))
+    };
+    let (can, cannot) = (
+        "Guards can now be called on you!",
+        "Guards can no longer be called on you.",
+    );
+    state.world.hide(ann, 0).map_err(|e| e.to_string())?;
+    state.harm(ann, bob).await;
+    assert_eq!(hears(can, &mut rx), (false, true));
+    assert!(!state.guard_candidate(bob, ann));
+    state.tick += GUARD_CALL_TICKS;
+    state.run_law().await;
+    assert_eq!(hears(cannot, &mut rx), (false, false));
+
+    // The next blow falls while the first crime is fresh, and Bob sees whose it is.
+    state.harm(ann, bob).await;
+    assert_eq!(hears(can, &mut rx), (false, false), "still hidden");
+    state.world.reveal(ann).map_err(|e| e.to_string())?;
+    state.harm(ann, bob).await;
+    assert_eq!(hears(can, &mut rx), (true, false));
+    assert!(state.guard_candidate(bob, ann));
+    state.harm(ann, bob).await;
+    assert_eq!(hears(can, &mut rx), (false, false), "once is enough");
+    state.tick += GUARD_CALL_TICKS;
+    state.run_law().await;
+    assert_eq!(hears(cannot, &mut rx), (true, false));
     Ok(())
 }
 

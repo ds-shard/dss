@@ -245,6 +245,50 @@ async fn an_execution_lands_after_five_seconds_of_casting() -> Result<(), String
     Ok(())
 }
 
+/// An execution reaches as far as a blow of the caster's would: two tiles for a giant, three for a
+/// colossal body, and past the next tile not through what bars the way.
+#[tokio::test]
+async fn an_execution_reaches_as_far_as_the_body_that_casts_it() -> Result<(), String> {
+    for (scale_pct, away, barred, lands) in [
+        (100, 1, false, true),
+        (100, 2, false, false),
+        (160, 2, false, true),
+        (160, 2, true, false),
+        (160, 3, false, false),
+        (200, 3, false, true),
+        (200, 3, true, false),
+        (200, 4, false, false),
+    ] {
+        let mut state = explorers_shard(true)?;
+        let (ann, bob) = bob_over_downed_ann(&mut state).await?;
+        let (facet, at) = state.config.spawn;
+        let run = |state: &mut ShardState, command: GameCommand| {
+            let ran = state.apply_command(command.clone());
+            ran.map_err(|e| format!("{command:?}: {e:?}"))
+        };
+        let mobile = bob;
+        run(&mut state, GameCommand::SetBodyScale { mobile, scale_pct })?;
+        let to = Point3D::new(at.x + away, at.y, at.z);
+        run(&mut state, GameCommand::Teleport { mobile, facet, to })?;
+        if barred {
+            assert!(state.ensure_builtin_type("FallenRock"));
+            let heap = GameCommand::RaiseBarrier {
+                item_type: "FallenRock".to_string(),
+                facet,
+                tiles: vec![(Point3D::new(at.x + 1, at.y, at.z), 0x134F)],
+            };
+            run(&mut state, heap)?;
+        }
+        for _ in 0..=crate::knockout::EXECUTE_CAST_TICKS {
+            state.run_tick(0.05).await;
+        }
+        let left = if lands { 1 } else { 2 };
+        let what = format!("size {scale_pct}, {away} tiles off, barred: {barred}");
+        assert_eq!(charges(&state, ann), Some(left), "{what}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn leaving_war_mode_interrupts_the_execution() -> Result<(), String> {
     let mut state = explorers_shard(true)?;

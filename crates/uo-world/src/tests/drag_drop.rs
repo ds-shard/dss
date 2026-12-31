@@ -480,8 +480,8 @@ async fn what_has_nowhere_to_go_back_to_is_drawn_at_the_feet() -> Result<(), Str
     Ok(())
 }
 
-/// The floor closes under a drag: one begun before it, and one the client begins before it
-/// hears that it is on the plaza.
+/// The floor closes under a drag. What she held came along, and lies at her feet once it is put
+/// back; what her client lifts before it hears that she is on the plaza stayed below.
 #[tokio::test]
 async fn the_expulsion_leaves_nothing_of_the_floor_on_the_screen() -> Result<(), String> {
     for held in [true, false] {
@@ -498,8 +498,10 @@ async fn the_expulsion_leaves_nothing_of_the_floor_on_the_screen() -> Result<(),
             expel(&mut scene.state).await?;
             scene.lifts(coins, 10).await?;
         }
-        assert_eq!(scene.stands()?.0, scene.state.config.spawn.0);
-        assert_eq!(scene.drawn(coins), None, "held: {held}");
+        let (facet, feet) = scene.stands()?;
+        assert_eq!(facet, scene.state.config.spawn.0);
+        let hers = held.then_some((At::Ground(feet), 10));
+        assert_eq!(scene.drawn(coins), hers, "held: {held}");
     }
     Ok(())
 }

@@ -89,7 +89,7 @@ Seja $x$ o tick de abertura do ciclo na Praça Dimensional (`cycle_start_tick = 
 
 *Animais (2026-12-24):* quando um andar fecha, todo animal domado que ficou nele vai para a praça, mesmo longe do dono ou com o dono fora do jogo (`ShardState::cast_out_pets`). A briga em que ele estava fica para trás.
 
-*O que ficou no chão (2026-12-24):* some com o ciclo, junto com cadáveres, o que eles guardam e as marcas no terreno (`ShardState::clear_floor`, um `ClearFloor` no op-log). O 2º andar é limpo quando expulsa, e o 1º, quando o ciclo seguinte abre. Ficam os portais e o que o shard fixou ali, como o monumento.
+*O que ficou no chão (2026-12-24):* some com o ciclo, junto com cadáveres, o que eles guardam e as marcas no terreno (`ShardState::clear_floor`, um `ClearFloor` no op-log). O 2º andar é limpo quando expulsa, e o 1º, quando o ciclo seguinte abre. Ficam os portais e o que o shard fixou ali, como o monumento. O que alguém levou do chão do andar no cursor fica com ele: se não puder pousar onde quer, cai aos seus pés, e não no andar limpo.
 
 ### 3. Modelo ECRS (`uo-ecsr`): Componentes, Relações e Comandos
 
@@ -297,7 +297,7 @@ A arquitetura divide o comportamento de móbiles em três camadas sem sobreposi�
 
    * Criaturas comuns perdem o `Targeting` sobre alvos `Downed` (salvo variantes predadoras/chefes).
 
-   * **Risco PvP:** saqueadores podem abrir a mochila de um alvo `Downed` ou usar `ExecuteDowned` (golpe de misericórdia com cast interrompível de 5 s que drena **exatamente 1** carga de `knockout_charges`; se a vítima já está em `0`, a execução aplica `Permadead`). Cada vítima tem **cooldown individual** (`ExecuteCooldown { until_tick }`, **24 h reais** = `1.728.000` ticks): enquanto ativo, nenhum atacante pode executá-la de novo, o que impede drenar várias cargas em sequência sobre o mesmo corpo caído.
+   * **Risco PvP:** saqueadores podem abrir a mochila de um alvo `Downed` ou usar `ExecuteDowned` (golpe de misericórdia ao alcance que o tamanho de quem executa lhe dá, como um golpe seu (RFC-0041 §1), com cast interrompível de 5 s, que drena **exatamente 1** carga de `knockout_charges`; se a vítima já está em `0`, a execução aplica `Permadead`). Cada vítima tem **cooldown individual** (`ExecuteCooldown { until_tick }`, **24 h reais** = `1.728.000` ticks): enquanto ativo, nenhum atacante pode executá-la de novo, o que impede drenar várias cargas em sequência sobre o mesmo corpo caído.
 
 2. **Recuperação de Cargas:**
 

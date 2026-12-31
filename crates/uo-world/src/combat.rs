@@ -139,6 +139,22 @@ impl Fighter {
     }
 }
 
+/// How far, in tiles, `attacker` reaches toward `defender`, `distance` tiles off: as its size lets
+/// it ([`melee_reach_of`]), but past the next tile a long arm does not go through a wall.
+pub(crate) fn reach_toward(
+    world: &EcsrWorld,
+    terrain: Option<&ClientData>,
+    attacker: Serial,
+    (defender, distance): (Serial, u16),
+) -> u16 {
+    let reach = melee_reach_of(world, attacker);
+    let past_the_next = (MELEE_REACH + 1..=reach).contains(&distance);
+    if past_the_next && in_sight(world, terrain, attacker, defender).is_err() {
+        return MELEE_REACH;
+    }
+    reach
+}
+
 impl Combat {
     /// What every fighter does at `tick`, by ascending serial of the fighter.
     ///
@@ -194,13 +210,7 @@ impl Combat {
                 }
                 continue;
             };
-            let mut reach = melee_reach_of(world, attacker);
-            // Past the next tile, a long arm does not go through a wall.
-            if (MELEE_REACH + 1..=reach).contains(&distance)
-                && in_sight(world, terrain, attacker, defender).is_err()
-            {
-                reach = MELEE_REACH;
-            }
+            let reach = reach_toward(world, terrain, attacker, (defender, distance));
             if !me.creature && distance > reach {
                 continue;
             }

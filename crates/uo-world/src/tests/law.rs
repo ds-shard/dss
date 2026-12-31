@@ -170,7 +170,7 @@ pub(super) fn guard_count(state: &ShardState) -> usize {
         .count()
 }
 
-fn drain_packets(
+pub(super) fn drain_packets(
     rx: &mut mpsc::Receiver<NetCommand>,
     target_session: SessionId,
 ) -> Vec<ServerPacket> {
@@ -353,7 +353,8 @@ async fn floor1_pvp_murder_and_looting_leave_perpetrator_and_looter_blue_in_rafd
 }
 
 /// Ann lies dead on the plaza with a trinket in a bag in her pack, and Bob, whom she never
-/// fought, stands by. Returns the shard, what it sends, Bob, the corpse and the trinket.
+/// fought, stands by, in sight of Carl. Returns the shard, what it sends, Bob, the corpse and the
+/// trinket.
 async fn a_corpse_on_the_plaza() -> Result<
     (
         ShardState,
@@ -367,6 +368,8 @@ async fn a_corpse_on_the_plaza() -> Result<
     let (mut state, rx) = law_shard(None, false)?;
     let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
     let bob = spawn_player(&mut state, 2, "Bob", SessionId(2))?;
+    // Guards are called only on whom somebody saw.
+    spawn_player(&mut state, 3, "Carl", SessionId(3))?;
     let (pack, _) = state.backpack_of(ann).ok_or("ann pack")?;
     let world = &mut state.world;
     let bag = world
