@@ -1537,3 +1537,43 @@ fn a_corpse_with_a_recycled_id_shows_what_it_holds() {
     let coins = coins_in(&mut w, recycled);
     assert_eq!(w.items_in_container(recycled), Ok(vec![coins]));
 }
+
+/// The best time of a few rounds of asking what each of a few mobiles wears, in a world with
+/// `crowd` that wear something.
+fn time_to_ask_what_is_worn(crowd: u16) -> std::time::Duration {
+    let mut w = EcsrWorld::new();
+    let mut packs = Vec::new();
+    for n in 0..crowd {
+        let at = Point3D::new(n % 50, n / 50, 0);
+        let mobile = w
+            .spawn_mobile("Ann", None, Facet::Felucca, at, None)
+            .expect("mobile");
+        let pack = w
+            .spawn_worn(mobile, "Backpack", Layer::Backpack, 0x0E75, 0)
+            .expect("backpack");
+        packs.push((mobile, pack));
+    }
+    let round = || {
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            for &(mobile, pack) in packs.iter().rev().take(10) {
+                let worn = w.equipped_items(mobile).expect("worn");
+                assert_eq!(worn.len(), 1);
+                assert_eq!(worn[0].0, pack);
+            }
+        }
+        start.elapsed()
+    };
+    (0..5).map(|_| round()).min().expect("a round")
+}
+
+/// Asking what one wears went through all that anyone wears, so each step in a crowd cost by how
+/// many the world had (issue #621): 2,000 took over fifty times what 10 did.
+#[test]
+fn what_one_wears_costs_the_same_in_a_crowd() {
+    let (few, many) = (
+        time_to_ask_what_is_worn(10),
+        time_to_ask_what_is_worn(2_000),
+    );
+    assert!(many < few * 10, "{few:?} among 10, {many:?} among 2,000");
+}

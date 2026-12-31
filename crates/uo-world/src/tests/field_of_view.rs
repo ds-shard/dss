@@ -7,7 +7,7 @@ use super::portals::{run, sent};
 use super::*;
 use crate::DEFAULT_AOI_RANGE;
 use crate::senses::SHAPE_NAME;
-use crate::sky::DAY_LIGHT;
+use crate::sky::{DAY_LIGHT, LIGHT_CHECK_TICKS};
 use uo_ecsr::Door;
 
 const ANN: SessionId = SessionId(1);
@@ -336,5 +336,106 @@ async fn whoever_leaves_the_world_leaves_the_screen_it_was_on() -> Result<(), St
             assert_eq!(told(&sent(&mut rx), bob), left, "{at:?}");
         }
     }
+    Ok(())
+}
+
+/// A wall hides both from each other, whoever of them moves, and what one step learnt of a line
+/// is not believed at the next.
+#[tokio::test]
+async fn a_line_is_as_open_from_either_end() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = ann_looks_east().await?;
+    face(&mut state, bob, Direction::West).await?;
+    let goes = |mobile, x, y| GameCommand::Teleport {
+        mobile,
+        facet: HERE,
+        to: Point3D::new(x, y, 0),
+    };
+    let ridge = |x: usize, y: usize| {
+        if x == 11 && !y.is_multiple_of(5) {
+            40
+        } else {
+            0
+        }
+    };
+    let ridge = tiny_terrain_of(&[], ridge)?;
+    run(&mut state, goes(ann, 8, 20))?;
+    let mut both = BTreeSet::new();
+    for y in 14..27 {
+        // The same step with and without the ridge: only what stands now counts.
+        for terrain in [None, Some(ridge.clone())] {
+            let walled = terrain.is_some();
+            state.config.terrain = terrain;
+            run(&mut state, goes(bob, 14, y))?;
+            state.announce_move(bob, &BTreeSet::from([ann])).await;
+            let on_screen = |of: SessionId, who| {
+                let state = state.sessions.get(&of);
+                state.is_some_and(|state| state.in_sight.contains(&who))
+            };
+            let (by_ann, by_bob) = (on_screen(ANN, bob), on_screen(BOB, ann));
+            assert_eq!(by_ann, by_bob, "row {y}, walled: {walled}");
+            assert!(walled || by_ann, "row {y}");
+            both.insert((walled, by_ann));
+        }
+    }
+    assert_eq!(both.len(), 3, "the ridge hides some rows and not others");
+    sent(&mut rx);
+    Ok(())
+}
+
+/// What one tick sends, read while it runs: a crowd is sent more than the channel holds.
+async fn sent_in_a_tick(
+    state: &mut ShardState,
+    rx: &mut mpsc::Receiver<NetCommand>,
+) -> Vec<NetCommand> {
+    let mut sent = Vec::new();
+    let mut tick = std::pin::pin!(state.run_tick(0.05));
+    loop {
+        tokio::select! {
+            biased;
+            Some(command) = rx.recv() => sent.push(command),
+            () = &mut tick => break,
+        }
+    }
+    sent.extend(std::iter::from_fn(|| rx.try_recv().ok()));
+    sent
+}
+
+/// Everyone looks again between two checks of the light, but a crowd not in one tick (issue #621).
+#[tokio::test]
+async fn a_crowd_looks_again_a_few_at_a_time() -> Result<(), String> {
+    const CROWD: i32 = 30;
+    let (mut state, mut rx, _, bob) = ann_looks_east().await?;
+    let mut crowd = BTreeSet::from([ANN]);
+    for (n, id) in (0..CROWD).zip(100..) {
+        let one = spawn_player(&mut state, id, "Cid", SessionId(id))?;
+        put(&mut state, one, (-(n % 6), n / 6)).await?;
+        face(&mut state, one, Direction::East).await?;
+        sent(&mut rx);
+        crowd.insert(SessionId(id));
+    }
+    // Past the check that is due, so that the next one is whole.
+    for _ in 0..LIGHT_CHECK_TICKS {
+        sent_in_a_tick(&mut state, &mut rx).await;
+    }
+    // He is there and nobody was told, as when a pile that hid him falls.
+    let there = beside(PLAZA, (8, 2));
+    let moved = state.world.set_mobile_position(bob, HERE, there);
+    moved.map_err(|e| e.to_string())?;
+    let (mut found, mut most) = (BTreeSet::new(), 0);
+    for _ in 0..2 * LIGHT_CHECK_TICKS {
+        let commands = sent_in_a_tick(&mut state, &mut rx).await;
+        let looked = commands.into_iter().filter_map(|command| match command {
+            NetCommand::Send {
+                session,
+                packet: ServerPacket::MobileIncoming { serial, .. },
+            } if serial == bob => Some(session),
+            _ => None,
+        });
+        let looked: Vec<_> = looked.collect();
+        most = most.max(looked.len());
+        found.extend(looked);
+    }
+    assert_eq!(found, crowd);
+    assert_eq!(most, 1, "in one tick");
     Ok(())
 }

@@ -334,7 +334,12 @@ impl EcsrWorld {
     #[must_use]
     pub fn dead(&self, mobile: Serial) -> Option<Dead> {
         let id = self.by_serial.get(&mobile).copied()?;
-        self.world.entity_from_id(id).try_get::<&Dead>(|d| *d)
+        let view = self.world.entity_from_id(id);
+        // Asked of everyone in view of every step, and nearly nobody is.
+        if !view.owns(Dead::id()) {
+            return None;
+        }
+        view.try_get::<&Dead>(|d| *d)
     }
 
     /// Brings a ghost back to life (RFC-0023 §6): its living body and hue come back from

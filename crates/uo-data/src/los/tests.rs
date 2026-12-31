@@ -3,7 +3,7 @@
 
 use uo_types::{Facet, Point3D};
 
-use super::{MAX_LOS_RANGE, SightPoint, bresenham_3d};
+use super::{MAX_LOS_RANGE, SeenBlocks, SightPoint, bresenham_3d};
 use crate::client::{ClientData, FacetImages};
 use crate::error::DataError;
 use crate::map::LandCell;
@@ -122,7 +122,7 @@ fn tile_by_tile(
             continue;
         }
         let (x, y) = (x as u16, y as u16);
-        let blocked = data.sight_blocked_at(facet, x, y, z, &mut None);
+        let blocked = data.sight_blocked_at(facet, x, y, z, &mut None, None);
         if blocked.is_ok() && last.replace(BlockPos::of_tile(x, y)) != Some(BlockPos::of_tile(x, y))
         {
             blocks += 1;
@@ -248,8 +248,8 @@ fn the_block_kept_is_the_one_asked_for() -> Result<(), DataError> {
         let (x, y) = (12 + dice.below(8) as u16, 20 + dice.below(8) as u16);
         let z = dice.below(40) as i32 - 8;
         assert_eq!(
-            data.sight_blocked_at(HERE, x, y, z, &mut kept)?,
-            data.sight_blocked_at(HERE, x, y, z, &mut None)?,
+            data.sight_blocked_at(HERE, x, y, z, &mut kept, None)?,
+            data.sight_blocked_at(HERE, x, y, z, &mut None, None)?,
             "({x}, {y}, {z})"
         );
     }
@@ -332,4 +332,41 @@ fn a_line_sees_what_was_just_built_and_torn_down() -> Result<(), DataError> {
     sees(false, "the wall once more")?;
     assert!(data.with_unedited(HERE)?.mobiles_see(HERE, a, b)?);
     sees(false, "and it still stands")
+}
+
+/// Many lines that share the blocks they read see what each sees by itself, and read each block
+/// once, whichever facet it is on.
+#[test]
+fn lines_that_share_their_blocks_see_the_same() -> Result<(), DataError> {
+    let data = rough()?;
+    let mut dice = Dice(621);
+    let mut seen = SeenBlocks::default();
+    let (mut open, mut blocked) = (0, 0);
+    for facet in [HERE, THERE, HERE] {
+        for _ in 0..2_000 {
+            let [a, b] = [(); 2].map(|()| {
+                let (x, y) = dice.tile();
+                Point3D::new(x, y, dice.below(20) as i8 - 4)
+            });
+            let alone = data.mobiles_see(facet, a, b);
+            let among = data.mobiles_see_among(&mut seen, facet, a, b);
+            assert_eq!(format!("{among:?}"), format!("{alone:?}"), "{a:?} {b:?}");
+            match alone {
+                Ok(true) => open += 1,
+                Ok(false) => blocked += 1,
+                Err(_) => {}
+            }
+        }
+    }
+    assert!(open.min(blocked) > 500, "{open} open, {blocked} blocked");
+
+    let mut seen = SeenBlocks::default();
+    let before = data.matter_lookups(HERE)?;
+    for y in 0..HEIGHT {
+        let (from, to) = (Point3D::new(1, 20, 5), Point3D::new(30, y, 5));
+        data.mobiles_see_among(&mut seen, HERE, from, to)?;
+    }
+    let blocks = u64::from(32 / 8 * HEIGHT / 8);
+    assert!(data.matter_lookups(HERE)? - before <= blocks);
+    Ok(())
 }

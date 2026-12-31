@@ -165,7 +165,8 @@ The constants of each file, as it writes them. To change one, change it there. A
 | Number | Value | What it is |
 | --- | --- | --- |
 | `CELL_SIZE` | `16` | Side length, in tiles, of one `SpatialGrid` cell. |
-| `BODY_HEIGHT` | `16` | How high a body stands. Two things that far apart on a tile are on two storeys: a door bars nobody on the one above it. |
+| `BARS_SQUARE` | `8` | The side of a square of `Bars::squares`, in tiles. |
+| `BODY_HEIGHT` | `16` | nobody on the one above it. |
 
 ### `tales.rs`
 

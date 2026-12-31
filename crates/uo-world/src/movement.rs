@@ -234,6 +234,7 @@ impl ShardState {
             self.tell_light(own_session, &snapshot).await;
         }
         let in_view = self.others_in_view(&snapshot);
+        self.lines.keep();
         for &other in &in_view {
             let other_session = self.serial_to_session.get(&other).copied();
             if in_view_before.contains(&other) {
@@ -262,6 +263,7 @@ impl ShardState {
         if let Some(own_session) = own_session {
             self.refocus(own_session, &in_view).await;
         }
+        self.lines.forget();
         self.startle_near(mobile);
     }
 

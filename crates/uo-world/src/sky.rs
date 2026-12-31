@@ -202,24 +202,38 @@ pub(crate) const fn darkness(global: u8, personal: u8) -> u8 {
 impl ShardState {
     /// Every [`LIGHT_CHECK_TICKS`], sends each player whose light changed (the hour
     /// turned, or it walked into or out of the miasma's grey) its new global
-    /// light (RFC-0024 §2), and draws again whom it makes out otherwise ([`Self::refocus`]).
+    /// light (RFC-0024 §2), and has it look again whom it makes out ([`Self::refocus`]): a few
+    /// players a tick until the next check, for a crowd that looked all at once held up the tick
+    /// it did so in (issue #621).
     pub(crate) async fn run_sky(&mut self) {
-        if self.tick < self.next_light_check {
-            return;
-        }
-        self.next_light_check = self.tick.saturating_add(LIGHT_CHECK_TICKS);
-        let players: Vec<(SessionId, Serial)> = self
-            .session_to_serial
-            .iter()
-            .map(|(&session, &serial)| (session, serial))
-            .collect();
-        for (session, serial) in players {
-            if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
-                self.send_light(session, &snapshot).await;
-                if !self.sees_all_clear(session, serial) {
-                    let in_view = self.others_in_view(&snapshot);
-                    self.refocus(session, &in_view).await;
+        if self.tick >= self.next_light_check {
+            self.next_light_check = self.tick.saturating_add(LIGHT_CHECK_TICKS);
+            let players: Vec<(SessionId, Serial)> = self
+                .session_to_serial
+                .iter()
+                .map(|(&session, &serial)| (session, serial))
+                .collect();
+            self.to_look.clear();
+            for (session, serial) in players {
+                if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
+                    let changed = self.tell_light(session, &snapshot).await;
+                    if changed || !self.sees_all_clear(session, serial) {
+                        self.to_look.push_back(session);
+                    }
                 }
+            }
+        }
+        let ticks_left = self.next_light_check.saturating_sub(self.tick).max(1);
+        let ticks_left = usize::try_from(ticks_left).unwrap_or(1);
+        for _ in 0..self.to_look.len().div_ceil(ticks_left) {
+            let Some(session) = self.to_look.pop_front() else {
+                break;
+            };
+            if let Some(&viewer) = self.session_to_serial.get(&session)
+                && let Ok(snapshot) = self.world.mobile_snapshot(viewer)
+            {
+                let in_view = self.others_in_view(&snapshot);
+                self.refocus(session, &in_view).await;
             }
         }
     }

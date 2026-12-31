@@ -4,8 +4,8 @@
 //! that on each call of a function the shard runs every tick costs more than the iteration
 //! itself. [`CachedQueries`] holds one handle per hot path, built in
 //! [`EcsrWorld::new`](super::EcsrWorld::new), and Flecs keeps each cache current as tables come
-//! and go. A query that depends on an entity (the items in one container) takes it as a query
-//! variable, set per iteration.
+//! and go. What is related to one entity (the items in one container) is no query: [`Related`] asks
+//! the index Flecs keeps of each pair.
 //!
 //! A query built inline (`.query::<…>()…build()`) is allowed only in the functions listed in
 //! `COLD_QUERIES` (in this file's tests): snapshots, commands that run on demand, and
@@ -24,6 +24,7 @@ use crate::components::{
 };
 use crate::tales::{Holding, Tale};
 use flecs_ecs::prelude::*;
+use std::marker::PhantomData;
 
 /// A query over `(serial, T)` for every entity carrying `T`.
 type Each<T> = Query<(&'static SerialComponent, &'static T)>;
@@ -33,16 +34,38 @@ type Serials = Query<&'static SerialComponent>;
 /// The name of the variable a parameterised query takes its entity in.
 const TARGET: &str = "target";
 
-/// A cached query whose second pair element is the query variable `$target`.
-pub(crate) struct Related<T: QueryTuple> {
-    query: Query<T>,
-    var: i32,
+/// The entities that carry the pair `(relation, target)` for a target asked for each time, with
+/// their `T`.
+///
+/// Flecs indexes the tables of each pair, so asking costs what `target` has. A cached query with
+/// the target as a variable does not use that index: it walks the tables of every target there is,
+/// and what one mobile wears took longer the more mobiles the world had (issue #621).
+pub(crate) struct Related<T> {
+    relation: Entity,
+    reads: PhantomData<fn() -> T>,
 }
 
-impl<T: QueryTuple> Related<T> {
-    /// Iterates the entities related to `target`.
-    pub(crate) fn each(&self, target: Entity, func: impl FnMut(T::TupleType<'_>)) {
-        self.query.iterable().set_var(self.var, target).each(func);
+impl<T: GetTuple> Related<T> {
+    /// The entities related to anything by `R`.
+    fn by<R: ComponentId>(world: &World) -> Self {
+        Self {
+            relation: world.component_id::<R>(),
+            reads: PhantomData,
+        }
+    }
+
+    /// Calls `func` with the `T` of each entity related to `target` that has one.
+    pub(crate) fn each(
+        &self,
+        world: &World,
+        target: Entity,
+        mut func: impl FnMut(T::TupleType<'_>),
+    ) {
+        world
+            .entity_from_id(target)
+            .each_child_of(self.relation, |entity| {
+                entity.try_get::<T>(|found| func(found));
+            });
     }
 }
 
@@ -180,10 +203,10 @@ impl CachedQueries {
             spaces: world.query().set_cached().build(),
             openings: world.query().set_cached().build(),
             structures: world.query().set_cached().build(),
-            cells_of: related::<(&SerialComponent, &SpaceCell)>(world, PartOfStructure::id()),
-            walls_of: related::<(&SerialComponent, &BoundarySegment)>(world, PartOfStructure::id()),
-            portals_of: related::<(&SerialComponent, &WallPortal)>(world, PartOfStructure::id()),
-            stairs_of: related::<(&SerialComponent, &VerticalLink)>(world, PartOfStructure::id()),
+            cells_of: Related::by::<PartOfStructure>(world),
+            walls_of: Related::by::<PartOfStructure>(world),
+            portals_of: Related::by::<PartOfStructure>(world),
+            stairs_of: Related::by::<PartOfStructure>(world),
             dirty_cells: world
                 .query::<&SerialComponent>()
                 .with(AirtightDirty::id())
@@ -213,27 +236,15 @@ impl CachedQueries {
             chronicle_entries: world.query().set_cached().build(),
             active_chemistry: world.query().set_cached().build(),
             terrain_marks: world.query().set_cached().build(),
-            contained_in: related::<&SerialComponent>(world, ContainedIn::id()),
-            slots_contained_in: related::<(&SerialComponent, &EquipSlot)>(world, ContainedIn::id()),
-            equipped_by: related::<(&SerialComponent, &EquipSlot)>(world, EquippedBy::id()),
-            held_by: related::<&SerialComponent>(world, HeldBy::id()),
+            contained_in: Related::by::<ContainedIn>(world),
+            slots_contained_in: Related::by::<ContainedIn>(world),
+            equipped_by: Related::by::<EquippedBy>(world),
+            held_by: Related::by::<HeldBy>(world),
             essences_held_by: pairs_of(world, (AbsorbedEssence::id(), flecs::Wildcard::ID)),
             tales_held_by: pairs_of(world, (Holding::id(), flecs::Wildcard::ID)),
             collectives_of: pairs_of(world, (CollectiveMember::id(), flecs::Wildcard::ID)),
         }
     }
-}
-
-fn related<T: QueryTuple>(world: &World, relation: impl IntoEntity) -> Related<T> {
-    let query = world
-        .query::<T>()
-        .with(relation)
-        .second()
-        .set_var(&format!("${TARGET}"))
-        .set_cached()
-        .build();
-    let var = query.find_var(TARGET).unwrap_or(-1);
-    Related { query, var }
 }
 
 fn pairs_of(world: &World, pairs: impl IntoId) -> PairsOf {

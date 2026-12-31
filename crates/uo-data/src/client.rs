@@ -11,6 +11,7 @@ use crate::blob::Blob;
 use crate::cache::{CacheStats, LruCache};
 use crate::edits::MapEdits;
 use crate::error::DataError;
+use crate::los::SeenBlocks;
 use crate::map::{LAND_BLOCK_SIDE, LandBlock, LandCell, LandStore};
 use crate::matter::{Catalogue, Ground, MatterBlock};
 use crate::overlay::{TerrainOverlay, retain_on_tile};
@@ -768,8 +769,8 @@ impl ClientData {
 
     /// Whether the sight point `(x, y, z)` is blocked by land above it or by a thing there that
     /// hides what is behind it at that height. The block it reads stays in `kept`, for the next
-    /// point of the same line on the same `facet`: nobody else keeps it, or an edit would go
-    /// unseen.
+    /// point of the same line on the same `facet`, and in `seen`, if given, for other lines: nobody
+    /// else keeps it, or an edit would go unseen.
     pub(crate) fn sight_blocked_at(
         &self,
         facet: Facet,
@@ -777,12 +778,20 @@ impl ClientData {
         y: u16,
         z: i32,
         kept: &mut Option<(BlockPos, Arc<MatterBlock>)>,
+        seen: Option<&mut SeenBlocks>,
     ) -> Result<bool, DataError> {
         let data = self.facet(facet)?;
         let pos = data.check(x, y)?;
         let (_, matter) = match kept {
             Some(it) if it.0 == pos => it,
-            _ => kept.insert((pos, data.matter(pos, &self.tiledata)?)),
+            _ => {
+                let read = || data.matter(pos, &self.tiledata);
+                let block = match seen {
+                    Some(seen) => seen.block(facet, pos, read)?,
+                    None => read()?,
+                };
+                kept.insert((pos, block))
+            }
         };
         let cell = LandBlock::cell_index(x, y);
         Ok(z < matter.ground(cell).0 || matter.hides(cell, z))
