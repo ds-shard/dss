@@ -237,9 +237,15 @@ impl ShardState {
         let Picked::Object(target) = picked else {
             return;
         };
+        // A client may answer with any serial. Of whoever is out of sight it hears what it would of
+        // nobody at all.
+        let out_of_sight =
+            !self.parties.together(leader, target) && self.visible_to(session, target).is_none();
         let refusal = if target == leader {
             Some(NOT_YOURSELF)
-        } else if !self.serial_to_session.contains_key(&target) || self.world.dead(target).is_some()
+        } else if out_of_sight
+            || !self.serial_to_session.contains_key(&target)
+            || self.world.dead(target).is_some()
         {
             Some(ONLY_PLAYERS)
         } else if self.parties.together(leader, target) {

@@ -5,10 +5,13 @@
 //! big it is, how it moves and what it rides show, and who it is, what it wears and whether it
 //! is an outlaw does not. The client is never sent what its player does not make out, and a mind
 //! is not told it either.
+//!
+//! The body of who died is a shape too, to whoever did not make out who fell, until it comes near
+//! enough to look: its name and its clothes are the dead one's.
 
 use std::collections::BTreeSet;
 
-use uo_ecsr::{EcsrWorld, MindTier, MobileSnapshot};
+use uo_ecsr::{CORPSE_GRAPHIC, EcsrWorld, MindTier, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::{Facet, Notoriety, Point3D, Serial};
@@ -26,6 +29,9 @@ use crate::state::ShardState;
 pub(crate) const SHAPE_HUE: u16 = 0x0001;
 /// What a shape is called.
 pub(crate) const SHAPE_NAME: &str = "a shape";
+/// How many tiles past where somebody is no longer made out a client goes on showing who it already
+/// was: whoever paces along the line does not flicker.
+pub(crate) const KEPT_TILES: u16 = 2;
 /// How a shape stands with the law, as its viewer is told: gray, for it cannot tell.
 pub(crate) const SHAPE_NOTORIETY: Notoriety = Notoriety::CanBeAttacked;
 
@@ -115,25 +121,77 @@ impl ShardState {
         if !self.is_shown(viewer, target) {
             return false;
         }
+        let Some((sharp, away)) = self.sharp_toward(viewer, at) else {
+            return false;
+        };
+        let kept = || {
+            let session = self.serial_to_session.get(&viewer);
+            away <= sharp.saturating_add(KEPT_TILES)
+                && session.is_some_and(|&session| self.is_drawn_as_itself(session, target))
+        };
+        sharp >= DEFAULT_AOI_RANGE
+            || away <= sharp
+            || kept()
+            || self.parties.together(viewer, target)
+            || self.world.controlled_by(target) == Some(viewer)
+    }
+
+    /// Whether the player of `session`, `viewer`, makes out whose body `corpse` is, which lies at
+    /// `at`. One that was made out stays so for as long as it is in view: a body does not change.
+    fn makes_out_corpse(
+        &self,
+        session: SessionId,
+        viewer: Serial,
+        corpse: Serial,
+        at: Point3D,
+    ) -> bool {
+        self.is_drawn_as_itself(session, corpse)
+            || self
+                .sharp_toward(viewer, at)
+                .is_some_and(|(sharp, away)| sharp >= DEFAULT_AOI_RANGE || away <= sharp)
+    }
+
+    /// Whether `item` is the body of somebody the player of `session` does not make out: it reads
+    /// neither the name nor the clothes, and is sent it as a shape.
+    pub(crate) fn is_a_dark_corpse(&self, session: SessionId, item: Serial) -> bool {
+        let Some(&viewer) = self.session_to_serial.get(&session) else {
+            return false;
+        };
+        let lies = self.world.ground_item(item).ok();
+        lies.is_some_and(|lies| {
+            lies.graphic == CORPSE_GRAPHIC
+                && !self.makes_out_corpse(session, viewer, item, lies.pos)
+        })
+    }
+
+    /// `mobile` fell and left `corpse`: the player of `session`, if it made out who fell, knows
+    /// whose body that is, however far off.
+    pub(crate) fn note_whose_body(&mut self, session: SessionId, mobile: Serial, corpse: Serial) {
+        let viewer = self.session_to_serial.get(&session);
+        let saw = viewer.is_some_and(|&viewer| self.is_shown(viewer, mobile));
+        if saw && self.is_drawn_as_itself(session, mobile) {
+            self.note_shape(session, corpse, false);
+        }
+    }
+
+    /// How far `viewer` makes out who is there toward `at`, and how far off that is, in tiles.
+    /// `None` when a wall lets no sight through.
+    fn sharp_toward(&self, viewer: Serial, at: Point3D) -> Option<(u16, u16)> {
         let place = self.world.entity_placement(viewer);
         let through = place.map_or(1_000, |(facet, pos)| {
             self.spatial().sight_between(facet, pos, at)
         });
         if through == 0 {
-            return false;
+            return None;
         }
         let sharp = self.sharp_sight(viewer);
-        let effective_sharp = if through == 1_000 {
+        let sharp = if through == 1_000 {
             sharp
         } else {
             u16::try_from(u32::from(sharp) * u32::from(through) / 1_000).unwrap_or(0)
         };
-        if effective_sharp >= DEFAULT_AOI_RANGE {
-            return true;
-        }
-        place.is_some_and(|(_, pos)| pos.chebyshev_distance(at) <= effective_sharp)
-            || self.parties.together(viewer, target)
-            || self.world.controlled_by(target) == Some(viewer)
+        let away = place.map_or(u16::MAX, |(_, pos)| pos.chebyshev_distance(at));
+        Some((sharp, away))
     }
 
     /// What `viewer` calls `target`: its name, or [`SHAPE_NAME`] when it does not make it out.
@@ -188,19 +246,63 @@ impl ShardState {
         }
     }
 
-    /// Whether the client of `session` last drew `mobile` as a shape.
-    fn is_drawn_a_shape(&self, session: SessionId, mobile: Serial) -> bool {
+    /// Whether the client of `session` last drew `it`, a mobile or a body, as a shape.
+    fn is_drawn_a_shape(&self, session: SessionId, it: Serial) -> bool {
         let state = self.sessions.get(&session);
-        state.is_some_and(|state| state.shapes.contains(&mobile))
+        state.is_some_and(|state| state.shapes.contains(&it))
     }
 
-    /// Notes how the client of `session` is told to draw `mobile`.
-    pub(crate) fn note_shape(&mut self, session: SessionId, mobile: Serial, shape: bool) {
+    /// Whether the client of `session` last drew `it`, a mobile or a body in view, as it is.
+    fn is_drawn_as_itself(&self, session: SessionId, it: Serial) -> bool {
+        let state = self.sessions.get(&session);
+        state.is_some_and(|state| state.made_out.contains(&it))
+    }
+
+    /// Notes how the client of `session` is told to draw `it`, a mobile or a body.
+    pub(crate) fn note_shape(&mut self, session: SessionId, it: Serial, shape: bool) {
         if let Some(state) = self.sessions.get_mut(&session) {
-            if shape {
-                state.shapes.insert(mobile);
+            let (now, before) = if shape {
+                (&mut state.shapes, &mut state.made_out)
             } else {
-                state.shapes.remove(&mobile);
+                (&mut state.made_out, &mut state.shapes)
+            };
+            now.insert(it);
+            before.remove(&it);
+        }
+    }
+
+    /// The client of `session` no longer draws `mobile`.
+    pub(crate) fn forget_shape(&mut self, session: SessionId, mobile: Serial) {
+        if let Some(state) = self.sessions.get_mut(&session) {
+            state.shapes.remove(&mobile);
+            state.made_out.remove(&mobile);
+        }
+    }
+
+    /// Draws anew the bodies that the player of `session`, `viewer`, made out by coming near, and
+    /// forgets how those were drawn that are no longer in its view.
+    async fn look_at_corpses(&mut self, session: SessionId, viewer: Serial) {
+        let Some(state) = self.sessions.get(&session) else {
+            return;
+        };
+        let noted = state.shapes.iter().chain(&state.made_out);
+        let corpses: Vec<Serial> = noted.copied().filter(|it| it.is_item()).collect();
+        let place = self.world.entity_placement(viewer);
+        for corpse in corpses {
+            let lies = self.world.ground_item(corpse).ok();
+            let lies = lies.filter(|lies| {
+                place.is_some_and(|(facet, pos)| {
+                    facet == lies.facet && pos.chebyshev_distance(lies.pos) <= DEFAULT_AOI_RANGE
+                })
+            });
+            let Some(lies) = lies else {
+                self.forget_shape(session, corpse);
+                continue;
+            };
+            if self.is_drawn_a_shape(session, corpse)
+                && self.makes_out_corpse(session, viewer, corpse, lies.pos)
+            {
+                self.send_world_item(session, corpse).await;
             }
         }
     }
@@ -270,8 +372,11 @@ impl ShardState {
             return;
         };
         if let Some(state) = self.sessions.get_mut(&session) {
-            state.shapes.retain(|shape| in_view.contains(shape));
+            let in_view = |it: &Serial| it.is_item() || in_view.contains(it);
+            state.shapes.retain(in_view);
+            state.made_out.retain(in_view);
         }
+        self.look_at_corpses(session, viewer).await;
         self.look_at_all(session, viewer, in_view).await;
         if self.makes_all_out(session, viewer) {
             return;

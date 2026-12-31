@@ -25,6 +25,7 @@ use crate::food::{Potion, TICKS_PER_SECOND};
 use crate::harvest::Resource;
 use crate::npcs::{self, NpcRole};
 use crate::recipes::Draught;
+use crate::senses::SHAPE_NAME;
 use crate::state::ShardState;
 use crate::uses::{self, ItemUse};
 use crate::{armor, containers, exchange, gains, metal_tiers, smelting, taming, weapons, weight};
@@ -317,6 +318,9 @@ impl ShardState {
         ) else {
             return Vec::new();
         };
+        if self.is_a_dark_corpse(session, item) {
+            return vec![SHAPE_NAME.to_string()];
+        }
         let look = Look {
             name: self
                 .world

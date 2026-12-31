@@ -125,7 +125,9 @@ pub(crate) struct SessionState {
     pub(crate) personal_light: u8,
     /// What breath its player has left to speak with (`speech.rs`).
     pub(crate) breath: Breath,
-    /// Those in view this client was last told to draw as shapes (`senses.rs`).
+    /// Those in view, and the bodies on the ground, this client was last told to draw as they are,
+    /// and as shapes (`senses.rs`).
+    pub(crate) made_out: BTreeSet<Serial>,
     pub(crate) shapes: BTreeSet<Serial>,
     /// Those in view this client has on the screen, while the shard hides whom its player does
     /// not see (`field_of_view.rs`); empty otherwise.
@@ -167,6 +169,7 @@ impl Default for SessionState {
             light: None,
             personal_light: 0,
             breath: Breath::default(),
+            made_out: BTreeSet::new(),
             shapes: BTreeSet::new(),
             in_sight: BTreeSet::new(),
             grey: false,

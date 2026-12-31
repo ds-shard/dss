@@ -3,7 +3,7 @@
 use super::portals::{ANN, BOB, both_below, plaza, sent};
 use super::*;
 use crate::floor1::FLOOR1_HOME;
-use crate::senses::sight_of_mind;
+use crate::senses::{KEPT_TILES, sight_of_mind};
 use crate::sky::{DAY_LIGHT, FLOOR_LIGHT_REACH, FLOOR_PERSONAL_LIGHT, MAX_LIGHT, time_at};
 
 /// RFC-0024 §3: a player sees the weather of the storm it stands under as it enters, unless the
@@ -99,7 +99,8 @@ fn lights(
 
 /// RFC-0033 §2.1 and §7: a portal changes the clock and the light at once. Whoever goes down has
 /// the floor's night and the light it carries there before it is shown anybody, and makes them
-/// out ten tiles off and no farther, as does a mind of the floor; back on the plaza it is day.
+/// out ten tiles off, as does a mind of the floor, and whom it has made out for two more; back on
+/// the plaza it is day.
 #[tokio::test]
 async fn a_portal_leads_into_the_sky_of_the_floor_and_back() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
@@ -136,10 +137,13 @@ async fn a_portal_leads_into_the_sky_of_the_floor_and_back() -> Result<(), Strin
         let mind = sight_of_mind(&state.config, &state.world, state.tick, mobile);
         assert_eq!(mind, reach, "a mind sees as a client is shown");
     }
-    let went = state.move_player(BOB, bob, floor, at(reach + 1), &nobody, &nobody);
-    assert!(went.await);
-    let far = state.world.mobile_snapshot(bob);
-    assert!(!state.makes_out(ann, &far.map_err(|e| e.to_string())?));
+    for (away, made_out) in [(reach + KEPT_TILES, true), (reach + KEPT_TILES + 1, false)] {
+        let went = state.move_player(BOB, bob, floor, at(away), &nobody, &nobody);
+        assert!(went.await);
+        let far = state.world.mobile_snapshot(bob);
+        let far = far.map_err(|e| e.to_string())?;
+        assert_eq!(state.makes_out(ann, &far), made_out, "{away}");
+    }
     sent(&mut rx);
 
     let went = state.move_player(ANN, ann, home.0, home.1, &nobody, &nobody);

@@ -7,10 +7,10 @@ use crate::DEFAULT_AOI_RANGE;
 use crate::miasma::MIASMA_LIGHT;
 use crate::party::INVITE_TICKS;
 use crate::poison::seen_by_others;
-use crate::senses::{SHAPE_HUE, SHAPE_NAME, SHAPE_NOTORIETY, sharp_range};
+use crate::senses::{KEPT_TILES, SHAPE_HUE, SHAPE_NAME, SHAPE_NOTORIETY, sharp_range};
 use crate::sky::{DAY_LIGHT, LIGHT_CHECK_TICKS, NIGHT_LIGHT};
 use crate::view::notoriety_hue;
-use uo_protocol::{MobileItem, PartyRequest};
+use uo_protocol::{MobileItem, PartyRequest, Properties};
 
 const ANN: SessionId = SessionId(1);
 const BOB: SessionId = SessionId(2);
@@ -80,11 +80,12 @@ async fn at_night_somebody_far_off_is_a_shape_until_it_comes_near() -> Result<()
     assert!(packets.iter().any(|(to, packet)| *to == ANN
         && matches!(packet, ServerPacket::MobileMoving { serial, .. } if *serial == bob)));
 
-    walk(&mut state, bob, sharp_range(NIGHT_LIGHT) + 1).await?;
+    let kept = sharp_range(NIGHT_LIGHT) + KEPT_TILES;
+    walk(&mut state, bob, kept + 1).await?;
     let gone_far = drawn(&sent(&mut rx), ANN, bob).ok_or("a shape again")?;
     assert_eq!(gone_far, far);
 
-    walk(&mut state, bob, sharp_range(NIGHT_LIGHT) + 2).await?;
+    walk(&mut state, bob, kept + 2).await?;
     let packets = sent(&mut rx);
     assert_eq!(drawn(&packets, ANN, bob), None);
     let steps = packets.iter().filter_map(|(to, packet)| match packet {
@@ -110,8 +111,8 @@ async fn the_name_follows_the_picture() -> Result<(), String> {
     state.send_mobile_incoming(ANN, bob).await;
     for (who, away, name) in [
         (bob, sharp_range(NIGHT_LIGHT), "Bob"),
-        (bob, sharp_range(NIGHT_LIGHT) + 1, SHAPE_NAME),
-        (ann, 1, "Bob"),
+        (bob, sharp_range(NIGHT_LIGHT) + KEPT_TILES + 1, SHAPE_NAME),
+        (ann, KEPT_TILES + 1, "Bob"),
         (ann, 0, SHAPE_NAME),
     ] {
         sent(&mut rx);
@@ -164,7 +165,205 @@ async fn nothing_tells_what_a_shape_wears() -> Result<(), String> {
         let worn = |packet: &ServerPacket| matches!(packet, ServerPacket::WornItem { .. });
         let shown = packets.iter().any(|(to, it)| *to == ANN && worn(it));
         assert_eq!(shown, shows, "a lift refused");
+        state.handle_lift_request(BOB, &lift).await;
+        let gone = (ANN, ServerPacket::RemoveEntity { serial: garment });
+        assert_eq!(sent(&mut rx).contains(&gone), shows, "taken off");
     }
+    Ok(())
+}
+
+/// Whoever paces along the line where a shape begins is drawn once, not at every step; and one
+/// who was never made out is a shape there.
+#[tokio::test]
+async fn pacing_along_the_line_does_not_flicker() -> Result<(), String> {
+    let line = sharp_range(NIGHT_LIGHT);
+    let (mut state, mut rx, ann, bob) = two_apart(NIGHT_LIGHT, line).await?;
+    state.send_mobile_incoming(ANN, bob).await;
+    assert_ne!(drawn(&sent(&mut rx), ANN, bob).ok_or("Bob")?.0, SHAPE_HUE);
+    let steps = [line + 1, line, line + KEPT_TILES, line, line + 1];
+    let told_anew = |packets: &[(SessionId, ServerPacket)]| {
+        let of_bob = |packet: &ServerPacket| match packet {
+            ServerPacket::MobileIncoming { serial, .. }
+            | ServerPacket::MobileStatus { serial, .. } => *serial == bob,
+            _ => false,
+        };
+        packets.iter().any(|(to, it)| *to == ANN && of_bob(it))
+    };
+    for away in steps {
+        walk(&mut state, bob, away).await?;
+        assert!(!told_anew(&sent(&mut rx)), "Bob {away} tiles off");
+    }
+    walk(&mut state, bob, line).await?;
+    for away in [1, 0, 1, 0] {
+        // Ann steps away from him, for a change.
+        let me = state.world.mobile_snapshot(ann);
+        let me = me.map_err(|e| e.to_string())?;
+        let before = state.others_in_view(&me);
+        let to = Point3D::new(PLAZA.x - away, PLAZA.y, PLAZA.z);
+        let moved = state.world.set_mobile_position(ann, Facet::Felucca, to);
+        moved.map_err(|e| e.to_string())?;
+        state.announce_move(ann, &before).await;
+        assert!(!told_anew(&sent(&mut rx)), "Ann {away} tiles back");
+    }
+
+    // Out of her view and back to the same tile, he is nobody she knows.
+    walk(&mut state, bob, DEFAULT_AOI_RANGE + 1).await?;
+    walk(&mut state, bob, line + 1).await?;
+    let (hue, ..) = drawn(&sent(&mut rx), ANN, bob).ok_or("Bob again")?;
+    assert_eq!(hue, SHAPE_HUE);
+    Ok(())
+}
+
+/// What the client of Ann is told of a body: its colour each time it is drawn, whether it is
+/// dressed, and what it is called when she clicks on it and points at it.
+async fn told_of_body(
+    state: &mut ShardState,
+    rx: &mut mpsc::Receiver<NetCommand>,
+    corpse: Serial,
+) -> (Vec<u16>, bool, Vec<String>) {
+    state.handle_single_click(ANN, corpse).await;
+    let asked = ClientPacket::PropertiesRequest(vec![corpse]);
+    rescue::sends(state, ANN, asked).await;
+    let (mut hues, mut dressed, mut names) = (Vec::new(), false, Vec::new());
+    for (to, packet) in sent(rx) {
+        match packet {
+            _ if to != ANN => {}
+            ServerPacket::WorldItem { item, .. } if item.serial == corpse => hues.push(item.hue),
+            ServerPacket::CorpseClothing { .. } | ServerPacket::ContainerContents { .. } => {
+                dressed = true;
+            }
+            ServerPacket::UnicodeMessage { text, .. } => names.push(text),
+            ServerPacket::Properties(Properties { lines, .. }) => names.extend(lines),
+            _ => {}
+        }
+    }
+    (hues, dressed, names)
+}
+
+/// Bob dies where he stands, in a shirt, and everyone around is told.
+async fn dies(state: &mut ShardState, bob: Serial) -> Result<Serial, String> {
+    let shirt = state
+        .world
+        .spawn_worn(bob, "shirt", Layer::Shirt, 0x1517, 0);
+    shirt.map_err(|e| e.to_string())?;
+    state.world.poison(bob, 0).map_err(|e| e.to_string())?;
+    let fallen = state.world.mobile_snapshot(bob);
+    let fallen = fallen.map_err(|e| e.to_string())?;
+    let bite = GameCommand::Combat(CombatCmd::PoisonDamage {
+        mobile: bob,
+        damage: 500,
+        source: None,
+    });
+    let corpse = state.apply_command(bite).map_err(|e| format!("{e:?}"))?;
+    let corpse = corpse.ok_or("Bob died")?;
+    state.announce_death(&fallen, corpse).await;
+    Ok(corpse)
+}
+
+/// The body of who died far off in the dark is a shape as well: neither its name nor what it wore
+/// is told until one comes near. From then on one knows whose it is.
+#[tokio::test]
+async fn the_body_of_a_shape_names_no_one_until_one_comes_near() -> Result<(), String> {
+    let line = sharp_range(NIGHT_LIGHT);
+    let (mut state, mut rx, ann, bob) = two_apart(NIGHT_LIGHT, line + 1).await?;
+    state.send_mobile_incoming(ANN, bob).await;
+    let corpse = dies(&mut state, bob).await?;
+    let shape = vec![SHAPE_NAME.to_string(); 2];
+    let told = told_of_body(&mut state, &mut rx, corpse).await;
+    assert_eq!(told, (vec![SHAPE_HUE], false, shape));
+
+    // Somebody by the body takes a shirt off it: nothing she could tell.
+    let clothing = state.world.corpse_clothing(corpse);
+    let clothing = clothing.map_err(|e| e.to_string())?;
+    let &(shirt, _) = clothing.first().ok_or("Bob was dressed")?;
+    state.undress_corpse(None, corpse, shirt).await;
+    let gone = (ANN, ServerPacket::RemoveEntity { serial: shirt });
+    assert!(!sent(&mut rx).contains(&gone));
+
+    walk(&mut state, ann, 1).await?;
+    let (hues, dressed, names) = told_of_body(&mut state, &mut rx, corpse).await;
+    assert!(hues.len() == 1 && hues[0] != SHAPE_HUE, "{hues:?}");
+    assert!(dressed);
+    assert_eq!(names.first().map(String::as_str), Some("corpse of Bob"));
+    assert!(!names.contains(&SHAPE_NAME.to_string()), "{names:?}");
+
+    // She steps back: she has seen whose it is, and nothing is drawn again.
+    walk(&mut state, ann, 0).await?;
+    let (hues, _, names) = told_of_body(&mut state, &mut rx, corpse).await;
+    assert_eq!(hues, Vec::<u16>::new());
+    assert_eq!(names.first().map(String::as_str), Some("corpse of Bob"));
+    state.undress_corpse(None, corpse, shirt).await;
+    assert!(sent(&mut rx).contains(&gone));
+    Ok(())
+}
+
+/// Whoever made out who fell knows whose body it is, on the line or by day; and day shows a body
+/// that the night hid.
+#[tokio::test]
+async fn a_body_is_known_to_who_saw_who_fell() -> Result<(), String> {
+    let line = sharp_range(NIGHT_LIGHT);
+    let (mut state, mut rx, _, bob) = two_apart(NIGHT_LIGHT, line).await?;
+    state.send_mobile_incoming(ANN, bob).await;
+    walk(&mut state, bob, line + 1).await?;
+    let corpse = dies(&mut state, bob).await?;
+    let (_, dressed, names) = told_of_body(&mut state, &mut rx, corpse).await;
+    assert!(dressed);
+    assert_eq!(names.first().map(String::as_str), Some("corpse of Bob"));
+
+    let (mut state, mut rx, ann, bob) = two_apart(NIGHT_LIGHT, line + 1).await?;
+    state.send_mobile_incoming(ANN, bob).await;
+    let corpse = dies(&mut state, bob).await?;
+    sent(&mut rx);
+    state.config.sky.fixed_light = Some(DAY_LIGHT);
+    let me = state.world.mobile_snapshot(ann);
+    let me = me.map_err(|e| e.to_string())?;
+    state.send_light(ANN, &me).await;
+    let (hues, dressed, names) = told_of_body(&mut state, &mut rx, corpse).await;
+    assert!(hues.len() == 1 && hues[0] != SHAPE_HUE, "{hues:?}");
+    assert!(dressed);
+    assert_eq!(names.first().map(String::as_str), Some("corpse of Bob"));
+    Ok(())
+}
+
+/// A client that answers a cursor with the serial of somebody out of its player's sight invites
+/// nobody, and hears what it would if there were nobody by that serial.
+#[tokio::test]
+async fn nobody_out_of_sight_is_asked_into_a_party() -> Result<(), String> {
+    let nobody = Serial::new(0x00FF_FFF0);
+    let mut answers = Vec::new();
+    for (away, hides, asked) in [
+        (DEFAULT_AOI_RANGE + 1, false, None),
+        (1, true, None),
+        (1, false, Some(nobody)),
+        (1, false, None),
+    ] {
+        let (mut state, mut rx, ann, bob) = two_apart(DAY_LIGHT, away).await?;
+        if hides {
+            let hide = GameCommand::Hide {
+                mobile: bob,
+                stealth_steps: 0,
+            };
+            state.apply_command(hide).map_err(|e| format!("{e:?}"))?;
+        }
+        rescue::sends(&mut state, ANN, ClientPacket::Party(PartyRequest::Add)).await;
+        sent(&mut rx);
+        rescue::picks(&mut state, ANN, asked.unwrap_or(bob)).await;
+        let packets = sent(&mut rx);
+        let invited = packets.iter().any(|(to, _)| *to == BOB);
+        let lines = packets.into_iter().filter_map(|(to, packet)| match packet {
+            ServerPacket::UnicodeMessage { text, .. } if to == ANN => Some(text),
+            _ => None,
+        });
+        answers.push((invited, lines.collect::<Vec<_>>()));
+        let accept = ClientPacket::Party(PartyRequest::Accept(ann));
+        rescue::sends(&mut state, BOB, accept).await;
+        assert_eq!(state.parties.together(ann, bob), invited);
+    }
+    let [far, hidden, nobody, near] = answers.as_slice() else {
+        return Err("four answers".to_string());
+    };
+    assert!(near.0 && !nobody.0);
+    assert_eq!((far, hidden), (nobody, nobody));
     Ok(())
 }
 

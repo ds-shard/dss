@@ -7,6 +7,7 @@ use uo_net::SessionId;
 use uo_protocol::{ServerPacket, SkillEntry, StatusDetails, StatusRequest};
 use uo_types::{SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock, Stat, skill_ids};
 
+use crate::senses::SHAPE_NAME;
 use crate::state::ShardState;
 use crate::view::notoriety_hue;
 use crate::{armor, combat, gains, weight};
@@ -246,7 +247,11 @@ impl ShardState {
     /// item the player sees ([`Self::sees_item`]), in the color of the innocent.
     pub(crate) async fn handle_single_click(&mut self, session: SessionId, serial: Serial) {
         let seen = if serial.is_item() {
-            let name = self.world.entity_name(serial);
+            let name = if self.is_a_dark_corpse(session, serial) {
+                Some(SHAPE_NAME.to_string())
+            } else {
+                self.world.entity_name(serial)
+            };
             name.filter(|_| self.sees_item(session, serial))
                 .map(|name| (self.world.item_graphic(serial).unwrap_or(0), name))
         } else {
