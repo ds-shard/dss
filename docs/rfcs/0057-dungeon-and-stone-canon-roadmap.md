@@ -128,7 +128,7 @@ A tabela abaixo cobre **todas as 56 RFCs** do índice ([README.md](README.md)): 
 | [0035](0035-spatial-grid-cells.md) | Grid espacial 16×16 | **Não muda** | Indexação espacial inalterada | — |
 | [0036](0036-clients-served.md) | Clientes desde 7.0.18 | **Não muda** | Contrato de versão mínima inalterado | — |
 | [0037](0037-answer-archive-and-borrowed-minds.md) | Arquivo de respostas IA | **Não muda** | Suporta custo das mentes de facção | — |
-| [0038](0038-knowledge-gossip-and-names.md) | Conhecimento, boato e nomes | **Emendável** | §6–§7: Orbes Gravadores e Magia da Verdade como provas; *sem* Espíritos Malignos (retido) | [0064](0064-raphdonia-districts-economy-and-polities.md) |
+| [0038](0038-knowledge-gossip-and-names.md) | Conhecimento, boato e nomes | **Emendável** | §6–§7: Orbes Gravadores e Magia da Verdade como testemunho forte; *sem* Espíritos Malignos (retido) | [0064](0064-raphdonia-districts-economy-and-polities.md) |
 | [0039](0039-github-projects-issue-workflow.md) | Fluxo GitHub Projects | **Não muda** | Processo de issues inalterado | — |
 | [0040](0040-declarative-dungeons-and-procedural-regeneration.md) | Dungeons declarativas | **Emendável** | §1–§4: arquétipos Torre (4º), Grande Mar (6º), Rotas Duplas (7º), Hub (8º), contínuo 6+, `field_effects` e `hidden_pieces`; 14 distritos em `city.toml` | [0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md), [0064](0064-raphdonia-districts-economy-and-polities.md) |
 | [0041](0041-embodied-senses-scale-and-physical-verbs.md) | Escala, sentidos e verbos | **Emendável** | §1, §2: `BodyScale` das 6 raças D&S e `Senses` derivados dos subatributos Mentais | [0058](0058-three-pillar-stats-substats-and-countdown.md), [0060](0060-six-races-and-divergent-growth-systems.md) |

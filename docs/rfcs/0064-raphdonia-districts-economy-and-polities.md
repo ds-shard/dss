@@ -56,7 +56,7 @@ Substitui a contagem plana de [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.
   - **Concessão de zonas de caça:** clãs registrados (benefícios formais a partir do Grau 4+) podem receber direitos sobre zonas do Labirinto.
   - **Juramento do Explorador:** obriga exploradores de alto grau a responder a convocações de desastre (quebra gera perda de grau/mérito e sanção legal).
 - **Justiça Forense no Labirinto ([RFC-0027](0027-notoriety-and-guards.md), [RFC-0038](0038-knowledge-gossip-and-names.md)):**
-  - Como saqueadores (*Looters*) agem fora da vista dos guardas da cidade, a Guilda exige o porte de **Orbes Gravadores (*Recording Orbs*)** (registram eventos do op-log no entorno do portador como evidência verificável) e utiliza **Magia da Verdade** em audiências para julgar denúncias de saque e assassinato no Labirinto.
+  - Como saqueadores (*Looters*) agem fora da vista dos guardas da cidade, a Guilda exige o porte de **Orbes Gravadores (*Recording Orbs*)** (registram eventos do op-log no entorno do portador como testemunho) e utiliza **Magia da Verdade** em audiências para julgar denúncias de saque e assassinato no Labirinto. Decisão do dono (2026-12-31): o orbe e a magia valem só como testemunho forte, do qual ainda se pode duvidar, e nunca como prova certa; vale o invariante 7 da [RFC-0038](0038-knowledge-gossip-and-names.md).
 - **Nobreza e Lei Nobre:**
   - Títulos escalonados (**Barão Honorário → Barão → Visconde → Conde+**) exigindo limiares de **`Reputation`** e **`Support`** (com raro acesso a não-humanos por feitos extraordinários).
   - **Privilégios e Lei Nobre:** acesso a Karnon e Gnome Tree, jurisdição separada da lei plebeia e **duelos legais** sancionados entre nobres; falsificar título nobre é crime capital.
@@ -95,7 +95,7 @@ Esse eixo permanece **retido** para desenho próprio compatível com MMO em RFC 
 - **[RFC-0026](0026-people-and-vendors.md) §1–§5:** adiciona papéis de Oficial da Guilda, Cambista por grau, Leiloeiro do Céu, Mercador do Mercado Negro, Alquimista e coletor fiscal (despachados via [RFC-0052](0052-one-request-one-rule.md)).
 - **[RFC-0027](0027-notoriety-and-guards.md) §1–§6:** incorpora Lei Nobre, duelos legais, Juramento do Explorador e julgamento de saqueadores do Labirinto via Orbes Gravadores e Magia da Verdade.
 - **[RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1, §3.3 e §9:** mantém a planta fluvial do Recife, acrescenta o 14º distrito (Bipron), gradua as pedras mágicas e especializa as regras fiscais por raça e grau.
-- **[RFC-0038](0038-knowledge-gossip-and-names.md) §6–§7:** integra `RecordingOrb` e Magia da Verdade como classes formais de evidência sobre crimes testemunhados (sem introduzir Espíritos Malignos).
+- **[RFC-0038](0038-knowledge-gossip-and-names.md) §6–§7:** integra `RecordingOrb` e Magia da Verdade como testemunho forte sobre crimes testemunhados, do qual ainda se pode duvidar (sem introduzir Espíritos Malignos).
 - **[RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4:** estende `data/rafdonia/city.toml` de 13 para 14 distritos + enclave do Santuário Bárbaro e regras de acesso distrital.
 
 ## Invariantes
@@ -103,7 +103,7 @@ Esse eixo permanece **retido** para desenho próprio compatível com MMO em RFC 
 > Emendada por [RFC-0067](0067-one-language-for-places.md) §10: os distritos se escrevem em `data/places/`; `data/rafdonia/city.toml` sai com a #570.
 
 1. **Planta fluvial preservada:** os 14 distritos e o Santuário Bárbaro são expressos declarativamente em `data/rafdonia/city.toml` sobre o gerador determinístico da [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4.
-2. **Provas forenses vêm do op-log:** um `RecordingOrb` referencia apenas eventos reais gravados no op-log ([RFC-0008](0008-op-log-ledger.md)), impedindo falsificação de estado no servidor.
+2. **Os registros do orbe vêm do op-log:** um `RecordingOrb` referencia apenas eventos reais gravados no op-log ([RFC-0008](0008-op-log-ledger.md)), impedindo falsificação de estado no servidor. Isso diz de onde vem o registro, não quanto ele vale: numa audiência ele é testemunho (§3), e nenhuma regra consulta o op-log para decidir quem tem razão.
 3. **Coletivos sem roteiro fixo:** facções operam como mentes `uo-mind` ([RFC-0018](0018-minds-off-the-tick.md)) com recursos reais e métricas observáveis ([RFC-0050](0050-measuring-collective-emergence.md)).
 4. **Escopo limpo de Espíritos Malignos:** nenhuma regra, facção ou NPC desta RFC implementa caça a Espíritos Malignos ou *Ghost Busters*.
 
