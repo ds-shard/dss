@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-17)
 - **Amends:** [RFC-0016](0016-names-paperdolls-status.md) §2 (a clicked mobile's name color is computed for its viewer), [RFC-0020](0020-reflexes.md) §1 (a fourth temper, `Guard`)
-- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 and invariant 5 (guards and automatic notoriety only in Rafdonia), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§3: a party loots without crime a member who lets it), [RFC-0038](0038-knowledge-gossip-and-names.md) §6 and §8 (§1, §3, §4, §6 and invariant 1: a crime is known only to those who saw it), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4 (§3: breaking into a building is a crime)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 and invariant 5 (guards and automatic notoriety only in Rafdonia), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§3: a party loots without crime a member who lets it), [RFC-0038](0038-knowledge-gossip-and-names.md) §6 and §8 (§1, §3, §4, §6 and invariant 1: a crime is known only to those who saw it), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4 (§3: breaking into a building is a crime), [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §3 (§1 to §6: the law of nobles, legal duels, the explorer's oath, and recorded or magical testimony against looters)
 - **Owner:** `uo-world` (the law planner, guards, per-viewer notoriety in packets), `uo-ecsr` (`Murders`, `Temper::Guard`, `CountMurder`, `DespawnCreature`), `uo-db` (storage, `CommandKind` 200 and 201), `uo-server` (`[[guarded]]`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0019 (creatures), RFC-0020 (tempers, the planner pattern), RFC-0023 (combat and death)
 
@@ -13,6 +13,8 @@ Since RFC-0023 anyone can attack anyone, and every name shows blue: the notoriet
 The rules follow ModernUO's pre-AOS ones (`NotorietyHandlers.MobileNotoriety`, `GuardedRegion`, `BaseGuard`), without guilds, factions, pets, stealing or beneficial acts.
 
 ## Decision
+
+> Amended by [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §3 (§1 to §6), accepted 2026-12-30, not built yet: the law of nobles, legal duels, the explorer's oath, and recorded or magical testimony against looters.
 
 ### 1. Notoriety is computed per viewer
 

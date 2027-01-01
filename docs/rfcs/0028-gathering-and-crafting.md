@@ -1,7 +1,7 @@
 # RFC-0028: Gathering and Crafting
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
-- **Amended by:** [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 to §4 and §7 (§1 and §2: ore is also dug out of the veins a Labyrinth cycle lays, whose units are world state; §4: a forge also makes steel, of iron ingots)
+- **Amended by:** [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 to §4 and §7 (§1 and §2: ore is also dug out of the veins a Labyrinth cycle lays, whose units are world state; §4: a forge also makes steel, of iron ingots), [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md) §1 and §6 (§1 to §6: six material tiers, Magic Water in the upper ones, and recipes learnt from the parts of monsters)
 - **Owner:** `uo-world` (`harvest.rs`: tools, tiles, banks, the timed swing; `crafting.rs`: the craft menu; `data/recipes.toml`, read by `recipes.rs`: what each craft makes; `smelting.rs`: ore into ingots; `blacksmithy.rs`: the smith's anvil and forge; `alchemy.rs`: the draughts), `uo-ecsr` (`Gather`, `Craft`), `uo-db` (their payloads), `uo-protocol` (`0xB1`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0015 §5 (skill gains), RFC-0021 (item types), RFC-0025 (stacks, weight), `docs/design/basic-uo-parity.md` front 15 and front 8 (the target cursor)
 
@@ -10,6 +10,8 @@
 A classic shard's economy starts with players who dig ore and chop trees, and turn them into things others use. The shard already has skills that gain with use, item types, stacks, weight and a target cursor; it has no resource in the world and nothing that makes an item.
 
 ## Decision
+
+> Amended by [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md) §1 and §6 (§1 to §6), accepted 2026-12-30, not built yet: six material tiers, Magic Water in the upper ones, and recipes learnt from the parts of monsters.
 
 ### 1. Gathering
 

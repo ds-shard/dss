@@ -1,9 +1,11 @@
 # RFC-0065: Edificações Paramétricas BIM-Lite (`dss-bim`) (pt-BR)
 
-- **Status:** Proposed (2026-12-27)
+- **Status:** Accepted (2026-12-30; proposed 2026-12-27)
 - **Amended by:** [RFC-0067](0067-one-language-for-places.md) §1, §2, §3, §8, "A decisão que fica para o dono" e a Emenda 1 (o prédio intacto é mapa; o vivo só sobe quando algo acontece; o blueprint paramétrico sai)
 - **Owner:** `dss-bim-compiler` (blueprint, `.dssbim`, planta em SVG, os oito guards), `uo-ecsr` (componentes, relações, propagação), `uo-db` (comandos 380–389), `uo-world` (carregador e tick), `blueprints/` (os dados)
 - **Depends on:** [RFC-0001](0001-ecsr-not-a-tree-architecture.md) (relações, não árvore), [RFC-0008](0008-op-log-ledger.md) (comandos, fatos, replay), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) (planta dos andares e dos prédios da cidade), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) (som por mil, verbos físicos)
+
+> Aceita em 2026-12-30, já emendada. O que ainda vale é o prédio vivo do §4 (componentes, relações e comandos), que sobe só quando há fogo ou fumaça. O blueprint, o compilador `dss-bim-compiler`, o `.dssbim` e os guards do §6 saíram com o PR #545, e os prédios se escrevem em `data/places/` ([RFC-0067](0067-one-language-for-places.md) §3 e §10).
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-12); phase 2, skill gains from use (§5), 2026-12-16; stat gains and stat locks (§5), 2026-12-17
 - **Amends:** [RFC-0013](0013-character-creation.md) §2 (the starting skills chosen on the screen are kept)
-- **Amended by:** [RFC-0016](0016-names-paperdolls-status.md) §4 (`0x34` type `4` is answered with a status bar), [RFC-0046](0046-original-skills-catalog.md) §1–§5 (catálogo próprio de 262 skills em 2 camadas no lugar das 58 do UO; fim do `SKILL_TOTAL_CAP`; projeção dirigida pelo servidor)
+- **Amended by:** [RFC-0016](0016-names-paperdolls-status.md) §4 (`0x34` type `4` is answered with a status bar), [RFC-0046](0046-original-skills-catalog.md) §1–§5 (catálogo próprio de 262 skills em 2 camadas no lugar das 58 do UO; fim do `SKILL_TOTAL_CAP`; projeção dirigida pelo servidor), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §1 (§5: use raises substats, not strength, dexterity and intelligence)
 - **Owner:** `uo-ecsr` (`Skills`), `uo-world` (starting skills, `0x34` / `0x3A`), `uo-protocol` (`0x34`, `0x3A`), `uo-db` (storage)
 - **Depends on:** RFC-0013 (character creation), RFC-0008 (op-log)
 
@@ -36,6 +36,8 @@ Value equals base until there are modifiers. The cap is `SKILL_CAP` (100.0) for 
 A lock change is the command `SetSkillLock { mobile, skill, lock }` (`CommandKind` 108). The shard answers it with `0x3A` type `0xDF`.
 
 ### 5. Gains from use (phase 2)
+
+> Amended by [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §1, accepted 2026-12-30, not built yet: use raises substats, not strength, dexterity and intelligence.
 
 Skills rise as they are used, with ModernUO's pre-AOS `SkillCheck` odds, so the shard plays like the classic game.
 

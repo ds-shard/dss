@@ -1,7 +1,8 @@
 # RFC-0051: Ameaça e Como as Criaturas Lutam (pt-BR)
 
-- **Status:** Proposed (2026-12-24)
+- **Status:** Accepted (2026-12-30; proposed 2026-12-24)
 - **Amends:** [RFC-0020](0020-reflexes.md) §5 (a criatura agressiva acordada escolhe entre quem ela vê, não o último que chegou), [RFC-0023](0023-combat-and-death.md) §4 (a criatura que luta pode trocar de alvo, e a que perde o alvo procura outro; a perseguição contorna o que estiver no caminho, e a criatura pode recuar)
+- **Amended by:** [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §4 (§1 e §2: `CombatIndex` e as marcas entram na conta da ameaça), [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §3 (§1: as marcas do bárbaro dão ameaça)
 - **Owner:** `uo-world` (`threat.rs`, `footwork.rs`, `fight_numbers.rs`, `combat.rs`)
 - **Depends on:** RFC-0008 (op-log), RFC-0020 (reflexos), RFC-0023 (combate), RFC-0033 §5 (camada 0: combate síncrono), RFC-0041 §3 (`Taunt`, `Grapple`)
 
@@ -17,6 +18,10 @@ São do dono o stat, que ele exista dos dois lados e que o conjurador conte. O r
 
 ### 1. Ameaça é um stat de todo móbile, lido e nunca guardado
 
+> Emendada por [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §4, aceita em 2026-12-30, ainda não feita: `CombatIndex` e as marcas entram na conta da ameaça.
+
+> Emendada por [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §3, aceita em 2026-12-30, ainda não feita: as marcas do bárbaro dão ameaça.
+
 `threat_of(mobile)` diz o quanto alguém é perigoso, com a mesma conta para jogador, criatura e animal de estimação:
 
 - **golpes:** o dano que dá em 10 s, pela arma, perícia, Tactics, Força e velocidade;
@@ -28,6 +33,8 @@ Alguém novo de mãos vazias fica perto de 15; um mestre de alabarda em placas p
 Quem examina alguém (`scrutinize`, RFC-0041 §3) lê a Ameaça dele, a própria inclusive.
 
 ### 2. O que mais pesa na escolha
+
+> Emendada por [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §4, aceita em 2026-12-30, ainda não feita: `CombatIndex` e as marcas entram na conta da ameaça.
 
 A criatura quer mais quem tem mais pontos:
 

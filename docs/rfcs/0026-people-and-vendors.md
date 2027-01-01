@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-17)
 - **Amends:** [RFC-0023](0023-combat-and-death.md) §6 (resurrection: a healer, besides an ankh)
-- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6 and §7 (with no ghosts, the Temple priest restores knockout charges), [RFC-0053](0053-a-name-is-only-text.md) §3 (§1: a post is found by key, facet and home tile)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6 and §7 (with no ghosts, the Temple priest restores knockout charges), [RFC-0053](0053-a-name-is-only-text.md) §3 (§1: a post is found by key, facet and home tile), [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md) §4 (§5: a priest of the right rank takes out an essence or sacrifices a guardian's), [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §3 (§1: a shaman and the elders of each race among the people), [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §2 and §3 (§1 to §5: the Guild's officer, an exchange by grade, the auctioneer, the black market and the tax collector)
 - **Owner:** `uo-ecsr` (`SpawnNpc`, `Buy`, `Sell`, `vendor_exchange`, `set_notoriety`, invulnerable mobiles), `uo-world` (`[[npcs]]` rules, roles, keywords, stock, the buy and sell gumps, healing), `uo-protocol` (`0x74`, `0x3B`, `0x9E`), `uo-types` (shop layers), `uo-db` (the `SpawnNpc`, `Buy` and `Sell` payloads), `uo-server` (the `[[npcs]]` table)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0019 (creatures, wandering), RFC-0023 (combat), RFC-0025 §3 (the bank box), `docs/design/basic-uo-parity.md` front 7
 
@@ -12,7 +12,11 @@ A classic shard's towns are full of people who do things for players: bankers ke
 
 ## Decision
 
+> Amended by [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §2 and §3 (§1 to §5), accepted 2026-12-30, not built yet: the Guild's officer, an exchange by grade, the auctioneer, the black market and the tax collector.
+
 ### 1. People
+
+> Amended by [RFC-0060](0060-six-races-and-divergent-growth-systems.md) §3, accepted 2026-12-30, not built yet: a shaman and the elders of each race among the people.
 
 A person the shard plays (an NPC) is a creature that wanders like a calm one and, unlike a creature:
 
@@ -47,6 +51,8 @@ All of it is one logged `GameCommand::Buy { buyer, vendor, paid: [(pile, units)]
 **Stock is the shard's, not the world's.** What a vendor has left lives in the shard's memory, refills every hour and on a restart (ModernUO `RestockDelay`), and never enters a checkpoint or the op-log: a replay re-runs each `Buy` as logged, and the units it carries were already cut to the stock.
 
 ### 5. Healers
+
+> Amended by [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md) §4, accepted 2026-12-30, not built yet: a priest of the right rank takes out an essence or sacrifices a guardian's.
 
 > Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6 and §7 (front 7): with no ghosts, nobody is raised; a Temple priest restores a knockout charge for a fee in Stones. Until RFC-0033's phase 1 lands, healers raise ghosts as here.
 

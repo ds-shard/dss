@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-17)
 - **Amends:** [RFC-0016](0016-names-paperdolls-status.md) §4 (carried weight and gold on the status bar)
-- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (Magic Stones are the currency; physical lockboxes beside the bank)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (Magic Stones are the currency; physical lockboxes beside the bank), [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md) §5 (§2: spatial bags lighten what they hold), [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §2 (§3: Magic Stones come in grades 9 to 1, changed at an exchange)
 - **Owner:** `uo-ecsr` (`lift_part`, `drop_item_on_stack`, `ItemStack`), `uo-world` (which graphics stack, which stack a drop joins, carried weight, the bank box), `uo-db` (the `amount` of `LiftItem` and the `Stack` drop target)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0021 (item types, `Amount`), RFC-0023 (loot fills corpses with gold), RFC-0026 (bankers), `docs/design/basic-uo-parity.md` front 6
 
@@ -32,6 +32,8 @@ The decision is made before the command (tile data is not world state), so a rep
 
 ### 2. Carried weight
 
+> Amended by [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md) §5, accepted 2026-12-30, not built yet: spatial bags lighten what they hold.
+
 A mobile carries its body (14 stones), what it wears but its bank box, everything inside those, and the item on its cursor (ModernUO's `TotalWeight`, holding included). A pile weighs its item type's weight times its amount; gold weighs a fiftieth of a stone a coin, rounded up per pile (ModernUO's 0.02, `Math.Ceiling` per pile), so 1 to 50 coins weigh one stone. The status bar (`0x11`) shows that weight, the gold among it, and the maximum, `40 + 3.5 × Str` (ModernUO with Mondain's Legacy). It is sent again after a lift or a drop that changes either.
 
 **Overload.** A step, not a turn, by a player carrying more than the maximum plus 4 costs `5 + over / 25` stamina, twice that running (ModernUO `WeightOverloading`, unmounted). The planner works the loss out from the world before the step and, once the step is taken, logs it as `GameCommand::Tire { mobile, stam }` (op code 119), which takes stamina floored at 0 and is refused for a ghost. A player without more stamina than the loss cannot step and reads ModernUO's line for cliloc 500109, "You are too fatigued to move, because you are carrying too much weight!" ModernUO also takes the step's cost before refusing it; here a refused step costs nothing, so a fatigued player only has to wait for stamina to come back.
@@ -41,6 +43,8 @@ A mobile carries its body (14 stones), what it wears but its bank box, everythin
 Nothing limits what a player lifts: ModernUO lets a player lift anything it can reach, and the overload is what stops it from walking away with it.
 
 ### 3. The bank box
+
+> Amended by [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §2, accepted 2026-12-30, not built yet: Magic Stones come in grades 9 to 1, changed at an exchange.
 
 > Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (front 6): the currency becomes Magic Stones, heavy in the pack and exchanged at the Casa de Câmbio, and iron lockboxes keep valuables beside the bank. Until RFC-0033's phase 1 lands, gold coins are the currency as here.
 

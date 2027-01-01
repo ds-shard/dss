@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
 - **Amends:** [RFC-0019](0019-creatures-that-wander.md) §3 (a spawn rule may name the poison its creatures carry)
-- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (no built-in creatures), [RFC-0036](0036-clients-served.md) §1 (the shard serves clients from 7.0.18, so poison is shown only with `0x17`), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§2: poison knocks an explorer out, as a blow does), [RFC-0053](0053-a-name-is-only-text.md) §6 (§5: a potion's strength goes by its item type)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (no built-in creatures), [RFC-0036](0036-clients-served.md) §1 (the shard serves clients from 7.0.18, so poison is shown only with `0x17`), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§2: poison knocks an explorer out, as a blow does), [RFC-0053](0053-a-name-is-only-text.md) §6 (§5: a potion's strength goes by its item type), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §3 (§2, §5 and §6: resistance goes by thresholds, and poison weighs on the countdown)
 - **Owner:** `uo-world` (the poison planner, potions, bars and flags in packets), `uo-ecsr` (`Poisoned`, `Poison`, `PoisonDamage`, `CurePoison`), `uo-db` (storage, `CommandKind` 270 to 272), `uo-protocol` (`0x17`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0023 (combat, death, regeneration), RFC-0027 (the law)
 
@@ -25,6 +25,8 @@ The rules follow ModernUO before Age of Shadows (`Poison.cs`, `Mobile.ApplyPoiso
 Death cures: `kill` removes `Poisoned` from a ghost, and a creature's whole entity goes.
 
 ### 2. The poison planner
+
+> Amended by [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §3, accepted 2026-12-30, not built yet: resistance goes by thresholds, and poison weighs on the countdown.
 
 `poison::Poisons` keeps, per poisoned mobile, the tick of its next pulse, how many pulses it took, the last damage and who poisoned it. Like RFC-0023's regeneration, it is never saved or logged: after a restart the first tick takes every poisoned mobile (`EcsrWorld::poisoned`) and starts its poison afresh, forgetting who poisoned it. A mobile joins when `Poison` succeeds or a poisoned character logs in, and leaves when it is cured, dead, offline or gone. Each tick walks the poisoned mobiles only.
 
@@ -54,6 +56,8 @@ Clients before `7.0.0.0` read poison from mobile flag `0x04` (`MobileFlags::with
 
 ### 5. Poison and cure potions
 
+> Amended by [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §3, accepted 2026-12-30, not built yet: resistance goes by thresholds, and poison weighs on the countdown.
+
 Both kinds share one graphic across strengths (cure `0x0F07`, poison `0x0F0A`), so the strength goes by the first word of the item's name, as the client shows it: "lesser", "greater", "deadly", or none for the regular one. Drinking needs a free hand, like the other potions.
 
 > Amended by [RFC-0053](0053-a-name-is-only-text.md) §6: the strength goes by what the item type starts with (`Lesser`, `Greater`, `Deadly`), never by the name.
@@ -68,6 +72,8 @@ Both kinds share one graphic across strengths (cure `0x0F07`, poison `0x0F0A`), 
 | Greater | always | always | always | 75% | 25% |
 
 ### 6. Venomous creatures
+
+> Amended by [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §3, accepted 2026-12-30, not built yet: resistance goes by thresholds, and poison weighs on the countdown.
 
 A spawn rule may name the poison its creatures' blows carry (`CreatureSpawn::poison`, `poison = "regular"` in a `[[creatures]]` table, from `"lesser"` to `"lethal"`). Half the blows such a creature lands on a living mobile poison it at that level, through `Poison` with the creature as actor, as ModernUO's `HitPoison` with a `HitPoisonChance` of 0.5 before Age of Shadows. The roll is hashed from the creature and the tick, never kept. The rule is found as the loot finds it (by home, temper, facet, name and body), so a config change reaches creatures already in the world. A blow that kills leaves no poison.
 

@@ -2,6 +2,8 @@
 
 > Reordered by [RFC-0033](../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §7: its table says which fronts the Rafdonia vertical slice keeps, adapts, replaces or cuts, and in what priority. The order below is the original, OSI one.
 
+> On 2026-12-30 the owner accepted [RFC-0057](../rfcs/0057-dungeon-and-stone-canon-roadmap.md) to [RFC-0064](../rfcs/0064-raphdonia-districts-economy-and-polities.md), which change most of the fronts. None of it is built, so the table below still says what runs. RFC-0057 §4 says which RFC changes what.
+
 > The list the shard and its client were cut from to play as a basic Ultima Online: fight, heal, grow skills, loot, buy and sell, cast, travel. Each front below became one task and a few small PRs; the table under "Where things stand" says which are done.
 
 - **Owner's word (2026-12-16):** "feature-parity mínimo com o uo básico". Parity is with UO as a game, not with OSI systems the shard does not want (RFC-0017 §4 and §9: the client keeps the classic machinery and assets; shard systems reach it through the server-driven UI when the classic gumps do not fit).
@@ -22,7 +24,7 @@ Every front but magic has landed on `main`; paralysis, half of front 12, waits f
 | 6 | Gold, the bank and weight | On `main` (#110, #112, #116). RFC-0025. |
 | 7 | Human NPCs and vendors | On `main` (#129, #130, #131). RFC-0026. |
 | 8 | Targeting and using things | On `main` (#113, #118, #128). RFC-0004 §1.8 (the cursor), RFC-0033 §7. |
-| 9 | Magic | **On hold by the owner's word** (2026-12-18). RFC-0033 §7 replaces the OSI circles with essence actives on the same cast machinery. |
+| 9 | Magic | Not built. On hold by the owner's word from 2026-12-18 until RFC-0061 was accepted (2026-12-30), which designs it: spells as skills, separate resources, the Tower's schools. Its open questions come first. RFC-0033 §7 replaces the OSI circles with essence actives on the same cast machinery. |
 | 10 | Doors, travel, light and weather | On `main` (#111, #125, #126, #127, #135); since 2026-12-25 Britannia's doors, teleporters, moongates and music are gone. RFC-0024. |
 | 11 | Notoriety and guards | On `main` (#114). RFC-0027. |
 | 12 | Poison and paralysis | Poison on `main` (#134, #137, #141); paralysis waits for front 9. RFC-0029. |

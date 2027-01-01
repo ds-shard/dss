@@ -1,6 +1,6 @@
 # RFC-0049: Quedas Simuladas com Semente para o Op-Log (pt-BR)
 
-- **Status:** Proposed (2026-12-24)
+- **Status:** Accepted (2026-12-30; proposed 2026-12-24)
 - **Owner:** `uo-db` (as falhas de escrita, só em testes), `uo-world` (o simulador, ao lado de `equivalence.rs`)
 - **Depends on:** [RFC-0008](0008-op-log-ledger.md) (recuperação, checkpoints, ramos, retenção; invariantes 1 e 2), [RFC-0003](0003-agent-governance-and-land.md) (o portão local e o CI são o mesmo)
 - **Origin:** canal Labs, cards [`zhou2021foundationdb`](../research/02-ecsr-and-deep-time/zhou2021foundationdb.md) e [`sharma2026verifying`](../research/02-ecsr-and-deep-time/sharma2026verifying.md)
@@ -97,6 +97,8 @@ Cada fase é um PR, e a 1 já vale sozinha.
 Um disco que mente sobre ter gravado, ou que se corrompe com o tempo, não se resolve aqui: isso pede cópias de segurança fora da máquina, que são outra decisão.
 
 ## Open questions
+
+> Aceita em 2026-12-30 com estas escolhas ainda abertas. Quem for implementar pergunta ao dono antes, e a resposta entra aqui.
 
 Para Clara:
 

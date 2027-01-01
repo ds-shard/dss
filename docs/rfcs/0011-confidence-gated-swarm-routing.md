@@ -1,6 +1,6 @@
 # RFC-0011: Confidence-Gated Routing of Flash Worker Swarms
 
-- **Status:** Proposed (2026-12-10)
+- **Status:** Accepted (2026-12-30; proposed 2026-12-10)
 - **Owner:** Root workspace (`xtask/src/swarm.rs`, `scripts/agent/deepseek`, `.agents/guides/parallel-agents.md`)
 - **Extends:** [RFC-0007](0007-autonomous-agent-swarm.md) (external workers)
 - **Depends on:** [RFC-0006](0006-design-pillars.md) pillars A5 (AI, ML and JEV as first-class actors) and B5 (legible causality)
@@ -96,6 +96,8 @@ Confidence chooses the worker model, the number of attempts, and the escalation 
 - Green attempts that were not kept are not recorded, because nobody reviewed them, while every red attempt is. The per-attempt pass rate is therefore biased low. This is accepted on purpose: the bias pushes routes toward stronger tiers, never toward a weaker gate.
 
 ## Open questions
+
+> Accepted on 2026-12-30 with these still open. Whoever builds one of them asks the owner first, and the answer goes here.
 
 - More Jev questions in the same call: a Noul *"the task states a checkable acceptance test"* as a dispatch gate, or a Score of the expected review rounds. Each needs its own calibration source before it steers anything.
 - Task features beyond the branch name (files touched, diff size of similar landed PRs) for an ML estimator, through `--evidence`.

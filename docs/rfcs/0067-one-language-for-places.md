@@ -1,7 +1,7 @@
 # RFC-0067: Uma Linguagem para Prédios, Andares e Paisagem (pt-BR)
 
-- **Status:** Proposed (2026-12-28)
-- **Amends:** [RFC-0065](0065-parametric-bim-lite-buildings.md) §1, §2, §3, §8, "A decisão que fica para o dono" e a Emenda 1 (o prédio intacto é mapa; o vivo só sobe quando algo acontece; o blueprint paramétrico sai), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 e §4 (a forma dos arquivos de andar, de cidade e de paisagem)
+- **Status:** Accepted (2026-12-30; proposed 2026-12-28)
+- **Amends:** [RFC-0065](0065-parametric-bim-lite-buildings.md) §1, §2, §3, §8, "A decisão que fica para o dono" e a Emenda 1 (o prédio intacto é mapa; o vivo só sobe quando algo acontece; o blueprint paramétrico sai), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 e §4 (a forma dos arquivos de andar, de cidade e de paisagem), [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §1 e invariante 1 (os distritos se escrevem em `data/places/`)
 - **Amended by:** [RFC-0068](0068-the-carta-map-format.md) §7 e §8 (onde a planta dorme; o que o op-log guarda)
 - **Owner:** `uo-data` (a linguagem, o leitor, a planta e os geradores), `uo-world` (quebra, desabamento, prédio que acorda), `data/places/` (os documentos)
 - **Depends on:** [RFC-0008](0008-op-log-ledger.md) (op-log e replay), [RFC-0009](0009-terrain-cells-biomes.md) (o tile é projeção), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) (síntese determinística), [RFC-0055](0055-world-data-out-of-the-binary.md) (conteúdo com hash no op-log, a partir do ciclo 19)

@@ -1,6 +1,6 @@
 # RFC-0053: A Name Is Only Text
 
-- **Status:** Proposed (2026-12-25)
+- **Status:** Accepted (2026-12-30; proposed 2026-12-25)
 - **Amends:** [RFC-0019](0019-creatures-that-wander.md) §3 (what a rule counts by), [RFC-0023](0023-combat-and-death.md) §8 (how a corpse finds its loot), [RFC-0026](0026-people-and-vendors.md) §1 (how a post finds who keeps it), [RFC-0029](0029-poison-and-paralysis.md) §5 (a potion's strength), [RFC-0032](0032-taming-pets-and-mounts.md) §6 (why a released pet gets its old name back)
 - **Owner:** `uo-ecsr` (`RuleKey`), `uo-world` (`rule_keys.rs`, the rules that read it), `uo-db` (storage, `CommandKind` 370), `uo-server` (`key` in `uo-server.toml`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0021 (item types), RFC-0038 (towns)

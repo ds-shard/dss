@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (2026-12-22)
 - **Amends:** [RFC-0019](0019-creatures-that-wander.md) §3 (num andar do Labirinto, o spawner não repõe ninguém), [RFC-0027](0027-notoriety-and-guards.md) §3 (o grupo saqueia sem crime quem deixou), [RFC-0029](0029-poison-and-paralysis.md) §2 (o veneno que zera os pontos de vida de um explorador o desmaia), [RFC-0030](0030-secure-trade-and-parties.md) §1 e §3 (um recipiente oferecido pode ser aberto; quem desmaia sai da troca; o grupo saqueia quem deixou e vê o vigor e a mana dos seus), [RFC-0032](0032-taming-pets-and-mounts.md) §3 (um desmaiado não dá ordem a bicho, e bicho nenhum ataca um desmaiado), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §3.3 e §6 (criaturas do andar só no início do ciclo; a cidadela termina com um portal de saída; toda queda é desmaio)
+- **Amended by:** [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §5 (§3: sem carga, a queda abre a contagem regressiva em vez da morte na hora), [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md) §3 e §4 (§1: a essência de senhor de andar não sai, e a de guardião pode ser sacrificada), [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md) §2 (§4: o ferreiro não mexe na integridade de peça indestrutível), [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §4 (§6: a barreira e a saída da cidadela valem para todas as fendas)
 - **Owner:** `uo-world` (`inn_temple.rs`, `trade.rs`, `poison.rs`, `rift.rs`, `portals.rs`, `creatures.rs`, `chemistry.rs` e o ofício do ferreiro), `uo-ecsr` (comandos e componentes), `uo-db` (códigos novos)
 - **Depends on:** RFC-0008 (op-log), RFC-0026 (moradores), RFC-0033 (o Labirinto, as cargas e as Pedras Mágicas)
 
@@ -10,6 +11,14 @@
 O dono respondeu em 2026-12-22 às perguntas de jogo que travavam #269, #273 e #276, e às que ficaram abertas depois do 1º andar e da Cidadela Sangrenta. Esta RFC guarda as respostas. O que ele não disse, e foi preciso escolher para implementar, está marcado como **provisório** e pode mudar sem outra RFC.
 
 ## Decision
+
+> Emendada por [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §5 (§3), aceita em 2026-12-30, ainda não feita: sem carga, a queda abre a contagem regressiva em vez da morte na hora.
+
+> Emendada por [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md) §3 e §4 (§1), aceita em 2026-12-30, ainda não feita: a essência de senhor de andar não sai, e a de guardião pode ser sacrificada.
+
+> Emendada por [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md) §2 (§4), aceita em 2026-12-30, ainda não feita: o ferreiro não mexe na integridade de peça indestrutível.
+
+> Emendada por [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §4 (§6), aceita em 2026-12-30, ainda não feita: a barreira e a saída da cidadela valem para todas as fendas.
 
 1. **O Templo tira uma essência e a destrói.** O preço é o da recuperação de carga: `100 × 2^N` Pedras Mágicas. O poder de alma que ela custava volta; a essência não.
    - Provisório: `N` conta as essências que o Templo já tirou daquele explorador, à parte das cargas recuperadas (`temple_recoveries`). Um serviço não encarece o outro.

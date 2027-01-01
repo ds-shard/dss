@@ -1,7 +1,7 @@
 # RFC-0024: A World to Walk
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-17)
-- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1, §2 and §7 (Rafdonia and the labyrinth floors replace Felucca and Trammel; the labyrinth's clock and light; the Blue, Red and descent portals). What was Britannia's is gone from the code: §1, §4, §5 and §6, and the music and fixed fronts of §3
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1, §2 and §7 (Rafdonia and the labyrinth floors replace Felucca and Trammel; the labyrinth's clock and light; the Blue, Red and descent portals). What was Britannia's is gone from the code: §1, §4, §5 and §6, and the music and fixed fronts of §3, [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §1 and §5 (§2 and §3: how long the time of each Labyrinth floor lasts, and field effects declared by region)
 - **Owner:** `uo-world` (the sky planner, the weather, the `Teleport` command), `uo-db` (its op-log code, 210), `uo-protocol` (`0x4F`, `0x4E`, `0xBC`, `0x6D`, `0x65`, `0xB1`), `uo-server` (`season`, `light`, `weather`)
 - **Depends on:** RFC-0008 (the tick is the clock; planners are never saved), RFC-0014 (what is in view), RFC-0021 (items on the ground)
 - **Front:** 10 of [Basic UO Parity](../design/basic-uo-parity.md)
@@ -24,6 +24,8 @@ Rejected: regions as entities with `(InRegion, region)` pairs. Nothing changes a
 
 ### 2. The clock, light and season
 
+> Amended by [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §1 and §5, accepted 2026-12-30, not built yet: how long the time of each Labyrinth floor lasts, and field effects declared by region.
+
 > Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §2 and §7 (front 10): Rafdonia keeps two real hours a day, but on the labyrinth floors a day lasts 18 real minutes and light reaches 10 tiles.
 
 The world's clock is its tick. A UO minute is 100 ticks (5 s at 20 ticks a second), so a UO day lasts two real hours, as ModernUO's `Clock`. Tick 0 is 8 AM at `x = 0`; each facet is 320 minutes ahead of the one before it, and every 16 columns east are a minute later. The clock is never saved on its own: it follows the tick the world is restored at.
@@ -37,6 +39,8 @@ On the labyrinth floors a UO minute is 15 ticks, so the day of 21,600 ticks last
 The season is the same on every facet, `ShardConfig::sky.season` (`season`), summer by default. Rejected: seasons that turn with the clock. The client's winter and desolation art change how the land reads, so a season is a choice for the shard, not something that happens to a player in the middle of a hunt.
 
 ### 3. Music and weather
+
+> Amended by [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md) §1 and §5, accepted 2026-12-30, not built yet: how long the time of each Labyrinth floor lasts, and field effects declared by region.
 
 > The owner decided on 2026-12-25 that the classic maps are not played ([RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1): no region plays music, and the fixed fronts and Trammel's storms are gone. The fifteen storms drift over the island alone (`weather.rs`).
 

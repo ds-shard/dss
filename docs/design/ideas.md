@@ -36,7 +36,7 @@ Two layers:
 - **Perception:** the server sends only what the character perceives: line of sight (`uo-data` 3D LOS), light and darkness (day and night), stealth, and skills that widen or sharpen sight. What is never sent cannot be shown by a modified client, so this is also anti-cheat. It refines the AOI of RFC-0014 from a radius into perception per viewer. Per-viewer LOS has a cost that RFC-0022's `town` scenario must measure.
 - **Memory:** the world map and the minimap show only explored land. Exploring is remembered per character, and a map item carries the explored area of whoever drew it, so maps are how memory is shared and sold.
 - **Touches:** RFC-0009 (terrain cells), RFC-0014, RFC-0017, RFC-0024 (light), Cartography below.
-- **Proposed:** [RFC-0066](../rfcs/0066-field-of-view.md) builds the first layer (cone, closeness and walls) and leaves the memory for later.
+- **Accepted (2026-12-30):** [RFC-0066](../rfcs/0066-field-of-view.md) builds the first layer (cone, closeness and walls) and leaves the memory for later.
 
 ## A large web of skills (150+)
 

@@ -1,9 +1,10 @@
 # RFC-0064: Rafdonia: Os 14 Distritos, Economia de Pedras Graduadas, Nobreza e Facções (pt-BR)
 
-- **Status:** Suggested (2026-12-26)
-- **Altera se aceita:** [RFC-0025](0025-gold-stacks-weight-bank.md) §3, [RFC-0026](0026-people-and-vendors.md) §1–§5, [RFC-0027](0027-notoriety-and-guards.md) §1–§6, [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1, §3.3 e §9, [RFC-0038](0038-knowledge-gossip-and-names.md) §6–§7, [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4
-- **Owner (se aceita):** `uo-data` (`data/rafdonia/city.toml`, tabelas de câmbio, impostos e facções), `uo-ecsr` (`MagicStoneGrade`, `TaxAccount`, `GuildRecord`, `NobleTitle`, `RecordingOrb`, `FactionMembership`), `uo-world` (acesso distrital, câmbio segregado por grau, Leilão do Céu, Lei Nobre, julgamento por Orbes/Verdade), `uo-mind` (coletivos de facção, [RFC-0018](0018-minds-off-the-tick.md), [RFC-0050](0050-measuring-collective-emergence.md)), `uo-db` (`CommandKind`s)
-- **Depends on:** [RFC-0057](0057-dungeon-and-stone-canon-roadmap.md), [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md), [RFC-0060](0060-six-races-and-divergent-growth-systems.md), [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md), [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md), [RFC-0018](0018-minds-off-the-tick.md), [RFC-0038](0038-knowledge-gossip-and-names.md), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4, [RFC-0050](0050-measuring-collective-emergence.md), [RFC-0052](0052-one-request-one-rule.md), RFC-0055 *(Reserved PR #470)*
+- **Status:** Accepted (2026-12-30; suggested 2026-12-26)
+- **Amends:** [RFC-0025](0025-gold-stacks-weight-bank.md) §3, [RFC-0026](0026-people-and-vendors.md) §1–§5, [RFC-0027](0027-notoriety-and-guards.md) §1–§6, [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1, §3.3 e §9, [RFC-0038](0038-knowledge-gossip-and-names.md) §6–§7, [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4
+- **Amended by:** [RFC-0067](0067-one-language-for-places.md) §10 (§1 e invariante 1: os distritos se escrevem em `data/places/`; `data/rafdonia/city.toml` sai com a #570)
+- **Owner:** `uo-data` (`data/rafdonia/city.toml`, tabelas de câmbio, impostos e facções), `uo-ecsr` (`MagicStoneGrade`, `TaxAccount`, `GuildRecord`, `NobleTitle`, `RecordingOrb`, `FactionMembership`), `uo-world` (acesso distrital, câmbio segregado por grau, Leilão do Céu, Lei Nobre, julgamento por Orbes/Verdade), `uo-mind` (coletivos de facção, [RFC-0018](0018-minds-off-the-tick.md), [RFC-0050](0050-measuring-collective-emergence.md)), `uo-db` (`CommandKind`s)
+- **Depends on:** [RFC-0057](0057-dungeon-and-stone-canon-roadmap.md), [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md), [RFC-0060](0060-six-races-and-divergent-growth-systems.md), [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md), [RFC-0063](0063-ten-floor-labyrinth-cracks-and-hidden-pieces.md), [RFC-0018](0018-minds-off-the-tick.md), [RFC-0038](0038-knowledge-gossip-and-names.md), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4, [RFC-0050](0050-measuring-collective-emergence.md), [RFC-0052](0052-one-request-one-rule.md), [RFC-0055](0055-world-data-out-of-the-binary.md)
 - **Fonte de referência:** `Deokhu - Surviving the Game as a Barbarian Archive (EN).epub` (`13-world.xhtml` *Raphdonia*, *Economy*, *Guild & Nobility*, *Factions*, `17-board.xhtml`) e [dungeon-and-stone-compendium.md](../design/dungeon-and-stone-compendium.md)
 
 ## Contexto
@@ -17,6 +18,8 @@ Por decisão do dono (2026-12-26), esta RFC **preserva a planta fluvial inspirad
 ## Proposta
 
 ### 1. Os 14 Distritos (+ Santuário Bárbaro) sobre `data/rafdonia/city.toml`
+
+> Emendada por [RFC-0067](0067-one-language-for-places.md) §10: os distritos se escrevem em `data/places/`; `data/rafdonia/city.toml` sai com a #570.
 
 O manifesto `data/rafdonia/city.toml` passa de 13 para **14 distritos**, preservando a geografia fluvial e o gerador BIM-lite da [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4:
 
@@ -42,7 +45,7 @@ Substitui a contagem plana de [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.
   - **Isenções:** Sacerdotes, Paladinos e **Draconianos**.
   - **Descontos:** ferreiros **Anões**, exploradores de **Grau 5 ou superior**, e redução por **natalidade** (`20 anos` para Humanos, `2 anos` para Bárbaros).
   - **Empréstimos sem juros:** até `3 anos` para **Elfos/Fadas** e até `2 anos` para **Homens-Fera**.
-  - **Inadimplência:** gera mandado escalonado → **exílio para Bipron (Distrito 14)** ou **execução** em reincidência/fuga.
+  - **Inadimplência:** gera mandado escalonado → **exílio para Bipron (Distrito 14)** ou **execução** em reincidência/fuga. Decisão do dono (2026-12-30): dívida de imposto pode matar o personagem, e vale esta regra, não o "nunca" da [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §9.
 
 ### 3. Guilda dos Exploradores, Clãs e Nobreza
 
@@ -53,7 +56,7 @@ Substitui a contagem plana de [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.
   - **Concessão de zonas de caça:** clãs registrados (benefícios formais a partir do Grau 4+) podem receber direitos sobre zonas do Labirinto.
   - **Juramento do Explorador:** obriga exploradores de alto grau a responder a convocações de desastre (quebra gera perda de grau/mérito e sanção legal).
 - **Justiça Forense no Labirinto ([RFC-0027](0027-notoriety-and-guards.md), [RFC-0038](0038-knowledge-gossip-and-names.md)):**
-  - Como saqueadores (*Looters*) agem fora da vista dos guardas da cidade, a Guilda exige o porte de **Orbes Gravadores (*Recording Orbs*)** (registram eventos do op-log no entorno do portador como evidência verificável) e utiliza **Magia da Verdade** em audiências para julgar denúncias de saque e assassinato no Labirinto.
+  - Como saqueadores (*Looters*) agem fora da vista dos guardas da cidade, a Guilda exige o porte de **Orbes Gravadores (*Recording Orbs*)** (registram eventos do op-log no entorno do portador como testemunho) e utiliza **Magia da Verdade** em audiências para julgar denúncias de saque e assassinato no Labirinto. Decisão do dono (2026-12-31): o orbe e a magia valem só como testemunho forte, do qual ainda se pode duvidar, e nunca como prova certa; vale o invariante 7 da [RFC-0038](0038-knowledge-gossip-and-names.md).
 - **Nobreza e Lei Nobre:**
   - Títulos escalonados (**Barão Honorário → Barão → Visconde → Conde+**) exigindo limiares de **`Reputation`** e **`Support`** (com raro acesso a não-humanos por feitos extraordinários).
   - **Privilégios e Lei Nobre:** acesso a Karnon e Gnome Tree, jurisdição separada da lei plebeia e **duelos legais** sancionados entre nobres; falsificar título nobre é crime capital.
@@ -86,19 +89,21 @@ Por decisão explícita do dono em **2026-12-26** (registrada também na [RFC-00
 
 Esse eixo permanece **retido** para desenho próprio compatível com MMO em RFC futura, caso o dono decida retomá-lo.
 
-## Impacto em RFCs Existentes (se aceita)
+## Impacto em RFCs Existentes
 
 - **[RFC-0025](0025-gold-stacks-weight-bank.md) §3:** substitui moeda plana por Pedras Mágicas graduadas (`9→1`) e conversão em Casas de Câmbio.
 - **[RFC-0026](0026-people-and-vendors.md) §1–§5:** adiciona papéis de Oficial da Guilda, Cambista por grau, Leiloeiro do Céu, Mercador do Mercado Negro, Alquimista e coletor fiscal (despachados via [RFC-0052](0052-one-request-one-rule.md)).
 - **[RFC-0027](0027-notoriety-and-guards.md) §1–§6:** incorpora Lei Nobre, duelos legais, Juramento do Explorador e julgamento de saqueadores do Labirinto via Orbes Gravadores e Magia da Verdade.
 - **[RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1, §3.3 e §9:** mantém a planta fluvial do Recife, acrescenta o 14º distrito (Bipron), gradua as pedras mágicas e especializa as regras fiscais por raça e grau.
-- **[RFC-0038](0038-knowledge-gossip-and-names.md) §6–§7:** integra `RecordingOrb` e Magia da Verdade como classes formais de evidência sobre crimes testemunhados (sem introduzir Espíritos Malignos).
+- **[RFC-0038](0038-knowledge-gossip-and-names.md) §6–§7:** integra `RecordingOrb` e Magia da Verdade como testemunho forte sobre crimes testemunhados, do qual ainda se pode duvidar (sem introduzir Espíritos Malignos).
 - **[RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4:** estende `data/rafdonia/city.toml` de 13 para 14 distritos + enclave do Santuário Bárbaro e regras de acesso distrital.
 
-## Invariantes (se aceita)
+## Invariantes
+
+> Emendada por [RFC-0067](0067-one-language-for-places.md) §10: os distritos se escrevem em `data/places/`; `data/rafdonia/city.toml` sai com a #570.
 
 1. **Planta fluvial preservada:** os 14 distritos e o Santuário Bárbaro são expressos declarativamente em `data/rafdonia/city.toml` sobre o gerador determinístico da [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §4.
-2. **Provas forenses vêm do op-log:** um `RecordingOrb` referencia apenas eventos reais gravados no op-log ([RFC-0008](0008-op-log-ledger.md)), impedindo falsificação de estado no servidor.
+2. **Os registros do orbe vêm do op-log:** um `RecordingOrb` referencia apenas eventos reais gravados no op-log ([RFC-0008](0008-op-log-ledger.md)), impedindo falsificação de estado no servidor. Isso diz de onde vem o registro, não quanto ele vale: numa audiência ele é testemunho (§3), e nenhuma regra consulta o op-log para decidir quem tem razão.
 3. **Coletivos sem roteiro fixo:** facções operam como mentes `uo-mind` ([RFC-0018](0018-minds-off-the-tick.md)) com recursos reais e métricas observáveis ([RFC-0050](0050-measuring-collective-emergence.md)).
 4. **Escopo limpo de Espíritos Malignos:** nenhuma regra, facção ou NPC desta RFC implementa caça a Espíritos Malignos ou *Ghost Busters*.
 
@@ -109,6 +114,8 @@ Esse eixo permanece **retido** para desenho próprio compatível com MMO em RFC 
 - **Incluir *Ghost Busters* e Caçadores de Espíritos Malignos já na `RFC-0064`:** rejeitado pelo dono (2026-12-26); exige desenho dedicado para não gerar perseguição assimétrica punitiva em ambiente MMO.
 
 ## Questões em Aberto
+
+> Aceita em 2026-12-30 com estas escolhas ainda abertas. Quem for implementar pergunta ao dono antes, e a resposta entra aqui.
 
 - Qual tabela exata de conversão em `data/economy.toml` adotar para Pedras Mágicas de **Graus 7 a 1** (o compêndio ancora apenas Grau 9 ≈ 20 e Grau 8 ≈ 100)?
 - Qual janela de cobrança fiscal em tempo real no MMO (ex.: semanal ou quinzenal) equilibra pressão econômica sem punir jogadores casuais ausentes?

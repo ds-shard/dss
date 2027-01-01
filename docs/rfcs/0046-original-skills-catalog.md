@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (2026-12-24)
 - **Amends:** [RFC-0015](0015-skills.md) §1–§5 (catálogo próprio de 262 skills em 2 camadas no lugar das 58 do UO; fim do `SKILL_TOTAL_CAP`; projeção dirigida pelo servidor), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (substituição das skills clássicas por catálogo declarativo)
+- **Amended by:** [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §1 (§2: o `base_attr` de cada perícia aponta para os pilares e subatributos), [RFC-0061](0061-magic-traditions-professions-and-ability-layer.md) §1 (§2 e Fase D: o bloco `[skills.cast]`, e feitiço que se aprende é especialidade)
 - **Owner:** `uo-types`, `uo-ecsr`, `uo-world`, `uo-db`, `dss-client`
 - **Depends on:** [RFC-0006](0006-design-pillars.md), [RFC-0008](0008-op-log-ledger.md), [RFC-0010](0010-server-driven-ui-and-client-fork.md), [RFC-0015](0015-skills.md), [RFC-0018](0018-minds-off-the-tick.md), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md), [RFC-0038](0038-knowledge-gossip-and-names.md), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md), [RFC-0042](0042-the-only-client-is-dss-client.md)
 
@@ -37,6 +38,10 @@ O risco de um catálogo de 250+ skills é criar "skills fantasma" (exigindo 250 
 - **Alavanca para IA (`uo-mind`, [RFC-0018](0018-minds-off-the-tick.md)) e boatos ([RFC-0038](0038-knowledge-gossip-and-names.md)):** skills granulares (*Submundo de Bipron*, *Etiqueta & Nobreza*, *Heráldica*, *Falsificação de Selos*, *Línguas & Dialetos*) alimentam o `ObservationDigest` das mentes (`Notable`, `Prominent`, `Slow`) gerando reações, contratos e profissões emergentes sem lógica ad-hoc por skill.
 
 ### 2. Esquema de `data/skills.toml`
+
+> Emendada por [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md) §1, aceita em 2026-12-30, ainda não feita: o `base_attr` de cada perícia aponta para os pilares e subatributos.
+
+> Emendada por [RFC-0061](0061-magic-traditions-professions-and-ability-layer.md) §1, aceita em 2026-12-30, ainda não feita: o bloco `[skills.cast]`, e feitiço que se aprende é especialidade.
 
 Cada entrada de `[[skills]]` em [`data/skills.toml`](../../data/skills.toml) declara:
 
@@ -102,6 +107,8 @@ A lista integral com IDs `0..=261` (`250..=261` anexados para KCDII, DCC e Abiot
 5. **Projeção segura por capability:** nenhum cliente recebe catálogo estendido sem anunciar a bit `skills_ext` (ou `ui_tree`, [RFC-0042](0042-the-only-client-is-dss-client.md) §3).
 
 ## Fases de Migração
+
+> Emendada por [RFC-0061](0061-magic-traditions-professions-and-ability-layer.md) §1 (§2 e Fase D), aceita em 2026-12-30, ainda não feita: o bloco `[skills.cast]`, e feitiço que se aprende é especialidade.
 
 1. **Fase A (dados — iniciada nesta RFC):** manter [`data/skills.toml`](../../data/skills.toml) revisado pelo dono e adicionar parser/validador em `uo-world` (sem remover `0x3A` ainda).
 2. **Fase B (núcleo):** migrar `Skills` em `uo-ecsr` e `uo-db` de array fixo de 58 para `BTreeMap<u16, SkillValue>`, alargar `skill: u8 → u16`, implementar `effective_skill` (com `defaults`), abolir `SKILL_TOTAL_CAP` em favor de dificuldade + decaimento logado (`DecaySkill`) e preservar leitura de logs/snapshots antigos.

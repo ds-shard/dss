@@ -1,9 +1,9 @@
 # RFC-0061: Feitiços como Perícias, Tradições Mágicas, Profissões e Magia de Distorção (pt-BR)
 
-- **Status:** Suggested (2026-12-26)
-- **Altera se aceita:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 frente 9, [RFC-0046](0046-original-skills-catalog.md) (esquema de `data/skills.toml` e Fase D)
-- **Owner (se aceita):** `uo-types` (IDs de tradição, pool de recurso e grau de feitiço), `uo-ecsr` (`SpellCast`, `ResourcePools`, `TraditionExclusion`), `uo-world` (resolução de conjuração, interrupção, integração com `chemistry.rs`, Magia de Distorção), `uo-db` (`CommandKind`s)
-- **Depends on:** [RFC-0057](0057-dungeon-and-stone-canon-roadmap.md), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md), [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md), [RFC-0060](0060-six-races-and-divergent-growth-systems.md), [RFC-0046](0046-original-skills-catalog.md), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md), [RFC-0008](0008-op-log-ledger.md), [RFC-0053](0053-a-name-is-only-text.md), RFC-0055 *(Reserved PR #470)*
+- **Status:** Accepted (2026-12-30; suggested 2026-12-26)
+- **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 frente 9, [RFC-0046](0046-original-skills-catalog.md) (esquema de `data/skills.toml` e Fase D)
+- **Owner:** `uo-types` (IDs de tradição, pool de recurso e grau de feitiço), `uo-ecsr` (`SpellCast`, `ResourcePools`, `TraditionExclusion`), `uo-world` (resolução de conjuração, interrupção, integração com `chemistry.rs`, Magia de Distorção), `uo-db` (`CommandKind`s)
+- **Depends on:** [RFC-0057](0057-dungeon-and-stone-canon-roadmap.md), [RFC-0058](0058-three-pillar-stats-substats-and-countdown.md), [RFC-0059](0059-essence-system-grades-colors-and-synthesis.md), [RFC-0060](0060-six-races-and-divergent-growth-systems.md), [RFC-0046](0046-original-skills-catalog.md), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md), [RFC-0008](0008-op-log-ledger.md), [RFC-0053](0053-a-name-is-only-text.md), [RFC-0055](0055-world-data-out-of-the-binary.md)
 - **Fonte de referência:** `Deokhu - Surviving the Game as a Barbarian Archive (EN).epub` (`08-skills.xhtml`, `13-world.xhtml` *Magic & Professions*) e [dungeon-and-stone-compendium.md](../design/dungeon-and-stone-compendium.md)
 
 ## Contexto
@@ -101,12 +101,12 @@ Mecânica central do Deokhu para cruzar a barreira dimensional do Labirinto:
 - **Componentes em `uo-ecsr`:** `ResourcePools { mana, divine_power, soul_power, aura, vigor }`, `TraditionExclusion(TraditionKind)`, `SpellCast { skill_id, target, started_tick, finish_tick, interruptible }`, `DistortionTarget`.
 - **Comandos op-log:** `StartSpellCast`, `FinishSpellCast`, `CancelSpellCast`, `ApplyDistortion`, `SetTraditionExclusion`, `GrantPaladinPower`.
 
-## Impacto em RFCs Existentes (se aceita)
+## Impacto em RFCs Existentes
 
 - **[RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 frente 9:** fecha o desenho da frente de magia/conjuração com pools separados, escolas da Torre e Magia de Distorção.
 - **[RFC-0046](0046-original-skills-catalog.md) (esquema e Fase D):** acrescenta o bloco opcional `[skills.cast]` em `data/skills.toml` e organiza os feitiços aprendíveis como `layer = "specialty"` sob os troncos `102`–`127`, sem alterar os 262 IDs já existentes.
 
-## Invariantes (se aceita)
+## Invariantes
 
 1. **Sistema único de progressão para feitiços aprendíveis:** nenhum feitiço aprendível vive em árvore de classes paralela; todos são `layer = "specialty"` em `data/skills.toml` com grafo de pré-requisitos acíclico.
 2. **Fronteira estrita de entidades:** ativas de Essências, efeitos de Itens Numerados e traços raciais inatos nunca são copiados para `SkillSheet`.
@@ -120,6 +120,8 @@ Mecânica central do Deokhu para cruzar a barreira dimensional do Labirinto:
 - **Transformar habilidades de Essência em perícias permanentes:** quebraria a regra de que remover/selar uma essência retira suas habilidades imediatamente.
 
 ## Questões em Aberto
+
+> Aceita em 2026-12-30 com estas escolhas ainda abertas. Quem for implementar pergunta ao dono antes, e a resposta entra aqui.
 
 - Quantos dos ~240 feitiços aprendíveis do Deokhu (`skills.json`: 134 Magia, 51 Magia Negra, 45 Divino, 9 Xamanismo, 1 Antiga) entram na primeira leva da Fase D vs. ondas por andar?
 - A classe oculta *Sacerdote de Karui* ([RFC-0060](0060-six-races-and-divergent-growth-systems.md)) usa `DivinePower` profanado ou um subpool próprio ligado a sacrifícios vivos?

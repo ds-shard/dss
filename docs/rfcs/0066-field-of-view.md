@@ -1,7 +1,7 @@
 # RFC-0066: Campo de Visão: Só se Vê para Onde se Olha (pt-BR)
 
-- **Status:** Proposed (2026-12-28)
-- **Amends:** [RFC-0014](0014-mobiles-in-view.md) §2 e invariante 1 (estar no alcance da visão não basta para ser mostrado), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §2 (antes da nitidez vem a pergunta se a pessoa é vista)
+- **Status:** Accepted (2026-12-30; proposed 2026-12-28)
+- **Amends:** [RFC-0014](0014-mobiles-in-view.md) §2 e invariante 1 (estar no alcance da visão não basta para ser mostrado), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md) §2 (antes da nitidez vem a pergunta se a pessoa é vista), [RFC-0038](0038-knowledge-gossip-and-names.md) §6 (jogador que olha para o outro lado não é testemunha)
 - **Owner:** `uo-world` (`field_of_view.rs`), `dss-client` (`Dss/Sight/`, a parte de desenhar)
 - **Depends on:** [RFC-0017](0017-shard-client.md) (capacidades), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 (portas e pilhas), [RFC-0065](0065-parametric-bim-lite-buildings.md) (parede de prédio vivo)
 

@@ -1,10 +1,10 @@
 # RFC-0038: Knowledge, Gossip, Witnessed Crime and Names You Learn
 
-- **Status:** Proposed (2026-12-19)
+- **Status:** Accepted (2026-12-30; proposed 2026-12-19)
 - **Owner:** `uo-ecsr` (profiles, knowledge relations, deeds), `uo-world` (the identity label, per-viewer notoriety, the witness pass, the gossip planner, per-viewer names in packets), `uo-db` (storage and new `CommandKind`s)
 - **Depends on:** [RFC-0006](0006-design-pillars.md) pillars B2 and B5, [RFC-0008](0008-op-log-ledger.md) (logged commands), [RFC-0016](0016-names-paperdolls-status.md) (names), [RFC-0018](0018-minds-off-the-tick.md) §6 (dense relations), [RFC-0027](0027-notoriety-and-guards.md) (crimes, guards)
-- **Amends:** [RFC-0027](0027-notoriety-and-guards.md) §1, §3, §4, §6 and invariant 1 (notoriety and crimes become what each viewer knows)
-- **Amends, when built:** RFC-0016 §2 and §3 (names become per viewer)
+- **Amends:** [RFC-0027](0027-notoriety-and-guards.md) §1, §3, §4, §6 and invariant 1 (notoriety and crimes become what each viewer knows), [RFC-0016](0016-names-paperdolls-status.md) §2 and §3 (names become per viewer; not built yet)
+- **Amended by:** [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §3 (§6 and §7: recording orbs and truth magic count as strong testimony of a witnessed crime), [RFC-0066](0066-field-of-view.md) §2 (§6: a player who looks the other way is no witness)
 - **Design:** what this means in play lives in [the social world](../design/social-world.md) §6
 - **Origin:** Owner's request and decisions (2026-12-19; 2026-12-24: a murder counts wherever its victim dies, and whoever did not see it does not know; 2026-12-25: a murderer is red only to a direct witness, and rumours and gossip form a system of information in which "truth is more about structure than what really happened")
 
@@ -97,6 +97,10 @@ The paperdoll (`0x88`) shows the same label. When the viewer knows several names
 
 ### 6. Witnessing a deed
 
+> Amended by [RFC-0066](0066-field-of-view.md) §2: a player who looks the other way is no witness. The victim still knows who struck it.
+
+> Amended by [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §3, accepted 2026-12-30, not built yet: recording orbs and truth magic count as strong testimony of a witnessed crime, which can still be doubted, and never as proof (the owner, 2026-12-31).
+
 When a deed happens, a **witness pass** runs once, at the tick of the deed. It picks every mobile within perception range (`WITNESS_RANGE`, 12 tiles to start) that is alive, not asleep and not the doer, and that has line of sight to the doer or the victim (`uo-data` 3D LOS). Each witness becomes aware with `source: Witnessed`. It also records:
 
 - `doer_seen` and `victim_seen`: **the profiles the witness saw.** A doer who is `Hidden` leaves no `doer_seen`. A crime in full plate attaches to the plate profile, and the face profile stays clean for anyone who does not link the two;
@@ -109,6 +113,8 @@ Also:
 - **Witnesses react through existing paths.** Townsfolk in a guarded area call the guards on a doer they recognize, which builds RFC-0027's follow-up. Witnesses flee or fight by their temper. A witness with a mind (RFC-0018) gets a wake reason `WitnessedDeed`.
 
 ### 7. Tales: what people say, and what becomes true
+
+> Amended by [RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §3, accepted 2026-12-30, not built yet: recording orbs and truth magic count as strong testimony of a witnessed crime, which can still be doubted, and never as proof (the owner, 2026-12-31).
 
 The owner set the principle: truth is structure. The mechanism below is this RFC's proposal, and every number in it is provisional.
 
@@ -180,7 +186,7 @@ At the target (100 players, 1,100 mobiles): about 100 players × about 200 known
 4. **Knowledge holds perceptions.** A knower never holds a true doer, name or profile link unless it perceived it or was told it.
 5. **Nothing known is removed by time.** No command forgets knowledge; recognition fails only through profiles.
 6. **The witness pass and the gossip planner are bounded:** the first by deeds, the second by related pairs in talk range.
-7. **Nothing checks a tale against what happened.** No rule of the game reads a `Deed`'s pairs, `Murders` or the op-log to weigh what somebody said; conviction is a function of roots, ties and denials alone.
+7. **Nothing checks a tale against what happened.** No rule of the game reads a `Deed`'s pairs, `Murders` or the op-log to weigh what somebody said; conviction is a function of roots, ties and denials alone. This holds for a recording orb and for truth magic too ([RFC-0064](0064-raphdonia-districts-economy-and-polities.md) §3): each is one more strong voice, and a denial weighs against it like any other (the owner, 2026-12-31).
 8. **No model runs on these paths.** Minds may *read* knowledge in their digests (RFC-0018 §3) and may tell or accuse through the same commands.
 
 ## Alternatives rejected
@@ -257,7 +263,10 @@ Not built of phase 5: guards who watch, charges as tales, forgeries that pass (#
 
 ## Open questions
 
-- **The numbers of §7:** what each root weighs, where conviction starts, and how much of a collective makes its truth. All provisional.
+> Accepted on 2026-12-30 with these still open. Whoever builds one of them asks the owner first, and the answer goes here.
+
+- **May memory be erased?** By invariant 5 no command forgets what somebody knows. The Blessing of Lethe of [RFC-0062](0062-six-material-tiers-numbers-items-and-resonance.md) §6 erases what the townsfolk remember; that RFC leaves open how the two meet.
+- **The numbers of §7:** what each root weighs, a recording orb and truth magic among them, where conviction starts, and how much of a collective makes its truth. All provisional.
 - **A good forgery:** an authority sees through every forged seal today. By §7 it should take a convincing one for true, and the skill of whoever looks should decide.
 - **How coarse looks are:** which items count as covering, and how many hue families there are.
 - **`SIGNATURE_SHARE`** and the window of the moving average.
