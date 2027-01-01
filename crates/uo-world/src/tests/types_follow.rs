@@ -9,7 +9,7 @@ use uo_ecsr::{EcsrWorld, MaterialProps, MaterialState};
 use super::portals::run;
 use super::*;
 use crate::floor1::MAGIC_STONE;
-use crate::metal_tiers::{MetalTier, spec_for};
+use crate::metal_tiers::MetalTier;
 use crate::{Content, ItemType, catalog};
 
 const SWORD: &str = "MithrilBroadsword";
@@ -166,12 +166,14 @@ async fn a_saved_magic_stone_takes_the_name_the_catalog_gives_it_now() -> Result
     Ok(())
 }
 
-/// The metals are still tables of the code, so it is the saved world that has another mithril: a
-/// shard of the day it was softer, or tougher, forged the swords. Each keeps the points it had
+/// It is the saved world that has another mithril: a shard of the day it was softer, or tougher,
+/// forged the swords. Each keeps the points it had
 /// lost, whatever its metal can lose now, and so does other matter, wet or dry.
 #[tokio::test]
 async fn a_forged_sword_follows_its_metal_and_keeps_its_wear() -> Result<(), String> {
-    let now = spec_for(MetalTier::Mithril);
+    let now = crate::Content::test_embedded()
+        .metals
+        .of(MetalTier::Mithril);
     let (wreck, wood) = crate::rubble::builtin_type(WRECK).ok_or("a wreck")?;
     // The most a piece could lose, then what each had lost and what it has lost now.
     let cases: [(u16, &[(u16, u16)]); 2] = [
@@ -420,6 +422,7 @@ async fn what_changed_is_defined_by_name_and_replays() -> Result<(), String> {
         let ours = crate::harvest::builtin_command(
             &state.config.content.catalog,
             &state.config.content.recipes,
+            &state.config.content.metals,
             item_type,
         );
         assert!(ours.is_some(), "{item_type}");
@@ -443,7 +446,10 @@ async fn what_changed_is_defined_by_name_and_replays() -> Result<(), String> {
         weight: 1,
         props: MaterialProps {
             max_integrity: 600,
-            ..spec_for(MetalTier::Mithril).props
+            ..crate::Content::test_embedded()
+                .metals
+                .of(MetalTier::Mithril)
+                .props
         },
     };
     run(&mut state, softer)?;

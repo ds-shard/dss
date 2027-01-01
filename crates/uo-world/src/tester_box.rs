@@ -380,6 +380,7 @@ mod tests {
 
     #[test]
     fn every_type_the_box_holds_is_defined_somewhere() {
+        let content = crate::Content::test_embedded();
         for bag in &BAGS {
             assert!(builtin_type(bag.item_type).is_some(), "{}", bag.item_type);
             for &(item_type, amount) in bag.contents {
@@ -387,11 +388,8 @@ mod tests {
                 let defined = builtin_type(item_type)
                     .or_else(|| crate::harvest::builtin_type(item_type))
                     .or_else(|| crate::crafting::builtin_type(item_type))
-                    .or_else(|| {
-                        let recipes = &crate::Content::test_embedded().recipes;
-                        recipes.builtin_type(item_type)
-                    })
-                    .or_else(|| smelting::builtin_type(item_type));
+                    .or_else(|| content.recipes.builtin_type(item_type))
+                    .or_else(|| smelting::builtin_type(&content.metals, item_type));
                 assert!(defined.is_some(), "{item_type} in the {}", bag.name);
             }
         }

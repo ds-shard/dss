@@ -16,6 +16,7 @@ use crate::creature_file::CreatureFile;
 use crate::creatures::CreatureSpawn;
 use crate::item_file::ItemTypeFile;
 use crate::items::ItemType;
+use crate::metals::Metals;
 use crate::npc_file::{self, NpcFile, WareFile};
 use crate::npcs::NpcSpawn;
 use crate::recipes::Recipes;
@@ -266,6 +267,7 @@ pub(crate) fn parse(
     skills: &SkillCatalog,
     catalog: &Catalog,
     recipes: &Recipes,
+    metals: &Metals,
 ) -> Result<Plaza, String> {
     let file: PlazaFile = toml::from_str(source).map_err(|why| why.to_string())?;
     if file.schema != SCHEMA {
@@ -277,7 +279,7 @@ pub(crate) fn parse(
     let item_types = file
         .item_types
         .into_iter()
-        .map(|it| it.into_type_beside(recipes));
+        .map(|it| it.into_type_beside(recipes, metals));
     let item_types = item_types.collect::<Result<Vec<_>, _>>()?;
     let herds = file.creatures.into_iter().map(|it| it.into_herd(skills));
     let mut shops = BTreeMap::new();
@@ -309,18 +311,24 @@ pub(crate) fn parse(
         herds: herds.collect::<Result<_, _>>()?,
         shops,
     };
-    plaza.check(catalog, recipes)?;
+    plaza.check(catalog, recipes, metals)?;
     Ok(plaza)
 }
 
 /// Refuses a ware of `who` that is no item, costs nothing or is there twice.
-fn sellable(who: &str, wares: &[Ware], catalog: &Catalog, recipes: &Recipes) -> Result<(), String> {
+fn sellable(
+    who: &str,
+    wares: &[Ware],
+    catalog: &Catalog,
+    recipes: &Recipes,
+    metals: &Metals,
+) -> Result<(), String> {
     let mut sold = BTreeSet::new();
     for Ware {
         item_type, price, ..
     } in wares
     {
-        if harvest::any_builtin_type(catalog, recipes, item_type).is_none() {
+        if harvest::any_builtin_type(catalog, recipes, metals, item_type).is_none() {
             let why = "is no item the shard knows";
             return Err(format!("{who}: sells {item_type:?}, which {why}"));
         }
@@ -336,7 +344,7 @@ fn sellable(who: &str, wares: &[Ware], catalog: &Catalog, recipes: &Recipes) -> 
 
 impl Plaza {
     /// Refuses what each entry cannot tell by itself.
-    fn check(&self, catalog: &Catalog, recipes: &Recipes) -> Result<(), String> {
+    fn check(&self, catalog: &Catalog, recipes: &Recipes, metals: &Metals) -> Result<(), String> {
         let mut taken = BTreeSet::new();
         let mut keys = BTreeSet::new();
         for Resident { npc, at, .. } in &self.people {
@@ -350,7 +358,13 @@ impl Plaza {
             if !taken.insert(*at) {
                 return Err(format!("npcs {name:?}: something stands at {at:?} already"));
             }
-            sellable(&format!("npcs {name:?}"), &npc.sells, catalog, recipes)?;
+            sellable(
+                &format!("npcs {name:?}"),
+                &npc.sells,
+                catalog,
+                recipes,
+                metals,
+            )?;
         }
         for key in townsfolk::PLAZA_SHOPS {
             if self.wares_of(key).is_empty() {
@@ -362,7 +376,7 @@ impl Plaza {
             let Some(sells) = self.shops.get(key) else {
                 return Err(format!("shops: none has the key {key:?}"));
             };
-            sellable(&format!("shops {key:?}"), sells, catalog, recipes)?;
+            sellable(&format!("shops {key:?}"), sells, catalog, recipes, metals)?;
         }
 
         let mut types = BTreeSet::new();

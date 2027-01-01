@@ -23,5 +23,6 @@ An RFC here already plays the role an ADR (Architecture Decision Record) plays e
 | [ideas.md](ideas.md) | The owner's ideas not yet designed: monster paperdolls, items as interface, fog of war, a web of 150+ skills, weapon reach, keyboard shortcuts |
 | [catalogs/skills.md](catalogs/skills.md) | As skills em tabelas, por domínio (gerado de `data/skills.toml`) |
 | [catalogs/labyrinth_floors_1_2.md](catalogs/labyrinth_floors_1_2.md) | Criaturas, essências, itens e artefatos dos andares 1 e 2 em tabelas (gerado de `data/labyrinth/`) |
+| [catalogs/labyrinth_metals.md](catalogs/labyrinth_metals.md) | Os metais, a rocha e os veios do 1º andar, a liga do aço e a chance de uma essência cair, em tabelas (gerado de `data/labyrinth/metals.toml`) |
 | [gdd/README.md](gdd/README.md) | Documento vivo de Game Design (Typst): visão, pilares, MDA, loops, sistemas, roadmap, riscos e rastreabilidade |
 | [dungeon-and-stone-compendium.md](dungeon-and-stone-compendium.md) | Referência, não decisão: as mecânicas de *Dungeon and Stone* (*Surviving the Game as a Barbarian*), com a fonte de cada fato, e a comparação com o jogo Brimir |

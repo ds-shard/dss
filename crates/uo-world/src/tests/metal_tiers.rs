@@ -8,7 +8,7 @@ use crate::blacksmithy;
 use crate::combat;
 use crate::crafting;
 use crate::harvest;
-use crate::metal_tiers::{self, ALL_METAL_TIERS, MetalTier};
+use crate::metal_tiers::{self, MetalTier};
 use crate::smelting;
 use crate::weapons;
 use crate::weight;
@@ -18,7 +18,7 @@ use uo_ecsr::{MaterialProps, MaterialState, StimulusKind};
 fn material_combat_bonuses_scale_monotonically_from_props_only() {
     let mut prev_dmg = 0;
     let mut prev_ar = 0;
-    for spec in ALL_METAL_TIERS {
+    for spec in crate::Content::test_embedded().metals.all() {
         let state = MaterialState::for_props(&spec.props);
         let dmg = metal_tiers::material_damage_bonus(&spec.props, Some(&state));
         let ar = metal_tiers::material_armor_bonus(&spec.props, Some(&state));
@@ -184,7 +184,9 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
     sent(&mut rx);
 
     // 1. Smelt two piles of LythiniumOre (15 + 15 = 30 large ore -> 60 LythiniumIngot).
-    let lyth = metal_tiers::spec_for(MetalTier::Lythinium);
+    let lyth = crate::Content::test_embedded()
+        .metals
+        .of(MetalTier::Lythinium);
     let lyth_ore_type = metal_tiers::ore_type_for(MetalTier::Lythinium);
     assert!(state.ensure_builtin_type(lyth_ore_type));
     for _ in 0..2 {
@@ -231,7 +233,9 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
                     .world
                     .item_stack(item)
                     .ok()
-                    .filter(|s| s.item_type.as_deref() == Some(lyth.ingot_type))
+                    .filter(|s| {
+                        s.item_type.as_deref() == Some(metal_tiers::ingot_type_for(lyth.tier))
+                    })
                     .map(|s| u32::from(s.amount))
             })
             .sum()
@@ -242,10 +246,9 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
         .unwrap_or_default()
         .into_iter()
         .filter(|&item| {
-            state
-                .world
-                .item_stack(item)
-                .is_ok_and(|s| s.item_type.as_deref() == Some(lyth.ingot_type))
+            state.world.item_stack(item).is_ok_and(|s| {
+                s.item_type.as_deref() == Some(metal_tiers::ingot_type_for(lyth.tier))
+            })
         })
         .collect();
     assert!(!ingot_piles.is_empty(), "smelted lythinium ingots in pack");
@@ -514,8 +517,10 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
         "hit armor wore down: {armor_before} -> {armor_after}"
     );
     // Steel wears faster than Mithril under identical kinetic stimulus.
-    let steel = metal_tiers::spec_for(MetalTier::Steel);
-    let mithril = metal_tiers::spec_for(MetalTier::Mithril);
+    let steel = crate::Content::test_embedded().metals.of(MetalTier::Steel);
+    let mithril = crate::Content::test_embedded()
+        .metals
+        .of(MetalTier::Mithril);
     let steel_loss = (u32::from(metal_tiers::WEAPON_WEAR_INTENSITY)
         * (200 + u32::from(steel.props.brittleness)))
         / 2000;

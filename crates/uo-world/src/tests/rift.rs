@@ -587,7 +587,10 @@ async fn the_expulsion_takes_whoever_stayed_and_the_way_out() -> Result<(), Stri
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
     state.run_tick(0.05).await;
     // The essence fades hours before the floor closes, and that sends nobody back either.
-    state.tick += crate::floor1::ESSENCE_FADE_TICKS;
+    state.tick += crate::Content::test_embedded()
+        .metals
+        .essence_drop
+        .fade_ticks;
     for _ in 0..3 {
         state.run_tick(0.05).await;
     }

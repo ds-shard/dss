@@ -10,10 +10,11 @@ use super::portals::{ANN, both_below, plaza, run, sent};
 use super::*;
 use crate::cavern;
 use crate::death::Cause;
-use crate::floor1::{FLOOR1_HOME, VEIN_ORE, VEINS};
+use crate::floor1::FLOOR1_HOME;
 use crate::harvest::{HARVEST_DELAY_TICKS, MINING, MINING_DEFINITION};
-use crate::lodes::{VEIN_GRAPHIC, metal_of, ore_in};
-use crate::metal_tiers::{MetalTier, ore_type_for, spec_for};
+use crate::lodes::{self, VEIN_GRAPHIC};
+use crate::metal_tiers::{MetalTier, ingot_type_for, ore_type_for};
+use crate::metals::Floor1Rock;
 use crate::{blacksmithy, crafting, creatures, loot};
 use uo_ecsr::{DropTarget, FIXED_WEIGHT};
 
@@ -30,20 +31,33 @@ fn veins(state: &ShardState) -> BTreeMap<Serial, (MetalTier, Point3D, u16)> {
     items.into_iter().filter_map(vein).collect()
 }
 
+/// The rock of the first floor, whose metals the veins are of.
+fn rock() -> &'static Floor1Rock {
+    &crate::Content::test_embedded().metals.floor1
+}
+
+fn metal_of(nth: u64) -> Option<MetalTier> {
+    lodes::metal_of(rock(), nth)
+}
+
 /// How many veins of each metal a cycle lays.
 fn full() -> Vec<(MetalTier, usize)> {
-    let of = |tier| (0..ALL_LAID).filter(move |&nth| metal_of(nth) == Some(tier));
-    VEIN_ORE.map(|(tier, _)| (tier, of(tier).count())).to_vec()
+    let of = |tier| (0..all_laid()).filter(move |&nth| metal_of(nth) == Some(tier));
+    let metals = rock().metals.iter().map(|metal| metal.tier);
+    metals.map(|tier| (tier, of(tier).count())).collect()
 }
 
 /// How many veins of each metal there are.
 fn counted(veins: &BTreeMap<Serial, (MetalTier, Point3D, u16)>) -> Vec<(MetalTier, usize)> {
     let of = |tier| veins.values().filter(|(t, ..)| *t == tier).count();
-    VEIN_ORE.map(|(tier, _)| (tier, of(tier))).to_vec()
+    let metals = rock().metals.iter().map(|metal| metal.tier);
+    metals.map(|tier| (tier, of(tier))).collect()
 }
 
 /// Enough ticks for a cycle to lay every vein.
-const ALL_LAID: u64 = VEINS as u64 + 2;
+fn all_laid() -> u64 {
+    u64::from(rock().veins) + 2
+}
 
 pub(super) fn said(packets: &[(SessionId, ServerPacket)]) -> Vec<String> {
     let texts = packets.iter().filter_map(|(to, packet)| match packet {
@@ -142,7 +156,7 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
     let (mut state, mut rx, ann, bob) = plaza().await?;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     state.config.terrain = terrain;
-    ticks(&mut state, ALL_LAID).await;
+    ticks(&mut state, all_laid()).await;
     for (mobile, _) in state.world.creatures() {
         run(
             &mut state,
@@ -152,7 +166,7 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
     let laid = veins(&state);
     assert_eq!(counted(&laid), full(), "the cycle laid its veins");
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
-    let chambers = (0..u64::from(VEINS))
+    let chambers = (0..u64::from(rock().veins))
         .filter_map(|nth| cavern::embedded().lode_chamber(cycle.start_tick, nth));
     for chamber in chambers {
         let mut veins = laid.values();
@@ -166,7 +180,7 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
         );
     }
     for (tier, _, ore) in laid.values() {
-        let [least, most] = ore_in(*tier).ok_or("its ore")?;
+        let [least, most] = lodes::ore_in(rock(), *tier).ok_or("its ore")?;
         assert!((least..=most).contains(ore), "{tier:?} holds {ore}");
     }
 
@@ -183,7 +197,9 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
     let far = use_on(&mut state, &mut rx, pickaxe, vein).await?;
     assert!(said(&far).contains(&"Isso está longe demais.".to_string()));
 
-    let metal = spec_for(MetalTier::Lythinium);
+    let metal = crate::Content::test_embedded()
+        .metals
+        .of(MetalTier::Lythinium);
     let beside = Point3D::new(at.x + 1, at.y, at.z);
     let walk = GameCommand::Teleport {
         mobile: ann,
@@ -262,7 +278,7 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
         assert!(!state.world.contains(pile), "the ore went into the forge");
     }
     let ingots = |state: &ShardState| -> u16 {
-        let piles = piles(state, pack, metal.ingot_type);
+        let piles = piles(state, pack, ingot_type_for(metal.tier));
         piles.into_iter().map(|(_, amount)| amount).sum()
     };
     assert_eq!(ingots(&state), 2 * ore);
@@ -332,7 +348,7 @@ async fn a_restart_keeps_what_is_left_and_the_next_cycle_lays_its_own() -> Resul
     assert_eq!(begun.len(), 3, "one a tick");
     drop(state);
     let mut state = boot(&path)?;
-    ticks(&mut state, ALL_LAID).await;
+    ticks(&mut state, all_laid()).await;
     let mut left = veins(&state);
     assert_eq!(counted(&left), full());
     assert!(begun.iter().all(|(vein, was)| left.get(vein) == Some(was)));
@@ -353,12 +369,12 @@ async fn a_restart_keeps_what_is_left_and_the_next_cycle_lays_its_own() -> Resul
     assert!(replays(&state)? > 0);
     drop(state);
     let mut state = boot(&path)?;
-    ticks(&mut state, 2 * ALL_LAID).await;
+    ticks(&mut state, 2 * all_laid()).await;
     assert_eq!(veins(&state), left, "as the miners left them, and none new");
 
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
     state.tick = cycle.floor1_expulsion_tick - 1;
-    ticks(&mut state, 1 + ALL_LAID).await;
+    ticks(&mut state, 1 + all_laid()).await;
     let (_, next) = state.world.active_cycle().ok_or("the next cycle")?;
     assert_eq!(next.cycle_id, cycle.cycle_id + 1);
     let fresh = veins(&state);
@@ -378,7 +394,7 @@ async fn a_restart_keeps_what_is_left_and_the_next_cycle_lays_its_own() -> Resul
     let mut lay = Vec::new();
     for _ in 0..2 {
         let (mut state, ..) = plaza().await?;
-        ticks(&mut state, ALL_LAID).await;
+        ticks(&mut state, all_laid()).await;
         lay.push(veins(&state).into_values().collect::<Vec<_>>());
     }
     assert_eq!(lay[0], lay[1]);

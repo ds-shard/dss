@@ -140,9 +140,16 @@ fn skill_name(id: u16) -> String {
 /// The item type of this name, whichever system of the shard makes it.
 fn item(item_type: &str) -> Option<ItemType> {
     let content = crate::Content::default_embedded();
-    metal_tiers::material_builtin_type(&content.recipes, item_type)
+    metal_tiers::material_builtin_type(&content.recipes, &content.metals, item_type)
         .map(|(item, _)| item)
-        .or_else(|| harvest::any_builtin_type(&content.catalog, &content.recipes, item_type))
+        .or_else(|| {
+            harvest::any_builtin_type(
+                &content.catalog,
+                &content.recipes,
+                &content.metals,
+                item_type,
+            )
+        })
 }
 
 /// What a player reads on an item of this type.

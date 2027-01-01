@@ -63,6 +63,7 @@ No file cites it.
 - [`crates/uo-world/src/chemistry.rs`](../../../crates/uo-world/src/chemistry.rs)
 - [`crates/uo-world/src/combat.rs`](../../../crates/uo-world/src/combat.rs)
 - [`crates/uo-world/src/metal_tiers.rs`](../../../crates/uo-world/src/metal_tiers.rs)
+- [`crates/uo-world/src/metals.rs`](../../../crates/uo-world/src/metals.rs)
 - [`crates/uo-world/src/minds.rs`](../../../crates/uo-world/src/minds.rs)
 - [`crates/uo-world/src/weapons.rs`](../../../crates/uo-world/src/weapons.rs)
 
@@ -857,9 +858,10 @@ No file cites it.
 - [`crates/uo-world/src/alloys.rs`](../../../crates/uo-world/src/alloys.rs)
 - [`crates/uo-world/src/floor1.rs`](../../../crates/uo-world/src/floor1.rs)
 - [`crates/uo-world/src/lodes.rs`](../../../crates/uo-world/src/lodes.rs)
+- [`crates/uo-world/src/metals.rs`](../../../crates/uo-world/src/metals.rs)
 - [`crates/uo-world/src/targeting.rs`](../../../crates/uo-world/src/targeting.rs)
 - [`crates/uo-world/src/uses.rs`](../../../crates/uo-world/src/uses.rs)
-- [`crates/uo-world/src/veins.rs`](../../../crates/uo-world/src/veins.rs)
+- [`xtask/src/tables.rs`](../../../xtask/src/tables.rs)
 
 ## RFC-0045
 
@@ -1003,12 +1005,14 @@ No file cites it.
 - [`crates/uo-world/src/content.rs`](../../../crates/uo-world/src/content.rs)
 - [`crates/uo-world/src/floor1.rs`](../../../crates/uo-world/src/floor1.rs)
 - [`crates/uo-world/src/items.rs`](../../../crates/uo-world/src/items.rs)
+- [`crates/uo-world/src/metals.rs`](../../../crates/uo-world/src/metals.rs)
 - [`crates/uo-world/src/plans.rs`](../../../crates/uo-world/src/plans.rs)
 - [`crates/uo-world/src/plaza_file.rs`](../../../crates/uo-world/src/plaza_file.rs)
 - [`crates/uo-world/src/portals.rs`](../../../crates/uo-world/src/portals.rs)
 - [`crates/uo-world/src/recipes.rs`](../../../crates/uo-world/src/recipes.rs)
 - [`crates/uo-world/src/state.rs`](../../../crates/uo-world/src/state.rs)
 - [`crates/uo-world/src/threat.rs`](../../../crates/uo-world/src/threat.rs)
+- [`xtask/src/tables.rs`](../../../xtask/src/tables.rs)
 
 ## RFC-0056
 

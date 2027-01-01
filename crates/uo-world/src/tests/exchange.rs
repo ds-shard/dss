@@ -6,7 +6,7 @@ use uo_ecsr::{ExplorerProgress, MagicStone, SnapshotComponent};
 
 use super::*;
 use crate::exchange::{self, EXCHANGE_RANGE};
-use crate::metal_tiers::{self, ALL_METAL_TIERS, MetalTier};
+use crate::metal_tiers::{self, MetalTier};
 use crate::miasma::{MIASMA_GREY_THRESHOLD, MIASMA_LIGHT};
 use crate::recipes::Draught;
 use crate::replay::replay_op_log_from;
@@ -218,9 +218,9 @@ async fn exchange_broker_converts_grades_9_8_7_and_rejects_empty_or_far() -> Res
 
 #[test]
 fn metal_tiers_progress_monotonically_with_distinct_material_props() -> Result<(), String> {
-    assert_eq!(ALL_METAL_TIERS.len(), 4);
+    let metals = &crate::Content::test_embedded().metals;
     assert_eq!(
-        ALL_METAL_TIERS.map(|s| s.tier),
+        metals.all().each_ref().map(|metal| metal.tier),
         [
             MetalTier::Steel,
             MetalTier::Lythinium,
@@ -229,17 +229,11 @@ fn metal_tiers_progress_monotonically_with_distinct_material_props() -> Result<(
         ]
     );
     assert_eq!(metal_tiers::tier_for_ingot("IronIngot"), None);
-    assert_eq!(metal_tiers::tier_by_name("steel"), Some(MetalTier::Steel));
-    assert_eq!(
-        metal_tiers::tier_by_name("MITHRIL"),
-        Some(MetalTier::Mithril)
-    );
-    assert_eq!(metal_tiers::tier_by_name("unknown"), None);
 
     let mut hues = BTreeSet::new();
     let mut props_set = Vec::new();
-    for pair in ALL_METAL_TIERS.windows(2) {
-        let (lo, hi) = (pair[0], pair[1]);
+    for pair in metals.all().windows(2) {
+        let (lo, hi) = (&pair[0], &pair[1]);
         assert!(lo.props.is_valid() && hi.props.is_valid());
         assert_eq!(lo.props.flammability, 0);
         assert_eq!(hi.props.flammability, 0);
@@ -255,23 +249,22 @@ fn metal_tiers_progress_monotonically_with_distinct_material_props() -> Result<(
         assert!(lo.max_skill_tenths < hi.max_skill_tenths);
     }
 
-    for spec in ALL_METAL_TIERS {
-        assert_eq!(
-            metal_tiers::tier_for_ingot(spec.ingot_type),
-            Some(spec.tier)
-        );
-        assert_eq!(metal_tiers::material_props_for(spec.tier), spec.props);
+    for spec in metals.all() {
+        let ingot_type = metal_tiers::ingot_type_for(spec.tier);
+        assert_eq!(metal_tiers::tier_for_ingot(ingot_type), Some(spec.tier));
+        assert_eq!(metals.of(spec.tier), spec);
         assert!(hues.insert(spec.hue), "distinct hue per tier");
         assert!(
             !props_set.contains(&spec.props),
             "distinct MaterialProps per tier"
         );
         props_set.push(spec.props);
-        let item_type = smelting::builtin_type(spec.ingot_type).ok_or("tier ingot builtin_type")?;
+        let item_type =
+            smelting::builtin_type(metals, ingot_type).ok_or("tier ingot builtin_type")?;
         assert_eq!(item_type.graphic, smelting::INGOT_GRAPHIC);
         assert_eq!(item_type.hue, spec.hue);
         let stack = uo_ecsr::ItemStack {
-            item_type: Some(spec.ingot_type.to_string()),
+            item_type: Some(ingot_type.to_string()),
             graphic: item_type.graphic,
             hue: item_type.hue,
             amount: 25,
@@ -282,7 +275,7 @@ fn metal_tiers_progress_monotonically_with_distinct_material_props() -> Result<(
 
     // IronIngot remains intact.
     assert_eq!(
-        smelting::builtin_type(smelting::INGOT).map(|t| t.hue),
+        smelting::builtin_type(metals, smelting::INGOT).map(|t| t.hue),
         Some(0)
     );
     Ok(())

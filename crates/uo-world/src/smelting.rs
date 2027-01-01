@@ -19,7 +19,8 @@ use uo_types::{Facet, Point3D, Serial};
 
 use crate::gains::Difficulty;
 use crate::items::ItemType;
-use crate::metal_tiers::MetalTierSpec;
+use crate::metal_tiers::{self, ingot_type_for};
+use crate::metals::{Metal, Metals};
 use crate::targeting::{Picked, Purpose};
 use crate::{containers, state::ShardState};
 
@@ -88,18 +89,25 @@ pub(crate) const fn burned(amount: u16) -> u16 {
 /// The ingot item type, hue, and Mining difficulty for smelting a pile of `ore_type`.
 /// Iron ore (and untyped ore) keeps its classic defaults; metal-tier ores smelt into their
 /// canonical tier ingot type, hue, and skill range (RFC-0033 §7).
-pub(crate) fn smelt_output(ore_type: Option<&str>) -> (&'static str, u16, Difficulty) {
-    if let Some(tier) = ore_type.and_then(crate::metal_tiers::tier_for_ore) {
-        return tier_output(crate::metal_tiers::spec_for(tier));
+pub(crate) fn smelt_output(
+    metals: &Metals,
+    ore_type: Option<&str>,
+) -> (&'static str, u16, Difficulty) {
+    if let Some(tier) = ore_type.and_then(metal_tiers::tier_for_ore) {
+        return tier_output(metals.of(tier));
     }
     (INGOT, 0, SMELT_DIFFICULTY)
 }
 
 /// The ingot item type, hue and difficulty of making ingots of a metal tier.
-pub(crate) fn tier_output(spec: &MetalTierSpec) -> (&'static str, u16, Difficulty) {
+pub(crate) fn tier_output(spec: &Metal) -> (&'static str, u16, Difficulty) {
     let (min, max) = (spec.min_skill_tenths, spec.max_skill_tenths);
     let max = max.max(min.saturating_add(1));
-    (spec.ingot_type, spec.hue, Difficulty::Range { min, max })
+    (
+        ingot_type_for(spec.tier),
+        spec.hue,
+        Difficulty::Range { min, max },
+    )
 }
 
 /// Whether `graphic` is a pile of ingots, of whatever metal.
@@ -109,7 +117,7 @@ pub(crate) const fn is_ingot(graphic: u16) -> bool {
 
 /// The built-in item types of smelting: iron ingots and the RFC-0033 metal-tier ingots, defined
 /// when the shard first makes one and the configuration does not define it.
-pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
+pub(crate) fn builtin_type(metals: &Metals, item_type: &str) -> Option<ItemType> {
     if item_type == INGOT {
         return Some(ItemType {
             item_type: INGOT.to_string(),
@@ -120,7 +128,7 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
             weight: 1,
         });
     }
-    crate::metal_tiers::builtin_type(item_type)
+    metal_tiers::builtin_type(metals, item_type)
 }
 
 impl ShardState {
@@ -184,7 +192,8 @@ impl ShardState {
             self.tell(session, NOT_ENOUGH).await;
             return;
         };
-        let (ingot_type, hue, difficulty) = smelt_output(pile.item_type.as_deref());
+        let (ingot_type, hue, difficulty) =
+            smelt_output(&self.config.content.metals, pile.item_type.as_deref());
         let success = self.use_skill(own, SMELTING, difficulty).await;
         let lose = if success { used } else { burned(amount) };
         let ore = UnitsTaken {

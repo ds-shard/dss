@@ -88,7 +88,9 @@ fn a_missing_file_is_named() {
     let documents = ["crystal_cavern", "bloody_citadel", "open_lands"].map(plans::path_of);
     let files = [
         "labyrinth/floors_1_2.toml",
+        "labyrinth/metals.toml",
         "rafdonia/plaza.toml",
+        "recipes.toml",
         "skills.toml",
     ];
     for path in files

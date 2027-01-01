@@ -53,6 +53,7 @@ mod litter;
 mod live_map;
 mod lodes;
 mod metal_tiers;
+mod metals;
 mod miasma;
 mod minds;
 mod movement;

@@ -6,6 +6,7 @@ use serde::Deserialize;
 use uo_ecsr::{EcsrWorld, is_valid_prefab_name};
 
 use crate::items::{ItemType, is_shards_own_type};
+use crate::metals::Metals;
 use crate::recipes::Recipes;
 
 /// One `[[item_types]]` table: what every item of a type shares (RFC-0021).
@@ -29,19 +30,24 @@ impl ItemTypeFile {
     /// # Errors
     /// Its name is no type's, or one the shard defines itself.
     pub fn into_type(self) -> Result<ItemType, String> {
-        self.into_type_beside(&crate::Content::default_embedded().recipes)
+        let content = crate::Content::default_embedded();
+        self.into_type_beside(&content.recipes, &content.metals)
     }
 
-    /// [`Self::into_type`], where a smith forges what `recipes` say: for a file of the content,
+    /// [`Self::into_type`], where a smith forges what `recipes` say of `metals`: for a file of the content,
     /// which is read before there is any content to ask.
-    pub(crate) fn into_type_beside(self, recipes: &Recipes) -> Result<ItemType, String> {
+    pub(crate) fn into_type_beside(
+        self,
+        recipes: &Recipes,
+        metals: &Metals,
+    ) -> Result<ItemType, String> {
         if !is_valid_prefab_name(&self.item_type) {
             return Err(format!(
                 "item_types {:?}: a type is 1 to 64 ASCII letters, digits or _, starting with a letter",
                 self.item_type
             ));
         }
-        if is_shards_own_type(&EcsrWorld::new(), recipes, &self.item_type) {
+        if is_shards_own_type(&EcsrWorld::new(), recipes, metals, &self.item_type) {
             return Err(format!(
                 "item_types {:?}: the shard defines this type itself, with what no table can \
                  give",

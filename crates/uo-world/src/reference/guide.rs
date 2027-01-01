@@ -17,7 +17,7 @@ use crate::crafting::{CRAFT_DELAY_TICKS, Craft};
 use crate::feats::{self, Feat};
 use crate::food::{self, Potion};
 use crate::harvest::{HARVEST_DELAY_TICKS, Resource, STARTER_TOOLS, tool_of};
-use crate::metal_tiers::{ALL_METAL_TIERS, material_damage_bonus, spec_for};
+use crate::metal_tiers::{MetalTier, material_damage_bonus};
 use crate::npcs::{NpcRole, NpcSpawn};
 use crate::pets::{self, Spoken};
 use crate::physical_verbs::{SpokenVerb, parse_speech};
@@ -28,9 +28,8 @@ use crate::sky::TICKS_PER_UO_MINUTE;
 use crate::windows::Window;
 use crate::words::Word;
 use crate::{
-    ShardConfig, alloys, armor, blacksmithy, combat, essences, exchange, healing, inn_temple,
-    knockout, play_rafdonia_plaza, regen, smelting, stables, taxes, townsfolk, vendors, weapons,
-    weight,
+    ShardConfig, armor, blacksmithy, combat, essences, exchange, healing, inn_temple, knockout,
+    play_rafdonia_plaza, regen, smelting, stables, taxes, townsfolk, vendors, weapons, weight,
 };
 
 pub(super) const LEAD: &str = "O que se aprende na praça de Rafdonia, nas lojas e nos ofícios. \
@@ -390,7 +389,8 @@ fn town(shard: &ShardConfig) -> String {
     let mut grid = Grid::new(&["Serviço", "Quem", "Preço"]);
     let fees = (0..u16::from(STEPS) - 2).map(|earlier| temple_fee(earlier).to_string());
     let fees = fees.collect::<Vec<_>>().join(", ");
-    let whole = ALL_METAL_TIERS.iter().map(|tier| {
+    let metals = &crate::Content::default_embedded().metals;
+    let whole = metals.all().iter().map(|tier| {
         let fee = repair_fee(tier.props.max_integrity);
         format!("{} {fee}", tier.name)
     });
@@ -663,7 +663,8 @@ fn crafting() -> String {
         time(HARVEST_DELAY_TICKS)
     ));
 
-    let steel = spec_for(crate::metal_tiers::MetalTier::Steel);
+    let metals = &crate::Content::default_embedded().metals;
+    let steel = metals.of(MetalTier::Steel);
     out.push_str(&format!(
         "\n## Metais\n\nMinério vira lingote numa forja a até {} tiles, com {}. O aço não se \
          minera: cada lingote dele leva {} de ferro e {} tora, e pede {} da mesma skill.\n\n\
@@ -671,8 +672,8 @@ fn crafting() -> String {
          proteção da armadura, e diz quanto desgaste a peça aguenta.\n\n",
         smelting::FORGE_REACH,
         skill_name(smelting::SMELTING),
-        alloys::IRON,
-        alloys::LOGS,
+        metals.steel.iron,
+        metals.steel.logs,
         skill_points(i16::try_from(steel.min_skill_tenths).unwrap_or(i16::MAX)),
     ));
     let mut grid = Grid::new(&[
@@ -682,10 +683,10 @@ fn crafting() -> String {
         "Dano ou proteção",
         "Desgaste que aguenta",
     ]);
-    for tier in &ALL_METAL_TIERS {
+    for tier in metals.all() {
         let points = |tenths: u16| skill_points(i16::try_from(tenths).unwrap_or(i16::MAX));
         grid.row([
-            tier.name.to_string(),
+            tier.name.clone(),
             points(tier.min_skill_tenths),
             points(tier.max_skill_tenths),
             format!("+{}", material_damage_bonus(&tier.props, None)),

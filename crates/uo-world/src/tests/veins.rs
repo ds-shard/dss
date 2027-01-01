@@ -76,8 +76,12 @@ async fn a_floor1_vein_gives_its_metal_to_a_miner_skilled_enough() -> Result<(),
             .map_err(|e| format!("{e:?}"))?;
         let (item_type, hue, name) = match dug {
             Some(tier) => {
-                let spec = metal_tiers::spec_for(tier);
-                (metal_tiers::ore_type_for(tier), spec.hue, spec.name)
+                let spec = crate::Content::test_embedded().metals.of(tier);
+                (
+                    metal_tiers::ore_type_for(tier),
+                    spec.hue,
+                    spec.name.as_str(),
+                )
             }
             None => ("IronOre", 0, "ferro"),
         };

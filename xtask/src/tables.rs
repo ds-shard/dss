@@ -20,8 +20,10 @@ const COMMAND: &str = "cargo xtask tables";
 const OUT_DIR: &str = "docs/design/catalogs";
 /// The skills catalog (RFC-0046).
 const SKILLS: &str = "data/skills.toml";
-/// The Labyrinth's catalogs (RFC-0033 §3.3), one file for some floors each.
+/// The Labyrinth's catalogs (RFC-0033 §3.3), one file for some floors each, and [`METALS`].
 const LABYRINTH_DIR: &str = "data/labyrinth";
+/// The file of [`LABYRINTH_DIR`] about its metals (RFC-0055 step 5b).
+const METALS: &str = "metals.toml";
 /// The skill id constants referenced by `uo-world` (RFC-0046).
 const SKILL_IDS: &str = "crates/uo-types/src/skill_ids.rs";
 /// Production source root scanned for live skill references.
@@ -110,7 +112,12 @@ fn render_all(root: &Path) -> Result<BTreeMap<String, String>, String> {
     out.insert("skills.md".to_string(), skills);
     for (name, source) in files_ending(&root.join(LABYRINTH_DIR), ".toml")? {
         let path = format!("{LABYRINTH_DIR}/{name}");
-        let text = render_labyrinth(&path, &source).map_err(|e| format!("{path}: {e}"))?;
+        let render = if name == METALS {
+            render_metals
+        } else {
+            render_labyrinth
+        };
+        let text = render(&path, &source).map_err(|e| format!("{path}: {e}"))?;
         out.insert(format!("labyrinth_{}.md", name.replace(".toml", "")), text);
     }
     Ok(out)
@@ -762,6 +769,129 @@ fn loot_line(line: &Value, named: &impl Fn(&str) -> String) -> String {
     out
 }
 
+// --- Metals --------------------------------------------------------------------------------
+
+fn render_metals(path: &str, source: &str) -> Result<String, String> {
+    let mut file = parse(source)?;
+    file.remove("schema");
+    let metals = take_entries(&mut file, "metals")?;
+    let mut floor = take_table(&mut file, "floor1")?;
+    let rock = take_entries(&mut floor, "metals")?;
+    let steel = take_table(&mut file, "steel")?;
+    let drop = take_table(&mut file, "essence_drop")?;
+    nothing_left(&file)?;
+
+    let mut out = heading("Labirinto: os metais", path);
+    out.push_str(
+        "\nAs regras estão na [RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) e na \
+         [RFC-0044](../../rfcs/0044-tier-ore-in-veins-and-bodies.md).\n\n## Os patamares\n\n",
+    );
+    let mut grid = Grid::new(&[
+        "Metal",
+        "Chave",
+        "Cor",
+        "Skill",
+        "Inflamável",
+        "Conduz",
+        "Quebradiço",
+        "Boia",
+        "Poroso",
+        "Isola do calor",
+        "Desgaste que aguenta",
+        OTHERS,
+    ]);
+    for entry in &metals {
+        let mut row = Row::new(entry);
+        let props = row.raw("props").and_then(Value::as_table);
+        let props = props.ok_or("a metal has no props")?;
+        let mut props = Row::new(props);
+        let hue = row.raw("hue").and_then(Value::as_integer);
+        let range = numbers(row.raw("skill")).map(|n| decimal(n / 10.0));
+        grid.row([
+            format!("**{}**", row.word("name")),
+            row.code("metal"),
+            hue.map_or_else(String::new, |hue| format!("`0x{hue:04X}`")),
+            range.collect::<Vec<_>>().join(" a "),
+            props.take("flammability"),
+            props.take("conductivity"),
+            props.take("brittleness"),
+            props.take("buoyancy"),
+            props.take("porosity"),
+            props.take("thermal_resistance"),
+            props.take("max_integrity"),
+            [row.others(), props.others()]
+                .into_iter()
+                .filter(|others| !others.is_empty())
+                .collect::<Vec<_>>()
+                .join("; "),
+        ]);
+    }
+    out.push_str(&grid.render());
+
+    let mut floor = Row::new(&floor);
+    let (iron, veins) = (floor.take("iron"), floor.take("veins"));
+    out.push_str(&format!(
+        "\n## A rocha e os veios do 1º andar\n\nCada ciclo põe {veins} veios, dos metais da rocha \
+         menos o ferro.{}\n\n",
+        also(&floor.others())
+    ));
+    let mut grid = Grid::new(&["Metal", "Da rocha", "Minério num veio do ciclo", OTHERS]);
+    grid.row([
+        "**ferro**".to_string(),
+        format!("{iron}%"),
+        String::new(),
+        String::new(),
+    ]);
+    for entry in &rock {
+        let mut row = Row::new(entry);
+        let ore = numbers(row.raw("ore")).map(decimal).collect::<Vec<_>>();
+        grid.row([
+            format!("**{}**", row.word("metal")),
+            format!("{}%", row.take("share")),
+            ore.join(" a "),
+            row.others(),
+        ]);
+    }
+    out.push_str(&grid.render());
+
+    let mut steel = Row::new(&steel);
+    let (iron, logs) = (steel.take("iron"), steel.take("logs"));
+    out.push_str(&format!(
+        "\n## A liga do aço\n\nLingotes de ferro em cada lingote de aço: {iron}. Toras: {logs}.{}\n",
+        also(&steel.others())
+    ));
+
+    let mut drop = Row::new(&drop);
+    let mut percent = |key| {
+        let hundredths = drop.raw(key).and_then(number).unwrap_or_default();
+        decimal(hundredths / 100.0)
+    };
+    let (first, cap) = (percent("first"), percent("cap"));
+    let (doubles, fade) = (drop.take("doubles_after"), drop.take("fade_ticks"));
+    out.push_str(&format!(
+        "\n## A chance de uma essência cair\n\nComeça em {first}% na primeira morte da espécie, dobra \
+         depois de {doubles} e nunca passa de {cap}%. A essência some do chão depois de {fade} ticks, \
+         vinte por segundo.{}\n",
+        also(&drop.others())
+    ));
+    Ok(out)
+}
+
+/// The numbers of a list, or of none.
+fn numbers(value: Option<&Value>) -> impl Iterator<Item = f64> {
+    let list = value.and_then(Value::as_array);
+    list.into_iter().flatten().filter_map(number)
+}
+
+/// The fields a paragraph does not say, after it.
+fn also(others: &str) -> String {
+    if others.is_empty() {
+        String::new()
+    } else {
+        format!(" {OTHERS}: {others}.")
+    }
+}
+
 // --- Entries -------------------------------------------------------------------------------
 
 /// The last column of every table: the fields no other column shows. A table where nothing has
@@ -881,6 +1011,14 @@ fn take_entries(file: &mut Table, name: &str) -> Result<Vec<Table>, String> {
     entries.into_iter().map(table).collect()
 }
 
+/// Takes the `[name]` table out of `file`.
+fn take_table(file: &mut Table, name: &str) -> Result<Table, String> {
+    match file.remove(name) {
+        Some(Value::Table(table)) => Ok(table),
+        _ => Err(format!("no [{name}] table")),
+    }
+}
+
 /// A whole list this file does not lay out fails: a catalog that gains one gains its table too.
 fn nothing_left(file: &Table) -> Result<(), String> {
     match file.keys().next() {
@@ -965,6 +1103,8 @@ fn word(raw: &str) -> String {
         "greater" => "forte",
         "deadly" => "mortal",
         "lethal" => "letal",
+        "steel" => "aço",
+        "iridium" => "irídio",
         other => return escaped(other),
     }
     .to_string()
@@ -1295,6 +1435,48 @@ pub const NAMED: [(u16, &str); 3] = [
         has(&text, "| casts = {mana = 5, words = [\"In\\_Vas\"]} |");
         let loot = FLOOR_TOML.replace("max = 3 }", "max = 3, night = true }");
         has(&labyrinth(&loot), "pedra mágica: 1 a 3 [night = true]<br>");
+    }
+
+    #[test]
+    fn the_metals_read_by_their_numbers() -> Result<(), String> {
+        let source = r#"
+schema = 1
+[[metals]]
+metal = "steel"
+name = "steel"
+hue = 0x0455
+skill = [200, 705]
+props = { conductivity = 850, max_integrity = 350, shine = 7 }
+[floor1]
+iron = 95
+veins = 4
+metals = [{ metal = "iridium", share = 5, ore = [2, 3] }]
+[steel]
+iron = 2
+logs = 1
+coal = 3
+[essence_drop]
+first = 150
+doubles_after = 20
+cap = 500
+fade_ticks = 6000
+"#;
+        let text = render_metals("data/x.toml", source)?;
+        has(
+            &text,
+            "| **aço** | `steel` | `0x0455` | 20 a 70,5 | 850 | 350 | shine = 7 |",
+        );
+        has(&text, "| **ferro** | 95% |  |");
+        has(&text, "| **irídio** | 5% | 2 a 3 |");
+        has(&text, "Toras: 1. Outros campos: coal = 3.");
+        has(
+            &text,
+            "Começa em 1,5% na primeira morte da espécie, dobra depois de 20 e nunca passa de 5%.",
+        );
+        let more = format!("{source}[gold]\nshare = 1\n");
+        let why = render_metals("x", &more).err().unwrap_or_default();
+        assert!(why.contains("gold"), "{why}");
+        Ok(())
     }
 
     #[test]

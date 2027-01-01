@@ -17,9 +17,9 @@ use super::{Grid, Page, color_name, hundreds, item_name, skill_name, skill_point
 use crate::catalog::{Catalog, CatalogCreature, EssenceKind, Place, Role, SOURCE};
 use crate::creature_casts::{self, When};
 use crate::essences::ESSENCE_CAST_WINDUP_TICKS;
-use crate::floor1::{self, ESSENCE_FADE_TICKS, VEINS, drop_chance};
+use crate::floor1::{self, drop_chance};
 use crate::harvest::Resource;
-use crate::metal_tiers::{MetalTier, spec_for, tier_for_ore};
+use crate::metal_tiers::{MetalTier, tier_for_ore};
 use crate::{fight_numbers, lodes, poison, rift, taming};
 
 pub(super) const LEAD: &str = "**Estraga a surpresa.** Aqui está o que o jogo deixa para \
@@ -236,22 +236,23 @@ fn left_by<'a>(content: &'a crate::Content, essence: &EssenceKind) -> Option<&'a
 
 fn essences(names: &Names) -> Result<String, String> {
     let content = crate::Content::default_embedded();
+    let drop = &content.metals.essence_drop;
     let mut out = format!(
         "\n## A chance de cair\n\nCada morte dá uma chance, que cresce com quantas daquela espécie \
          você já matou. Num grupo, vale a conta de quem matou mais. A essência fica {} no chão.\n\n",
-        time(ESSENCE_FADE_TICKS)
+        time(drop.fade_ticks)
     );
     let mut grid = Grid::new(&["Já matou", "Chance na próxima"]);
-    let cap = drop_chance(u32::MAX);
+    let cap = drop_chance(drop, u32::MAX);
     let mut kills = 0;
     loop {
-        let chance = drop_chance(kills);
+        let chance = drop_chance(drop, kills);
         let more = if chance == cap { " ou mais" } else { "" };
         grid.row([format!("{kills}{more}"), share(chance)]);
         if chance == cap {
             break;
         }
-        kills += floor1::DROP_K;
+        kills += drop.doubles_after;
     }
     out.push_str(&grid.0);
     out.push_str(&format!(
@@ -516,13 +517,16 @@ fn metals(names: &Names) -> String {
         "\n## Ferro\n\nSai das pedras do anel selvagem, em volta de Rafdonia, e do saque (abaixo). O \
          aço é liga: veja [Ofícios](../guide/crafting.md).\n",
     );
+    let content = crate::Content::default_embedded();
+    let (metals, rock) = (&content.metals, &content.metals.floor1);
+    let every = rock.veins;
     out.push_str(&format!(
-        "\n## Os veios do 1º andar\n\nCada ciclo põe {VEINS} veios, um por câmara sorteada, que não \
+        "\n## Os veios do 1º andar\n\nCada ciclo põe {every} veios, um por câmara sorteada, que não \
          enchem de novo.\n\n"
     ));
     let mut laid: BTreeMap<&str, (u16, MetalTier)> = BTreeMap::new();
-    for tier in (0..u64::from(VEINS)).filter_map(lodes::metal_of) {
-        let name = spec_for(tier).name;
+    for tier in (0..u64::from(every)).filter_map(|nth| lodes::metal_of(rock, nth)) {
+        let name = metals.of(tier).name.as_str();
         laid.entry(name).or_insert((0, tier)).0 += 1;
     }
     let mut grid = Grid::new(&[
@@ -532,19 +536,18 @@ fn metals(names: &Names) -> String {
         "Skill para tirar",
     ]);
     for (name, (veins, tier)) in laid {
-        let [least, most] = lodes::ore_in(tier).unwrap_or_default();
+        let [least, most] = lodes::ore_in(rock, tier).unwrap_or_default();
         grid.row([
             name.to_string(),
             veins.to_string(),
             format!("{least} a {most}"),
-            tenths(i32::from(spec_for(tier).min_skill_tenths)),
+            tenths(i32::from(metals.of(tier).min_skill_tenths)),
         ]);
     }
     out.push_str(&grid.0);
 
     out.push_str("\n## Minério no saque\n\n");
     let mut grid = Grid::new(&["Criatura", "Minério", "Chance", "Quanto"]);
-    let content = crate::Content::default_embedded();
     for creature in &content.catalog.creatures {
         for loot in creature.loot() {
             if !is_ore(&loot.item_type) {

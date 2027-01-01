@@ -12,6 +12,7 @@ use crate::catalog::Catalog;
 use crate::crafting::Craft;
 use crate::harvest;
 use crate::items::{ItemType, is_shards_own_type};
+use crate::metals::Metals;
 use crate::skills_catalog::SkillCatalog;
 use crate::townsfolk;
 
@@ -313,18 +314,18 @@ pub(crate) fn parse(source: &str, skills: &SkillCatalog) -> Result<Recipes, Stri
 impl Recipes {
     /// Refuses a recipe that uses up what is no item of the shard or of `catalog`, or makes what
     /// something else of the shard already is.
-    pub(crate) fn check(&self, catalog: &Catalog) -> Result<(), String> {
+    pub(crate) fn check(&self, catalog: &Catalog, metals: &Metals) -> Result<(), String> {
         let new_world = EcsrWorld::new();
         for Recipe { item, supply, .. } in self.all() {
             let (made, used) = (&item.item_type, &supply.item_type);
-            let known = harvest::builtin_command(catalog, self, used).is_some();
+            let known = harvest::builtin_command(catalog, self, metals, used).is_some();
             if !known {
                 let why = "is no item the shard knows";
                 return Err(format!("recipe {made:?}: uses up {used:?}, which {why}"));
             }
-            let taken = is_shards_own_type(&new_world, self, made)
+            let taken = is_shards_own_type(&new_world, self, metals, made)
                 || [townsfolk::ANVIL, townsfolk::FORGE].contains(&made.as_str())
-                || harvest::not_crafted_type(catalog, made).is_some();
+                || harvest::not_crafted_type(catalog, metals, made).is_some();
             if taken {
                 let why = "the shard has an item of this type already";
                 return Err(format!("recipe {made:?}: {why}"));

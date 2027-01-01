@@ -8,18 +8,18 @@
 //! how far that got: which creatures rise on a tick follows from the tick the cycle started
 //! ([`risen_by`]), so a restart goes on where the log stopped and brings nobody back. Ghouls
 //! rise with them where explorers died for good in the cycle before ([`echo`]). The veins
-//! of tier ore ([`VEINS`], laid by `lodes.rs`) come and go with them (RFC-0044).
+//! of tier ore (laid by `lodes.rs`) come and go with them (RFC-0044).
 //!
 //! The species themselves (stats, counts, nests, loot, their essences and the magic stone) are in
 //! the Labyrinth's catalog, `data/labyrinth/floors_1_2.toml` ([`crate::catalog`]); this file keeps
-//! how they rise, the veins and the curve. The second floor's creatures (`floor2.rs`) rise and
-//! leave their essences by the same rules. **Every number is provisional** (Clara, 2026-12-20):
-//! `K` and the fade time here too, placeholders to play with until the RFC sets them. `p0` = 1%
-//! and the 5% cap are hers. The veins and the ore in bodies are not: they were picked to build
-//! RFC-0044. They are all shard rules: the start of a cycle and the kill hook turn them into
-//! logged commands, so a replay never reads them. It does read the floor's land ([`map`]), as it
-//! reads any other terrain, and digs it again from the seed the command that starts a cycle
-//! carries ([`land_of`]).
+//! how they rise and the curve, whose numbers are in `data/labyrinth/metals.toml`
+//! ([`crate::metals`]). The second floor's creatures (`floor2.rs`) rise and leave their essences by
+//! the same rules. **Every number is provisional** (Clara, 2026-12-20): `K` and the fade time too,
+//! placeholders to play with until the RFC sets them. `p0` = 1% and the 5% cap are hers. The veins
+//! and the ore in bodies are not: they were picked to build RFC-0044. They are all shard rules: the
+//! start of a cycle and the kill hook turn them into logged commands, so a replay never reads them.
+//! It does read the floor's land ([`map`]), as it reads any other terrain, and digs it again from
+//! the seed the command that starts a cycle carries ([`land_of`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -42,19 +42,11 @@ use crate::cavern::{Cavern, Chamber};
 use crate::config::ShardConfig;
 use crate::content::Content;
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK, mix};
-use crate::metal_tiers::MetalTier;
+use crate::metals::EssenceDrop;
 use crate::plans::{self, Plans};
 use crate::rubble::{self, Heap};
 use crate::state::ShardState;
 
-/// `p0`, the drop chance of a species' first kill, in hundredths of a percent: 1%.
-pub(crate) const DROP_P0_BASIS_POINTS: u32 = 100;
-/// `K`, the kills of one species that double the drop chance.
-pub(crate) const DROP_K: u32 = 20;
-/// The drop chance never passes this, in hundredths of a percent: 5%.
-pub(crate) const DROP_CAP_BASIS_POINTS: u32 = 500;
-/// How long an essence lies on the floor before it fades: 5 minutes at 20 Hz.
-pub(crate) const ESSENCE_FADE_TICKS: u64 = 6_000;
 /// The middle of the floor and of its Monument Hall. Creatures, veins and explorers have places
 /// of their own around it (`cavern.rs`).
 pub(crate) const FLOOR1_HOME: Point3D = Point3D::new(1024, 1024, 0);
@@ -420,13 +412,6 @@ impl ShardState {
     }
 }
 
-/// How many veins a cycle lays on the first floor. Their metals follow the shares of the
-/// floor's rock, iron left out (`veins.rs`).
-pub(crate) const VEINS: u16 = 4;
-/// Ore in a laid vein of each metal, least and most.
-pub(crate) const VEIN_ORE: [(MetalTier, [u16; 2]); 2] =
-    [(MetalTier::Lythinium, [3, 5]), (MetalTier::Iridium, [2, 3])];
-
 /// Item type of the magic stones floor-1 creatures leave in their corpses. The catalog defines
 /// it; the name is fixed because the temple, the tax and the rift count stones by it.
 pub(crate) const MAGIC_STONE: &str = "MagicStone";
@@ -574,10 +559,14 @@ pub(crate) fn risen_by<'a>(
 }
 
 /// The drop chance after `kills` earlier kills of the species, in hundredths of a percent:
-/// `p0 × (1 + n / K)`, capped.
-pub(crate) fn drop_chance(kills: u32) -> u32 {
-    let chance = DROP_P0_BASIS_POINTS.saturating_mul(DROP_K.saturating_add(kills)) / DROP_K;
-    chance.min(DROP_CAP_BASIS_POINTS)
+/// `p0 × (1 + n / K)`, capped, by the numbers of `drop`.
+pub(crate) fn drop_chance(drop: &EssenceDrop, kills: u32) -> u32 {
+    let doubles_after = drop.doubles_after;
+    let chance = drop
+        .first
+        .saturating_mul(doubles_after.saturating_add(kills))
+        / doubles_after;
+    chance.min(drop.cap)
 }
 
 impl ShardState {
@@ -700,13 +689,14 @@ impl ShardState {
             return;
         };
         // The planner's roll, as for loot: hashed from the corpse and the tick, never replayed.
+        let drop = self.config.content.metals.essence_drop;
         let roll = mix(u64::from(corpse.raw()) ^ self.tick.rotate_left(17)) % 10_000;
-        if roll < u64::from(drop_chance(kills))
+        if roll < u64::from(drop_chance(&drop, kills))
             && let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {
                 prefab: kind_id,
                 facet: fallen.facet,
                 pos: fallen.pos,
-                expires_tick: self.tick.saturating_add(ESSENCE_FADE_TICKS),
+                expires_tick: self.tick.saturating_add(drop.fade_ticks),
             })
         {
             self.announce_item(essence).await;
@@ -720,9 +710,10 @@ mod tests {
 
     #[test]
     fn the_curve_starts_at_p0_doubles_after_k_kills_and_is_capped() {
-        assert_eq!(drop_chance(0), 100);
-        assert_eq!(drop_chance(DROP_K), 200);
-        assert_eq!(drop_chance(10_000), DROP_CAP_BASIS_POINTS);
+        let drop = &crate::Content::test_embedded().metals.essence_drop;
+        assert_eq!(drop_chance(drop, 0), 100);
+        assert_eq!(drop_chance(drop, drop.doubles_after), 200);
+        assert_eq!(drop_chance(drop, 10_000), drop.cap);
     }
 
     #[test]
