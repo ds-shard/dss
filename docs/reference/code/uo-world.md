@@ -43,6 +43,7 @@ Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo
 | [`content.rs`](../../../crates/uo-world/src/content.rs) | Validated world content carried as a value instead of read from globals ([RFC-0055](../../rfcs/0055-world-data-out-of-the-binary.md) step 1). |
 | [`context_menu.rs`](../../../crates/uo-world/src/context_menu.rs) | Context menus (`0xBF` `0x13` to `0x15`, [RFC-0010](../../rfcs/0010-server-driven-ui-and-client-fork.md) §3): what a player can do with what it points at, and doing it. |
 | [`crafting.rs`](../../../crates/uo-world/src/crafting.rs) | Crafting (basic parity front 15, [RFC-0028](../../rfcs/0028-gathering-and-crafting.md) §3, §5, §6): carpentry from logs, blacksmithy from ingots and Rafdonia's alchemy, with the classic craft menu. |
+| [`crash_simulation.rs`](../../../crates/uo-world/src/crash_simulation.rs) | Seeded crashes in the middle of a write ([RFC-0049](../../rfcs/0049-seeded-crash-simulation.md), phase 1): whatever a crash leaves of a tick or of a world checkpoint, the shard boots from it into a world that existed. |
 | [`creature_casts.rs`](../../../crates/uo-world/src/creature_casts.rs) | Creatures that cast ([RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §3.3): in a fight, a kind of the Labyrinth strikes now and then with the power of the essence it leaves. |
 | [`creature_file.rs`](../../../crates/uo-world/src/creature_file.rs) | The `[[creatures]]` table of a TOML file ([RFC-0019](../../rfcs/0019-creatures-that-wander.md)): one spawn rule, as the shard's configuration (`uo-server.example.toml`) and the Labyrinth's catalog (`data/labyrinth/floors_1_2.toml`, `crate::catalog`) both write it, and what makes it a `CreatureSpawn`. One parser, so the two read every field the same way. |
 | [`creatures.rs`](../../../crates/uo-world/src/creatures.rs) | Creatures the shard plays by itself ([RFC-0019](../../rfcs/0019-creatures-that-wander.md)): spawn rules that keep their numbers up, and wandering that walks each creature around its home with the A\* of `uo-data`. |
@@ -319,6 +320,19 @@ The constants of each file, as it writes them. To change one, change it there. A
 | `FAILED_LOST` | `1_044_043` | Cliloc "You failed to create the item, and some of your materials are lost." |
 | `NO_SKILL` | `1_044_153` | Cliloc "You don't have the required skills to attempt this item." |
 | `NOTHING_YET` | `1_044_165` | Cliloc "You haven't made anything yet." |
+
+### `crash_simulation.rs`
+
+| Number | Value | What it is |
+| --- | --- | --- |
+| `SEEDS` | `[(17, 10), (40, 10)]` | The games of the gate: a seed, and how many ticks of its game it plays, short enough for the gate's five seconds. The game of a seed starts the same however long it is. |
+| `CRASHES_A_NIGHT` | `10_000` | What the night plays. |
+| `TICKS` | `40` | Ticks in a whole game. |
+| `CRASHES_A_WRITE` | `2` | Crashes tried in each write. |
+| `TICKS_AFTER` | `4` | Ticks lived after a crash. |
+| `PAST_TICKS` | `1` | Past ticks rebuilt after a crash, drawn from the whole game, besides the newest. |
+| `WAL_HEADER` | `32` | What a WAL starts with, in bytes. |
+| `WAL_FRAME` | `24 + 4_096` | One page in the WAL and the header in front of it, in bytes. |
 
 ### `creatures.rs`
 

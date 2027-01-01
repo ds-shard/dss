@@ -931,7 +931,7 @@ No file cites it.
 
 [Quedas Simuladas com Semente para o Op-Log (pt-BR)](../../rfcs/0049-seeded-crash-simulation.md)
 
-No file cites it.
+- [`crates/uo-world/src/crash_simulation.rs`](../../../crates/uo-world/src/crash_simulation.rs)
 
 ## RFC-0050
 
